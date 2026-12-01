@@ -1,15 +1,15 @@
 ---
 name: cargo-fallow-release
-description: Release cargo-fallow, bump its version, publish the crate, tag a version, or publish the GitHub Action to the Marketplace. Use when asked to release or to cut a version.
+description: Release cargo-fallow, bump its version, publish the crate, tag a version, or check the GitHub Action listing on the Marketplace. Use when asked to release or to cut a version.
 ---
 
 # cargo-fallow release
 
 This skill runs `docs/release-procedure.md` from the first check to the
-Marketplace listing. The procedure is canonical. When this skill and the
+Marketplace check. The procedure is canonical. When this skill and the
 procedure disagree, follow the procedure and update this skill.
 
-release-contract: fc131be9882bfaf8f42592ccab40e0511f42c5ff11d822313a30a0113fc6b962
+release-contract: 4121bd495c4bcbe02a824e7ec9a5f631e322b42eb92fbc9c05ec374457410809
 
 `.github/scripts/release-skill.test.mjs` fails when a contract file changes
 and this pin stays the same. Read the change, update the steps below, then
@@ -118,13 +118,17 @@ Done when: `gh release view $TAG` shows the release with all assets.
 ### 8. Rolling tag and Marketplace
 
 1. Follow "Move the rolling tag" in the procedure.
-2. Give the owner the edit URL
+2. Follow "Check the GitHub Marketplace listing" in the procedure. GitHub
+   updates an existing listing for each release. Open the Marketplace link
+   on the release page, and make sure that the listing shows `$TAG`.
+3. If the listing does not show `$TAG`, or no listing exists yet, give the
+   owner the edit URL
    `https://github.com/fallow-rs/cargo-fallow/releases/edit/$TAG` and the
-   steps of "Publish the action to the GitHub Marketplace".
-3. After the owner reports the publish, open the Marketplace link on the
-   release page, and make sure that the listing shows `$TAG`.
+   manual steps of that section. After the owner reports the publish, check
+   the listing again.
 
-Done when: `v0` is the release commit and the Marketplace page exists.
+Done when: `v0` is the release commit and the Marketplace listing shows
+`$TAG`.
 
 ### 9. Close out
 

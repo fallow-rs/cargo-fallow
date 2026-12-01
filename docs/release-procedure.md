@@ -223,10 +223,17 @@ release creation fails after the tag push, keep the signed tag. Remove only an
 incomplete draft, then run `gh release create` again with the same values.
 Never move or create the signed tag again.
 
-## Publish the action to the GitHub Marketplace
+## Check the GitHub Marketplace listing
 
-The GitHub Marketplace reads `action.yml` at the release tag. Do this step
-after the release creation:
+The GitHub Marketplace reads `action.yml` at the release tag. After the
+first listing, GitHub updates the listing for each new release. The
+maintainer does no manual step.
+
+After the release creation, open the Marketplace link on the release page.
+Make sure that the listing shows the new tag.
+
+Publish the action by hand only for the first listing, or when the listing
+does not show the new tag:
 
 1. Open the release on GitHub and click **Edit**.
 2. Select **Publish this Action to the GitHub Marketplace**.

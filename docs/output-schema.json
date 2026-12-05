@@ -3710,6 +3710,15 @@
             "type": "string"
           },
           "description": "The tests with kills and no unique kill, sorted by name. Empty when the\nmatrix is incomplete."
+        },
+        "own_lines": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "description": "The own lines of each test with coverage data, as `killed_by` names it: the\nlines that the test executes and no other test executes, in the files with\nmutants, outside test code. Empty when the run has no coverage map. A run of\npart of the package (`--file`, `--in-diff`) counts only the lines of its files."
         }
       },
       "required": [
@@ -3717,7 +3726,8 @@
         "reasons",
         "tests",
         "coverage_without_kills",
-        "candidates"
+        "candidates",
+        "own_lines"
       ],
       "description": "The kill matrix of a run."
     },

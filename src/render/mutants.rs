@@ -159,8 +159,28 @@ fn kill_matrix_lines(out: &mut String, matrix: &KillMatrix) {
         "Redundant test candidates ({}): other tests kill each of their mutants. Review each one; equal kill sets make both tests candidates.",
         matrix.candidates.len()
     );
+    if !matrix.own_lines.is_empty() {
+        let _ = writeln!(
+            out,
+            "A candidate with own lines executes lines that no other test executes."
+        );
+    }
     for test in &matrix.candidates {
-        let _ = writeln!(out, "  {test}");
+        match matrix.own_lines.get(test) {
+            Some(0) => {
+                let _ = writeln!(out, "  {test} (no own line)");
+            }
+            Some(count) => {
+                let _ = writeln!(
+                    out,
+                    "  {test} ({count} own {})",
+                    plural(*count as usize, "line", "lines")
+                );
+            }
+            None => {
+                let _ = writeln!(out, "  {test}");
+            }
+        }
     }
 }
 
@@ -375,4 +395,55 @@ fn coverage_lines(out: &mut String, report: &InspectReport) {
         }
     }
     out.push_str("\nDoctests have no coverage data. A run has them when no other test fails.\n");
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    fn matrix(own_lines: BTreeMap<String, u32>) -> KillMatrix {
+        KillMatrix {
+            status: MatrixStatus::Complete,
+            reasons: Vec::new(),
+            tests: Vec::new(),
+            coverage_without_kills: Vec::new(),
+            candidates: vec![
+                "p::b a".to_owned(),
+                "p::b b".to_owned(),
+                "p::b c".to_owned(),
+            ],
+            own_lines,
+        }
+    }
+
+    #[test]
+    fn each_candidate_shows_its_own_lines() {
+        let own = [
+            ("p::b a".to_owned(), 0),
+            ("p::b b".to_owned(), 1),
+            ("p::b c".to_owned(), 4),
+        ];
+        let mut out = String::new();
+        kill_matrix_lines(&mut out, &matrix(own.into()));
+        assert!(
+            out.contains(
+                "A candidate with own lines executes lines that no other test executes.\n"
+            )
+        );
+        assert!(
+            out.ends_with(
+                "  p::b a (no own line)\n  p::b b (1 own line)\n  p::b c (4 own lines)\n"
+            )
+        );
+    }
+
+    #[test]
+    fn with_no_map_the_candidates_have_no_count() {
+        let mut out = String::new();
+        kill_matrix_lines(&mut out, &matrix(BTreeMap::new()));
+        assert!(!out.contains("own line"));
+        assert!(out.ends_with("  p::b a\n  p::b b\n  p::b c\n"));
+    }
 }

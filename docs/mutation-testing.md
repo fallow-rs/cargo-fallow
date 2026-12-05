@@ -361,11 +361,21 @@ The `kill_matrix` field of the report has these members:
 | `tests` | Each test that kills a mutant, sorted by name. `kills` gives the ids of its mutants. `unique_kills` gives the ids of the mutants that no other test kills. |
 | `coverage_without_kills` | The tests with coverage data and no kill. A test with no kill can still have an assert. |
 | `candidates` | The redundant test candidates: the tests with kills and no unique kill. |
+| `own_lines` | For each test with coverage data, the number of lines that only this test executes. |
 
 Other tests kill each mutant of a candidate. But two tests with the same kills
 are both candidates. If you remove both tests, their mutants have no test.
 Therefore, a candidate is not a test that you can always remove. Examine each
 candidate before you remove it.
+
+A candidate can execute lines that no other test executes. If you remove it,
+those lines have no test, and no kill shows this. The lines can have no
+mutant, or no test kills their mutants. `own_lines` gives the number of these
+lines for each test. Only the files with mutants count. Test code does not
+count, for example the body of a test in a `#[cfg(test)]` module. The count
+uses the coverage map, also a map from the cache, and needs no other run. When
+the run has no coverage map, `own_lines` is empty. A run with `--file` or
+`--in-diff` counts only the lines of its files.
 
 The matrix is `incomplete` when it does not have all the killers of each
 mutant. An incomplete matrix gives no candidate, and `reasons` tells why. These
@@ -391,7 +401,8 @@ The flag is part of the journal key. Therefore, a run with the flag and a run
 without the flag do not continue the stopped runs of the other.
 
 The human output gives the matrix after the lists of mutants: its status, the
-number of tests with kills, and each candidate.
+number of tests with kills, and each candidate. Each candidate has its number
+of own lines, for example `(no own line)` or `(3 own lines)`.
 
 ## Safety
 

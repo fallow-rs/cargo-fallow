@@ -384,7 +384,7 @@ impl Engine<'_> {
             &mut rows,
         )?;
         sort_rows(&mut rows);
-        let selection = selection_info(
+        let selection = self.selection_info(
             coverage.source,
             coverage.map_ms,
             selector.as_ref(),
@@ -1836,26 +1836,38 @@ fn restore_jobs(
     (keep(schema), keep(rebuild))
 }
 
-pub(super) fn selection_info(
-    source: MapSource,
-    map_ms: u64,
-    selector: Option<&Selector>,
-    resumed: usize,
-    rows: &[MutantRow],
-) -> SelectionInfo {
-    SelectionInfo {
-        enabled: selector.is_some(),
-        map: source,
-        map_ms,
-        tests_mapped: selector.map_or(0, |selector| selector.map().tests.len()),
-        tests_unmapped: selector.map_or_else(Vec::new, |selector| selector.map().unmapped.clone()),
-        tests_fail_alone: selector
-            .map_or_else(Vec::new, |selector| selector.map().fail_alone.clone()),
-        mapped_tests: selector.map_or_else(Vec::new, |selector| selector.map().tests.clone()),
-        mutants_without_line_data: rows.iter().filter(|row| row.no_line_data).count(),
-        resumed,
-        tests_run: rows.iter().map(|row| row.tests_run).sum(),
-        doctests_run: rows.iter().map(|row| row.doctests_run).sum(),
+impl Engine<'_> {
+    /// The selection part of the report. With `--kill-matrix` it holds the own
+    /// lines of each test of the map.
+    pub(super) fn selection_info(
+        &self,
+        source: MapSource,
+        map_ms: u64,
+        selector: Option<&Selector>,
+        resumed: usize,
+        rows: &[MutantRow],
+    ) -> SelectionInfo {
+        SelectionInfo {
+            enabled: selector.is_some(),
+            map: source,
+            map_ms,
+            tests_mapped: selector.map_or(0, |selector| selector.map().tests.len()),
+            tests_unmapped: selector
+                .map_or_else(Vec::new, |selector| selector.map().unmapped.clone()),
+            tests_fail_alone: selector
+                .map_or_else(Vec::new, |selector| selector.map().fail_alone.clone()),
+            mapped_tests: selector.map_or_else(Vec::new, |selector| selector.map().tests.clone()),
+            mutants_without_line_data: rows.iter().filter(|row| row.no_line_data).count(),
+            resumed,
+            tests_run: rows.iter().map(|row| row.tests_run).sum(),
+            doctests_run: rows.iter().map(|row| row.doctests_run).sum(),
+            own_lines: match selector {
+                Some(selector) if self.options.kill_matrix => {
+                    crate::mutation::kill_matrix::own_lines(selector.map(), self.files)
+                }
+                _ => BTreeMap::new(),
+            },
+        }
     }
 }
 

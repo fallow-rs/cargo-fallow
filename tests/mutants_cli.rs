@@ -1086,7 +1086,7 @@ fn kill_matrix_records_each_killer_finds_candidates_and_respects_exclude() {
     for needle in [
         "Kill matrix (complete): 2 tests with kills, 1 with a unique kill",
         "Redundant test candidates (1):",
-        "  fixture::fixture tests::covers_flag_only\n",
+        "  fixture::fixture tests::covers_flag_only (no own line)\n",
     ] {
         assert!(
             human.stdout.contains(needle),

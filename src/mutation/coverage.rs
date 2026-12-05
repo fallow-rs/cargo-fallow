@@ -150,6 +150,38 @@ impl CoverageMap {
                 .collect(),
         )
     }
+
+    /// The number of lines that each test executes and no other test executes, by
+    /// the index of the test. A line in `excluded`, by file, does not count. Only the
+    /// files of the map count, so the files with mutants.
+    pub fn own_lines(&self, excluded: &BTreeMap<String, Vec<LineRange>>) -> Vec<u32> {
+        let mut own = vec![0_u32; self.tests.len()];
+        for (file, found) in &self.files {
+            let skip = excluded.get(file).map_or(&[][..], Vec::as_slice);
+            for (test, count) in line_tests(found, skip).into_values() {
+                if count == 1
+                    && let Some(slot) = own.get_mut(test as usize)
+                {
+                    *slot += 1;
+                }
+            }
+        }
+        own
+    }
+}
+
+/// Each line of `found` outside `skip`, with the first test that executes it and
+/// the count of tests that do.
+fn line_tests(found: &FileCoverage, skip: &[LineRange]) -> BTreeMap<u32, (u32, u32)> {
+    let mut lines: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
+    for (test, ranges) in &found.hits {
+        for line in ranges.iter().flat_map(|range| range.0..=range.1) {
+            if !overlaps(skip, (line, line)) {
+                lines.entry(line).or_insert((*test, 0)).1 += 1;
+            }
+        }
+    }
+    lines
 }
 
 /// True when a sorted list of closed ranges has a line in `lines`.
@@ -699,6 +731,31 @@ mod tests {
         let built = collector.finish();
         assert!(!built.complete);
         assert_eq!(built.map.unmapped, ["b$one"]);
+    }
+
+    #[test]
+    fn own_lines_are_the_lines_of_one_test_outside_the_excluded_lines() {
+        let mut collector = Collector::default();
+        let lines =
+            |text: &str| OneTest::Mapped(parse_lcov(text, Path::new("/w"), &files(&["a.rs"])));
+        collector.add(
+            "b$one",
+            lines("SF:/w/a.rs\nDA:1,1\nDA:2,1\nDA:3,1\nDA:4,1\n"),
+        );
+        collector.add(
+            "b$two",
+            lines("SF:/w/a.rs\nDA:1,1\nDA:2,0\nDA:3,0\nDA:4,0\n"),
+        );
+        collector.add(
+            "b$three",
+            lines("SF:/w/a.rs\nDA:1,1\nDA:2,0\nDA:3,0\nDA:4,0\n"),
+        );
+        let map = collector.finish().map;
+        assert_eq!(map.own_lines(&BTreeMap::new()), [3, 0, 0]);
+        let excluded = [("a.rs".to_owned(), vec![(3, 4)])].into();
+        assert_eq!(map.own_lines(&excluded), [1, 0, 0]);
+        let elsewhere = [("b.rs".to_owned(), vec![(1, 9)])].into();
+        assert_eq!(map.own_lines(&elsewhere), [3, 0, 0]);
     }
 
     #[test]

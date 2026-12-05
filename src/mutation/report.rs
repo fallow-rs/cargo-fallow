@@ -447,6 +447,11 @@ pub struct SelectionInfo {
     pub tests_run: u64,
     /// The sum of `doctests_run` over the mutants.
     pub doctests_run: u64,
+    /// The own lines of each test of the map, with `--kill-matrix`. Only the kill
+    /// matrix reads them, so the report has them there.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub own_lines: BTreeMap<String, u32>,
 }
 
 /// The guard part of the report.

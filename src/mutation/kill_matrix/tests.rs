@@ -219,3 +219,41 @@ fn a_run_of_part_of_the_package_or_with_no_second_look_withholds_the_candidates(
         assert!(matrix.candidates.is_empty());
     }
 }
+
+#[test]
+fn own_lines_leave_out_test_code() {
+    use crate::mutation::coverage::parse_test_map;
+    use crate::mutation::sites::find_sites;
+    use crate::parse::Edition;
+    let source = "fn f() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        assert_eq!(super::f(), 1);\n    }\n}\n";
+    let Ok(found) = find_sites(source, Edition::Edition2021, "src/lib.rs") else {
+        panic!("the source must parse");
+    };
+    let file = CrateFile {
+        path: "src/lib.rs".to_owned(),
+        original: source.to_owned(),
+        edition: Edition::Edition2021,
+        found,
+        is_root: true,
+        under_cfg: false,
+    };
+    let map = parse_test_map(
+        std::path::Path::new("/w"),
+        "src/lib.rs",
+        &[
+            (
+                "p::b$tests::t",
+                "SF:/w/src/lib.rs\nDA:1,1\nDA:2,1\nDA:7,1\nDA:8,1\n",
+            ),
+            ("p::b$tests::u", "SF:/w/src/lib.rs\nDA:1,1\nDA:2,0\n"),
+        ],
+    );
+    assert_eq!(
+        own_lines(&map, &[file]),
+        [
+            ("p::b tests::t".to_owned(), 1),
+            ("p::b tests::u".to_owned(), 0)
+        ]
+        .into()
+    );
+}

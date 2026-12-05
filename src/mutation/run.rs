@@ -272,7 +272,10 @@ impl<'a> Run<'a> {
                 retry: options.retry,
                 test_workspace: options.test_workspace,
             };
-            crate::mutation::kill_matrix::of(&rows, &stages.selection.mapped_tests, scope)
+            crate::mutation::kill_matrix::KillMatrix {
+                own_lines: stages.selection.own_lines.clone(),
+                ..crate::mutation::kill_matrix::of(&rows, &stages.selection.mapped_tests, scope)
+            }
         });
         Report {
             schema_version: SCHEMA_VERSION,

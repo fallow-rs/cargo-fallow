@@ -3,7 +3,7 @@
 
 use crate::error::CliError;
 use crate::mutation::coverage::CoverageMap;
-use crate::mutation::engine::{Engine, Stages, selection_info, sort_rows};
+use crate::mutation::engine::{Engine, Stages, sort_rows};
 use crate::mutation::plan::{rebuild_mutants, schema_mutants};
 use crate::mutation::report::{Baseline, MapSource, MutantRow, RebuildInfo, SchemaInfo};
 use crate::mutation::selection::Selector;
@@ -50,7 +50,7 @@ impl Engine<'_> {
         } else {
             MapSource::None
         };
-        let selection = selection_info(source, 0, selector.as_ref(), 0, &rows);
+        let selection = self.selection_info(source, 0, selector.as_ref(), 0, &rows);
         let stages = Stages {
             baseline: Baseline::default(),
             schema: SchemaInfo {

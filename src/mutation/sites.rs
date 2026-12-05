@@ -117,6 +117,10 @@ pub struct FileSites {
     pub skipped: Skipped,
     /// The modules that the file declares with `mod name;`.
     pub modules: Vec<ModuleDecl>,
+    /// The test code of the file: each outermost item with a test attribute, as a
+    /// byte range of the original source, sorted. A test executes these lines
+    /// itself, so they are not lines that it tests.
+    pub test_code: Vec<Range<usize>>,
 }
 
 /// Finds the sites of one file.
@@ -215,6 +219,7 @@ impl Walk<'_> {
     }
 
     fn node(&mut self, node: &SyntaxNode) {
+        self.test_code(node);
         if let Some(binary) = ast::BinExpr::cast(node.clone()) {
             self.binary(&binary);
         } else if let Some(if_expr) = ast::IfExpr::cast(node.clone()) {
@@ -283,6 +288,25 @@ impl Walk<'_> {
             under_cfg,
             scope: scope_of(condition.syntax()),
         });
+    }
+
+    /// Keeps the range of a test item. The walk is in preorder, so an item inside
+    /// the last kept range is part of it.
+    fn test_code(&mut self, node: &SyntaxNode) {
+        if attributes_of(node) != AttrClass::Test {
+            return;
+        }
+        let range = range_of(node);
+        let range = self.offsets.original(range.start)..self.offsets.original(range.end);
+        if self
+            .found
+            .test_code
+            .last()
+            .is_some_and(|last| last.end >= range.end)
+        {
+            return;
+        }
+        self.found.test_code.push(range);
     }
 
     /// The `under_cfg` flag of a node that can hold a site, or `None` after a
@@ -807,6 +831,25 @@ mod tests {
             assert_no_sites(source);
             assert_eq!(file(source).skipped.test_code, 1, "{source}");
         }
+    }
+
+    #[test]
+    fn test_code_is_each_outermost_test_item() {
+        let source = "\u{feff}fn f() {}\r\n#[cfg(test)] mod tests {\r\n#[test] fn t() {}\r\n}\r\n#[test] fn u() {}\r\n";
+        let found = file(source);
+        let texts: Vec<&str> = found
+            .test_code
+            .iter()
+            .map(|range| &source[range.clone()])
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "#[cfg(test)] mod tests {\r\n#[test] fn t() {}\r\n}",
+                "#[test] fn u() {}"
+            ]
+        );
+        assert!(file("#[cfg(not(test))] fn g() {}").test_code.is_empty());
     }
 
     #[test]

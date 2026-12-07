@@ -949,6 +949,7 @@ mod tests {
             })
         }
 
+        #[cfg(unix)]
         fn with_rows(
             rss_kib: u64,
             footprint: Result<u64, ()>,

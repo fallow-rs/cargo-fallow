@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong>Codebase intelligence for Rust workspaces.</strong><br>
+  <strong>Keep Rust workspaces clean without reading every line.</strong><br>
   cargo-fallow finds unused dependencies, <code>pub</code> items that only their own crate uses, duplicated code, complex functions and boundary violations.<br>
   Its mutation tests show the code changes that your tests do not detect.
 </p>

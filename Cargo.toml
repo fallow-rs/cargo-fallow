@@ -5,7 +5,7 @@ edition = "2024"
 # The floor of fallow-report-protocol.
 rust-version = "1.98"
 license = "MIT"
-description = "Codebase analysis for Rust workspaces, as a Cargo subcommand"
+description = "Keep Rust workspaces clean: unused dependencies, visibility leaks, duplication, boundaries, complexity, and mutation testing"
 repository = "https://github.com/fallow-rs/cargo-fallow"
 documentation = "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/README.md"
 readme = "README.md"

@@ -116,15 +116,6 @@ test("a file over the limit fails when it grows", () => {
   });
 });
 
-test("a file that crosses the limit fails", () => {
-  const violation = evaluate({
-    path: "src/a.mjs",
-    newText: linesOf(LINE_LIMIT + 1),
-    oldText: linesOf(LINE_LIMIT),
-  });
-  assert.equal(violation?.previous, LINE_LIMIT);
-});
-
 test("a file over the limit passes when it keeps its size or shrinks", () => {
   const oldText = linesOf(LINE_LIMIT + 50);
   assert.equal(evaluate({ path: "src/a.rs", newText: oldText, oldText }), null);

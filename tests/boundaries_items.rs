@@ -272,19 +272,7 @@ fn item_rules_report_each_exact_use_of_a_denied_item() {
     // The generic `T` in `-> T` and in `T::new()`, and `runner.analyze()`, do
     // not resolve. They name a denied item, so they count but give no finding.
     assert_eq!(summary["unresolved"], 3, "{report:#}");
-    assert_eq!(
-        report["gate_outcomes"]["boundary-violations"]["enforced"],
-        false
-    );
-    let (code, _) = demo.json(&["boundaries", "--fail-on-issues"]);
-    assert_eq!(code, 1);
-}
-
-#[test]
-fn a_glob_reexport_rule_follows_an_alias_and_skips_a_private_glob() {
-    let demo = Demo::new(RULES);
-    let (_, report) = demo.json(&["boundaries"]);
-    let mut lines: Vec<u64> = findings(&report, "glob-reexport")
+    let mut reexport_lines: Vec<u64> = findings(&report, "glob-reexport")
         .iter()
         .map(|finding| {
             assert_eq!(finding["path"], "api/src/lib.rs");
@@ -292,8 +280,14 @@ fn a_glob_reexport_rule_follows_an_alias_and_skips_a_private_glob() {
             finding["line"].as_u64().unwrap_or_default()
         })
         .collect();
-    lines.sort_unstable();
-    assert_eq!(lines, [1, 3], "{report:#}");
+    reexport_lines.sort_unstable();
+    assert_eq!(reexport_lines, [1, 3], "{report:#}");
+    assert_eq!(
+        report["gate_outcomes"]["boundary-violations"]["enforced"],
+        false
+    );
+    let (code, _) = demo.json(&["boundaries", "--fail-on-issues"]);
+    assert_eq!(code, 1);
 }
 
 #[test]

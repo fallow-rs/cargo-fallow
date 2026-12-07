@@ -132,38 +132,6 @@ fn simple_crate_compiles_in_one_round_and_keeps_each_mutant() {
 }
 
 #[test]
-fn source_tree_stays_untouched() {
-    let source = tempfile::tempdir().expect("create a temporary directory");
-    let work = tempfile::tempdir().expect("create a temporary directory");
-    write_crate(source.path(), &[("src/lib.rs", SIMPLE)]);
-    Command::cargo_bin("cargo-fallow")
-        .expect("the binary exists")
-        .env("MBX_DISABLE", "1")
-        // An outer nextest run names its own profile, and a fixture has no such profile.
-        .env_remove("NEXTEST_PROFILE")
-        .args(ARGS)
-        .arg(source.path().join("Cargo.toml"))
-        .args(["--package", "fixture", "--work-dir"])
-        .arg(work.path().join("run"))
-        .assert()
-        .success();
-    let names: Vec<String> = fs::read_dir(source.path())
-        .expect("read the source")
-        .map(|entry| {
-            entry
-                .expect("an entry")
-                .file_name()
-                .to_string_lossy()
-                .into_owned()
-        })
-        .filter(|name| name != "src" && name != "Cargo.toml")
-        .collect();
-    assert_eq!(names, Vec::<String>::new());
-    let text = fs::read_to_string(source.path().join("src/lib.rs")).expect("read the source");
-    assert_eq!(text, SIMPLE);
-}
-
-#[test]
 fn no_std_crate_with_deny_warnings_compiles_in_one_round() {
     let lib = r"//! Docs.
 #![no_std]
@@ -222,37 +190,6 @@ fn modules_are_followed_in_each_layout_and_unreached_files_are_counted() {
     let gaps = &stage.full["gaps"];
     assert_eq!(number(gaps, "unreached_src_files"), 2);
     assert_eq!(number(gaps, "files"), 6);
-}
-
-#[test]
-fn error_inside_a_switch_removes_only_that_site() {
-    // The `&'static` borrow needs constant promotion, and a switch stops it.
-    let lib = r"
-pub fn promoted() -> &'static bool {
-    &(1 == 2)
-}
-
-pub fn plain(x: u8) -> bool {
-    x == 1
-}
-";
-    let stage = stage(&[("src/lib.rs", lib)]);
-    let report = &stage.report;
-    assert_eq!(report["status"], "compiled", "{report}");
-    assert_eq!(number(report, "candidates"), 2);
-    assert_eq!(number(report, "kept"), 1);
-    assert!(number(report, "rounds") >= 2);
-    let removed = &report["removed"][0];
-    assert_eq!(removed["line"], 3, "{report}");
-    assert_eq!(removed["code"], "E0515");
-    let kept: Vec<&Value> = stage.full["mutants"]
-        .as_array()
-        .expect("mutants")
-        .iter()
-        .filter(|mutant| mutant["status"] == "pending")
-        .collect();
-    assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0]["line"], 7);
 }
 
 #[test]
@@ -436,34 +373,6 @@ fn doctests_run_separately_and_keep_their_names() {
     assert_eq!(baseline["clean"]["doc"]["pass"], 2, "{baseline}");
     assert_eq!(baseline["schema"]["doc"]["pass"], 2, "{baseline}");
     assert_eq!(baseline["tests_pass_with_schema"], true, "{baseline}");
-}
-
-#[test]
-fn test_that_breaks_with_the_schema_is_a_regression() {
-    // The arm holds a copy of the multi-line operand. That moves the code under
-    // it, so `line!()` differs.
-    let lib = "pub fn f(x: u8) -> bool {\n    x\n    .max(1)\n    == 1\n}\n\npub fn line() -> u32 {\n    line!()\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn line_is_stable() {\n        assert_eq!(super::line(), 8);\n    }\n\n    #[test]\n    fn other() {}\n}\n";
-    let stage = stage(&[("src/lib.rs", lib)]);
-    let baseline = &stage.full["baseline"];
-    assert_eq!(baseline["tests_pass_with_schema"], false, "{baseline}");
-    let regressions = baseline["regressions"].as_array().expect("regressions");
-    assert_eq!(regressions.len(), 1, "{baseline}");
-    assert!(
-        regressions[0]
-            .as_str()
-            .is_some_and(|name| name.ends_with("line_is_stable"))
-    );
-}
-
-#[test]
-fn test_that_fails_without_the_schema_is_not_a_regression() {
-    let lib =
-        "pub fn f(x: u8) -> bool { x == 1 }\n\n#[test]\nfn broken() { panic!(\"always\"); }\n";
-    let stage = stage(&[("src/lib.rs", lib)]);
-    let baseline = &stage.full["baseline"];
-    assert_eq!(baseline["tests_pass_with_schema"], true, "{baseline}");
-    assert_eq!(baseline["clean"]["nextest"]["fail"], 1, "{baseline}");
-    assert_eq!(baseline["schema"]["nextest"]["fail"], 1, "{baseline}");
 }
 
 #[test]

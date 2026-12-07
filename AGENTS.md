@@ -78,6 +78,12 @@ The Quality gates section in `CONTRIBUTING.md` lists every gate.
 hook gates. The pre-push hook reads git ref lines from stdin. Without the
 redirect, it waits with no output.
 
+Proof of a fix is not automatically a permanent CI test. Commit a new test
+only when it clears the keep bar in
+[`CONTRIBUTING.md`](CONTRIBUTING.md#test-evidence). Zero new tests is valid
+(`Tests kept: none`) when ephemeral proof covers a narrow fix and existing
+tests keep coverage intact.
+
 ## Write for the reader
 
 Write code comments, docs, commit messages, PR text, and changelog entries

@@ -84,30 +84,6 @@ fn write_then_check_passes_and_a_new_finding_fails() {
 }
 
 #[test]
-fn a_second_write_changes_nothing() {
-    let dir = package();
-    let (code, _) = run(dir.path(), &["init", "--write", "--quiet"]);
-    assert_eq!(code, 0);
-    let manifest = fs::read(dir.path().join("Cargo.toml")).expect("read the manifest");
-    let baseline = fs::read(dir.path().join("fallow-baseline.json")).expect("read the baseline");
-    let (code, text) = run(
-        dir.path(),
-        &["init", "--write", "--quiet", "--format", "json"],
-    );
-    assert_eq!(code, 0, "{text}");
-    let report: serde_json::Value = serde_json::from_str(&text).expect("JSON");
-    assert_eq!(report["written"], false, "{report}");
-    assert_eq!(
-        fs::read(dir.path().join("Cargo.toml")).expect("read"),
-        manifest
-    );
-    assert_eq!(
-        fs::read(dir.path().join("fallow-baseline.json")).expect("read"),
-        baseline
-    );
-}
-
-#[test]
 fn print_changes_no_file_and_ci_gives_a_workflow() {
     let dir = package();
     let before = fs::read(dir.path().join("Cargo.toml")).expect("read the manifest");
@@ -117,11 +93,18 @@ fn print_changes_no_file_and_ci_gives_a_workflow() {
         text.contains("[workspace.metadata.fallow.complexity]"),
         "{text}"
     );
+    assert!(!text.contains("holds"), "{text}");
+    assert!(text.contains("cargo fallow init --write"), "{text}");
     assert_eq!(
         fs::read(dir.path().join("Cargo.toml")).expect("read"),
         before
     );
     assert!(!dir.path().join("fallow-baseline.json").exists());
+    let (code, json) = run(dir.path(), &["init", "--quiet", "--format", "json"]);
+    assert_eq!(code, 0, "{json}");
+    let json: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+    assert_eq!(json["written"], false);
+    assert!(json["baseline_findings"].is_null(), "{json}");
     let (code, workflow) = run(dir.path(), &["init", "--ci", "github"]);
     assert_eq!(code, 0);
     assert!(
@@ -242,43 +225,6 @@ fn size_skips_a_file_with_an_at_generated_comment() {
         .filter_map(|file| file["path"].as_str())
         .collect();
     assert_eq!(paths, ["lib/src/big.rs"]);
-}
-
-#[test]
-fn init_keeps_the_default_file_limit_so_the_growth_rule_still_works() {
-    let dir = package();
-    write(
-        dir.path(),
-        "lib/src/lib.rs",
-        "pub fn unused() {}\nmod big;\n",
-    );
-    write(
-        dir.path(),
-        "lib/src/big.rs",
-        &long_file("// Hand-written.", 2100),
-    );
-    let (code, text) = run(dir.path(), &["init", "--quiet"]);
-    assert_eq!(code, 0, "{text}");
-    assert!(!text.contains("max-file-lines"), "{text}");
-    let (code, text) = run(dir.path(), &["init", "--write", "--quiet"]);
-    assert_eq!(code, 0, "{text}");
-    let manifest = fs::read_to_string(dir.path().join("Cargo.toml")).expect("read the manifest");
-    assert!(!manifest.contains("max-file-lines"), "{manifest}");
-}
-
-#[test]
-fn init_without_write_does_not_say_that_a_baseline_holds_findings() {
-    let dir = package();
-    let (code, text) = run(dir.path(), &["init", "--quiet"]);
-    assert_eq!(code, 0, "{text}");
-    assert!(!dir.path().join("fallow-baseline.json").exists());
-    assert!(!text.contains("holds"), "{text}");
-    assert!(text.contains("cargo fallow init --write"), "{text}");
-    let (code, json) = run(dir.path(), &["init", "--quiet", "--format", "json"]);
-    assert_eq!(code, 0, "{json}");
-    let json: serde_json::Value = serde_json::from_str(&json).expect("JSON");
-    assert_eq!(json["written"], false);
-    assert!(json["baseline_findings"].is_null(), "{json}");
 }
 
 #[test]

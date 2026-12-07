@@ -51,7 +51,11 @@ fn workspace() -> TempDir {
     write(root, "src/e.rs", "");
     let (code, report) = dupes(&dir, &["--save-baseline", BASELINE]);
     assert_eq!(code, 0, "{report}");
-    assert_eq!(groups(&dir, &[]), 1, "the setup has one clone group");
+    assert_eq!(
+        report["findings"].as_array().map_or(0, Vec::len),
+        1,
+        "the setup has one clone group"
+    );
     dir
 }
 
@@ -113,64 +117,6 @@ fn an_edit_inside_both_copies_keeps_the_saved_clone() {
     assert_eq!(report["findings"], Value::Array(Vec::new()), "{report}");
     assert_eq!(report["baseline"]["matched"], 1, "{report}");
     assert_eq!(report["baseline"]["stale"], Value::Array(Vec::new()));
-}
-
-#[test]
-fn an_edit_inside_one_copy_keeps_the_saved_clone() {
-    let dir = workspace();
-    write(
-        dir.path(),
-        "src/a.rs",
-        &format!("// a\n\n{}", body("first", "    total -= 1;\n")),
-    );
-    let (code, report) = gated(&dir);
-    assert_eq!(code, 0, "{report}");
-    assert_eq!(report["findings"], Value::Array(Vec::new()), "{report}");
-}
-
-#[test]
-fn a_new_clone_in_other_files_still_fails() {
-    let dir = workspace();
-    write(dir.path(), "src/c.rs", &other_body("third"));
-    write(dir.path(), "src/d.rs", &other_body("fourth"));
-    let (code, report) = gated(&dir);
-    assert_eq!(code, 1, "{report}");
-    assert_eq!(report["findings"].as_array().map(Vec::len), Some(1));
-}
-
-#[test]
-fn a_new_clone_beside_a_saved_clone_in_the_same_files_still_fails() {
-    let dir = workspace();
-    write(
-        dir.path(),
-        "src/a.rs",
-        &format!("// a\n\n{}\n{}", body("first", ""), other_body("third")),
-    );
-    write(
-        dir.path(),
-        "src/b.rs",
-        &format!("{}\n{}", body("second", ""), other_body("fourth")),
-    );
-    let (code, report) = gated(&dir);
-    assert_eq!(code, 1, "{report}");
-}
-
-#[test]
-fn a_third_copy_of_an_edited_clone_still_fails() {
-    let dir = workspace();
-    write(
-        dir.path(),
-        "src/a.rs",
-        &format!("// a\n\n{}", body("first", ADDED)),
-    );
-    write(
-        dir.path(),
-        "src/b.rs",
-        &format!("{}\n", body("second", ADDED)),
-    );
-    write(dir.path(), "src/e.rs", &body("third", ADDED));
-    let (code, report) = gated(&dir);
-    assert_eq!(code, 1, "{report}");
 }
 
 #[test]

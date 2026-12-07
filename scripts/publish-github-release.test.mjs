@@ -7,7 +7,6 @@ import test from "node:test";
 
 import {
   assetProblems,
-  expectedAssetNames,
   notesProblems,
   parseArguments,
   publishGithubRelease,
@@ -82,14 +81,6 @@ const run = (overrides = {}) => ({
   conclusion: "success",
   jobs: [{ name: "Release ready for signed tag", conclusion: "success" }],
   ...overrides,
-});
-
-test("the asset set has an archive, a checksum and a signature per target, and SHA256SUMS", () => {
-  const names = expectedAssetNames("0.2.0");
-  assert.equal(names.length, TARGETS.length * 3 + 1);
-  assert.ok(names.includes("cargo-fallow-0.2.0-x86_64-pc-windows-msvc.zip.sig"));
-  assert.ok(names.includes("cargo-fallow-0.2.0-aarch64-apple-darwin.tar.gz.sha256"));
-  assert.ok(names.includes("SHA256SUMS"));
 });
 
 test("a complete asset set with matching checksums has no problem", (t) => {

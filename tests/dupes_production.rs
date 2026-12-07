@@ -108,18 +108,6 @@ fn total_lines(report: &Value) -> u64 {
 }
 
 #[test]
-fn by_default_the_test_copies_are_clones_too() {
-    let dir = workspace("");
-    let (code, report) = dupes(&dir, &[]);
-    assert_eq!(code, 0, "{report}");
-    let files = instance_files(&report);
-    assert!(
-        files.contains(&ALL_FILES.map(str::to_owned).to_vec()),
-        "each file has a copy: {files:?}"
-    );
-}
-
-#[test]
 fn production_leaves_out_test_items_test_modules_and_test_targets() {
     let dir = workspace("production = true\n");
     let (code, report) = dupes(&dir, &[]);
@@ -129,12 +117,28 @@ fn production_leaves_out_test_items_test_modules_and_test_targets() {
         [["src/lib.rs", "src/other.rs"]],
         "{report:#}"
     );
-    let (_, all) = dupes(&workspace(""), &[]);
+    let (all_code, all) = dupes(&workspace(""), &[]);
+    assert_eq!(all_code, 0, "{all}");
+    let all_files = instance_files(&all);
+    assert!(
+        all_files.contains(&ALL_FILES.map(str::to_owned).to_vec()),
+        "each file has a copy: {all_files:?}"
+    );
     assert!(
         total_lines(&report) < total_lines(&all),
         "the line count leaves out test code: {} and {}",
         total_lines(&report),
         total_lines(&all)
+    );
+    let percentage = |doc: &Value| {
+        doc["summary"]["stats"]["duplication_percentage"]
+            .as_f64()
+            .unwrap_or_default()
+    };
+    assert!(percentage(&report) > 0.0, "{report:#}");
+    assert!(
+        (percentage(&report) - percentage(&all)).abs() > f64::EPSILON,
+        "{report:#}"
     );
     assert_eq!(report["summary"]["production"], true, "{report}");
 }
@@ -152,22 +156,6 @@ fn the_production_flag_overrides_the_table() {
     let (_, report) = dupes(&dir, &["--no-production"]);
     assert!(
         instance_files(&report).contains(&ALL_FILES.map(str::to_owned).to_vec()),
-        "{report:#}"
-    );
-}
-
-#[test]
-fn production_changes_the_percentage_that_the_threshold_reads() {
-    let (_, report) = dupes(&workspace("production = true\n"), &[]);
-    let (_, all) = dupes(&workspace(""), &[]);
-    let percentage = |report: &Value| {
-        report["summary"]["stats"]["duplication_percentage"]
-            .as_f64()
-            .unwrap_or_default()
-    };
-    assert!(percentage(&report) > 0.0, "{report:#}");
-    assert!(
-        (percentage(&report) - percentage(&all)).abs() > f64::EPSILON,
         "{report:#}"
     );
 }

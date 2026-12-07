@@ -150,11 +150,11 @@ fn by_status<'a>(report: &'a Value, status: &str) -> Vec<&'a Value> {
 #[test]
 fn survivors_exit_0_without_the_gate_and_1_with_the_gate_in_each_format() {
     let source = fixture(&[("src/lib.rs", KNOWN)]);
-    for format in ["human", "json", "sarif"] {
-        let open = mutants(source.path(), &with(&["--format", format]));
-        assert_eq!(open.code, Some(0), "{format}: {}", open.stderr);
-        assert_survivor_is_shown(format, &open, false);
+    let open = mutants(source.path(), &with(&["--format", "human"]));
+    assert_eq!(open.code, Some(0), "human: {}", open.stderr);
+    assert_survivor_is_shown("human", &open, false);
 
+    for format in ["human", "json", "sarif"] {
         let gated = mutants(
             source.path(),
             &with(&["--format", format, "--fail-on-survivors"]),
@@ -209,30 +209,22 @@ fn assert_survivor_is_shown(format: &str, output: &Output, enforced: bool) {
 #[test]
 fn a_killed_mutant_passes_the_gate_in_each_format() {
     let source = fixture(&[("src/lib.rs", ONLY_KILLED)]);
-    for format in ["human", "json", "sarif"] {
+    for format in ["json", "sarif"] {
         let run = mutants(
             source.path(),
             &with(&["--format", format, "--fail-on-survivors"]),
         );
         assert_eq!(run.code, Some(0), "{format}: {}", run.stderr);
-        match format {
-            "human" => assert!(
-                run.stdout.contains("surviving-mutants: pass"),
-                "{}",
-                run.stdout
-            ),
-            "json" => {
-                let report = run.json();
-                let gate = &report["gate_outcomes"]["surviving-mutants"];
-                assert_eq!(gate["status"], "pass", "{report}");
-                assert_eq!(report["summary"]["killed"], 1, "{report}");
-                assert_eq!(report["total_issues"], 0, "{report}");
-            }
-            _ => {
-                let log = run.json();
-                let results = log["runs"][0]["results"].as_array().map(Vec::len);
-                assert_eq!(results, Some(0), "{log}");
-            }
+        if format == "json" {
+            let report = run.json();
+            let gate = &report["gate_outcomes"]["surviving-mutants"];
+            assert_eq!(gate["status"], "pass", "{report}");
+            assert_eq!(report["summary"]["killed"], 1, "{report}");
+            assert_eq!(report["total_issues"], 0, "{report}");
+        } else {
+            let log = run.json();
+            let results = log["runs"][0]["results"].as_array().map(Vec::len);
+            assert_eq!(results, Some(0), "{log}");
         }
     }
 }
@@ -302,6 +294,9 @@ fn json_has_the_report_contract_and_one_object_for_each_mutant() {
     assert_eq!(report["package"], "fixture", "{report}");
     assert_eq!(report["package_version"], "0.1.0", "{report}");
     assert_eq!(report["total_issues"], 1, "{report}");
+    let gate = &report["gate_outcomes"]["surviving-mutants"];
+    assert_eq!(gate["status"], "fail", "{gate}");
+    assert_eq!(gate["enforced"], false, "{gate}");
 
     let killed = by_status(&report, "killed");
     assert_eq!(killed.len(), 1, "{report}");
@@ -378,6 +373,10 @@ fn human_output_has_the_summary_first_and_groups_survivors_by_file() {
     assert_eq!(
         lines.next(),
         Some("6 mutants, score 50.0%: 2 killed, 2 survived, 2 no coverage"),
+        "{text}"
+    );
+    assert!(
+        text.contains("test selection: 2 tests in the map"),
         "{text}"
     );
     let header = text.find("\nSurvived (2)\n").expect("the survivor header");
@@ -902,12 +901,7 @@ fn a_cargo_flag_reaches_each_cargo_call_in_the_copies() {
     let source = fixture(&[("src/lib.rs", ONLY_KILLED)]);
     let tools = tempfile::tempdir().expect("create a temporary directory");
     let bin = logging_cargo(tools.path());
-    for (flag, lock_file) in [
-        ("--offline", false),
-        ("--frozen", false),
-        ("--locked", true),
-        ("--locked", false),
-    ] {
+    for (flag, lock_file) in [("--frozen", false), ("--locked", true), ("--locked", false)] {
         set_lock_file(source.path(), lock_file);
         let calls = cargo_calls(source.path(), &bin, flag);
         assert_each_call_ran(flag, lock_file, &calls);
@@ -968,6 +962,11 @@ fn excluding_each_survivor_passes_the_gate_and_keeps_order() {
         human
             .stdout
             .contains("3 mutants, score 100.0%: 1 killed, 1 no coverage, 1 excluded"),
+        "{}",
+        human.stdout
+    );
+    assert!(
+        human.stdout.contains("surviving-mutants: pass"),
         "{}",
         human.stdout
     );

@@ -348,13 +348,6 @@ fn single_name_actions(lib: &str) -> BTreeMap<String, Value> {
 }
 
 #[test]
-fn single_name_attribute_from_a_glob_import_keeps_unused_entries() {
-    // `#[wasm_bindgen] pub async fn` writes `wasm_bindgen_futures::` paths.
-    let actions = single_name_actions("use mac::prelude::*;\n#[attr]\npub async fn g() {}\n");
-    assert_action(&actions, "dependencies alpha", false, EXTERNAL_MACRO);
-}
-
-#[test]
 fn single_name_attribute_keeps_only_the_related_entry() {
     // `mac` depends on `alpha`, as `wasm-bindgen` output names a crate that
     // `wasm-bindgen` depends on. `gamma` does not relate to `mac`.

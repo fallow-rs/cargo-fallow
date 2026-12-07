@@ -166,10 +166,14 @@ mod tests {
     fn a_map_is_read_back_and_replaces_an_older_map() {
         let dir = folder();
         let cache = Cache::new(dir.path(), "p");
-        let map = CoverageMap {
+        let mut map = CoverageMap {
             format: MAP_FORMAT,
             ..CoverageMap::default()
         };
+        map.files.insert(
+            "src/lib.rs".to_owned(),
+            crate::mutation::coverage::FileCoverage::default(),
+        );
         assert_eq!(cache.read_map(1), None);
         cache.write_map(1, &map);
         assert_eq!(cache.read_map(1), Some(map.clone()));

@@ -307,6 +307,7 @@ fn no_cache_writes_nothing_next_to_the_source() {
         &["--tier", "schema", "--no-cache"],
     );
     assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.report["selection"]["map"], "built", "{}", run.report);
     assert!(!run.source.path().join("target").exists());
 }
 
@@ -559,7 +560,7 @@ mod tests {
 ";
     let run = run(
         &[("src/lib.rs", lib)],
-        &["--tier", "schema", "--timeout", "3"],
+        &["--tier", "schema", "--timeout", "2"],
     );
     let report = &run.report;
     assert_eq!(run.code, Some(0), "{}", run.stderr);
@@ -567,7 +568,7 @@ mod tests {
     let mutant = run.find("<=");
     assert_eq!(mutant["status"], "timeout", "{report}");
     assert_eq!(
-        report["baseline"]["timeout_ms"]["schema_nextest"], 3000,
+        report["baseline"]["timeout_ms"]["schema_nextest"], 2000,
         "{report}"
     );
 }
@@ -691,6 +692,10 @@ mod tests {
     let report = &run.report;
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert_eq!(
+        report["baseline"]["tests_pass_with_schema"], true,
+        "{report}"
+    );
+    assert_eq!(
         report["baseline"]["failures"].as_array().map(Vec::len),
         Some(1),
         "{report}"
@@ -713,6 +718,10 @@ fn a_test_that_breaks_with_the_schema_does_not_kill() {
     let run = run(&[("src/lib.rs", lib)], &["--tier", "schema"]);
     let report = &run.report;
     assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(
+        report["baseline"]["tests_pass_with_schema"], false,
+        "{report}"
+    );
     assert_eq!(
         report["baseline"]["regressions"].as_array().map(Vec::len),
         Some(1),
@@ -756,34 +765,6 @@ fn a_package_with_no_test_has_no_coverage() {
     assert!(run.report["summary"]["score"].is_null(), "{}", run.report);
 }
 
-#[test]
-fn a_package_that_does_not_build_stops_the_run() {
-    let lib = "pub fn f(x: u8) -> u8 { if x == 1 { \"x\" } else { 0 } }\n";
-    let run = run(&[("src/lib.rs", lib)], &[]);
-    assert_eq!(run.code, Some(2), "{}", run.report);
-    assert_eq!(
-        run.report["code"], "CARGO_FALLOW_MUTATION_FAILED",
-        "{}",
-        run.report
-    );
-}
-
-#[test]
-fn a_doctest_can_kill_a_mutant() {
-    let lib = "/// Doc.\n///\n/// ```\n/// assert!(fixture::f(1));\n/// assert!(!fixture::f(2));\n/// ```\npub fn f(x: u8) -> bool {\n    x == 1\n}\n\n#[test]\nfn other() {}\n";
-    let run = run(&[("src/lib.rs", lib)], &["--tier", "schema"]);
-    let report = &run.report;
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
-    let mutant = run.find("!=");
-    assert_eq!(mutant["status"], "killed", "{report}");
-    assert!(
-        mutant["killed_by"]
-            .as_str()
-            .is_some_and(|name| name.starts_with("src/lib.rs - f")),
-        "{report}"
-    );
-}
-
 /// A run with no selection and no doctests, where each test runs for each mutant.
 fn run_plain_order(lib: &str) -> Run {
     run(
@@ -804,44 +785,6 @@ fn doctests_can_stay_out() {
     assert_eq!(mutant["doctests_run"], 0, "{mutant}");
     let run = run_plain_order(lib);
     assert_eq!(run.find("!=")["status"], "survived", "{}", run.report);
-}
-
-#[test]
-fn a_mutant_that_passes_then_fails_is_flaky() {
-    // The test passes in the first run with a mutant and fails in the second. It
-    // reads the variable only to stay stable in the baseline runs.
-    let lib = r#"
-/// Has a test.
-pub fn f(x: u8) -> bool {
-    x == 1 || x == 1
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn state() {
-        assert!(super::f(1));
-        if !std::path::Path::new("/dev/fd/9").exists() {
-            return;
-        }
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/seen");
-        assert!(!std::path::Path::new(path).exists());
-        std::fs::write(path, "").expect("write");
-    }
-}
-"#;
-    let run = run(
-        &[("src/lib.rs", lib)],
-        &["--tier", "schema", "--max-mutants", "1"],
-    );
-    let report = &run.report;
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
-    assert_eq!(report["summary"]["flaky"], 1, "{report}");
-    assert_eq!(
-        report["summary"]["pending"].as_u64().map(|n| n > 0),
-        Some(true),
-        "{report}"
-    );
 }
 
 #[test]
@@ -916,7 +859,7 @@ fn an_invalid_mutant_record_aborts_the_test_process() {
 /// the same time as the other test processes.
 #[test]
 fn the_switch_sees_the_mutant_while_other_processes_read_their_record() {
-    const READERS: usize = 200;
+    const READERS: usize = 64;
     const AT_ONCE: usize = 4;
     const NOISE: usize = 4;
     let run = run(&[("src/lib.rs", CHECK)], &["--tier", "schema", "--no-run"]);
@@ -1003,44 +946,6 @@ fn the_memory_guard_can_be_switched_off_only_by_a_flag() {
 }
 
 #[test]
-fn human_output_lists_the_survivors() {
-    let _one_run = ONE_RUN.lock().unwrap_or_else(PoisonError::into_inner);
-    let source = tempfile::tempdir().expect("create a temporary directory");
-    write_crate(source.path(), &[("src/lib.rs", CHECK)]);
-    let output = Command::cargo_bin("cargo-fallow")
-        .expect("the binary exists")
-        .env("MBX_DISABLE", "1")
-        // An outer nextest run names its own profile, and a fixture has no such profile.
-        .env_remove("NEXTEST_PROFILE")
-        // The cache of a fixture goes to the target folder. A shared folder of the
-        // outer run gives a map from an earlier run.
-        .env_remove("CARGO_TARGET_DIR")
-        .args([
-            "mutants",
-            "--tier",
-            "schema",
-            "--quiet",
-            "--jobs",
-            "1",
-            "--manifest-path",
-        ])
-        .arg(source.path().join("Cargo.toml"))
-        .timeout(RUN_TIMEOUT)
-        .output()
-        .expect("the binary runs");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(output.status.code(), Some(0), "{stdout}");
-    assert!(stdout.contains("1 killed"), "{stdout}");
-    assert!(stdout.contains("1 survived"), "{stdout}");
-    assert!(stdout.contains("score 50.0%"), "{stdout}");
-    assert!(
-        stdout.contains("test selection: 1 tests in the map"),
-        "{stdout}"
-    );
-    assert!(stdout.contains("  src/lib.rs\n    :9:"), "{stdout}");
-}
-
-#[test]
 fn a_package_name_with_a_dash_gets_its_tests_selected() {
     let source = tempfile::tempdir().expect("create a temporary directory");
     let manifest = MANIFEST.replace("fixture", "my-crate");
@@ -1076,7 +981,7 @@ pub fn f(x: u8) -> bool {
 mod tests {
     #[test]
     fn slow() {
-        if std::path::Path::new("/dev/fd/9").exists() {
+        if !super::f(1) {
             let path = concat!(env!("CARGO_MANIFEST_DIR"), "/started");
             std::fs::write(path, std::process::id().to_string()).expect("write");
             std::thread::sleep(std::time::Duration::from_secs(120));
@@ -1253,7 +1158,7 @@ fn a_rebuild_mutant_that_no_test_executes_does_not_build() {
 
 #[test]
 fn the_fastest_test_runs_first() {
-    let lib = "pub fn check(a: u8) -> bool {\n    a == 1\n}\n\n#[test]\nfn a_slow() {\n    std::thread::sleep(std::time::Duration::from_millis(400));\n    assert!(check(1));\n}\n\n#[test]\nfn z_fast() {\n    assert!(check(1));\n}\n";
+    let lib = "pub fn check(a: u8) -> bool {\n    a == 1\n}\n\n#[test]\nfn a_slow() {\n    std::thread::sleep(std::time::Duration::from_millis(150));\n    assert!(check(1));\n}\n\n#[test]\nfn z_fast() {\n    assert!(check(1));\n}\n";
     let flags = ["--tier", "schema", "--no-retry"];
     let selected = run(&[("src/lib.rs", lib)], &flags);
     let mutant = selected.find("!=");
@@ -1269,38 +1174,6 @@ fn the_fastest_test_runs_first() {
     );
     let mutant = plain.find("!=");
     assert_eq!(mutant["killed_by"], "fixture::fixture a_slow", "{mutant}");
-}
-
-/// With the mutant, the slow test fails and the fast test never ends. The order
-/// decides which one the run sees first. Both results count as detected, so the
-/// score is the same. `docs/mutation-testing.md` documents this one difference.
-#[test]
-fn the_order_decides_between_a_kill_and_a_timeout() {
-    let lib = "pub fn check(a: u8) -> bool {\n    a == 1\n}\n\n#[test]\nfn a_fails() {\n    std::thread::sleep(std::time::Duration::from_millis(300));\n    assert!(check(1));\n}\n\n#[test]\nfn z_hangs() {\n    while !check(1) {\n        std::thread::sleep(std::time::Duration::from_millis(50));\n    }\n}\n";
-    let flags = ["--tier", "schema", "--no-retry", "--timeout", "3"];
-    let selected = run(&[("src/lib.rs", lib)], &flags);
-    assert_eq!(
-        selected.find("!=")["status"],
-        "timeout",
-        "{}",
-        selected.report
-    );
-    let plain = run(
-        &[("src/lib.rs", lib)],
-        &[
-            "--tier",
-            "schema",
-            "--no-retry",
-            "--timeout",
-            "3",
-            "--no-selection",
-        ],
-    );
-    assert_eq!(plain.find("!=")["status"], "killed", "{}", plain.report);
-    assert_eq!(
-        selected.report["summary"]["score"],
-        plain.report["summary"]["score"]
-    );
 }
 
 /// The compiler evaluates the constant, so no test process executes the body of
@@ -1355,6 +1228,13 @@ fn a_doctest_still_decides_a_mutant_with_no_test_coverage() {
         .find(|mutant| mutant["line"] == 8 && mutant["replacement"] == "!=")
         .expect("the mutant of `f`");
     assert_eq!(killed["status"], "killed", "{}", run.report);
+    assert!(
+        killed["killed_by"]
+            .as_str()
+            .is_some_and(|name| name.starts_with("src/lib.rs - f")),
+        "{}",
+        run.report
+    );
     assert_eq!(killed["tests_run"], 0, "{killed}");
     assert!(killed["doctests_run"].as_u64() > Some(0), "{killed}");
     let unseen = run

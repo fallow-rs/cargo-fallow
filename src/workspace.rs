@@ -567,11 +567,6 @@ mod tests {
         let root = Utf8Path::new("/work/repo");
         let path = Utf8Path::new("/work/repo/crates/a/src/lib.rs");
         assert_eq!(relative_path(root, path), "crates/a/src/lib.rs");
-    }
-
-    #[test]
-    fn root_manifest_is_a_bare_file_name() {
-        let root = Utf8Path::new("/work/repo");
         assert_eq!(
             relative_path(root, Utf8Path::new("/work/repo/Cargo.toml")),
             "Cargo.toml"

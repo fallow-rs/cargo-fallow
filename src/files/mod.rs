@@ -617,32 +617,6 @@ mod tests {
             cfg_off: false,
             test_only: false,
         });
-        let reached = reach(dir.path(), &workspace, &Packages::new(&workspace), scans);
-        assert!(
-            reached.files.contains("src/extra.rs"),
-            "{:?}",
-            reached.files
-        );
-    }
-
-    #[test]
-    fn the_walk_uses_a_given_scan_and_does_not_parse_the_file() {
-        // The text of `lib.rs` declares no module. The given scan does, so the
-        // walk reaches `extra.rs` only when it reads the scan.
-        let (dir, workspace) = package(&[("src/lib.rs", ""), ("src/extra.rs", "")]);
-        let scan = Scan {
-            modules: vec![ModuleDecl {
-                name: "extra".to_owned(),
-                inline_path: Vec::new(),
-                inline_folder: None,
-                path_attr: None,
-                under_cfg: false,
-                cfg_off: false,
-                test_only: false,
-            }],
-            ..Scan::default()
-        };
-        let scans = FileScans::from_iter([(("src/lib.rs".to_owned(), Edition::Edition2024), scan)]);
         let packages = Packages::new(&workspace);
         let reached = reach(dir.path(), &workspace, &packages, scans);
         assert!(
@@ -650,11 +624,11 @@ mod tests {
             "{:?}",
             reached.files
         );
-        let reached = reach(dir.path(), &workspace, &packages, FileScans::default());
+        let without_scans = reach(dir.path(), &workspace, &packages, FileScans::default());
         assert!(
-            !reached.files.contains("src/extra.rs"),
+            !without_scans.files.contains("src/extra.rs"),
             "{:?}",
-            reached.files
+            without_scans.files
         );
     }
 }

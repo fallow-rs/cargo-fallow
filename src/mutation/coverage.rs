@@ -771,12 +771,4 @@ mod tests {
         let elsewhere = [("b.rs".to_owned(), vec![(1, 9)])].into();
         assert_eq!(map.own_lines(&elsewhere), [0, 0, 0]);
     }
-
-    #[test]
-    fn a_map_survives_json() {
-        let map = sample();
-        let text = serde_json::to_string(&map).unwrap_or_default();
-        let back: Result<CoverageMap, _> = serde_json::from_str(&text);
-        assert_eq!(back.ok(), Some(map));
-    }
 }

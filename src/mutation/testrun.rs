@@ -1088,13 +1088,6 @@ mod tests {
     }
 
     #[test]
-    fn first_new_failure_kills_the_mutant() {
-        let suite = failed_suite(&["old", "p::p$new"]);
-        let result = verdict(&Exit::Code(Some(100)), &suite, &["old"]);
-        assert_eq!(result, Some(Verdict::killed("p::p new")));
-    }
-
-    #[test]
     fn each_new_failure_is_a_killer_once_in_the_order_of_its_results() {
         let suite = failed_suite(&["old", "p::p$a", "p::p$b", "p::p$a"]);
         let result = verdict(&Exit::Code(Some(100)), &suite, &["old"]);

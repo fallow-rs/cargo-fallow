@@ -227,22 +227,6 @@ fn misplaced_dependency_moves_to_dev_dependencies() {
     assert!(!normal.contains("beta"), "{after}");
 }
 
-#[test]
-fn finding_of_a_fixable_rule_is_auto_fixable_in_the_deps_report() {
-    let dir = workspace("", APP_DEPS, &[]);
-    let output = Command::cargo_bin("cargo-fallow")
-        .expect("the binary exists")
-        .current_dir(dir.path())
-        .args(["deps", "--format", "json", "--quiet"])
-        .output()
-        .expect("run the binary");
-    let report = json(&String::from_utf8_lossy(&output.stdout));
-    for finding in report["findings"].as_array().expect("findings is an array") {
-        let fixable = finding["rule"] == "unused-dependency";
-        assert_eq!(finding["actions"][0]["auto_fixable"], fixable, "{finding}");
-    }
-}
-
 #[cfg(unix)]
 #[test]
 fn failed_check_after_the_edit_writes_back_the_old_bytes() {

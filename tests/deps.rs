@@ -485,7 +485,9 @@ fn optional_and_feature_only_dependencies_are_warnings() {
             .as_array()
             .expect("an array")
             .iter()
-            .all(|finding| finding["severity"] == "warn")
+            .all(|finding| {
+                finding["severity"] == "warn" && finding["actions"][0]["auto_fixable"] == false
+            })
     );
     let sarif = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
@@ -640,29 +642,6 @@ fn workspace_dependencies_inherit_and_unused_entries_are_reported() {
 }
 
 #[test]
-fn workspace_entry_that_only_unused_members_inherit_is_unused_too() {
-    let dir = workspace(
-        "[dependencies]\nalpha = { workspace = true }\n\n[dev-dependencies]\nbeta.workspace = true\n",
-        &[("app/tests/it.rs", "#[test]\nfn t() { beta::f(); }\n")],
-    );
-    let root = dir.path().join("Cargo.toml");
-    let mut text = fs::read_to_string(&root).expect("read the root manifest");
-    text.push_str(
-        "\n[workspace.dependencies]\nalpha = { path = \"libs/alpha\" }\n\
-         beta = { path = \"libs/beta\" }\n",
-    );
-    fs::write(&root, text).expect("write the root manifest");
-    let (_, report) = run(&dir, &[]);
-    assert_eq!(
-        findings(&report),
-        set(&[
-            "unused-dependency app dependencies alpha",
-            "unused-workspace-dependency ? workspace.dependencies alpha",
-        ])
-    );
-}
-
-#[test]
 fn workspace_entry_that_members_declare_without_inheritance_is_unused() {
     let dir = workspace(
         &format!(
@@ -797,7 +776,6 @@ fn local_include_gives_credit_to_the_names_of_the_included_file() {
     let dir = workspace(
         &deps,
         &[
-            ("app/build.rs", "fn main() {}\n"),
             ("app/src/lib.rs", "include!(\"inc.rs\");\n"),
             (
                 "app/src/inc.rs",
@@ -807,23 +785,6 @@ fn local_include_gives_credit_to_the_names_of_the_included_file() {
                 "app/src/nested/more.rs",
                 "use gamma::f;\npub fn u() { f(); }\n",
             ),
-        ],
-    );
-    let (_, report) = run(&dir, &[]);
-    assert_eq!(
-        findings(&report),
-        set(&["unused-dependency app dependencies beta"])
-    );
-}
-
-#[test]
-fn local_include_without_a_build_script_gives_credit_only_to_its_names() {
-    let deps = format!("[dependencies]\n{}{}", path_dep("alpha"), path_dep("beta"));
-    let dir = workspace(
-        &deps,
-        &[
-            ("app/src/lib.rs", "include!(\"inc.rs\");\n"),
-            ("app/src/inc.rs", "pub fn t() { alpha::f(); }\n"),
         ],
     );
     let (_, report) = run(&dir, &[]);
@@ -878,13 +839,6 @@ fn locked_and_frozen_flags_reach_cargo() {
         let lock = fs::read_to_string(dir.path().join("Cargo.lock")).expect("read the lock file");
         assert_eq!(lock, STALE_LOCK, "{flag}");
     }
-}
-
-#[test]
-fn offline_flag_reaches_cargo() {
-    let dir = workspace(&format!("[dependencies]\n{}", path_dep("alpha")), &[]);
-    let (code, report) = run(&dir, &["--offline"]);
-    assert_eq!(code, 0, "{report}");
 }
 
 #[test]

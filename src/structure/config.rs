@@ -447,6 +447,13 @@ mod tests {
         };
         assert_eq!(err.code, ErrorCode::InvalidConfig);
         assert!(err.message.contains("max-lines"), "{}", err.message);
+
+        let dupes_ws = workspace(json!({ "fallow": { "dupes": { "min-token": 30 } } }));
+        let Err(err) = section::<Duplication>(&dupes_ws, "dupes") else {
+            panic!("an unknown dupes key is an error");
+        };
+        assert_eq!(err.code, ErrorCode::InvalidConfig);
+        assert!(err.message.contains("min-token"), "{}", err.message);
     }
 
     #[test]

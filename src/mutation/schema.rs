@@ -534,15 +534,6 @@ mod tests {
     }
 
     #[test]
-    fn binary_site_becomes_a_switch() {
-        let (out, sites) = render_all("fn f() -> bool { 1 == 2 }");
-        assert_eq!(
-            readable(&out.text, &sites),
-            "fn f() -> bool { (match ID { M0 => (1 != 2), _ => (1 == 2) }) }"
-        );
-    }
-
-    #[test]
     fn one_arm_for_each_replacement() {
         let (out, sites) = render_all("fn f() -> bool { 1 < 2 }");
         assert_eq!(

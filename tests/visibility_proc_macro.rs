@@ -129,8 +129,8 @@ fn write(root: &Path, path: &str, text: &str) {
     fs::write(path, text).expect("write a file");
 }
 
-/// The findings of the run, as `kind item` strings.
-fn findings(dir: &TempDir) -> BTreeSet<String> {
+/// Runs `cargo-fallow visibility` and returns the JSON report.
+fn report(dir: &TempDir) -> Value {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
         .args([
@@ -149,7 +149,11 @@ fn findings(dir: &TempDir) -> BTreeSet<String> {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let report: Value = serde_json::from_slice(&output.stdout).expect("the output is JSON");
+    serde_json::from_slice(&output.stdout).expect("the output is JSON")
+}
+
+/// The findings of `report`, as `kind item` strings.
+fn findings_of(report: &Value) -> BTreeSet<String> {
     report["findings"]
         .as_array()
         .expect("an array of findings")
@@ -162,6 +166,11 @@ fn findings(dir: &TempDir) -> BTreeSet<String> {
             )
         })
         .collect()
+}
+
+/// The findings of the run, as `kind item` strings.
+fn findings(dir: &TempDir) -> BTreeSet<String> {
+    findings_of(&report(dir))
 }
 
 /// The output of `#[facade::bench]` in `app` calls `a::helper`, `Thing::make`
@@ -739,9 +748,14 @@ fn output_of_a_helper_crate_counts_in_the_crates_that_call_the_macro() {
         if let Some(manifest) = manifest {
             write(dir.path(), "pm/Cargo.toml", manifest);
         }
-        assert_eq!(findings(&dir), helper_expected(), "manifest: {manifest:?}");
+        let doc = report(&dir);
         assert_eq!(
-            extern_rows(&dir, "pm", "support"),
+            findings_of(&doc),
+            helper_expected(),
+            "manifest: {manifest:?}"
+        );
+        assert_eq!(
+            extern_rows(&doc, "pm", "support"),
             1,
             "manifest: {manifest:?}"
         );
@@ -750,20 +764,7 @@ fn output_of_a_helper_crate_counts_in_the_crates_that_call_the_macro() {
 
 /// The number of rows for the name `name` in the externs of the proc-macro
 /// crate of `package` in the visibility report.
-fn extern_rows(dir: &TempDir, package: &str, name: &str) -> usize {
-    let output = Command::cargo_bin("cargo-fallow")
-        .expect("find the binary")
-        .args([
-            "visibility",
-            "--format",
-            "json",
-            "--quiet",
-            "--manifest-path",
-        ])
-        .arg(dir.path().join("Cargo.toml"))
-        .output()
-        .expect("run the binary");
-    let report: Value = serde_json::from_slice(&output.stdout).expect("the output is JSON");
+fn extern_rows(report: &Value, package: &str, name: &str) -> usize {
     report["crates"]
         .as_array()
         .expect("an array of crates")

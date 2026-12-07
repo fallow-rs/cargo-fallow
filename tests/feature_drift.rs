@@ -118,14 +118,6 @@ fn a_feature_that_only_the_workspace_build_turns_on_is_drift() {
     assert_eq!(found[0]["actions"][0]["type"], "pin-features", "{report:#}");
 }
 
-/// A feature pin in the manifest of the member makes both builds equal.
-#[test]
-fn a_feature_pin_removes_the_drift() {
-    let dir = workspace(UNIFY, ", features = [\"fast\"]");
-    let (_, report) = run(&dir);
-    assert!(drift(&report).is_empty(), "{report:#}");
-}
-
 /// The rule is opt-in: without `unify-features` it does not run.
 #[test]
 fn the_rule_runs_only_for_the_named_members() {

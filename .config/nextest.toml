@@ -17,10 +17,15 @@ failure-output = "immediate-final"
 [profile.ci.junit]
 path = "junit.xml"
 
-# Each `mutants` test runs mutated test binaries with up to two test processes,
-# so these tests run one at a time.
+# Isolated `mutants` tests run in pairs inside this group.
 [test-groups.mutation]
-max-threads = 1
+max-threads = 2
+
+# Tests that assert memory guard limits, worker overlap, signal cleanup, or
+# tight timeouts reserve every test thread so no sibling build competes with them.
+[[profile.default.overrides]]
+filter = "(binary(mutation) | binary(mutation_verdicts) | binary(mutants_cli)) & (test(/^the_guard_/) | test(=a_test_over_the_limit_with_no_mutant_stops_the_run_with_the_reason) | test(=the_watchdog_kills_the_tests_when_the_parent_dies) | test(=a_signal_leaves_no_temporary_folder) | test(=a_child_that_outlives_its_test_does_not_outlive_the_run) | test(=the_switch_sees_the_mutant_while_other_processes_read_their_record) | test(=the_fastest_test_runs_first) | test(/^a_failure_from_/) | test(=a_mutant_that_never_ends_gets_a_timeout) | test(=a_test_that_the_nextest_config_ends_is_a_timeout) | test(=a_mutant_over_the_time_limit_reports_the_test_that_ran) | test(=a_retry_failure_of_a_timeout_that_does_not_repeat_keeps_the_timeout))"
+threads-required = "num-test-threads"
 
 [[profile.default.overrides]]
 filter = "binary(mutation) | binary(mutation_verdicts) | binary(mutants_cli)"

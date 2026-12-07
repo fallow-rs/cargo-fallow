@@ -3,7 +3,7 @@
 This directory holds the maintainer workflows of cargo-fallow. Codex and
 other clients read it directly. Each objective goes through four skills:
 
-1. `implement`: test first, write the change, validate it and open a pull
+1. `implement`: prove the change, write it, validate it and open a pull
    request.
 2. `review`: get an independent review and fix each confirmed finding.
 3. `ship`: merge with pinned auto-merge and watch the CI of the merged

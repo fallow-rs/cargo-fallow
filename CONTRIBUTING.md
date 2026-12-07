@@ -13,6 +13,43 @@ cargo test
 The tests copy each fixture under `tests/fixtures/` to a temporary directory.
 A test never writes into the repository.
 
+### Test evidence
+
+Separate fix proof from permanent CI tests.
+
+- Record fix proof in the pull request test plan: a repro command, a temporary
+  test, a fixture run, or before and after output. Delete a temporary proof
+  test before you commit unless it clears the keep bar below. Zero new tests is
+  valid for a narrow fix (`Tests kept: none`).
+- Commit a new permanent test (or table row) only when both conditions hold:
+  1. It catches a realistic regression that the compiler, Clippy, JSON schemas,
+     and existing tests miss.
+  2. Normal users would hit the bug, or the test guards a high-consequence area:
+     - analysis accuracy;
+     - parser or graph invariants;
+     - Cargo workspace or manifest resolution;
+     - config or ignore rules;
+     - public CLI, JSON, or SARIF output contracts;
+     - autofix, path, or mutation engine safety.
+- Do not add tests in these categories:
+  - guarantees from types or derives (`Default`, `Clone`, `Debug`, `PartialEq`,
+    or plain serde roundtrips);
+  - trivial getters and smoke runs without behavioral assertions;
+  - cosmetic prose wording and rare edge cases with harmless fallback behavior;
+  - wall-clock sleep timers where deterministic synchronization works;
+  - redundant twins that hit the same branch as a surviving test.
+- Test at one layer: the lowest layer that catches the regression. Do not add a
+  CLI subprocess test when a unit test in `src/` already covers the branch.
+  Keep one representative CLI integration test per command contract, flag
+  surface, or exit code.
+- Before you add a test, search for a test that already covers the behavior and
+  extend it. Do not add a duplicate test file with the same setup.
+- Give each "no finding" assertion a positive control: a second input on which
+  the same rule reports a finding.
+- Keep workflow-selected test targets wired. `.github/scripts/workflow-test-targets.test.mjs`
+  fails when a workflow or `.config/nextest.toml` filter names a missing module,
+  binary, or test function.
+
 ## Lints and format
 
 ```bash
@@ -38,9 +75,11 @@ These rules keep the `mutants` command safe and its output stable:
 - `tests/mutation.rs` and `tests/mutation_schema.rs` test the engine. `tests/mutants_cli.rs`
   tests the product surface: each exit code and each format, on a fixture with a known
   killed mutant and a known surviving mutant.
-- These tests use `git`, `cargo-nextest` and the `llvm-tools` component. They run one at
-  a time: `.config/nextest.toml` puts them in one test group, and a lock in each test file
-  does the same under `cargo test`.
+- These tests use `git`, `cargo-nextest` and the `llvm-tools` component.
+  `.config/nextest.toml` reserves every test thread for timing-sensitive,
+  worker-overlap, and memory-guard tests so they run alone. Other isolated
+  `mutants` tests run in pairs in the `mutation` group. A lock in each test
+  file serializes runs under `cargo test`.
 - A new member of the report goes into `src/mutation/report.rs`. A change that removes a
   member or changes its type increments `SCHEMA_VERSION`. The human and SARIF forms are
   in `src/render/mutants.rs`.

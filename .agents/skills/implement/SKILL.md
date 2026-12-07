@@ -16,9 +16,12 @@ Deliver the change through the lifecycle of this repository:
    commit type.
 3. Look at how fallow does the same thing for TypeScript. Keep its names,
    flags, JSON fields and exit codes where they make sense for Rust.
-4. Write a failing test first. For a bug, get a command that fails before
-   you change the code. A Rust test goes under `tests/`. A script test is
-   `scripts/<name>.test.mjs`.
+4. Prove the fix or feature first. For a bug, get a command or temporary test
+   that fails before you change the code. Commit a permanent test only when it
+   clears the keep bar in `CONTRIBUTING.md#test-evidence`. Otherwise record the
+   proof in the pull request test plan (`Tests kept: none` is valid). Permanent
+   Rust unit tests live in `src/`, CLI contract tests go under `tests/`, and
+   script tests are `scripts/<name>.test.mjs`.
 5. Write the code. Keep the module layout of `AGENTS.md`. A file over 2000
    lines must not grow, so move new code to a new module.
 6. Validate a change to the analysis on real workspaces: the corpus in

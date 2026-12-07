@@ -119,6 +119,23 @@ fn types(report: &Value) -> Vec<String> {
         .collect()
 }
 
+fn fix_args(args: &[&str]) -> (i32, String) {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let output = Command::cargo_bin("cargo-fallow")
+        .expect("the binary exists")
+        .current_dir(dir.path())
+        .arg("fix")
+        .args(args)
+        .args(["--format", "json", "--quiet"])
+        .output()
+        .expect("run the binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    (
+        output.status.code().unwrap_or(-1),
+        format!("{}{stdout}", String::from_utf8_lossy(&output.stderr)),
+    )
+}
+
 #[test]
 fn without_a_filter_both_checks_plan_an_edit() {
     let dir = workspace();
@@ -130,15 +147,6 @@ fn without_a_filter_both_checks_plan_an_edit() {
         "{report}"
     );
     assert_eq!(report["skipped"], 1, "{report}");
-}
-
-#[test]
-fn only_visibility_plans_no_dependency_edit() {
-    let dir = workspace();
-    let (code, report, output) = fix(&dir, &["--dry-run", "--only", "visibility"]);
-    assert_eq!(code, 0, "{output}");
-    assert_eq!(types(&report), ["change-visibility"], "{report}");
-    assert_eq!(report["skipped"], 0, "{report}");
 }
 
 #[test]
@@ -161,8 +169,7 @@ fn skip_deps_counts_no_dependency_warning() {
 
 #[test]
 fn skip_of_each_check_exits_2() {
-    let dir = workspace();
-    let (code, _, output) = fix(&dir, &["--dry-run", "--skip", "deps,visibility"]);
+    let (code, output) = fix_args(&["--dry-run", "--skip", "deps,visibility"]);
     assert_eq!(code, 2, "{output}");
     assert!(output.contains("CARGO_FALLOW_INVALID_ARGUMENT"), "{output}");
 }
@@ -176,20 +183,6 @@ fn yes_with_only_visibility_checks_the_build_and_keeps_the_manifest() {
     assert_eq!(checks(&dir), 2, "one check before and one after the edits");
     let manifest = fs::read_to_string(dir.path().join("core/Cargo.toml")).expect("read a file");
     assert!(manifest.contains("extra"), "{manifest}");
-}
-
-#[test]
-fn only_takes_a_list_and_can_repeat() {
-    let dir = workspace();
-    let (code, report, output) = fix(&dir, &["--dry-run", "--only", "deps,visibility"]);
-    assert_eq!(code, 0, "{output}");
-    assert_eq!(types(&report).len(), 2, "{report}");
-    let (code, report, output) = fix(
-        &dir,
-        &["--dry-run", "--only", "deps", "--only", "visibility"],
-    );
-    assert_eq!(code, 0, "{output}");
-    assert_eq!(types(&report).len(), 2, "{report}");
 }
 
 #[test]
@@ -207,18 +200,13 @@ fn yes_with_only_deps_keeps_the_visibility_keyword() {
 
 #[test]
 fn only_and_skip_together_exit_2() {
-    let dir = workspace();
-    let (code, _, output) = fix(
-        &dir,
-        &["--dry-run", "--only", "deps", "--skip", "visibility"],
-    );
+    let (code, output) = fix_args(&["--dry-run", "--only", "deps", "--skip", "visibility"]);
     assert_eq!(code, 2, "{output}");
 }
 
 #[test]
 fn a_check_without_edits_is_not_a_value() {
-    let dir = workspace();
-    let (code, _, output) = fix(&dir, &["--dry-run", "--only", "dupes"]);
+    let (code, output) = fix_args(&["--dry-run", "--only", "dupes"]);
     assert_eq!(code, 2, "{output}");
     assert!(output.contains("CARGO_FALLOW_INVALID_ARGUMENT"), "{output}");
     assert!(output.contains("dupes"), "{output}");

@@ -20,7 +20,8 @@ description: Review a cargo-fallow branch, pull request or diff before the merge
    - drop style preferences and "a different design also works";
    - read the diff or the output that the reviewer cites.
 5. Mark each finding `APPROVE`, `CONCERN` or `BLOCK`. Fix each block and
-   each confirmed defect, with a regression test.
+   each confirmed defect. Prove each fix, and commit a permanent test only when
+   it clears the keep bar in `CONTRIBUTING.md#test-evidence`.
 6. When the analysis changed, run the corpus check of
    `tests/corpus/README.md`. Explain each new or lost finding.
 7. Run the gates again after the fixes.

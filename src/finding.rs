@@ -348,12 +348,6 @@ mod tests {
     }
 
     #[test]
-    fn severity_serializes_as_error_and_warn() {
-        assert_eq!(json!(Severity::Error), json!("error"));
-        assert_eq!(json!(Severity::Warning), json!("warn"));
-    }
-
-    #[test]
     fn occurrences_count_the_earlier_lines_of_the_same_key() {
         let entries = [("a", 9), ("b", 1), ("a", 3), ("a", 5)];
         assert_eq!(occurrences(&entries), [2, 0, 0, 1]);

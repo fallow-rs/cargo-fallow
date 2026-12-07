@@ -40,23 +40,30 @@ fn each_command_that_reads_the_workspace_accepts_the_cargo_flags() {
         "version = 4\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n",
     )
     .expect("write the lock file");
-    for command in COMMANDS {
-        for flag in ["--locked", "--offline", "--frozen"] {
-            let output = Command::cargo_bin("cargo-fallow")
-                .expect("the binary exists")
-                .current_dir(dir.path())
-                .args(*command)
-                .args([flag, "--format", "json", "--quiet"])
-                .output()
-                .expect("run the binary");
-            assert_eq!(
-                output.status.code(),
-                Some(0),
-                "{command:?} {flag}: {}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
+    let run_with = |command: &[&str], flags: &[&str]| {
+        let output = Command::cargo_bin("cargo-fallow")
+            .expect("the binary exists")
+            .current_dir(dir.path())
+            .args(command)
+            .args(flags)
+            .args(["--format", "json", "--quiet"])
+            .output()
+            .expect("run the binary");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{command:?} {flags:?}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    // Every command flattens the shared CargoArgs struct; test each flag once
+    // on `check` and verify every command accepts the group.
+    for flag in ["--locked", "--offline", "--frozen"] {
+        run_with(&["check"], &[flag]);
+    }
+    for command in &COMMANDS[1..] {
+        run_with(command, &["--locked", "--offline", "--frozen"]);
     }
 }
 

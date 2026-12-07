@@ -896,10 +896,6 @@ mod tests {
         let found = file("#[cfg(not(test))] fn g() -> bool { 1 == 2 }");
         assert_eq!(found.sites.len(), 1);
         assert!(found.sites[0].under_cfg);
-    }
-
-    #[test]
-    fn plain_code_is_not_under_cfg() {
         assert!(!file(&in_fn("a == b")).sites[0].under_cfg);
     }
 
@@ -986,12 +982,6 @@ mod tests {
                 .iter()
                 .any(|id| a.contains(id) || b.contains(id))
         );
-    }
-
-    #[test]
-    fn two_sites_with_one_text_in_one_function_have_their_own_ids() {
-        let sites = file("fn a(x: u8) { let _ = x > 0; let _ = x > 0; }").sites;
-        assert_ne!(sites[0].mutants[0].id, sites[1].mutants[0].id);
     }
 
     #[test]

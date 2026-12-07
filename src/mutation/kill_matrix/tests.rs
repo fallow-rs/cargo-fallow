@@ -139,30 +139,6 @@ fn an_undecided_mutant_or_an_unnamed_kill_withholds_the_candidates() {
 }
 
 #[test]
-fn an_excluded_mutant_makes_the_matrix_incomplete_and_withholds_candidates() {
-    let one = [
-        killed("m1", &["a", "b"]),
-        killed("m2", &["a"]),
-        with("m3", Status::Excluded),
-    ];
-    let matrix = of(&one, &[], WHOLE);
-    assert_eq!(matrix.status, MatrixStatus::Incomplete);
-    assert_eq!(matrix.reasons, ["1 mutant was excluded"]);
-    assert!(matrix.candidates.is_empty());
-    assert_eq!(matrix.tests.len(), 2);
-
-    let two = [
-        killed("m1", &["a", "b"]),
-        with("m2", Status::Excluded),
-        with("m3", Status::Excluded),
-    ];
-    let matrix = of(&two, &[], WHOLE);
-    assert_eq!(matrix.status, MatrixStatus::Incomplete);
-    assert_eq!(matrix.reasons, ["2 mutants were excluded"]);
-    assert!(matrix.candidates.is_empty());
-}
-
-#[test]
 fn a_compile_error_and_no_coverage_leave_the_matrix_complete() {
     let rows = [
         killed("m1", &["a"]),

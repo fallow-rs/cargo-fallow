@@ -1001,5 +1001,22 @@ mod tests {
                 "{conflict:?}"
             );
         }
+        for invalid in [
+            &["cargo-fallow", "mutants", "--list", "--no-run"][..],
+            &["cargo-fallow", "mutants", "--list", "--fail-on-survivors"],
+            &[
+                "cargo-fallow",
+                "mutants",
+                "--list",
+                "--inspect",
+                "0000000000000001",
+            ],
+            &["cargo-fallow", "mutants", "--no-build"],
+        ] {
+            assert!(
+                matches!(parse(&os(invalid)), Parsed::Exit(EXIT_INVALID_INPUT)),
+                "{invalid:?}"
+            );
+        }
     }
 }

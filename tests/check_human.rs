@@ -87,6 +87,14 @@ fn the_output_ends_with_the_gates_that_fail_and_a_next_step() {
             .any(|line| line.contains("cargo fallow fix --dry-run")),
         "{text}"
     );
+    let gates = text.split("\nGates:").nth(1).expect("a gate block");
+    assert!(!gates.contains("lib/src/lib.rs"), "{gates}");
+    assert!(
+        text.contains(
+            "Add `--base <ref>` or `--staged` to `cargo fallow size` or `cargo fallow check`"
+        ),
+        "{text}"
+    );
 
     let (code, text) = run(dir.path(), &["check", "--quiet", "--fail-on-issues"]);
     assert_eq!(code, 1, "{text}");
@@ -113,26 +121,6 @@ fn a_clean_run_has_no_next_step() {
 }
 
 #[test]
-fn the_gate_block_does_not_repeat_the_files_of_the_findings() {
-    let dir = workspace(false);
-    let (_, text) = run(dir.path(), &["check", "--quiet"]);
-    let gates = text.split("\nGates:").nth(1).expect("a gate block");
-    assert!(!gates.contains("lib/src/lib.rs"), "{gates}");
-}
-
-#[test]
-fn the_size_hint_names_a_command_that_check_accepts() {
-    let dir = workspace(false);
-    let (_, text) = run(dir.path(), &["check", "--quiet"]);
-    assert!(
-        text.contains(
-            "Add `--base <ref>` or `--staged` to `cargo fallow size` or `cargo fallow check`"
-        ),
-        "{text}"
-    );
-}
-
-#[test]
 fn dupes_does_not_say_no_clones_when_a_baseline_hides_them() {
     let dir = workspace(true);
     let (code, text) = run(dir.path(), &["dupes", "--quiet"]);
@@ -153,17 +141,6 @@ fn dupes_does_not_say_no_clones_when_a_baseline_hides_them() {
         text.contains("No clone group to report: the scope, the baseline"),
         "{text}"
     );
-}
-
-#[test]
-fn fix_init_and_explain_list_only_the_formats_that_they_accept() {
-    let dir = workspace(false);
-    for command in ["fix", "init", "explain"] {
-        let (code, text) = run(dir.path(), &[command, "--help"]);
-        assert_eq!(code, 0, "{text}");
-        assert!(!text.contains("sarif"), "{command}: {text}");
-        assert!(text.contains("json"), "{command}: {text}");
-    }
 }
 
 #[test]

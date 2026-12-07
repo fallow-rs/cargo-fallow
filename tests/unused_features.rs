@@ -125,6 +125,8 @@ fn a_feature_that_enables_nothing_and_that_no_cfg_names_is_reported() {
     assert_eq!(finding["section"], "features");
     assert_eq!(finding["line"], 8, "the line of the key: {finding:#}");
     assert_eq!(finding["manifest_path"], "app/Cargo.toml");
+    assert_eq!(finding["actions"][0]["type"], "remove-feature");
+    assert_eq!(finding["actions"][0]["auto_fixable"], false);
     // A warning does not fail the gate.
     assert_eq!(code, Some(0), "{report:#}");
 }
@@ -314,19 +316,6 @@ fn a_feature_that_a_workflow_turns_on_is_used() {
 }
 
 #[test]
-fn a_library_that_a_registry_can_publish_gets_no_finding() {
-    let dir = workspace(
-        "",
-        &[(
-            "alpha/Cargo.toml",
-            "[package]\nname = \"alpha\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[features]\ndeprecated = []\n",
-        )],
-    );
-    let (_, report) = run(&dir, &[]);
-    assert_eq!(unused_features(&report), BTreeSet::new(), "{report:#}");
-}
-
-#[test]
 fn a_name_in_rust_code_a_build_script_or_another_manifest_gives_credit() {
     let dir = workspace(
         "\n[workspace.metadata.dist]\nfeatures = [\"by_dist\"]\n",
@@ -502,27 +491,6 @@ fn a_package_for_a_named_registry_gets_no_finding() {
     );
     let (_, report) = run(&dir, &[]);
     assert_eq!(unused_features(&report), BTreeSet::new(), "{report:#}");
-}
-
-#[test]
-fn the_action_of_a_finding_is_not_auto_fixable() {
-    let dir = workspace(
-        "",
-        &[(
-            "app/Cargo.toml",
-            &manifest("app", "[features]\nalone = []\n"),
-        )],
-    );
-    let (_, report) = run(&dir, &[]);
-    let finding = report["findings"]
-        .as_array()
-        .expect("findings")
-        .iter()
-        .find(|finding| finding["rule"] == "unused-feature")
-        .expect("a finding");
-    assert_eq!(finding["line"], 8, "{finding:#}");
-    assert_eq!(finding["actions"][0]["type"], "remove-feature");
-    assert_eq!(finding["actions"][0]["auto_fixable"], false);
 }
 
 #[cfg(unix)]

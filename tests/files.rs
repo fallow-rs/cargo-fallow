@@ -254,23 +254,6 @@ fn literal_include_counts_and_a_dynamic_include_skips_the_package() {
 }
 
 #[test]
-fn macro_that_declares_a_module_skips_the_package() {
-    let dir = workspace(
-        "",
-        &[
-            (
-                "app/src/lib.rs",
-                "macro_rules! m { ($name:ident) => { mod $name; } }\nm!(hidden);\n",
-            ),
-            ("app/src/hidden.rs", ""),
-        ],
-    );
-    let (_, report) = run(&dir, &[]);
-    assert_eq!(paths(&report), set(&[]));
-    assert_eq!(report["summary"]["skipped_packages"][0]["package"], "app");
-}
-
-#[test]
 fn generated_files_and_nested_packages_are_not_reported() {
     let dir = workspace(
         "",

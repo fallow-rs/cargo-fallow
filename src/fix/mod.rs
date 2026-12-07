@@ -1330,4 +1330,38 @@ mod tests {
         let items: Vec<&str> = kept.iter().map(|edit| edit.item.as_str()).collect();
         assert_eq!(items, ["b::x", "c::other"]);
     }
+
+    #[test]
+    fn only_flag_accepts_comma_and_repeated_values() {
+        for valid in [
+            &[
+                "cargo-fallow",
+                "fix",
+                "--dry-run",
+                "--only",
+                "deps,visibility",
+            ][..],
+            &[
+                "cargo-fallow",
+                "fix",
+                "--dry-run",
+                "--only",
+                "deps",
+                "--only",
+                "visibility",
+            ],
+        ] {
+            let args: Vec<std::ffi::OsString> = valid.iter().map(Into::into).collect();
+            let crate::cli::Parsed::Fix(options) = crate::cli::parse(&args) else {
+                panic!("expected valid fix args: {valid:?}");
+            };
+            assert_eq!(
+                options.only,
+                [FixCheck::Deps, FixCheck::Visibility],
+                "{valid:?}"
+            );
+            assert!(options.selects(FixCheck::Deps), "{valid:?}");
+            assert!(options.selects(FixCheck::Visibility), "{valid:?}");
+        }
+    }
 }

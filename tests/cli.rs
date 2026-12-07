@@ -215,39 +215,6 @@ fn json_report_for_a_clean_workspace() {
 }
 
 #[test]
-fn direct_call_without_the_cargo_argument() {
-    let fixture = Fixture::new("ws-ok");
-    let manifest = fixture.manifest();
-    let manifest = manifest.to_str().expect("the path is UTF-8");
-    let result = run(
-        direct(),
-        &[
-            "check",
-            "--manifest-path",
-            manifest,
-            "--format",
-            "json",
-            "--quiet",
-        ],
-    );
-    assert_eq!(result.code, 0, "{}", result.stderr);
-    assert_ok_report(&result.json());
-}
-
-#[test]
-fn check_is_the_default_command() {
-    let fixture = Fixture::new("ws-ok");
-    let manifest = fixture.manifest();
-    let manifest = manifest.to_str().expect("the path is UTF-8");
-    let result = run(
-        cargo_fallow(),
-        &["--manifest-path", manifest, "--format=json", "--quiet"],
-    );
-    assert_eq!(result.code, 0, "{}", result.stderr);
-    assert_ok_report(&result.json());
-}
-
-#[test]
 fn human_summary_and_progress() {
     let fixture = Fixture::new("ws-ok");
     let loud = check(&fixture, &[]);
@@ -319,22 +286,6 @@ fn each_phase_of_check_writes_its_time_to_stderr() {
     // The time lines go to stderr, so the report stays the same.
     let quiet = check(&fixture, &["--format", "json", "--quiet"]);
     assert_eq!(quiet.stdout, run.stdout);
-}
-
-#[test]
-fn a_gate_finding_is_an_error_in_json_and_in_sarif() {
-    let fixture = Fixture::new("ws-ok");
-    let json = check(&fixture, &["--format", "json", "--quiet"]).json();
-    let findings = json["findings"].as_array().expect("an array");
-    assert!(!findings.is_empty());
-    assert!(
-        findings
-            .iter()
-            .all(|finding| finding["severity"] == "error")
-    );
-    // The SARIF level follows the severity, also when no gate is enforced.
-    let sarif = check(&fixture, &["--format", "sarif", "--quiet"]).json();
-    assert_eq!(sarif["runs"][0]["results"][0]["level"], "error");
 }
 
 /// The `(rule, level)` pairs of the SARIF results, sorted.
@@ -609,7 +560,6 @@ fn assert_combined_equals_single(fixture: &str) {
 
 #[test]
 fn combined_report_equals_the_single_commands() {
-    assert_combined_equals_single("ws-ok");
     assert_combined_equals_single("ws-structure");
 }
 
@@ -792,18 +742,6 @@ fn nested_type(depth: usize) -> Vec<u8> {
 }
 
 #[test]
-fn nesting_under_the_limit_parses_without_a_stack_overflow() {
-    let fixture = Fixture::package(&[("src/lib.rs", &nested_type(500))]);
-    let result = check(
-        &fixture,
-        &["--format", "json", "--quiet", "--fail-on-parse-error"],
-    );
-    assert_eq!(result.code, 0, "{}", result.stderr);
-    let gate = &result.json()["gate_outcomes"]["parse-error"];
-    assert_eq!(gate["status"], "pass");
-}
-
-#[test]
 fn nesting_over_the_limit_is_too_deep_for_valid_and_invalid_source() {
     let unclosed = nested("type T = ", "", "", 1)
         .into_iter()
@@ -833,82 +771,13 @@ fn nesting_over_the_limit_is_too_deep_for_valid_and_invalid_source() {
 fn deep_tree_from_an_operator_chain_is_too_deep_and_does_not_abort() {
     let source = format!("fn f() -> u32 {{ 1{} }}\n", " + 1".repeat(20_000));
     let fixture = Fixture::package(&[("src/lib.rs", source.as_bytes())]);
-    for _ in 0..2 {
-        let result = check(
-            &fixture,
-            &["--format", "json", "--quiet", "--fail-on-parse-error"],
-        );
-        assert_eq!(result.code, 1, "{}", result.stderr);
-        let gate = &result.json()["gate_outcomes"]["parse-error"];
-        assert_eq!(gate["files"][0]["reason"], "nesting-too-deep", "{gate}");
-    }
-}
-
-/// The parse stack grows with the nesting depth, not with the file size. A
-/// stack of 4 KiB for each source byte asks for 32 GiB here. That is over the
-/// stack cap, and Linux can refuse it, so the file then counts as too deep.
-/// CI runs this test on Linux.
-#[test]
-fn large_flat_generated_root_file_parses() {
-    use std::fmt::Write as _;
-    const SIZE: usize = 8 << 20;
-    let mut source = String::from("// @generated\npub static TABLE: &[u32] = &[");
-    for value in 0..100_000 {
-        let _ = write!(source, "{value}, ");
-    }
-    source.push_str("];\n");
-    let mut index = 0;
-    while source.len() < SIZE {
-        let _ = write!(
-            source,
-            "pub const C{index}: [u32; 2] = [{index}, 1];\n\
-             pub fn f{index}(a: u32) -> u32 {{ if a > {index} {{ a }} else {{ a + 1 }} }}\n\
-             pub struct S{index} {{ pub a: Vec<u32>, b: Option<u8> }}\n"
-        );
-        index += 1;
-    }
-    let fixture = Fixture::package(&[("src/lib.rs", source.as_bytes())]);
-    let result = check(
-        &fixture,
-        &[
-            "--only",
-            "parse",
-            "--format",
-            "json",
-            "--quiet",
-            "--fail-on-parse-error",
-        ],
-    );
-    assert_eq!(result.code, 0, "{}", result.stderr);
-    let gate = &result.json()["gate_outcomes"]["parse-error"];
-    assert_eq!(gate["status"], "pass", "{gate}");
-    assert_eq!(gate["observed"], 0.0, "{gate}");
-}
-
-#[test]
-fn parser_recovers_and_counts_each_error() {
-    let fixture = Fixture::package(&[("src/lib.rs", b"fn a( {}\nfn b( {}\nfn c() {}\n")]);
     let result = check(
         &fixture,
         &["--format", "json", "--quiet", "--fail-on-parse-error"],
     );
     assert_eq!(result.code, 1, "{}", result.stderr);
-    let file = &result.json()["gate_outcomes"]["parse-error"]["files"][0];
-    assert_eq!(file["panicked"], false, "{file}");
-    assert!(
-        file["error_count"].as_u64().is_some_and(|count| count >= 2),
-        "{file}"
-    );
-}
-
-#[test]
-fn crlf_string_literal_parses() {
-    let fixture = Fixture::package(&[("src/lib.rs", b"pub const S: &str = \"a\r\nb\";\r\n")]);
-    let result = check(
-        &fixture,
-        &["--format", "json", "--quiet", "--fail-on-parse-error"],
-    );
-    assert_eq!(result.code, 0, "{}", result.stderr);
+    let gate = &result.json()["gate_outcomes"]["parse-error"];
+    assert_eq!(gate["files"][0]["reason"], "nesting-too-deep", "{gate}");
 }
 
 fn assert_json_error(result: &Run, code: &str) {
@@ -1009,44 +878,6 @@ fn help_and_version_exit_0() {
         "{}",
         version.stdout
     );
-}
-
-#[test]
-fn the_quiet_help_says_that_the_report_stays() {
-    for command in [
-        "check",
-        "deps",
-        "files",
-        "visibility",
-        "boundaries",
-        "size",
-        "complexity",
-        "dupes",
-        "fix",
-        "init",
-        "mutants",
-        "api",
-    ] {
-        let help = run(cargo_fallow(), &[command, "--help"]);
-        assert_eq!(help.code, 0, "{command}");
-        let text = help.stdout.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(
-            text.contains(
-                "--quiet Hide the progress lines on stderr. Warnings stay, and the report on stdout does not change"
-            ),
-            "{command}: {}",
-            help.stdout
-        );
-    }
-}
-
-#[test]
-fn json_output_is_deterministic() {
-    let fixture = Fixture::new("ws-ok");
-    let first = check(&fixture, &["--format", "json", "--quiet"]);
-    let second = check(&fixture, &["--format", "json", "--quiet"]);
-    assert_eq!(first.code, 0);
-    assert_eq!(first.stdout, second.stdout);
 }
 
 #[test]

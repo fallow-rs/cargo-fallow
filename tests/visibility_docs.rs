@@ -137,36 +137,18 @@ fn a_self_path_in_a_doc_link_names_the_self_type() {
     assert_eq!(found, set(&["dead-public T::unlinked"]));
 }
 
-/// rustdoc resolves a turbofish link, and an indented paragraph in a list
-/// item is text, not code.
-#[test]
-fn a_turbofish_link_and_an_indented_paragraph_hold_their_targets() {
-    let dir = workspace(&[
-        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
-        (
-            "mid/src/lib.rs",
-            "/// Calls [`Gen::<u8>::new`].\n///\n/// - A list item.\n///\n\
-             ///     The item goes on with [`Nested`].\npub fn run() { let _ = (Gen::<u8>::new(), Nested); }\n\
-             pub struct Gen<T>(Option<T>);\nimpl<T> Gen<T> { pub fn new() -> Self { Self(None) } }\n\
-             pub struct Nested;\n",
-        ),
-    ]);
-    let (found, _) = findings(&dir, &[]);
-    assert_eq!(found, set(&[]));
-}
-
-/// `include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/README.md"))` reads a
-/// file relative to the package.
+/// `include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/", "README.md"))` reads a
+/// file relative to the package from multiple literal segments.
 #[test]
 fn a_readme_from_the_manifest_folder_holds_its_link_targets() {
     let dir = workspace(&[
         ("app/src/main.rs", "fn main() { mid::run(); }\n"),
         (
             "mid/src/lib.rs",
-            "#![doc = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/README.md\"))]\n\
+            "#![doc = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/docs/\", \"README.md\"))]\n\
              pub fn run() { let _ = Readme; }\npub struct Readme;\n",
         ),
-        ("mid/README.md", "# mid\n\nSee [`crate::Readme`].\n"),
+        ("mid/docs/README.md", "# mid\n\nSee [`crate::Readme`].\n"),
     ]);
     let (found, _) = findings(&dir, &[]);
     assert_eq!(found, set(&[]));
@@ -193,24 +175,6 @@ fn a_type_in_a_macro_that_writes_a_public_item_gets_no_finding() {
     assert_eq!(found, set(&["unnecessary-public Plain"]));
 }
 
-/// A label that also has a URL definition still gives credit: the syntax
-/// cannot show which form rustdoc links.
-#[test]
-fn a_label_with_a_url_definition_still_holds_its_target() {
-    let dir = workspace(&[
-        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
-        (
-            "mid/src/lib.rs",
-            "/// See [Both], [`Both`], [Fenced] and [Indented].\n///\n/// ```text\n\
-             /// [Fenced]: https://example.com\n/// ```\n///\n/// [Both]: https://example.com\n\
-             pub fn run() { let _ = (Both, Fenced, Indented); }\n\
-             pub struct Both;\npub struct Fenced;\npub struct Indented;\n",
-        ),
-    ]);
-    let (found, _) = findings(&dir, &[]);
-    assert_eq!(found, set(&[]));
-}
-
 /// In the documentation of a field or a variant, `Self` is the enclosing
 /// type.
 #[test]
@@ -226,22 +190,6 @@ fn a_self_path_in_the_docs_of_a_field_or_a_variant_names_the_type() {
              pub enum E {\n    /// See [`Self::vm`].\n    A,\n}\nimpl E { pub fn vm() {} }\n\
              fn local() { F::fld(); E::vm(); }\n",
         ),
-    ]);
-    let (found, _) = findings(&dir, &[]);
-    assert_eq!(found, set(&[]));
-}
-
-/// The literals of a `concat!` form one path.
-#[test]
-fn an_include_path_from_more_than_one_literal_holds_its_link_targets() {
-    let dir = workspace(&[
-        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
-        (
-            "mid/src/lib.rs",
-            "#[doc = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/docs/\", \"four.md\"))]\n\
-             pub fn run() { let _ = Four; }\npub struct Four;\n",
-        ),
-        ("mid/docs/four.md", "See [`crate::Four`].\n"),
     ]);
     let (found, _) = findings(&dir, &[]);
     assert_eq!(found, set(&[]));

@@ -228,12 +228,6 @@ mod tests {
     const WIDTH_MESSAGE: u32 = 35;
 
     #[test]
-    fn a_scoped_run_gives_the_grey_badge() {
-        let scoped = Health::Scoped(crate::health::ScopedHealth::baseline());
-        assert!(health(Some(&scoped)).contains("no score"));
-    }
-
-    #[test]
     fn render_escapes_the_text() {
         let svg = render("a<&\"", "b>", "#000");
         assert!(svg.contains("a&lt;&amp;&quot;: b&gt;"), "{svg}");

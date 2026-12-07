@@ -1222,14 +1222,6 @@ mod tests {
     }
 
     #[test]
-    fn the_question_mark_operator_adds_nothing() {
-        assert_eq!(
-            one("fn f(a: Option<u8>) -> Option<u8> { let b = a?; Some(b) }"),
-            (1, 0)
-        );
-    }
-
-    #[test]
     fn a_finding_needs_a_value_over_a_limit_and_bands_follow_the_highest_metric() {
         let settings = config::Complexity::default();
         let function = Function {

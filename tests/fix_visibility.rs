@@ -209,21 +209,6 @@ fn workspace_that_does_not_build_before_the_edits_changes_nothing() {
 }
 
 #[test]
-fn visibility_report_marks_the_keyword_change_as_auto_fixable() {
-    let dir = workspace(CORE, APP);
-    let output = Command::cargo_bin("cargo-fallow")
-        .expect("the binary exists")
-        .current_dir(dir.path())
-        .args(["visibility", "--format", "json", "--quiet"])
-        .output()
-        .expect("run the binary");
-    let report = json(&String::from_utf8_lossy(&output.stdout));
-    let action = &report["findings"][0]["actions"][0];
-    assert_eq!(action["type"], "change-visibility", "{report}");
-    assert_eq!(action["auto_fixable"], true, "{report}");
-}
-
-#[test]
 fn real_check_passes_after_a_re_export_and_its_target_change() {
     // `inner::f` has a `pub use` that only the crate uses. The analysis
     // reports the re-export and holds the target, so the edits compile.

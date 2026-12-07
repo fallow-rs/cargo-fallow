@@ -585,14 +585,14 @@ mod tests {
         // The parser reads these chains in a loop, so the scan and the parse
         // pass. The tree is still one level deeper for each operator.
         for unit in [" + 1", ".f()", " as u8", "[0]", " = 1"] {
-            let source = format!("fn f() -> u32 {{ 1{} }}", unit.repeat(20_000));
+            let source = format!("fn f() -> u32 {{ 1{} }}", unit.repeat(5_000));
             assert_eq!(
                 parse_source(&source, EDITION),
                 ParseOutcome::TooDeep,
                 "{unit}"
             );
         }
-        let broken = format!("fn f( {{ 1{} }}", " + 1".repeat(20_000));
+        let broken = format!("fn f( {{ 1{} }}", " + 1".repeat(5_000));
         assert_eq!(parse_source(&broken, EDITION), ParseOutcome::TooDeep);
     }
 

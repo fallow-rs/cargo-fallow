@@ -128,7 +128,9 @@ impl Output {
 
 /// Runs `cargo-fallow mutants`. With `fake`, only `cargo metadata` can run.
 fn mutants(dir: &Path, fake: Option<&FakeCargo>, flags: &[&str]) -> Output {
-    let _one_run = ONE_RUN.lock().unwrap_or_else(PoisonError::into_inner);
+    let _one_run = fake
+        .is_none()
+        .then(|| ONE_RUN.lock().unwrap_or_else(PoisonError::into_inner));
     let mut command = Command::cargo_bin("cargo-fallow").expect("the binary exists");
     command
         .env("MBX_DISABLE", "1")
@@ -314,26 +316,6 @@ fn inspect_without_a_build_reads_the_map_of_a_single_package() {
     assert_eq!(report["coverage"]["map"], "cached", "{report}");
     assert_eq!(report["coverage"]["state"], "covered", "{report}");
     assert_eq!(fake.calls(), "", "the inspect ran cargo");
-}
-
-#[test]
-fn list_conflicts_with_a_flag_that_runs_mutants() {
-    let dir = workspace();
-    for flag in ["--no-run", "--fail-on-survivors", "--inspect"] {
-        let mut flags = vec!["--list", "-p", "b", flag];
-        if flag == "--inspect" {
-            flags.push("0000000000000001");
-        }
-        let run = mutants(dir.path(), None, &flags);
-        assert_eq!(run.code, Some(2), "{flag}: {}", run.stderr);
-    }
-}
-
-#[test]
-fn no_build_needs_inspect() {
-    let dir = workspace();
-    let run = mutants(dir.path(), None, &["-p", "b", "--no-build"]);
-    assert_eq!(run.code, Some(2), "{}", run.stderr);
 }
 
 #[test]

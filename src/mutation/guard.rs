@@ -919,8 +919,15 @@ mod tests {
         footprint_reads: AtomicU32,
         table_reads: AtomicU32,
         free_reads: AtomicU32,
-        /// The time of one read of the footprint. `top` takes about 0.7 s.
+        /// Optional gate that holds `footprints()` until the test releases it or
+        /// the safety timeout elapses.
+        gate: Option<Arc<(Mutex<bool>, std::sync::Condvar)>>,
+        /// Safety ceiling for `gate`.
         delay: Duration,
+        /// Optional hook invoked inside `footprints()` before returning.
+        on_footprints: Option<Box<dyn Fn() + Send + Sync>>,
+        /// Optional synthetic process table; avoids spawning `ps` in direct-tick tests.
+        rows: Option<Vec<Row>>,
         /// True when a read lists no process.
         empty: bool,
     }
@@ -934,7 +941,31 @@ mod tests {
                 footprint_reads: AtomicU32::new(0),
                 table_reads: AtomicU32::new(0),
                 free_reads: AtomicU32::new(0),
+                gate: None,
                 delay: Duration::ZERO,
+                on_footprints: None,
+                rows: None,
+                empty: false,
+            })
+        }
+
+        fn with_rows(
+            rss_kib: u64,
+            footprint: Result<u64, ()>,
+            free: u32,
+            rows: Vec<Row>,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                rss_kib,
+                footprint,
+                free: AtomicU32::new(free),
+                footprint_reads: AtomicU32::new(0),
+                table_reads: AtomicU32::new(0),
+                free_reads: AtomicU32::new(0),
+                gate: None,
+                delay: Duration::ZERO,
+                on_footprints: None,
+                rows: Some(rows),
                 empty: false,
             })
         }
@@ -943,6 +974,9 @@ mod tests {
     impl Probe for FakeProbe {
         fn table(&self) -> io::Result<Vec<Row>> {
             self.table_reads.fetch_add(1, Ordering::SeqCst);
+            if let Some(rows) = &self.rows {
+                return Ok(rows.clone());
+            }
             // The real table holds the root, so the fake reads it from `ps`.
             let Some(real) = system_probe() else {
                 return Ok(Vec::new());
@@ -959,7 +993,14 @@ mod tests {
 
         fn footprints(&self, pids: &[u32]) -> io::Result<BTreeMap<u32, u64>> {
             self.footprint_reads.fetch_add(1, Ordering::SeqCst);
-            thread::sleep(self.delay);
+            if let Some(gate) = &self.gate {
+                let (lock, cond) = &**gate;
+                let released = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                let _ = cond.wait_timeout_while(released, self.delay, |open| !*open);
+            }
+            if let Some(hook) = &self.on_footprints {
+                hook();
+            }
             if self.empty {
                 return Ok(BTreeMap::new());
             }
@@ -1016,7 +1057,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_rss_thread_stops_a_process_before_a_slow_read_of_top_ends() {
-        let read_time = Duration::from_secs(3);
+        let read_ceiling = Duration::from_secs(5);
+        let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
         let probe = Arc::new(FakeProbe {
             rss_kib: OVER,
             footprint: Ok(OVER),
@@ -1024,7 +1066,10 @@ mod tests {
             footprint_reads: AtomicU32::new(0),
             table_reads: AtomicU32::new(0),
             free_reads: AtomicU32::new(0),
-            delay: read_time,
+            gate: Some(Arc::clone(&gate)),
+            delay: read_ceiling,
+            on_footprints: None,
+            rows: None,
             empty: false,
         });
         let guard = Guard::with_probe(LIMITS, probe);
@@ -1032,12 +1077,16 @@ mod tests {
         let (stopped_after, exit) = thread::scope(|scope| {
             let run = scope.spawn(|| sleep_under(&guard, Scope::Tests, LONG));
             let mut stopped_after = None;
-            while stopped_after.is_none() && start.elapsed() < read_time {
-                if !guard.shared.lock().stopped.is_empty() {
+            while stopped_after.is_none() && start.elapsed() < read_ceiling {
+                if guard.shared.lock().stopped.is_empty() {
+                    thread::sleep(Duration::from_millis(10));
+                } else {
                     stopped_after = Some(start.elapsed());
                 }
-                thread::sleep(Duration::from_millis(10));
             }
+            let (lock, cond) = &*gate;
+            *lock.lock().unwrap_or_else(PoisonError::into_inner) = true;
+            cond.notify_all();
             (stopped_after, run.join())
         });
         let Ok(exit) = exit else {
@@ -1046,7 +1095,7 @@ mod tests {
         let Some(stopped_after) = stopped_after else {
             panic!("no stop before the read of top ended: {exit:?}");
         };
-        assert!(stopped_after < read_time / 2, "{stopped_after:?}");
+        assert!(stopped_after < read_ceiling / 2, "{stopped_after:?}");
         assert!(
             matches!(exit, Exit::Killed(KillReason::MemoryLimit { .. })),
             "{exit:?}"
@@ -1078,11 +1127,23 @@ mod tests {
         let Ok(mut orphan) = new_command(&program).arg("47.3129").spawn() else {
             panic!("the copy starts");
         };
+        let Ok(mut holder) = new_command("sh").args(["-c", "sleep 30"]).spawn() else {
+            let _ = orphan.kill();
+            let _ = orphan.wait();
+            panic!("sh must start");
+        };
         let guard = Guard::with_probe(LIMITS, FakeProbe::new(0, Ok(0), 80));
         guard.set_run_folder(&folder);
-        let exit = sleep_under(&guard, Scope::Tests, Duration::from_secs(4));
-        assert_eq!(exit, Exit::TimedOut);
-        let waited = orphan.try_wait();
+        let watch = guard.watch(holder.id(), Scope::Tests);
+        let start = Instant::now();
+        let mut waited = orphan.try_wait();
+        while matches!(waited, Ok(None)) && start.elapsed() < Duration::from_secs(4) {
+            thread::sleep(Duration::from_millis(20));
+            waited = orphan.try_wait();
+        }
+        let _ = watch.finish();
+        let _ = holder.kill();
+        let _ = holder.wait();
         let _ = orphan.kill();
         let _ = orphan.wait();
         assert!(
@@ -1094,13 +1155,28 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_small_tree_stays_without_a_read_of_top_until_the_period_ends() {
-        let probe = FakeProbe::new(1, Ok(1), 80);
-        let reads = Arc::clone(&probe);
-        let guard = Guard::with_probe(LIMITS, probe);
-        let exit = sleep_under(&guard, Scope::Tests, Duration::from_millis(1500));
-        assert_eq!(exit, Exit::TimedOut);
-        // One read at the start, and the period is longer than this run.
-        assert_eq!(reads.footprint_reads.load(Ordering::SeqCst), 1);
+        let pid = std::process::id();
+        let probe = FakeProbe::with_rows(
+            1,
+            Ok(1),
+            80,
+            vec![Row {
+                pid,
+                ppid: 1,
+                rss_kib: 1,
+            }],
+        );
+        let guard = Guard::disabled();
+        let watch = guard.watch(pid, Scope::Tests);
+        let mut state = WatchState {
+            last_footprint: None,
+            blind: 0,
+        };
+        state.tick(&guard.shared, probe.as_ref(), LIMITS);
+        state.tick(&guard.shared, probe.as_ref(), LIMITS);
+        let _ = watch.finish();
+        // One read at the start, and the period has not elapsed on the second tick.
+        assert_eq!(probe.footprint_reads.load(Ordering::SeqCst), 1);
     }
 
     /// Each read of the table starts `ps`, and `ps` reads each process of the
@@ -1113,41 +1189,78 @@ mod tests {
         let guard = Guard::disabled();
         assert_eq!(guard.shared.fresh_free(probe.as_ref()), Some(80));
         probe.free.store(10, Ordering::SeqCst);
-        thread::sleep(DECISION_TICK + Duration::from_millis(50));
+        let expired = Instant::now().checked_sub(DECISION_TICK + Duration::from_millis(1));
+        if let Some(at) = expired {
+            *guard
+                .shared
+                .free
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some((at, Some(80)));
+        } else {
+            thread::sleep(DECISION_TICK + Duration::from_millis(50));
+        }
         assert_eq!(guard.shared.fresh_free(probe.as_ref()), Some(10));
     }
 
     #[cfg(unix)]
     #[test]
     fn the_threads_share_the_reads_of_the_table() {
-        let probe = FakeProbe::new(1, Ok(1), 80);
-        let reads = Arc::clone(&probe);
-        let guard = Guard::with_probe(LIMITS, probe);
-        let exit = sleep_under(&guard, Scope::Tests, Duration::from_millis(2000));
-        assert_eq!(exit, Exit::TimedOut);
-        // The RSS thread reads at most 10 times in 2 s. The decision thread alone
-        // reads up to 20 times.
-        let count = reads.table_reads.load(Ordering::SeqCst);
-        assert!(count <= 12, "{count} reads of the table");
-        // Each read of the free memory starts `sysctl`, so the threads share it too.
-        // A value is new enough for one decision tick, so the decision thread
-        // reads about 20 times in 2 s and the RSS thread mostly reuses its value.
-        let free = reads.free_reads.load(Ordering::SeqCst);
-        assert!(free <= 26, "{free} reads of the free memory");
+        let pid = std::process::id();
+        let probe = FakeProbe::with_rows(
+            1,
+            Ok(1),
+            80,
+            vec![Row {
+                pid,
+                ppid: 1,
+                rss_kib: 1,
+            }],
+        );
+        let guard = Guard::disabled();
+        let watch = guard.watch(pid, Scope::Tests);
+        let roots = current_roots(&guard.shared);
+        let mut blind = 0;
+        let _ = rss_check(&guard.shared, probe.as_ref(), &roots, LIMITS, &mut blind);
+        let mut state = WatchState {
+            last_footprint: Some(Instant::now()),
+            blind: 0,
+        };
+        state.tick(&guard.shared, probe.as_ref(), LIMITS);
+        let _ = watch.finish();
+        // The decision tick reuses the table and free-memory sample from the RSS check.
+        assert_eq!(probe.table_reads.load(Ordering::SeqCst), 1);
+        assert_eq!(probe.free_reads.load(Ordering::SeqCst), 1);
     }
 
     #[cfg(unix)]
     #[test]
     fn a_build_with_free_memory_gets_no_read_of_top() {
-        let probe = FakeProbe::new(OVER, Ok(OVER), 80);
-        let reads = Arc::clone(&probe);
-        let guard = Guard::with_probe(LIMITS, probe);
-        let exit = sleep_under(&guard, Scope::Build, Duration::from_millis(600));
-        assert_eq!(exit, Exit::TimedOut);
-        assert_eq!(reads.footprint_reads.load(Ordering::SeqCst), 0);
+        let pid = std::process::id();
+        let probe = FakeProbe::with_rows(
+            OVER,
+            Ok(OVER),
+            80,
+            vec![Row {
+                pid,
+                ppid: 1,
+                rss_kib: OVER,
+            }],
+        );
+        let guard = Guard::disabled();
+        let watch = guard.watch(pid, Scope::Build);
+        let roots = current_roots(&guard.shared);
+        let mut blind = 0;
+        let _ = rss_check(&guard.shared, probe.as_ref(), &roots, LIMITS, &mut blind);
+        let mut state = WatchState {
+            last_footprint: None,
+            blind: 0,
+        };
+        state.tick(&guard.shared, probe.as_ref(), LIMITS);
+        let _ = watch.finish();
+        assert_eq!(probe.footprint_reads.load(Ordering::SeqCst), 0);
         // A build has no per-process limit, so with free memory the guard does not
         // need the table.
-        assert_eq!(reads.table_reads.load(Ordering::SeqCst), 0);
+        assert_eq!(probe.table_reads.load(Ordering::SeqCst), 0);
     }
 
     #[cfg(unix)]
@@ -1167,32 +1280,36 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_tree_that_ends_during_a_read_is_no_reason_to_kill() {
-        let mut fake = FakeProbe::new(OVER, Ok(1), 80);
+        let guard = Guard::disabled();
+        let pid = std::process::id();
+        let watch = guard.watch(pid, Scope::Tests);
+        let shared = Arc::clone(&guard.shared);
+        let ticket = watch.ticket;
+        let mut fake = FakeProbe::with_rows(
+            OVER,
+            Ok(1),
+            80,
+            vec![Row {
+                pid,
+                ppid: 1,
+                rss_kib: OVER,
+            }],
+        );
         let Some(probe) = Arc::get_mut(&mut fake) else {
             panic!("the fake has one owner");
         };
-        probe.delay = Duration::from_millis(60);
         probe.empty = true;
-        let guard = Guard::with_probe(LIMITS, fake);
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(3) {
-            let Ok(dir) = tempfile::tempdir() else {
-                panic!("a temporary directory");
-            };
-            let mut command = new_command("sh");
-            command.args(["-c", "exit 0"]);
-            let Ok(exit) = run_to_files(
-                command,
-                &dir.path().join("out"),
-                &dir.path().join("err"),
-                LONG,
-                &guard,
-                Scope::Tests,
-            ) else {
-                panic!("sh must start");
-            };
-            assert_eq!(exit, Exit::Code(Some(0)));
-        }
+        probe.on_footprints = Some(Box::new(move || {
+            shared.lock().entries.remove(&ticket);
+        }));
+        let mut state = WatchState {
+            last_footprint: None,
+            blind: 0,
+        };
+        state.tick(&guard.shared, fake.as_ref(), LIMITS);
+        let _ = watch.finish();
+        assert_eq!(fake.footprint_reads.load(Ordering::SeqCst), 1);
+        assert_eq!(state.blind, 0);
         assert_eq!(guard.kills(), 0);
     }
 
@@ -1204,9 +1321,22 @@ mod tests {
             panic!("the fake has one owner");
         };
         probe.empty = true;
-        let guard = Guard::with_probe(LIMITS, fake);
-        let exit = sleep_under(&guard, Scope::Tests, LONG);
-        assert_eq!(exit, Exit::Killed(KillReason::Blind));
+        let Ok(mut child) = new_command("sh").args(["-c", "sleep 30"]).spawn() else {
+            panic!("sh must start");
+        };
+        let guard = Guard::disabled();
+        let watch = guard.watch(child.id(), Scope::Tests);
+        let mut state = WatchState {
+            last_footprint: None,
+            blind: 0,
+        };
+        for _ in 0..BLIND_LIMIT {
+            state.tick(&guard.shared, fake.as_ref(), LIMITS);
+        }
+        let reason = watch.finish();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(reason, Some(KillReason::Blind));
     }
 
     /// A large file mapping counts in RSS and not in the footprint. RSS stops the
@@ -1220,18 +1350,49 @@ mod tests {
         let Ok(dir) = tempfile::tempdir() else {
             panic!("a temporary directory");
         };
+        let done = dir.path().join("done");
         let mut command = new_command("sh");
-        command.args(["-c", "sleep 1; exit 7"]);
-        let Ok(exit) = run_to_files(
-            command,
-            &dir.path().join("out"),
-            &dir.path().join("err"),
-            Duration::from_secs(20),
-            &guard,
-            Scope::Tests,
-        ) else {
-            panic!("sh must start");
+        command
+            .args([
+                "-c",
+                "while [ ! -f \"$1\" ]; do sleep 0.02; done; exit 7",
+                "sh",
+            ])
+            .arg(&done);
+        let (resumed, exit) = thread::scope(|scope| {
+            let run = scope.spawn(|| {
+                run_to_files(
+                    command,
+                    &dir.path().join("out"),
+                    &dir.path().join("err"),
+                    Duration::from_secs(20),
+                    &guard,
+                    Scope::Tests,
+                )
+            });
+            // `cleared` is populated only after the RSS thread stops the process
+            // and the decision thread reads its footprint and resumes it.
+            let start = Instant::now();
+            let mut resumed = false;
+            while start.elapsed() < Duration::from_secs(10) {
+                let registry = guard.shared.lock();
+                if !registry.cleared.is_empty() && registry.stopped.is_empty() {
+                    resumed = true;
+                    break;
+                }
+                drop(registry);
+                thread::sleep(Duration::from_millis(10));
+            }
+            let _ = fs::write(&done, "");
+            (resumed, run.join())
+        });
+        let Ok(Ok(exit)) = exit else {
+            panic!("sh must start and finish");
         };
+        assert!(
+            resumed,
+            "process must be stopped and then resumed before exit"
+        );
         assert_eq!(exit, Exit::Code(Some(7)));
         assert!(reads.footprint_reads.load(Ordering::SeqCst) >= 1);
         assert_eq!(guard.kills(), 0);

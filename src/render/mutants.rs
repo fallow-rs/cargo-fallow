@@ -506,15 +506,70 @@ mod tests {
         assert!(out.starts_with(
             "cargo fallow mutants: p 0.1.0, the kill matrix of a saved report\n\nKill matrix (complete)"
         ));
+        assert!(!out.contains("own line"));
         assert!(out.ends_with("  p::b a\n  p::b b\n  p::b c\n"));
     }
 
     #[test]
-    fn with_no_map_the_candidates_have_no_count() {
+    fn gap_lines_render_each_verdict_caveat() {
+        use crate::mutation::report::{
+            Baseline, Gaps, GuardInfo, RebuildInfo, SchemaInfo, SchemaStatus, SelectionInfo,
+            Summary, WorkspaceTests,
+        };
+        let report = Report {
+            schema_version: 1,
+            version: "0.0.0",
+            kind: "mutants",
+            language: "rust",
+            package: "core-x".to_owned(),
+            package_version: "0.1.0".to_owned(),
+            total_issues: 0,
+            summary: Summary::default(),
+            gate_outcomes: BTreeMap::new(),
+            in_diff: None,
+            stopped_by: None,
+            elapsed_ms: 0,
+            baseline: Baseline {
+                regressions: vec!["order_kept".to_owned()],
+                ..Baseline::default()
+            },
+            schema: SchemaInfo {
+                status: SchemaStatus::Compiled,
+                moved_to_rebuild: 1,
+                ..SchemaInfo::default()
+            },
+            rebuild: RebuildInfo::default(),
+            gaps: Gaps {
+                untested_dependents: vec!["app-x".to_owned()],
+                ..Gaps::default()
+            },
+            selection: SelectionInfo {
+                tests_fail_alone: vec!["core-x::lib flaky".to_owned()],
+                ..SelectionInfo::default()
+            },
+            workspace_tests: Some(WorkspaceTests {
+                mutants_run: 2,
+                detected: 1,
+                ..WorkspaceTests::default()
+            }),
+            guard: GuardInfo {
+                enabled: true,
+                memory_limit_mib: 4096,
+                low_memory_percent: 25,
+                kills: 0,
+                jobs: 1,
+            },
+            kill_matrix: None,
+            mutants: Vec::new(),
+        };
         let mut out = String::new();
-        kill_matrix_lines(&mut out, &matrix(BTreeMap::new()));
-        assert!(!out.contains("own line"));
-        assert!(out.ends_with("  p::b a\n  p::b b\n  p::b c\n"));
+        gap_lines(&mut out, &report);
+        assert!(out.contains("order_kept"), "{out}");
+        assert!(out.contains("1 mutant ran as a rebuild"), "{out}");
+        assert!(out.contains("core-x::lib flaky"), "{out}");
+        assert!(out.contains("1 of 2 remaining mutants detected"), "{out}");
+        assert!(out.contains("app-x"), "{out}");
+        assert!(out.contains("--test-workspace"), "{out}");
     }
 
     #[test]

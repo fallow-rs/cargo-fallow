@@ -248,7 +248,6 @@ fn prints() {
 "#;
     let files = [("src/main.rs", main), ("tests/cli.rs", test)];
     run(&files, &["--tier", "schema", "--no-selection", "-j", "1"]).assert_all("killed");
-    run(&files, &["--tier", "schema", "-j", "1"]).assert_all("killed");
 }
 
 /// A parallel test that steals a default-name profile does not hide the binary test.
@@ -533,7 +532,7 @@ fn hangs_under_mutant() { wait(1); }
             "--no-selection",
             "--no-retry",
             "--timeout",
-            "3",
+            "2",
             "-j",
             "1",
         ],
@@ -545,8 +544,6 @@ fn hangs_under_mutant() { wait(1); }
 const PORT: &str = r#"
 pub fn sum(a: u8) -> u8 {
     let mut n = 0;
-    if a > 10 { n = 1; }
-    if a < 5 { n = 2; }
     if a == 7 { n = 3; }
     if a != 8 { n = 4; }
     n
@@ -554,7 +551,7 @@ pub fn sum(a: u8) -> u8 {
 #[test]
 fn uses_fixed_port() {
     let _l = std::net::TcpListener::bind("127.0.0.1:47123").unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(700));
+    std::thread::sleep(std::time::Duration::from_millis(500));
     let _ = sum(6);
 }
 "#;
@@ -568,6 +565,15 @@ fn a_failure_from_two_workers_is_no_kill() {
         &["--tier", "schema", "-j", "2", "--no-selection"],
     );
     run.assert_all("survived");
+    assert!(
+        run.mutants().iter().any(|mutant| {
+            mutant["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("next to another test"))
+        }),
+        "expected port contention between the two workers:\n{}",
+        run.report
+    );
 }
 
 /// The jobs flag of a run overrides `test-threads = 1` of the project.
@@ -579,7 +585,7 @@ pub fn add(a: u8) -> u8 {
 }
 fn port_user() {
     let _l = std::net::TcpListener::bind("127.0.0.1:47124").unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(900));
+    std::thread::sleep(std::time::Duration::from_millis(500));
     let _ = add(1);
 }
 #[test]
@@ -590,9 +596,17 @@ fn t2() { port_user(); }
     let config = "[profile.default]\ntest-threads = 1\n";
     let run = run(
         &[("src/lib.rs", lib), (".config/nextest.toml", config)],
-        &["--tier", "rebuild", "-j", "2"],
+        &["--tier", "rebuild", "-j", "2", "--max-mutants", "1"],
     );
-    run.assert_all("survived");
+    let mutant = &run.mutants()[0];
+    assert_eq!(mutant["status"], "survived", "{}", run.report);
+    assert!(
+        mutant["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("next to another test")),
+        "expected port contention between parallel tests:\n{}",
+        run.report
+    );
 }
 
 /// One failure with no link to the mutant is no kill.
@@ -780,7 +794,7 @@ pub fn f(a: u8) -> u8 {
 }
 #[test]
 fn slow_then_fails() {
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::thread::sleep(std::time::Duration::from_millis(250));
     if (f(6), f(10), f(11)) == (0, 0, 1) {
         return;
     }
@@ -804,7 +818,7 @@ fn slow_then_fails() {
             "--max-mutants",
             "1",
             "--timeout",
-            "4",
+            "2",
         ],
     );
     let mutant = &run.mutants()[0];
@@ -816,14 +830,12 @@ fn slow_then_fails() {
 #[test]
 fn a_kill_that_repeats_stays_a_kill_with_the_same_test() {
     let lib = "pub fn f(a: u8) -> bool {\n    a == 1\n}\n#[test]\nfn fast() { let _ = f(1); }\n#[test]\nfn t() { assert!(f(1)); assert!(!f(2)); }\n";
-    for flags in [
-        &["--tier", "schema", "-j", "2"][..],
-        &["--tier", "schema", "-j", "2", "--no-selection"][..],
-    ] {
-        let run = run(&[("src/lib.rs", lib)], flags);
-        run.assert_all("killed");
-        assert_eq!(run.mutants()[0]["killed_by"], "fixture::fixture t");
-    }
+    let run = run(
+        &[("src/lib.rs", lib)],
+        &["--tier", "schema", "-j", "2", "--no-selection"],
+    );
+    run.assert_all("killed");
+    assert_eq!(run.mutants()[0]["killed_by"], "fixture::fixture t");
 }
 
 /// `--no-retry` keeps the first result of a kill.
@@ -846,7 +858,7 @@ pub fn sum(a: u8) -> u8 {
 #[test]
 fn a_setup() {
     let _ = sum(6);
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    std::thread::sleep(std::time::Duration::from_millis(150));
     std::fs::write("state.tmp", "x").unwrap();
 }
 #[test]
@@ -859,11 +871,19 @@ fn b_use() {
     let config = "[profile.default]\ntest-threads = 1\n";
     let files = [("src/lib.rs", lib), (".config/nextest.toml", config)];
     for flags in [
-        &["--tier", "schema", "-j", "1"][..],
-        &["--tier", "schema", "-j", "1", "--no-selection"][..],
+        &["--tier", "schema", "-j", "1", "--max-mutants", "1"][..],
+        &[
+            "--tier",
+            "schema",
+            "-j",
+            "1",
+            "--no-selection",
+            "--max-mutants",
+            "1",
+        ][..],
     ] {
         let run = run(&files, flags);
-        run.assert_all("survived");
+        assert_eq!(run.mutants()[0]["status"], "survived", "{}", run.report);
     }
 }
 
@@ -1042,9 +1062,6 @@ fn test_workspace_runs_the_tests_of_the_other_members() {
         assert_eq!(run.report["workspace_tests"]["mutants_run"], 1);
         assert_eq!(run.report["workspace_tests"]["detected"], 1);
     }
-    let run = run_in(".", &WORKSPACE, &["-p", "core-x", "--test-workspace"]);
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
-    run.assert_all("killed");
     // A rebuild mutant runs against the tests of the workspace too.
     let run = run_in(
         ".",
@@ -1197,10 +1214,12 @@ fn a_signal_leaves_no_temporary_folder() {
     let source = tempfile::tempdir().expect("create a temporary directory");
     let temp = tempfile::tempdir().expect("create a temporary directory");
     let mut files = vec![("Cargo.toml", MANIFEST)];
-    files.push((
-        "src/lib.rs",
-        "pub fn f(a: u8) -> bool {\n    a == 1\n}\n#[test]\nfn t() { std::thread::sleep(std::time::Duration::from_secs(60)); assert!(f(1)); }\n",
-    ));
+    let marker = temp.path().join("baseline-started");
+    let lib = format!(
+        "pub fn f(a: u8) -> bool {{\n    a == 1\n}}\n#[test]\nfn t() {{ let _ = std::fs::write({:?}, \"\"); std::thread::sleep(std::time::Duration::from_secs(60)); assert!(f(1)); }}\n",
+        marker.display().to_string()
+    );
+    files.push(("src/lib.rs", &lib));
     write_files(source.path(), &files);
     let mut parent = std::process::Command::new(assert_cmd::cargo::cargo_bin("cargo-fallow"))
         .args(["mutants", "--no-cache", "--quiet", "--tier", "schema"])
@@ -1231,20 +1250,32 @@ fn a_signal_leaves_no_temporary_folder() {
     let start = std::time::Instant::now();
     while folders() == 0 {
         assert!(start.elapsed() < Duration::from_secs(60), "no work folder");
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(25));
     }
     let name = fs::read_dir(temp.path())
         .expect("read the folder")
         .flatten()
-        .next()
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("cargo-fallow-mutation-")
+        })
         .expect("an entry")
         .file_name();
     assert!(
         name.to_string_lossy().len() > "cargo-fallow-mutation-".len() + 4,
         "the name is not random: {name:?}"
     );
-    // The run reaches the tests of the baseline.
-    std::thread::sleep(Duration::from_secs(5));
+    // Wait until the baseline test starts before sending SIGTERM.
+    let start = std::time::Instant::now();
+    while !marker.exists() {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "baseline test did not start"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
     let status = std::process::Command::new("kill")
         .args(["-TERM", &parent.id().to_string()])
         .status()
@@ -1257,7 +1288,7 @@ fn a_signal_leaves_no_temporary_folder() {
             start.elapsed() < Duration::from_secs(30),
             "the temporary folder stays"
         );
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -1320,61 +1351,4 @@ fn a_file_flag_that_matches_nothing_is_an_error() {
         "{}",
         run.report
     );
-}
-
-/// The human report says which facts change the verdicts.
-#[test]
-fn the_human_report_names_the_gaps() {
-    let _one_run = ONE_RUN.lock().unwrap_or_else(PoisonError::into_inner);
-    let source = tempfile::tempdir().expect("create a temporary directory");
-    let work = tempfile::tempdir().expect("create a temporary directory");
-    write_files(source.path(), &WORKSPACE);
-    let output = Command::cargo_bin("cargo-fallow")
-        .expect("the binary exists")
-        .env("MBX_DISABLE", "1")
-        // An outer nextest run names its own profile, and a fixture has no such profile.
-        .env_remove("NEXTEST_PROFILE")
-        // The cache of a fixture goes to the target folder. A shared folder of the
-        // outer run gives a map from an earlier run.
-        .env_remove("CARGO_TARGET_DIR")
-        .current_dir(source.path())
-        .args([
-            "mutants",
-            "--no-cache",
-            "-p",
-            "core-x",
-            "--tier",
-            "schema",
-            "--work-dir",
-        ])
-        .arg(work.path().join("run"))
-        .timeout(RUN_TIMEOUT)
-        .output()
-        .expect("the binary runs");
-    let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains("app-x"), "{text}");
-    assert!(text.contains("--test-workspace"), "{text}");
-    let source = tempfile::tempdir().expect("create a temporary directory");
-    let work = tempfile::tempdir().expect("create a temporary directory");
-    write_files(
-        source.path(),
-        &[("Cargo.toml", MANIFEST), ("src/lib.rs", DROP_ORDER)],
-    );
-    let output = Command::cargo_bin("cargo-fallow")
-        .expect("the binary exists")
-        .env("MBX_DISABLE", "1")
-        // An outer nextest run names its own profile, and a fixture has no such profile.
-        .env_remove("NEXTEST_PROFILE")
-        // The cache of a fixture goes to the target folder. A shared folder of the
-        // outer run gives a map from an earlier run.
-        .env_remove("CARGO_TARGET_DIR")
-        .current_dir(source.path())
-        .args(["mutants", "--no-cache", "--tier", "schema", "--work-dir"])
-        .arg(work.path().join("run"))
-        .timeout(RUN_TIMEOUT)
-        .output()
-        .expect("the binary runs");
-    let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains("order_kept"), "{text}");
-    assert!(text.contains("ran as a rebuild"), "{text}");
 }

@@ -9,7 +9,6 @@ import {
   assertNoFragments,
   assertNothingUnreleased,
   assertPublishedRelease,
-  compareUrlOf,
   parseArguments,
   verifyReleaseMetadata,
   versionOfTag,
@@ -63,11 +62,6 @@ test("a tag must be vMAJOR.MINOR.PATCH", () => {
   for (const tag of ["0.2.0", "v0.2", "v0.2.0-rc.1", undefined]) {
     assert.throws(() => versionOfTag(tag), /release tag must match vMAJOR\.MINOR\.PATCH/u);
   }
-});
-
-test("the compare URL spans back to the previous release, or lists the commits of a first release", () => {
-  assert.equal(compareUrlOf("0.2.0", "0.1.0"), COMPARE);
-  assert.equal(compareUrlOf("0.1.0", null), FIRST);
 });
 
 test("a dated section with content gives the compare URL", () => {

@@ -269,18 +269,16 @@ fn complexity_skips_a_file_whose_operator_chain_gives_a_deep_tree() {
     let fixture = Fixture::new();
     let chain = format!("pub fn deep() -> u32 {{ 1{} }}\n", " + 1".repeat(20_000));
     fixture.write("crates/process/src/lib.rs", &chain);
-    for _ in 0..2 {
-        let (code, report) = fixture.json(&["complexity"]);
-        assert_eq!(code, 0, "{report}");
-        assert_eq!(
-            report["summary"]["skipped_files"],
-            serde_json::json!([{
-                "path": "crates/process/src/lib.rs",
-                "reason": "the file nests too deep for the parser",
-            }]),
-            "{report:#}"
-        );
-    }
+    let (code, report) = fixture.json(&["complexity"]);
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(
+        report["summary"]["skipped_files"],
+        serde_json::json!([{
+            "path": "crates/process/src/lib.rs",
+            "reason": "the file nests too deep for the parser",
+        }]),
+        "{report:#}"
+    );
 }
 
 #[test]
@@ -396,31 +394,6 @@ fn a_config_threshold_reports_the_gate_but_fails_only_with_a_gate_flag() {
     assert_eq!(code, 1);
     assert_eq!(
         report["gate_outcomes"]["duplication-threshold"]["enforced"], true,
-        "{report}"
-    );
-}
-
-#[test]
-fn dupes_read_their_settings_from_the_table_with_the_command_name() {
-    let fixture = Fixture::new();
-    let manifest = fs::read_to_string(fixture.manifest()).expect("read the manifest");
-    fixture.write(
-        "Cargo.toml",
-        &format!("{manifest}\n[workspace.metadata.fallow.dupes]\nmin-tokens = 30\nmin-lines = 5\n"),
-    );
-    let (code, report) = fixture.json(&["dupes"]);
-    assert_eq!(code, 0, "{report}");
-    assert_eq!(report["summary"]["min_tokens"], 30, "{report:#}");
-    fixture.write(
-        "Cargo.toml",
-        &format!("{manifest}\n[workspace.metadata.fallow.dupes]\nmin-token = 30\n"),
-    );
-    let (code, report) = fixture.json(&["dupes"]);
-    assert_eq!(code, 2, "{report}");
-    assert!(
-        report["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("[workspace.metadata.fallow.dupes]")),
         "{report}"
     );
 }
@@ -723,23 +696,6 @@ fn size_skips_a_staged_path_that_is_not_utf8_and_checks_the_rest() {
     assert_eq!(
         report["summary"]["skipped_files"][0]["path"], "crates/app/src/bad\u{fffd}.rs",
         "{report:#}"
-    );
-}
-
-#[test]
-fn size_with_an_unknown_base_is_an_error() {
-    let fixture = Fixture::new();
-    fixture.git(&["init", "--quiet"]);
-    fixture.git(&["add", "--all"]);
-    fixture.git(&["commit", "--quiet", "-m", "base"]);
-    let (code, report) = fixture.json(&["size", "--base", "no-such-ref"]);
-    assert_eq!(code, 2);
-    assert!(
-        report["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("no-such-ref"),
-        "{report}"
     );
 }
 

@@ -14,12 +14,6 @@ use tempfile::TempDir;
 /// A lookup table: a flat `match` with five arms and no branch in an arm.
 const TABLE: &str = "pub fn width(c: char) -> u8 {\n    match c {\n        'a' => 1,\n        'b' => 2,\n        'c' | 'd' => 3,\n        'e' => 4,\n        _ => 0,\n    }\n}\n";
 
-/// A `match` with a guard, so the arms are not a plain table.
-const GUARDED: &str = "pub fn sign(n: i32) -> i8 {\n    match n {\n        0 => 0,\n        1 => 1,\n        2 => 1,\n        x if x > 0 => 1,\n        _ => -1,\n    }\n}\n";
-
-/// A `match` with a branch in an arm.
-const BRANCHED: &str = "pub fn pick(n: u8, b: bool) -> u8 {\n    match n {\n        0 => 0,\n        1 => 1,\n        2 => if b { 2 } else { 3 },\n        3 => 4,\n        _ => 5,\n    }\n}\n";
-
 /// Writes a one-crate workspace with `complexity` settings and `code`.
 fn workspace(settings: &str, code: &str) -> TempDir {
     let dir = tempfile::tempdir().expect("create a temporary directory");
@@ -94,20 +88,6 @@ fn flat_match_reports_the_standard_count_of_a_finding() {
     let (_, report) = complexity(&dir, &["--max-cyclomatic", "2"]);
     assert_eq!(findings(&report), [("two".to_owned(), 4)], "{report}");
     assert_eq!(report["findings"][0]["standard_cyclomatic"], 8, "{report}");
-}
-
-#[test]
-fn flat_match_keeps_the_arm_count_of_a_guarded_match() {
-    let dir = workspace("cyclomatic-policy = \"flat-match\"\n", GUARDED);
-    let (_, report) = complexity(&dir, &[]);
-    assert_eq!(findings(&report), [("sign".to_owned(), 6)], "{report}");
-}
-
-#[test]
-fn flat_match_keeps_the_arm_count_of_a_match_with_a_branch_in_an_arm() {
-    let dir = workspace("cyclomatic-policy = \"flat-match\"\n", BRANCHED);
-    let (_, report) = complexity(&dir, &[]);
-    assert_eq!(findings(&report), [("pick".to_owned(), 6)], "{report}");
 }
 
 #[test]

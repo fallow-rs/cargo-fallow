@@ -512,23 +512,14 @@ mod tests {
     }
 
     #[test]
-    fn a_check_that_ran_with_zero_inputs_keeps_the_score() {
-        let metrics = Metrics {
-            size_functions: Some(0),
-            large_functions: Some(0),
-            declared_dependencies: Some(0),
-            unused_deps: Some(0),
-            ..all_checks()
-        };
-        assert_eq!(score(metrics).and_then(|h| h.score), Some(100.0));
-    }
-
-    #[test]
     fn zero_inputs_give_no_division_by_zero() {
         let metrics = Metrics {
             total_files: 0,
             complexity_functions: Some(0),
             size_functions: Some(0),
+            large_functions: Some(0),
+            declared_dependencies: Some(0),
+            unused_deps: Some(0),
             public_items: Some(0),
             ..all_checks()
         };

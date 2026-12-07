@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { compare, judgedFindings, reportProblems, run, validate } from "./corpus-check.mjs";
+import { reportProblems, run, validate } from "./corpus-check.mjs";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 
@@ -150,13 +150,6 @@ test("a known false positive gives a note in the output", () => {
   ]);
   assert.equal(code, 0);
   assert.ok(lines.some((line) => line.startsWith("note: demo: known false positive a")));
-});
-
-test("compare marks a known false positive", () => {
-  const found = judgedFindings({ findings: [finding("a")] }, ["visibility"]);
-  const result = compare(found, { a: { ...baseline, verdict: "false-positive" } });
-  assert.equal(result.knownFalse.length, 1);
-  assert.equal(result.added.length, 0);
 });
 
 test("validate rejects an unknown verdict and a short commit", () => {

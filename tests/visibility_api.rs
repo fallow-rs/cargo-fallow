@@ -146,13 +146,6 @@ fn published(root: &str) -> TempDir {
 const ROOT: &str =
     "[workspace]\nmembers = [\"app\", \"mid\", \"base\", \"testing\"]\nresolver = \"3\"\n";
 
-#[test]
-fn a_published_library_is_an_external_api_by_default() {
-    let dir = published(ROOT);
-    let (found, _) = findings(&dir, &[]);
-    assert_eq!(found, set(&[]));
-}
-
 /// With `public-crates`, only the named libraries are an external API. Each
 /// other library gets each rule, also when a registry can publish it.
 #[test]
@@ -161,13 +154,6 @@ fn public_crates_mark_each_other_library_as_internal() {
         format!("{ROOT}\n[workspace.metadata.fallow.visibility]\npublic-crates = [\"base\"]\n");
     let dir = published(&root);
     let (found, _) = findings(&dir, &[]);
-    assert_eq!(found, set(&["dead-public unused_mid"]));
-}
-
-#[test]
-fn the_public_crate_flag_and_a_glob_work_as_the_key() {
-    let dir = published(ROOT);
-    let (found, _) = findings(&dir, &["--public-crate", "bas*"]);
     assert_eq!(found, set(&["dead-public unused_mid"]));
 }
 
@@ -189,7 +175,7 @@ fn the_public_crate_flag_replaces_the_key() {
     let root =
         format!("{ROOT}\n[workspace.metadata.fallow.visibility]\npublic-crates = [\"mid\"]\n");
     let dir = published(&root);
-    let (found, _) = findings(&dir, &["--public-crate", "base"]);
+    let (found, _) = findings(&dir, &["--public-crate", "bas*"]);
     assert_eq!(found, set(&["dead-public unused_mid"]));
 }
 

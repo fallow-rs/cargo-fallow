@@ -509,8 +509,10 @@ mod tests {
             let Ok(mut child) = command.spawn() else {
                 panic!("sh must start");
             };
-            thread::sleep(Duration::from_millis(200));
-            assert!(alive(&marker), "the child must run");
+            assert!(
+                wait_for_descendant(child.id(), GONE_LIMIT),
+                "the child must run"
+            );
             let _ = new_command(shell)
                 .args(["-c", KILL_GROUP, "sh"])
                 .arg(child.id().to_string())
@@ -596,13 +598,30 @@ mod tests {
     const GONE_LIMIT: Duration = Duration::from_secs(5);
 
     #[cfg(unix)]
+    fn wait_for_descendant(parent_pid: u32, limit: Duration) -> bool {
+        let parent = parent_pid.to_string();
+        let start = Instant::now();
+        while !new_command("pgrep")
+            .args(["-P", &parent])
+            .output()
+            .is_ok_and(|output| !output.stdout.is_empty())
+        {
+            if start.elapsed() > limit {
+                return false;
+            }
+            thread::sleep(POLL_INTERVAL);
+        }
+        true
+    }
+
+    #[cfg(unix)]
     fn gone_within(pattern: &str, limit: Duration) -> bool {
         let start = Instant::now();
         while alive(pattern) {
             if start.elapsed() > limit {
                 return false;
             }
-            thread::sleep(POLL_INTERVAL * 5);
+            thread::sleep(POLL_INTERVAL);
         }
         true
     }
@@ -659,11 +678,21 @@ mod tests {
         let Ok(mut child) = command.spawn() else {
             panic!("sh must start");
         };
-        thread::sleep(Duration::from_millis(200));
-        assert!(alive(marker), "the child must run");
+        assert!(
+            wait_for_descendant(child.id(), GONE_LIMIT),
+            "the child must run"
+        );
         kill_tree_with(child.id(), None);
         let _ = child.wait();
         assert!(gone_within(marker, GONE_LIMIT), "the child must be gone");
+    }
+
+    #[test]
+    fn offline_matches_offline_and_frozen_flags() {
+        assert!(offline(&["--offline".to_owned()]));
+        assert!(offline(&["--frozen".to_owned()]));
+        assert!(!offline(&["--locked".to_owned()]));
+        assert!(!offline(&[]));
     }
 
     #[test]

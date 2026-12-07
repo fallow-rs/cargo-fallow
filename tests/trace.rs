@@ -260,6 +260,19 @@ fn a_deps_trace_of_an_unused_dependency_shows_the_finding() {
         .collect();
     assert_eq!(rules, ["unused-dependency"], "{trace:#}");
     assert_eq!(trace["is_used"], true, "mid uses it");
+    let used: Vec<String> = trace["declarations"]
+        .as_array()
+        .expect("declarations")
+        .iter()
+        .map(|entry| {
+            format!(
+                "{} {}",
+                entry["package"].as_str().unwrap_or_default(),
+                entry["used"]
+            )
+        })
+        .collect();
+    assert_eq!(used, ["app false", "mid true"], "{trace:#}");
 }
 
 #[test]
@@ -401,27 +414,4 @@ fn a_visibility_trace_follows_the_kinds_of_the_configuration() {
         Value::Array(Vec::new()),
         "{trace:#}"
     );
-}
-
-#[test]
-fn a_deps_trace_marks_which_declaration_the_code_uses() {
-    let dir = workspace(&[(
-        "app/Cargo.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
-         [dependencies]\nmid = { path = \"../mid\" }\nbase = { path = \"../base\" }\n",
-    )]);
-    let (_, trace) = run(&dir, &["deps", "--offline", "--trace", "base"]);
-    let used: Vec<String> = trace["declarations"]
-        .as_array()
-        .expect("declarations")
-        .iter()
-        .map(|entry| {
-            format!(
-                "{} {}",
-                entry["package"].as_str().unwrap_or_default(),
-                entry["used"]
-            )
-        })
-        .collect();
-    assert_eq!(used, ["app false", "mid true"], "{trace:#}");
 }

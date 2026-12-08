@@ -9,8 +9,8 @@
 //! unless `--weight` gives another. `--weight time` reads each baseline time and
 //! refuses a report that has no times instead of guessing.
 
-use std::fs::File;
-use std::io::Read;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::Path;
 
 use serde_json::Value;
@@ -22,6 +22,9 @@ use crate::mutation::report::KIND;
 /// The largest saved report file that `--from-report` reads (128 MiB).
 const MAX_REPORT_BYTES: u64 = 128 * 1024 * 1024;
 
+/// The error message when `--from-report` points to a directory.
+const DIRECTORY_ERROR: &str = "path is a directory";
+
 /// Reads a saved report file up to [`MAX_REPORT_BYTES`].
 ///
 /// # Errors
@@ -32,11 +35,21 @@ pub fn read_report(path: &Path) -> Result<String, String> {
     read_report_with_limit(path, MAX_REPORT_BYTES)
 }
 
+fn open_report_error(path: &Path, err: &io::Error) -> String {
+    // On Windows, `File::open` fails on a directory with `PermissionDenied`
+    // before `file.metadata()` can run.
+    if fs::metadata(path).is_ok_and(|meta| meta.is_dir()) {
+        DIRECTORY_ERROR.to_owned()
+    } else {
+        err.to_string()
+    }
+}
+
 fn read_report_with_limit(path: &Path, limit: u64) -> Result<String, String> {
-    let file = File::open(path).map_err(|err| err.to_string())?;
+    let file = File::open(path).map_err(|err| open_report_error(path, &err))?;
     let meta = file.metadata().map_err(|err| err.to_string())?;
     if meta.is_dir() {
-        return Err("path is a directory".to_owned());
+        return Err(DIRECTORY_ERROR.to_owned());
     }
     if meta.is_file() && meta.len() > limit {
         return Err(format!("the report is larger than {limit} bytes"));
@@ -295,7 +308,7 @@ mod tests {
     fn read_report_refuses_directory_oversized_and_invalid_utf8() {
         let dir = tempfile::tempdir().expect("create a temporary directory");
         let dir_err = read_report_with_limit(dir.path(), 64).expect_err("directory is refused");
-        assert!(dir_err.contains("directory"), "{dir_err}");
+        assert_eq!(dir_err, DIRECTORY_ERROR);
 
         let large = dir.path().join("large.json");
         std::fs::write(&large, vec![b' '; 65]).expect("write large file");
@@ -309,5 +322,23 @@ mod tests {
 
         let missing = dir.path().join("missing.json");
         assert!(read_report_with_limit(&missing, 64).is_err());
+    }
+
+    #[test]
+    fn open_report_error_identifies_directories_and_preserves_other_errors() {
+        let dir = tempfile::tempdir().expect("create a temporary directory");
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        assert_eq!(open_report_error(dir.path(), &denied), DIRECTORY_ERROR);
+
+        let file = dir.path().join("report.json");
+        fs::write(&file, "{}").expect("write report file");
+        assert_eq!(open_report_error(&file, &denied), denied.to_string());
+
+        let missing = dir.path().join("missing.json");
+        let not_found = io::Error::from(io::ErrorKind::NotFound);
+        assert_eq!(
+            open_report_error(&missing, &not_found),
+            not_found.to_string()
+        );
     }
 }

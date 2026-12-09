@@ -11,6 +11,80 @@ it.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
+### Added
+
+- `cargo fallow mutants --exclude <ID>` runs no test with the mutant of that id
+  and gives it the status `excluded`. No gate counts an excluded mutant. The
+  flag can repeat. Thanks @arvidtorbjoernsen for the contribution.
+
+- `cargo fallow mutants` now generates return-value mutants for references,
+  arrays and `impl Iterator`. It also mutates match guards in matches with no
+  catch-all arm. It adds `deleted-struct-field` for struct expressions with a
+  base, and mutates closure bodies in `const` and `static` items. Thanks
+  @arvidtorbjoernsen for the contribution.
+
+- `cargo fallow mutants --kill-matrix` runs each selected test of a mutant to
+  its end and records every test that kills it. Each row gets `killers`, and
+  the report gets `kill_matrix` with per-test kills, unique kills, and
+  redundant test candidates. An incomplete matrix gives no candidate. Thanks
+  @arvidtorbjoernsen for the contribution.
+
+- `cargo fallow mutants --kill-matrix` adds `own_lines` to `kill_matrix`: the
+  number of lines outside test code that only each test executes. The human
+  output shows the count beside each candidate. Thanks @arvidtorbjoernsen for
+  the contribution.
+
+- The kill matrix gives a removal proposal: the tests to remove together, and
+  for each one the kept tests that kill its mutants. `--keep <TEST>` keeps each
+  test whose name contains the value.
+- Each test of the kill matrix gets its time. `--weight time` picks the kept
+  tests by the mutants that they kill for each millisecond of their time.
+- `cargo fallow mutants --from-report <PATH>` makes the proposal again from the
+  JSON report of a `--kill-matrix` run, with other `--keep` or `--weight`
+  values. It compiles nothing and runs no test. Thanks @arvidtorbjoernsen for
+  the contribution.
+
+### Changed
+
+- cargo-fallow now uses `fallow-report-protocol` 3.44. The dependency tree no
+  longer contains the unmaintained `chrono` crate.
+
+- `cargo fallow mutants --kill-matrix` keeps the kill matrix complete when a
+  timeout, runtime error or flaky mutant has a known set of selected tests.
+  The report lists those mutants in `kill_matrix.undecided` and their tests in
+  `kill_matrix.inconclusive`. Inconclusive tests are not candidates, and the
+  removal proposal keeps each one with kills. Thanks @arvidtorbjoernsen for the
+  contribution.
+
+- `cargo fallow mutants --kill-matrix` keeps the kill matrix complete when
+  `--exclude` names a mutant that the coverage map selects tests for. Only those
+  tests are inconclusive, as for a timeout, and the other tests can be
+  candidates. Without a map, or when the map selects each test, the matrix is
+  still incomplete. Thanks @arvidtorbjoernsen for the contribution.
+
+### Fixed
+
+- The coverage map of `cargo fallow mutants` gives the profile of a test that
+  starts a binary with an empty environment to that test. Before, a test that
+  ran at the same time could take the profile. A mutant that the binary test
+  kills could then survive. Thanks @arvidtorbjoernsen for the fix.
+
+- `cargo fallow mutants` no longer treats an `x @ pat` match arm as a
+  catch-all. A match with no other catch-all arm no longer gets deleted arms
+  that do not compile. Thanks @arvidtorbjoernsen for the fix.
+
+- `cargo fallow visibility` no longer reports `dead-public` for an item that
+  only a format string captures, as in `format!("{label:>width$}")`. A string
+  in macro tokens or an attribute now counts its captured names. Thanks
+  @arvidtorbjoernsen for the fix.
+
+### Security
+
+- cargo-fallow now uses `serde_json` 1.0.157, which fixes RUSTSEC-2026-0649
+  and RUSTSEC-2026-0650.
+
 ## [0.5.0] - 2026-11-19
 
 ### Added

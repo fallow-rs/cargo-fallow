@@ -1,4 +1,0 @@
-### Security
-
-- cargo-fallow now uses `serde_json` 1.0.157, which fixes RUSTSEC-2026-0649
-  and RUSTSEC-2026-0650.

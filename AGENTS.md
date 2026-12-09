@@ -4,14 +4,24 @@ This file is the router for agents and contributors. Keep it short.
 
 ## Start here
 
-1. Read `README.md` for the CLI contract, and `docs/` for each command.
-2. Read `CONTRIBUTING.md` for the build, the checks and the DCO.
-3. Load the workflow from `.agents/skills/<name>/SKILL.md`. Each objective
+1. `README.md` has the CLI contract. `docs/README.md` lists the page of each
+   command. `CONTRIBUTING.md` has the build, the gates and the DCO. Read the
+   part that the task needs.
+2. Load the workflow from `.agents/skills/<name>/SKILL.md`. Each objective
    goes through `implement`, `review`, `ship` and `sweep`. The objective is
    done only when the definition of done in `implement` is true.
 
+The pull request, the hooks, green CI on the merged commit and a clean
+worktree always apply. They protect `main` and other sessions. The
+independent reviewer and the corpus check catch analysis and contract errors.
+Use them when the change touches `src/`, the JSON, SARIF or CodeClimate
+output, `action/`, `ci/` or a workflow. For a docs, comment or config change,
+skip them and say so in the report.
+
 Before you edit, check the branch and the worktree. Other agents can work in
-the same checkout. Read a file again immediately before you edit it.
+the same checkout. When an edit fails or a file looks different, another
+session changed it. Read it again and keep that change. `.plans/` is ignored
+task state. Do not commit it.
 
 ## Architecture
 
@@ -42,7 +52,8 @@ cargo metadata -> workspace model -> gates -> report -> render
   the module graph and `cargo metadata` with the resolve.
 - `src/visibility/` holds the `visibility` command. `precise/` holds
   `--precise` mode: a worker process on the `ra_ap_*` crates, behind the
-  `precise` Cargo feature. Keep each `ra_ap_*` crate on one version.
+  `precise` Cargo feature. Keep each `ra_ap_*` crate on one version, because
+  the crates release together and the API can change in each release.
 - `src/structure/` holds the `boundaries`, `size`, `complexity` and `dupes`
   commands. `src/structure/mod.rs` lists its parts. Their configuration is
   under `[workspace.metadata.fallow]`. `src/structure/git.rs` spawns `git` for
@@ -62,16 +73,10 @@ Internal parts are modules, not crates. Shared wire types come from
 - Exit `2` for invalid input or an execution error.
 - With `--format json`, an error is a JSON error document on stdout.
 - Output paths are relative to the workspace root, with `/` separators.
-- The package never installs a binary named `fallow`.
+- The package never installs a binary named `fallow`. That name belongs to
+  fallow for TypeScript and JavaScript.
 
 ## Validation
-
-```bash
-cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
-cargo deny check
-```
 
 The Quality gates section in `CONTRIBUTING.md` lists every gate.
 `hk run pre-commit --all` and `hk run pre-push --all < /dev/null` run the

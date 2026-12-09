@@ -9,13 +9,14 @@ description: Research, test, implement, document and validate a cargo-fallow fea
 Deliver the change through the lifecycle of this repository:
 `implement`, then `review`, then `ship`, then `sweep`.
 
-1. Read `AGENTS.md`, `CONTRIBUTING.md` and the page in `docs/` of each
-   command that the change touches.
+1. Read the page in `docs/` of each command that the change touches.
+   `CONTRIBUTING.md` has the gates and the test keep bar.
 2. Check the branch, the worktree, the open pull requests and `origin/main`.
    Other workers can use the same checkout. Make a worktree from the newest
    `origin/main` with a branch `<type>/<slug>`. The type is a conventional
    commit type.
-3. Look at how fallow does the same thing for TypeScript. Keep its names,
+3. For a new command, flag, JSON field or exit code, look at how fallow
+   does the same thing for TypeScript. Keep its names,
    flags, JSON fields and exit codes where they make sense for Rust.
 4. Prove the fix or feature first. For a bug, get a command or temporary test
    that fails before you change the code. Commit a permanent test only when it
@@ -35,20 +36,11 @@ Deliver the change through the lifecycle of this repository:
    user can see. The check reads only the top level of `changelog.d/`, so
    the name has no `/`. Do not edit `CHANGELOG.md`. `changelog.d/README.md` gives
    the format.
-9. Run the gates:
-
-   ```bash
-   cargo fmt --check
-   cargo clippy --all-targets --locked -- -D warnings
-   cargo nextest run --locked
-   npm run lint:js && npm run fmt:js:check && npm run test:scripts
-   npm run check:agent-adapters
-   node scripts/changelog-fragments.mjs check --base origin/main
-   node scripts/check-file-size.mjs --base origin/main
-   ```
-
-   The Quality gates table in `CONTRIBUTING.md` lists every other gate.
-   Run each gate of that table that the change touches.
+9. Run `cargo nextest run --locked`, and `npm run test:scripts` when a
+   script changed. The pre-commit and pre-push hooks run the other gates of
+   the Quality gates table in `CONTRIBUTING.md`. When the hooks are not
+   installed, run `hk run pre-commit --all`. Run a gate with no hook by hand
+   only when the change touches it.
 10. Commit signed with `git commit -S -s` and a conventional prefix. Push
     and open a pull request. Write each open item in the body.
 11. Continue with `review`, `ship` and `sweep` in the same session. Do not

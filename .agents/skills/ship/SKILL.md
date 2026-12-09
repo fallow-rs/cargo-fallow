@@ -20,8 +20,8 @@ description: Merge reviewed cargo-fallow work to main with pinned auto-merge, wa
 
    The pin stops the merge when someone pushes a commit that you did not
    review. The required checks are `CI` and `Action checks passed`.
-4. Wait for the checks in the foreground: run `gh pr checks <N>` in a shell
-   loop, one call every 2 minutes. Fix each failure, push, and arm the
+4. Wait until each check is complete, for example with
+   `gh pr checks <N> --watch`. Fix each failure, push, and arm the
    merge again. A check that is not required, for example `Commitlint`,
    must also pass. When it fails, remove the auto-merge with
    `gh pr merge <N> --disable-auto` until the fix is pushed.
@@ -30,6 +30,8 @@ description: Merge reviewed cargo-fallow work to main with pinned auto-merge, wa
    on `main` passes: `gh run list --commit <SHA>`, then
    `gh run watch <run ID> --exit-status`. A failure there needs a new pull
    request through `review` and `ship`.
+6. Remove the worktree with `git worktree remove` and delete the local
+   branch.
 
 ## In a T3 Code thread
 
@@ -46,8 +48,6 @@ request merges (pingdotgg/t3code#25160). So steps 3 and 4 change:
      comes when the check appears.
 3. For step 5, run `gh run watch <run ID> --exit-status` in the
    background and wait for it with `t3_background_wait`.
-6. Remove the worktree with `git worktree remove` and delete the local
-   branch.
 
 ## Release
 

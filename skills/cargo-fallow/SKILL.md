@@ -54,7 +54,8 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 5. Each finding has `id`, `check`, `rule`, `severity`, `location` and
    `actions`. Use the `actions` array. Do not invent a fix.
 6. Always run `cargo fallow fix --dry-run --format json --quiet` before a
-   fix, and show the edits to the user. Apply them with
+   fix, and show the edits to the user. The fix edits source files of the
+   user. Apply them with
    `cargo fallow fix --yes` only after the user agrees. `-p <NAME>` limits
    the edits to one package. Run `cargo check` after the edits.
 7. All output paths are relative to the workspace root.

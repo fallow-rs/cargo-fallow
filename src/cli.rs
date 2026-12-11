@@ -129,6 +129,8 @@ pub enum Parsed {
     Hooks(crate::hooks::Command),
     /// Run one `agent` subcommand.
     Agent(crate::agent::Command),
+    /// Run one `tests` subcommand.
+    Tests(crate::affected::Command),
     /// Stop with this exit code. The parser already wrote its output.
     Exit(u8),
 }
@@ -228,6 +230,14 @@ enum Command {
     /// unless you give `--force`.
     #[command(subcommand)]
     Agent(crate::agent::Command),
+    /// Run only the tests that a change can affect.
+    ///
+    /// `map` runs each test once with coverage and writes a map from each
+    /// function to the tests that run it. `select` compares the working tree
+    /// with the commit of the newest map and prints the tests to run, also as
+    /// a nextest filter expression.
+    #[command(subcommand)]
+    Tests(crate::affected::Command),
     /// Kill the test processes when the parent process dies. The memory guard
     /// starts this command.
     #[command(hide = true, name = "mutation-watchdog")]
@@ -763,6 +773,7 @@ pub fn parse(args: &[OsString]) -> Parsed {
             Some(Command::Schema) => Parsed::Schema,
             Some(Command::Hooks(command)) => Parsed::Hooks(command),
             Some(Command::Agent(command)) => Parsed::Agent(command),
+            Some(Command::Tests(command)) => Parsed::Tests(command),
             Some(Command::MutationWatchdog {
                 roots,
                 sweep,

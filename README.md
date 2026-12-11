@@ -59,6 +59,7 @@ compile the workspace first.
 | Do large files grow? | [Line limits for files and functions](docs/structure.md), and a growth gate against a base ref | `cargo fallow size` |
 | Which public API does a change remove? | [Added, removed and changed items of each published library](docs/api.md) against a base ref | `cargo fallow api --base <REF>` |
 | Do the tests detect a code change? | [Mutation testing](docs/mutation-testing.md) with test selection from a coverage map (opt-in, runs the tests) | `cargo fallow mutants` |
+| Which tests can a change affect? | [A map from each function to the tests that run it](docs/test-selection.md), and a nextest filter for the changes since the map (opt-in, runs the tests) | `cargo fallow tests select` |
 
 `cargo fallow check` runs all the static checks and writes one report with a
 health score. It reads `cargo metadata` one time and parses each file one time
@@ -340,6 +341,7 @@ skill against `cargo fallow --help`.
 | [Structure checks](docs/structure.md) | `boundaries`, `size`, `complexity` and `dupes` |
 | [API changes](docs/api.md) | `api --base <REF>` |
 | [Mutation testing](docs/mutation-testing.md) | `mutants`: tiers, status, test selection and safety |
+| [Test selection](docs/test-selection.md) | `tests map` and `tests select`: run only the tests that a change can affect |
 | [Trace](docs/trace.md) | `--trace` of `visibility`, `deps` and `dupes`, to see why a check reports one item or does not |
 | [Output formats](docs/output.md) | Each format, the JSON Schema, `explain` and the exit codes |
 | [Hooks](docs/hooks.md) | The agent gate of Claude Code and Codex, and the git pre-commit hook |

@@ -199,7 +199,7 @@ fn parse_unified(text: &str) -> ParsedDiff {
 }
 
 /// The `(start, count)` pairs of a hunk header: `@@ -1,2 +3,4 @@ context`.
-fn hunk_counts(line: &str) -> Option<((u32, u32), (u32, u32))> {
+pub fn hunk_counts(line: &str) -> Option<((u32, u32), (u32, u32))> {
     let rest = line.strip_prefix("@@ -")?;
     let (old, rest) = rest.split_once(" +")?;
     let (new, _) = rest.split_once(" @@")?;

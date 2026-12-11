@@ -1,0 +1,202 @@
+//! Black-box tests of `tests select` on a git repository with a written map.
+#![cfg(unix)]
+#![expect(
+    clippy::expect_used,
+    reason = "a test fails loudly when its setup does not work"
+)]
+
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+use serde_json::{Value, json};
+
+const BIN: &str = env!("CARGO_BIN_EXE_cargo-fallow");
+
+const LIB: &str =
+    "pub fn parse(text: &str) -> usize {\n    text.len()\n}\n\npub fn unused() -> u8 {\n    1\n}\n";
+
+fn write(root: &Path, path: &str, text: &str) {
+    let full = root.join(path);
+    fs::create_dir_all(full.parent().expect("a parent")).expect("create a folder");
+    fs::write(full, text).expect("write a file");
+}
+
+fn git(root: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("run git");
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// A workspace with `core` and `cli`, where `cli` depends on `core`, one commit,
+/// and a map of that commit. `parse` (lines 1-3) runs one test of each package,
+/// `unused` (lines 5-7) runs no test.
+fn repo() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let root = dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"3\"\n",
+    );
+    write(
+        root,
+        "crates/core/Cargo.toml",
+        "[package]\nname = \"core\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    write(root, "crates/core/src/lib.rs", LIB);
+    write(
+        root,
+        "crates/cli/Cargo.toml",
+        "[package]\nname = \"cli\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\ncore = { path = \"../core\" }\n",
+    );
+    write(root, "crates/cli/src/main.rs", "fn main() {}\n");
+    write(root, ".gitignore", "target/\nmap.json\n");
+    git(root, &["init", "-q"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "start"]);
+    let commit = git(root, &["rev-parse", "HEAD"]);
+    let map = json!({
+        "format": 1,
+        "commit": commit,
+        "rustc": "",
+        "packages": { "core": "core", "cli::integration": "cli" },
+        "tests": [
+            { "binary_id": "core", "name": "tests::parses" },
+            { "binary_id": "cli::integration", "name": "runs" },
+        ],
+        "unmapped": [],
+        "files": {
+            "crates/core/src/lib.rs": {
+                "functions": [[1, 3], [5, 7]],
+                "tests": [[0, 1], []],
+            },
+        },
+    });
+    write(root, "map.json", &map.to_string());
+    (dir, commit)
+}
+
+fn select(root: &Path, extra: &[&str]) -> Output {
+    Command::new(BIN)
+        .args([
+            "fallow",
+            "tests",
+            "select",
+            "--map",
+            "map.json",
+            "--offline",
+        ])
+        .args(extra)
+        .current_dir(root)
+        .output()
+        .expect("run cargo-fallow")
+}
+
+fn report(root: &Path) -> Value {
+    let output = select(root, &["--format", "json"]);
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).expect("a JSON report")
+}
+
+#[test]
+fn a_change_in_a_function_selects_the_tests_that_run_it() {
+    let (dir, commit) = repo();
+    write(
+        dir.path(),
+        "crates/core/src/lib.rs",
+        &LIB.replace("text.len()", "text.len() + 1"),
+    );
+    let report = report(dir.path());
+    assert_eq!(report["kind"], "tests-select");
+    assert_eq!(report["commit"], commit.as_str());
+    assert_eq!(report["all"], false);
+    assert_eq!(report["packages"], json!([]));
+    assert_eq!(
+        report["tests"],
+        json!([
+            { "binary_id": "cli::integration", "name": "runs" },
+            { "binary_id": "core", "name": "tests::parses" },
+        ])
+    );
+    assert_eq!(report["files"][0]["outcome"], "tests");
+    let filter = select(dir.path(), &["--print-filter"]);
+    assert_eq!(
+        String::from_utf8_lossy(&filter.stdout).trim(),
+        "(binary_id(=cli::integration) & test(=runs)) | (binary_id(=core) & test(=tests::parses))"
+    );
+}
+
+#[test]
+fn a_change_in_a_function_that_no_test_runs_selects_no_test() {
+    let (dir, _) = repo();
+    write(
+        dir.path(),
+        "crates/core/src/lib.rs",
+        &LIB.replace("    1\n", "    2\n"),
+    );
+    let report = report(dir.path());
+    assert_eq!(report["tests"], json!([]));
+    assert_eq!(report["filter"], "none()");
+}
+
+#[test]
+fn a_new_file_selects_its_package_and_its_dependents() {
+    let (dir, _) = repo();
+    write(
+        dir.path(),
+        "crates/core/src/extra.rs",
+        "pub fn extra() {}\n",
+    );
+    let report = report(dir.path());
+    assert_eq!(report["packages"], json!(["cli", "core"]));
+    assert_eq!(report["filter"], "package(=cli) | package(=core)");
+}
+
+#[test]
+fn a_changed_file_outside_each_package_selects_every_test() {
+    let (dir, _) = repo();
+    write(dir.path(), "README.md", "# Notes\n");
+    let report = report(dir.path());
+    assert_eq!(report["all"], true);
+    assert_eq!(report["filter"], "all()");
+}
+
+#[test]
+fn a_comment_selects_no_test_and_a_committed_change_counts() {
+    let (dir, _) = repo();
+    write(
+        dir.path(),
+        "crates/core/src/lib.rs",
+        &format!("// A note.\n{LIB}"),
+    );
+    git(dir.path(), &["commit", "-q", "-am", "note"]);
+    let report = report(dir.path());
+    assert_eq!(report["files"][0]["outcome"], "comments-only");
+    assert_eq!(report["filter"], "none()");
+}
+
+#[test]
+fn no_cached_map_is_an_error_with_a_code() {
+    let (dir, _) = repo();
+    let output = Command::new(BIN)
+        .args(["fallow", "tests", "select", "--format", "json", "--offline"])
+        .current_dir(dir.path())
+        .output()
+        .expect("run cargo-fallow");
+    assert_eq!(output.status.code(), Some(2));
+    let error: Value = serde_json::from_slice(&output.stdout).expect("a JSON error");
+    assert_eq!(error["code"], "CARGO_FALLOW_NO_TEST_MAP");
+}

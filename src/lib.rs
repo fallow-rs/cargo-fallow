@@ -9,6 +9,7 @@
 // `.clippy.toml`.
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+mod affected;
 mod agent;
 mod api;
 mod attrs;
@@ -94,6 +95,7 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
         }
         Parsed::Hooks(command) => hooks::run(&command),
         Parsed::Agent(command) => agent::run(&command),
+        Parsed::Tests(command) => affected::run(&command),
         Parsed::Schema => match render::write_stdout(schema::text().trim_end()) {
             Ok(()) => EXIT_OK,
             Err(err) => {
@@ -118,6 +120,7 @@ fn refuse_badge(parsed: &Parsed) -> Option<u8> {
         Parsed::Explain(args) => args.format(),
         Parsed::Init(args) => args.format(),
         Parsed::Structure(command) => command.format(),
+        Parsed::Tests(command) => command.format(),
         _ => return None,
     };
     (format == cli::Format::Badge).then(|| {

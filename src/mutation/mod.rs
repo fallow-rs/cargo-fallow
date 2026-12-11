@@ -31,8 +31,8 @@
 //!   copies, [`run`] is the entry point, and [`report`] holds the output.
 
 mod cache;
-mod coverage;
-mod diff;
+pub mod coverage;
+pub mod diff;
 mod engine;
 mod files;
 pub mod guard;

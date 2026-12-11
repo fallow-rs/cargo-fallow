@@ -35,6 +35,11 @@ pub enum ErrorCode {
     /// `fix` cannot apply its edits, or the workspace does not load after the
     /// edits. The command wrote back the old bytes of each file.
     FixFailed,
+    /// `tests select` found no test map for an ancestor of `HEAD`.
+    NoTestMap,
+    /// `tests map` cannot build the map: the workspace does not build, a tool
+    /// is missing, or a file operation or a process failed.
+    TestMapFailed,
 }
 
 impl ErrorCode {
@@ -51,6 +56,8 @@ impl ErrorCode {
             Self::PreciseFailed => "CARGO_FALLOW_PRECISE_FAILED",
             Self::NoCachedMap => "CARGO_FALLOW_NO_CACHED_MAP",
             Self::FixFailed => "CARGO_FALLOW_FIX_FAILED",
+            Self::NoTestMap => "CARGO_FALLOW_NO_TEST_MAP",
+            Self::TestMapFailed => "CARGO_FALLOW_TEST_MAP_FAILED",
         }
     }
 }

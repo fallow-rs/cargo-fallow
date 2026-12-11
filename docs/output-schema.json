@@ -74,6 +74,12 @@
       "$ref": "#/$defs/document-agent-status"
     },
     {
+      "$ref": "#/$defs/document-tests-map"
+    },
+    {
+      "$ref": "#/$defs/document-tests-select"
+    },
+    {
       "$ref": "#/$defs/document-error"
     }
   ],
@@ -3867,6 +3873,83 @@
       ],
       "description": "A hook manager that owns the git hooks."
     },
+    "MapReport": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the document shape."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Always `tests-map`."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "commit": {
+          "type": "string",
+          "description": "The commit that the map describes."
+        },
+        "map": {
+          "type": "string",
+          "description": "The path of the cached map."
+        },
+        "tests": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The tests with data."
+        },
+        "unmapped": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The tests with no usable data. Each selection runs them."
+        },
+        "files": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The source files with a function in the map."
+        },
+        "functions": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The functions in the map."
+        },
+        "lost_profiles": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The coverage profiles that child processes wrote under the default name\nand the build deleted. A test that starts a child with an empty\nenvironment loses the lines of the child, so the map can miss tests for\nthose lines."
+        },
+        "elapsed_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The time of the build in milliseconds."
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "version",
+        "commit",
+        "map",
+        "tests",
+        "unmapped",
+        "files",
+        "functions",
+        "lost_profiles",
+        "elapsed_ms"
+      ],
+      "description": "The report of `tests map`."
+    },
     "MapSource": {
       "oneOf": [
         {
@@ -5559,6 +5642,77 @@
       ],
       "description": "The health part of a run with a scope."
     },
+    "SelectReport": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the document shape."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Always `tests-select`."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "commit": {
+          "type": "string",
+          "description": "The commit of the map. The diff starts from this commit."
+        },
+        "all": {
+          "type": "boolean",
+          "description": "True when the change selects every test."
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The packages whose tests all run."
+        },
+        "tests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TestId"
+          },
+          "description": "The single tests to run, outside those packages."
+        },
+        "unmapped": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The tests in `tests` that run because the map has no data for them."
+        },
+        "filter": {
+          "type": "string",
+          "description": "The nextest filter expression of the selection."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TestsSelectFile"
+          },
+          "description": "What each changed file selects."
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "version",
+        "commit",
+        "all",
+        "packages",
+        "tests",
+        "unmapped",
+        "filter",
+        "files"
+      ],
+      "description": "The report of `tests select`."
+    },
     "SelectionInfo": {
       "type": "object",
       "properties": {
@@ -6157,6 +6311,24 @@
       ],
       "description": "One target of a member."
     },
+    "TestId": {
+      "type": "object",
+      "properties": {
+        "binary_id": {
+          "type": "string",
+          "description": "The nextest binary id, for example `my-crate` or `my-crate::integration`."
+        },
+        "name": {
+          "type": "string",
+          "description": "The test name inside the binary, for example `parse::tests::empty`."
+        }
+      },
+      "required": [
+        "binary_id",
+        "name"
+      ],
+      "description": "One test, as nextest names it."
+    },
     "TestRun": {
       "type": "object",
       "properties": {
@@ -6174,6 +6346,58 @@
         "doc"
       ],
       "description": "The two suites of one tree."
+    },
+    "TestsSelectFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The path from the workspace root."
+        },
+        "outcome": {
+          "$ref": "#/$defs/TestsSelectOutcome",
+          "description": "What the file selects."
+        },
+        "tests": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of single tests that the file adds."
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The packages whose tests the file adds, before the packages that depend\non them."
+        }
+      },
+      "required": [
+        "path",
+        "outcome",
+        "tests"
+      ],
+      "description": "The selection of one file, for the report."
+    },
+    "TestsSelectOutcome": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "tests",
+          "description": "The changed lines are in known functions. The file adds the tests that\nrun them, which can be no test."
+        },
+        {
+          "type": "string",
+          "const": "package",
+          "description": "The map cannot tell. The file adds the tests of each package in\n`packages` and of each package that depends on one."
+        },
+        {
+          "type": "string",
+          "const": "all",
+          "description": "The file selects every test."
+        }
+      ],
+      "description": "The selection of one file."
     },
     "Tier": {
       "oneOf": [
@@ -7507,6 +7731,12 @@
           }
         }
       ]
+    },
+    "document-tests-map": {
+      "$ref": "#/$defs/MapReport"
+    },
+    "document-tests-select": {
+      "$ref": "#/$defs/SelectReport"
     },
     "document-visibility": {
       "allOf": [

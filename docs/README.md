@@ -17,6 +17,7 @@ for each command.
 | [API changes](api.md) | `api --base <REF>` |
 | [Trace](trace.md) | `--trace` of `visibility`, `deps` and `dupes`, to see why a check reports one item or does not |
 | [Mutation testing](mutation-testing.md) | `mutants`: tiers, status, test selection and safety |
+| [Test selection](test-selection.md) | `tests map` and `tests select`: run only the tests that a change can affect |
 | [Output formats](output.md) | Each format, the JSON Schema, `explain` and the exit codes |
 | [Hooks](hooks.md) | The agent gate of Claude Code and Codex, and the git pre-commit hook |
 | [GitHub Action](../action/README.md) | Inputs, outputs and install methods of the action |

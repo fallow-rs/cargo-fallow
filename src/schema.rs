@@ -17,7 +17,7 @@ const SCHEMA_ID: &str =
 
 /// The JSON documents, keyed by the name of their definition: the `kind` of a
 /// report, or a name for a document with no `kind`.
-const DOCUMENTS: [&str; 24] = [
+const DOCUMENTS: [&str; 26] = [
     "check",
     "deps",
     "fix",
@@ -41,6 +41,8 @@ const DOCUMENTS: [&str; 24] = [
     "hooks-status",
     "agent",
     "agent-status",
+    "tests-map",
+    "tests-select",
     "error",
 ];
 
@@ -80,7 +82,7 @@ pub fn document() -> Value {
 
 /// The documents with no `kind` and no `language` member, or with a `kind`
 /// that the type gives and no `language`.
-const NO_KIND: [&str; 8] = [
+const NO_KIND: [&str; 10] = [
     "baseline",
     "explain",
     "error",
@@ -89,6 +91,8 @@ const NO_KIND: [&str; 8] = [
     "hooks-status",
     "agent",
     "agent-status",
+    "tests-map",
+    "tests-select",
 ];
 
 /// The document schema with the fixed `kind` and `language` of the document.
@@ -213,6 +217,8 @@ fn setup_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
         "hooks-status" => generator.subschema_for::<crate::hooks::install::HooksStatus>(),
         "agent" => generator.subschema_for::<crate::agent::AgentReport>(),
         "agent-status" => generator.subschema_for::<crate::agent::AgentStatus>(),
+        "tests-map" => generator.subschema_for::<crate::affected::MapReport>(),
+        "tests-select" => generator.subschema_for::<crate::affected::SelectReport>(),
         _ => generator.subschema_for::<fallow_report_protocol::ErrorOutput>(),
     }
 }

@@ -49,6 +49,18 @@ pub struct Tools {
     cov: PathBuf,
 }
 
+impl Tools {
+    /// The path of `llvm-profdata`.
+    pub fn profdata(&self) -> &Path {
+        &self.profdata
+    }
+
+    /// The path of `llvm-cov`.
+    pub fn cov(&self) -> &Path {
+        &self.cov
+    }
+}
+
 /// The output of `rustc -vV` in `dir`, so that the toolchain file of the project
 /// applies. The value is empty when the call fails.
 pub fn rustc_version(dir: &Path) -> String {

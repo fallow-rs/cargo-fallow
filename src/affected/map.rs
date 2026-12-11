@@ -63,88 +63,91 @@ pub struct TestMap {
 pub enum Change {
     /// The change edits or removes the lines of the closed range.
     Lines(LineRange),
-    /// The change adds lines after this line, and before the next line.
+    /// The change adds lines after this line, and before the next line. Line 0
+    /// means the start of the file.
     Insertion(u32),
-}
-
-impl Change {
-    /// The lines that must be in a known function: the edited lines, or the
-    /// line before and the line after an insertion.
-    const fn bounds(self) -> LineRange {
-        match self {
-            Self::Lines(range) => range,
-            Self::Insertion(after) => (after, after.saturating_add(1)),
-        }
-    }
-
-    /// True when the change is inside the body of the function `inner`: a
-    /// first or last line can hold code of the outer function too, for example
-    /// the call that takes a closure.
-    const fn inside(self, (start, end): LineRange) -> bool {
-        match self {
-            Self::Lines((first, last)) => start < first && last < end,
-            Self::Insertion(after) => start <= after && after < end,
-        }
-    }
 }
 
 /// What the map knows about some lines of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LineTests {
-    /// The lines are outside each known function, so the map cannot tell which
-    /// tests run them.
+    /// The map cannot tell which tests the change affects.
     Unknown,
-    /// The lines are in known functions, and these tests run one of them. An
-    /// empty set means that no test runs these functions.
-    Tests(BTreeSet<u32>),
+    /// The change is in known functions. `tests` run one of them, and can be
+    /// empty when no test runs them. `functions` holds the range of each.
+    Tests {
+        /// The tests, as indexes into [`TestMap::tests`].
+        tests: BTreeSet<u32>,
+        /// The range of each touched function.
+        functions: Vec<LineRange>,
+    },
 }
 
 impl TestMap {
-    /// The tests that run a function that the change touches. A change in the
-    /// body of a nested function, for example a closure, selects only the tests
-    /// of the nested function. A change that no function holds in full is
-    /// [`LineTests::Unknown`]: it can change a type, a constant or an attribute,
-    /// and no counter sees that.
+    /// The tests that run a function that the change touches. The answer is
+    /// [`LineTests::Unknown`] for these changes:
+    ///
+    /// - A line outside each known function: it can change a type, a constant
+    ///   or an attribute, and no counter sees that.
+    /// - The first line of a function: the change can rename the function, and a
+    ///   renamed test has a name that the map does not know.
+    /// - An insertion that no single function holds on both sides: the new lines
+    ///   can be a new function, for example a new test.
     pub fn tests_on(&self, file: &str, change: Change) -> LineTests {
-        let (first, last) = change.bounds();
         let Some(found) = self.files.get(file) else {
             return LineTests::Unknown;
         };
-        let mut overlapping: Vec<(LineRange, usize)> = found
-            .functions
-            .iter()
-            .enumerate()
-            .filter(|(_, range)| range.0 <= last && first <= range.1)
-            .map(|(index, &range)| (range, index))
-            .collect();
-        overlapping.sort_unstable();
-        // The ranges must hold each line from `first` to `last`.
-        let mut next = u64::from(first);
-        for &((start, end), _) in &overlapping {
-            if u64::from(start) > next {
-                return LineTests::Unknown;
+        let touched: Vec<usize> = match change {
+            Change::Insertion(after) => {
+                let inside = |&(start, end): &LineRange| start <= after && after < end;
+                found
+                    .functions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, range)| inside(range))
+                    .map(|(index, _)| index)
+                    .collect()
             }
-            next = next.max(u64::from(end) + 1);
-        }
-        if next <= u64::from(last) {
+            Change::Lines((first, last)) => {
+                let touched: Vec<usize> = found
+                    .functions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, range)| range.0 <= last && first <= range.1)
+                    .map(|(index, _)| index)
+                    .collect();
+                let renames = touched.iter().any(|&index| {
+                    found
+                        .functions
+                        .get(index)
+                        .is_some_and(|range| first <= range.0 && range.0 <= last)
+                });
+                if renames || !holds_each_line(found, &touched, (first, last)) {
+                    return LineTests::Unknown;
+                }
+                touched
+            }
+        };
+        if touched.is_empty() {
             return LineTests::Unknown;
         }
-        let nested_holds = |outer: LineRange| {
-            overlapping.iter().any(|&(inner, _)| {
-                inner != outer && outer.0 <= inner.0 && inner.1 <= outer.1 && change.inside(inner)
-            })
-        };
-        let tests = overlapping
-            .iter()
-            .filter(|&&(range, _)| !nested_holds(range))
-            .filter_map(|&(_, index)| found.tests.get(index))
-            .flatten()
-            .copied()
-            .collect();
-        LineTests::Tests(tests)
+        LineTests::Tests {
+            tests: touched
+                .iter()
+                .filter_map(|&index| found.tests.get(index))
+                .flatten()
+                .copied()
+                .collect(),
+            functions: touched
+                .iter()
+                .filter_map(|&index| found.functions.get(index).copied())
+                .collect(),
+        }
     }
 
-    /// Reads a map file. A file of another layout version is an error.
+    /// Reads a map file. A file of another layout version, or a file whose data
+    /// does not fit together, is an error: a hole in the data must not become a
+    /// smaller selection.
     pub fn read(path: &Path) -> io::Result<Self> {
         let text = fs::read_to_string(path)?;
         let map: Self = serde_json::from_str(&text).map_err(io::Error::other)?;
@@ -154,7 +157,48 @@ impl TestMap {
                 map.format
             )));
         }
+        map.check().map_err(io::Error::other)?;
         Ok(map)
+    }
+
+    /// The first problem of the data, if any.
+    fn check(&self) -> Result<(), String> {
+        if !is_commit_id(&self.commit) {
+            return Err(format!(
+                "the map names `{}` as its commit, which is not a full commit id",
+                self.commit
+            ));
+        }
+        let count = self.tests.len();
+        for (file, functions) in &self.files {
+            if functions.functions.len() != functions.tests.len() {
+                return Err(format!(
+                    "the map has no test list for each function of `{file}`"
+                ));
+            }
+            let out_of_range = functions
+                .tests
+                .iter()
+                .flatten()
+                .any(|&index| index as usize >= count);
+            if out_of_range {
+                return Err(format!(
+                    "the map names a test that it does not list, in `{file}`"
+                ));
+            }
+        }
+        let unknown = self
+            .tests
+            .iter()
+            .chain(&self.unmapped)
+            .find(|test| !self.packages.contains_key(&test.binary_id));
+        if let Some(test) = unknown {
+            return Err(format!(
+                "the map has no package for the binary `{}`",
+                test.binary_id
+            ));
+        }
+        Ok(())
     }
 
     /// Writes the map as compact JSON, through a temporary file in the same
@@ -163,10 +207,33 @@ impl TestMap {
         let folder = path.parent().unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(folder)?;
         let text = serde_json::to_string(self).map_err(io::Error::other)?;
-        let partial = path.with_extension("json.partial");
+        let partial = path.with_extension(format!("json.{}.partial", std::process::id()));
         fs::write(&partial, text)?;
         fs::rename(&partial, path)
     }
+}
+
+/// True when the functions hold each line of the closed range.
+fn holds_each_line(found: &FileFunctions, touched: &[usize], (first, last): LineRange) -> bool {
+    let mut ranges: Vec<LineRange> = touched
+        .iter()
+        .filter_map(|&index| found.functions.get(index).copied())
+        .collect();
+    ranges.sort_unstable();
+    let mut next = u64::from(first);
+    for (start, end) in ranges {
+        if u64::from(start) > next {
+            return false;
+        }
+        next = next.max(u64::from(end) + 1);
+    }
+    next > u64::from(last)
+}
+
+/// True for a full git object id: 40 or 64 hex digits. A map file can come
+/// from another machine, so its commit must not reach git as a flag.
+pub fn is_commit_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// The path of the cached map of `commit` in the map folder.
@@ -188,80 +255,121 @@ mod tests {
                 tests: vec![vec![0], vec![1], vec![]],
             },
         );
+        let test = |name: &str| TestId {
+            binary_id: "core".to_owned(),
+            name: name.to_owned(),
+        };
         TestMap {
             format: MAP_FORMAT,
+            commit: COMMIT.to_owned(),
+            packages: BTreeMap::from([("core".to_owned(), "core".to_owned())]),
+            tests: vec![test("a"), test("b")],
             files,
             ..TestMap::default()
         }
     }
 
-    // `outer` spans lines 1-5 and runs test 0. The closure `inner` spans lines
-    // 2-4 inside it and runs test 1.
-    fn map_nested() -> TestMap {
-        let mut nested = map();
-        nested.files.insert(
-            "src/nested.rs".to_owned(),
-            FileFunctions {
-                functions: vec![(1, 5), (2, 4)],
-                tests: vec![vec![0], vec![1]],
-            },
-        );
-        nested
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    #[test]
+    fn a_map_whose_commit_is_not_a_commit_id_does_not_load() {
+        let folder = tempfile::tempdir().expect("a temporary directory");
+        let path = folder.path().join("map.json");
+        let bad = TestMap {
+            commit: "--output=/tmp/x".to_owned(),
+            ..map()
+        };
+        fs::write(
+            &path,
+            serde_json::to_string(&bad).expect("the map serializes"),
+        )
+        .expect("write the map");
+        assert!(TestMap::read(&path).is_err());
+        assert!(is_commit_id(COMMIT));
+        assert!(!is_commit_id("HEAD"));
+    }
+
+    fn tests(list: &[u32]) -> BTreeSet<u32> {
+        list.iter().copied().collect()
+    }
+
+    fn run(map: &TestMap, change: Change) -> Option<BTreeSet<u32>> {
+        match map.tests_on("src/lib.rs", change) {
+            LineTests::Tests { tests, .. } => Some(tests),
+            LineTests::Unknown => None,
+        }
     }
 
     #[test]
-    fn the_first_line_of_a_nested_function_selects_the_tests_of_both() {
-        assert_eq!(
-            map().tests_on("src/lib.rs", Change::Lines((3, 3))),
-            LineTests::Tests(BTreeSet::from([0, 1]))
-        );
-    }
-
-    #[test]
-    fn a_change_inside_a_nested_function_selects_only_its_tests() {
-        let map = map_nested();
-        let only_inner = LineTests::Tests(BTreeSet::from([1]));
-        assert_eq!(
-            map.tests_on("src/nested.rs", Change::Lines((3, 3))),
-            only_inner
-        );
-        assert_eq!(
-            map.tests_on("src/nested.rs", Change::Insertion(2)),
-            only_inner
-        );
-        assert_eq!(
-            map.tests_on("src/nested.rs", Change::Insertion(3)),
-            only_inner
-        );
-        let both = LineTests::Tests(BTreeSet::from([0, 1]));
-        assert_eq!(map.tests_on("src/nested.rs", Change::Lines((2, 3))), both);
-        assert_eq!(map.tests_on("src/nested.rs", Change::Lines((4, 4))), both);
-        // A line after the last line of the closure touches that line too.
-        assert_eq!(map.tests_on("src/nested.rs", Change::Insertion(4)), both);
+    fn a_line_in_nested_functions_selects_the_tests_of_each() {
+        assert_eq!(run(&map(), Change::Lines((4, 4))), Some(tests(&[0, 1])));
     }
 
     #[test]
     fn a_function_that_no_test_runs_selects_no_test() {
-        assert_eq!(
-            map().tests_on("src/lib.rs", Change::Lines((12, 14))),
-            LineTests::Tests(BTreeSet::new())
+        assert_eq!(run(&map(), Change::Lines((12, 14))), Some(tests(&[])));
+    }
+
+    #[test]
+    fn a_change_to_the_first_line_of_a_function_is_unknown() {
+        // Line 10 is the signature of the function at lines 10-20.
+        assert_eq!(run(&map(), Change::Lines((10, 10))), None);
+        // Line 3 is the first line of the nested function at lines 3-4.
+        assert_eq!(run(&map(), Change::Lines((3, 3))), None);
+    }
+
+    #[test]
+    fn an_insertion_inside_one_function_selects_its_tests() {
+        assert_eq!(run(&map(), Change::Insertion(11)), Some(tests(&[])));
+        assert_eq!(run(&map(), Change::Insertion(1)), Some(tests(&[0])));
+    }
+
+    #[test]
+    fn an_insertion_between_two_functions_is_unknown() {
+        // Lines 5 and 6 are in no function. With adjacent functions at 1-5 and
+        // 6-9, each side is known, but the new lines can be a new test.
+        let mut adjacent = map();
+        adjacent.files.insert(
+            "src/lib.rs".to_owned(),
+            FileFunctions {
+                functions: vec![(1, 5), (6, 9)],
+                tests: vec![vec![0], vec![1]],
+            },
         );
+        assert_eq!(run(&adjacent, Change::Insertion(5)), None);
+        assert_eq!(run(&map(), Change::Insertion(5)), None);
+        assert_eq!(run(&map(), Change::Insertion(0)), None);
     }
 
     #[test]
     fn a_range_with_a_line_outside_each_function_is_unknown() {
-        assert_eq!(
-            map().tests_on("src/lib.rs", Change::Lines((5, 6))),
-            LineTests::Unknown
-        );
-        assert_eq!(
-            map().tests_on("src/lib.rs", Change::Insertion(5)),
-            LineTests::Unknown
-        );
+        assert_eq!(run(&map(), Change::Lines((5, 6))), None);
         assert_eq!(
             map().tests_on("src/other.rs", Change::Lines((1, 1))),
             LineTests::Unknown
         );
+    }
+
+    #[test]
+    fn a_map_with_a_hole_in_its_data_does_not_load() {
+        let folder = tempfile::tempdir().expect("a temporary directory");
+        let path = folder.path().join("map.json");
+        let mut short = map();
+        if let Some(file) = short.files.get_mut("src/lib.rs") {
+            file.tests.pop();
+        }
+        let mut beyond = map();
+        if let Some(file) = beyond.files.get_mut("src/lib.rs") {
+            file.tests[0] = vec![9];
+        }
+        for bad in [short, beyond] {
+            fs::write(
+                &path,
+                serde_json::to_string(&bad).expect("the map serializes"),
+            )
+            .expect("write the map");
+            assert!(TestMap::read(&path).is_err());
+        }
     }
 
     #[test]
@@ -270,6 +378,7 @@ mod tests {
         let path = folder.path().join("map.json");
         let old = TestMap {
             format: MAP_FORMAT + 1,
+            commit: COMMIT.to_owned(),
             ..TestMap::default()
         };
         fs::write(

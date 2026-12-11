@@ -97,9 +97,34 @@ pub struct MapArgs {
     out: Option<PathBuf>,
     #[command(flatten)]
     cargo: CargoArgs,
-    /// More arguments for `cargo nextest run`, after `--`.
-    #[arg(last = true)]
-    nextest_args: Vec<String>,
+    /// Activate these features, as `cargo --features` does. A comma or a space
+    /// separates two features.
+    #[arg(long, value_name = "FEATURES")]
+    features: Vec<String>,
+    /// Activate all features.
+    #[arg(long)]
+    all_features: bool,
+    /// Do not activate the `default` feature.
+    #[arg(long)]
+    no_default_features: bool,
+}
+
+impl MapArgs {
+    /// The feature flags for each cargo call of the build.
+    fn feature_flags(&self) -> Vec<String> {
+        let mut flags: Vec<String> = self
+            .features
+            .iter()
+            .flat_map(|value| ["--features".to_owned(), value.clone()])
+            .collect();
+        if self.all_features {
+            flags.push("--all-features".to_owned());
+        }
+        if self.no_default_features {
+            flags.push("--no-default-features".to_owned());
+        }
+        flags
+    }
 }
 
 /// The flags of `tests select`.
@@ -209,7 +234,7 @@ fn run_map(args: &MapArgs) -> Result<(), CliError> {
         )
         .with_help("Commit or stash the changes, then run `cargo fallow tests map` again."));
     }
-    let dirs = Dirs::new(workspace.target_dir.as_std_path());
+    let dirs = Dirs::new(workspace.target_dir.as_std_path(), root);
     let progress = render::Progress::new(args.quiet || args.format == Format::Json);
     let _phase = progress.phase("cargo fallow tests map: running each test with coverage");
     let package_dirs: Vec<PathBuf> = std::iter::once(root.to_path_buf())
@@ -225,7 +250,7 @@ fn run_map(args: &MapArgs) -> Result<(), CliError> {
         dirs: &dirs,
         commit: &commit,
         cargo_flags: &args.cargo.flags(),
-        nextest_args: &args.nextest_args,
+        feature_flags: &args.feature_flags(),
     })?;
     if let Some(out) = &args.out {
         built.map.write(out).map_err(|err| CliError::output(&err))?;
@@ -235,7 +260,12 @@ fn run_map(args: &MapArgs) -> Result<(), CliError> {
         kind: "tests-map",
         version: env!("CARGO_PKG_VERSION"),
         commit,
-        map: built.path.to_string_lossy().into_owned(),
+        map: built
+            .path
+            .strip_prefix(root)
+            .unwrap_or(&built.path)
+            .to_string_lossy()
+            .replace('\\', "/"),
         tests: built.map.tests.len(),
         unmapped: built.map.unmapped.len(),
         files: built.map.files.len(),
@@ -272,7 +302,10 @@ fn run_select(args: &SelectArgs) -> Result<(), CliError> {
                 format!("cannot read the map `{}`: {err}", path.display()),
             )
         })?,
-        None => newest_map(root, &Dirs::new(workspace.target_dir.as_std_path()).maps)?,
+        None => newest_map(
+            root,
+            &Dirs::new(workspace.target_dir.as_std_path(), root).maps,
+        )?,
     };
     let packages = package_infos(&workspace);
     let inputs = input_rules(&workspace)?;
@@ -307,14 +340,17 @@ fn human_select(report: &SelectReport) -> String {
     let mut text = format!("cargo fallow tests select: changes since {short}\n");
     for file in &report.files {
         let what = match file.outcome {
-            Outcome::CommentsOnly => "comments only, no test".to_owned(),
-            Outcome::Tests => format!("{} tests", file.tests.unwrap_or(0)),
+            Outcome::Tests => format!("{} tests", file.tests),
             Outcome::Package => format!(
-                "every test of `{}` and its dependents",
-                file.package.as_deref().unwrap_or("?")
+                "{} tests, and each test of {} and the packages that depend on it",
+                file.tests,
+                file.packages
+                    .iter()
+                    .map(|name| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
-            Outcome::InputRule => "the packages of an input rule".to_owned(),
-            Outcome::All => "every test: the file is outside each package".to_owned(),
+            Outcome::All => "every test".to_owned(),
         };
         let _ = writeln!(text, "  {}: {what}", file.path);
     }
@@ -329,7 +365,9 @@ fn human_select(report: &SelectReport) -> String {
             report.unmapped
         );
     }
-    text.push_str("run: cargo nextest run -E \"$(cargo fallow tests select --print-filter)\"");
+    text.push_str(
+        "run: cargo nextest run --workspace -E \"$(cargo fallow tests select --print-filter)\"",
+    );
     text
 }
 
@@ -372,7 +410,9 @@ fn newest_map(root: &Path, folder: &Path) -> Result<TestMap, CliError> {
         else {
             continue;
         };
-        if git(root, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_err() {
+        if !map::is_commit_id(commit)
+            || git(root, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_err()
+        {
             continue;
         }
         let Ok(distance) = git(root, &["rev-list", "--count", &format!("{commit}..HEAD")])
@@ -474,8 +514,13 @@ fn input_rules(workspace: &Workspace) -> Result<BTreeMap<String, Vec<String>>, C
 }
 
 /// The files that differ between `commit` and the working tree, with the
-/// untracked files.
+/// untracked files, by the path from the workspace root.
+///
+/// git gives paths from the repository root. A file outside the workspace root
+/// stays only when Cargo reads it for this workspace: a Cargo config file or a
+/// toolchain file in a parent folder. Its path then starts with `../`.
 fn changed_files(root: &Path, commit: &str) -> Result<Vec<ChangedFile>, CliError> {
+    let prefix = git(root, &["rev-parse", "--show-prefix"])?;
     let statuses = git(
         root,
         &[
@@ -485,7 +530,8 @@ fn changed_files(root: &Path, commit: &str) -> Result<Vec<ChangedFile>, CliError
             "--name-status",
             "-z",
             "--find-renames",
-            "--relative",
+            "--no-relative",
+            "--end-of-options",
             commit,
             "--",
         ],
@@ -501,21 +547,28 @@ fn changed_files(root: &Path, commit: &str) -> Result<Vec<ChangedFile>, CliError
             "--no-ext-diff",
             "--no-textconv",
             "--find-renames",
-            "--relative",
+            "--no-relative",
             "--src-prefix=a/",
             "--dst-prefix=b/",
+            "--end-of-options",
             commit,
             "--",
         ],
     )?;
-    let untracked = git(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    let untracked = git(
+        root,
+        &[
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "--full-name",
+            "-z",
+            "--",
+            ":/",
+        ],
+    )?;
     let mut hunks = select::parse_hunks(&diff);
     let mut files = parse_statuses(&statuses);
-    for file in &mut files {
-        if file.status == Status::Modified {
-            file.hunks = hunks.remove(&file.path).unwrap_or_default();
-        }
-    }
     files.extend(
         untracked
             .split('\0')
@@ -525,9 +578,63 @@ fn changed_files(root: &Path, commit: &str) -> Result<Vec<ChangedFile>, CliError
                 old_path: None,
                 status: Status::Other,
                 hunks: Vec::new(),
+                old_text: None,
             }),
     );
-    Ok(files)
+    let mut found = Vec::new();
+    for mut file in files {
+        if file.status == Status::Modified {
+            file.hunks = hunks.remove(&file.path).unwrap_or_default();
+            if Path::new(&file.path)
+                .extension()
+                .is_some_and(|ext| ext == "rs")
+            {
+                // A failed read gives no text, and the selection then falls
+                // back to the package.
+                file.old_text = git(
+                    root,
+                    &[
+                        "show",
+                        "--end-of-options",
+                        &format!("{commit}:{}", file.path),
+                    ],
+                )
+                .ok();
+            }
+        }
+        let path = workspace_path(&prefix, &file.path);
+        let old_path = file
+            .old_path
+            .as_deref()
+            .and_then(|old| workspace_path(&prefix, old));
+        if path.is_none() && old_path.is_none() {
+            continue;
+        }
+        file.path = path.or_else(|| old_path.clone()).unwrap_or_default();
+        file.old_path = old_path;
+        found.push(file);
+    }
+    Ok(found)
+}
+
+/// The path from the workspace root of a path from the repository root.
+/// `prefix` is the workspace root from the repository root, with a `/` at the
+/// end, or empty. A path outside the workspace gives `None`, except a file
+/// that Cargo reads from a parent folder.
+fn workspace_path(prefix: &str, path: &str) -> Option<String> {
+    if let Some(inside) = path.strip_prefix(prefix) {
+        return Some(inside.to_owned());
+    }
+    let cargo_file = [
+        ".cargo/config",
+        ".cargo/config.toml",
+        "rust-toolchain",
+        "rust-toolchain.toml",
+    ]
+    .into_iter()
+    .find_map(|name| path.strip_suffix(name))?;
+    let in_parent = cargo_file.is_empty() || prefix.starts_with(cargo_file);
+    in_parent.then(|| format!("../{path}"))
 }
 
 /// Reads `git diff --name-status -z`: a status, then one path, or two paths for
@@ -549,6 +656,7 @@ fn parse_statuses(text: &str) -> Vec<ChangedFile> {
                 old_path: Some(first.to_owned()),
                 status: Status::Other,
                 hunks: Vec::new(),
+                old_text: None,
             }
         } else {
             ChangedFile {
@@ -560,6 +668,7 @@ fn parse_statuses(text: &str) -> Vec<ChangedFile> {
                     Status::Other
                 },
                 hunks: Vec::new(),
+                old_text: None,
             }
         };
         files.push(file);
@@ -570,6 +679,21 @@ fn parse_statuses(text: &str) -> Vec<ChangedFile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_outside_the_workspace_stays_only_for_a_cargo_file_of_a_parent() {
+        assert_eq!(
+            workspace_path("rust/", "rust/src/a.rs").as_deref(),
+            Some("src/a.rs")
+        );
+        assert_eq!(workspace_path("", "src/a.rs").as_deref(), Some("src/a.rs"));
+        assert_eq!(
+            workspace_path("rust/", ".cargo/config.toml").as_deref(),
+            Some("../.cargo/config.toml")
+        );
+        assert_eq!(workspace_path("rust/", "web/app.ts"), None);
+        assert_eq!(workspace_path("rust/", "web/.cargo/config.toml"), None);
+    }
 
     #[test]
     fn the_status_parser_reads_renames_and_additions() {

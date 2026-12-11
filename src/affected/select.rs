@@ -1,24 +1,30 @@
 //! Picks the tests that a change can affect, from the test map and a diff.
 //!
-//! The rules choose a larger set when the map cannot tell:
+//! The rules choose a larger set when the map cannot tell. A rule only adds
+//! tests: one file can add single tests and whole packages.
 //!
 //! - A changed line in a known function selects each test that runs the
 //!   function. A function that no test runs selects no test.
-//! - A changed line outside each known function selects the tests of its
-//!   package and of each package that depends on it. Such a line can change a
-//!   type, a constant or an attribute, and no counter sees that.
-//! - An added, deleted or renamed file, and a file that is not Rust, selects the
-//!   tests of its package and of each package that depends on it.
-//! - A file outside each package selects every test, unless an input rule names
-//!   the packages that read it.
-//! - A hunk that changes only blank lines and comments selects no test.
+//! - The map cannot tell for these changes, so they select the tests of the
+//!   package and of each package that depends on it:
+//!   - a line outside each known function, for example a type, a constant, an
+//!     attribute, a comment or a new function;
+//!   - the first line of a function, which can rename a test;
+//!   - a line in a `const fn`, whose result can be a constant that the compiler
+//!     computes, so no test runs it;
+//!   - a new, deleted or renamed file, a modified file with no line data, and a
+//!     file that is not Rust. A rename selects the package of each side.
+//! - `Cargo.lock`, the root `Cargo.toml`, a toolchain file, a file under
+//!   `.cargo/`, and a file outside each package select every test, unless an
+//!   input rule names the packages that read the file.
+//! - An input rule adds its packages for each file under its prefix.
 //! - Each test without usable data in the map is always part of the selection.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use crate::affected::map::{Change, LineTests, TestId, TestMap};
+use crate::affected::map::{Change, LineRange, LineTests, TestId, TestMap};
 use crate::mutation::diff::hunk_counts;
 
 /// One package of the workspace, for the selection.
@@ -38,56 +44,52 @@ pub struct PackageInfo {
 }
 
 /// One changed hunk of a file.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Hunk {
     /// The first line of the hunk in the map commit. For an insertion, the line
     /// after which the new lines go.
     pub old_start: u32,
     /// The number of lines of the hunk in the map commit.
     pub old_count: u32,
-    /// The text of each removed and each added line.
-    pub lines: Vec<String>,
 }
 
 /// The kind of change of one file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
-    /// The file exists on both sides.
+    /// The file exists on both sides with the same path.
     Modified,
-    /// The file is new, deleted or renamed, or git cannot show its lines.
+    /// The file is new, deleted, renamed or copied, or its type changed.
     Other,
 }
 
 /// One changed file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangedFile {
-    /// The path in the working tree, or the old path of a deleted file.
+    /// The path in the working tree, or the old path of a deleted file. A path
+    /// that starts with `../` is outside the workspace root.
     pub path: String,
     /// The path in the map commit, when the file exists there.
     pub old_path: Option<String>,
     /// The kind of change.
     pub status: Status,
-    /// The changed hunks. A file of the status `Other` needs none.
+    /// The changed hunks of a modified file.
     pub hunks: Vec<Hunk>,
+    /// The text of a modified Rust file in the map commit.
+    pub old_text: Option<String>,
 }
 
 /// The selection of one file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 #[schemars(rename = "TestsSelectOutcome")]
 pub enum Outcome {
-    /// Each changed hunk changes only blank lines and comments.
-    CommentsOnly,
     /// The changed lines are in known functions. The file adds the tests that
     /// run them, which can be no test.
     Tests,
-    /// The map cannot tell. The file adds the tests of its package and of each
-    /// package that depends on it.
+    /// The map cannot tell. The file adds the tests of each package in
+    /// `packages` and of each package that depends on one.
     Package,
-    /// An input rule names the packages that read the file.
-    InputRule,
-    /// The file is outside each package and no input rule names it, so the file
-    /// selects every test.
+    /// The file selects every test.
     All,
 }
 
@@ -99,12 +101,12 @@ pub struct FileSelection {
     pub path: String,
     /// What the file selects.
     pub outcome: Outcome,
-    /// The number of tests that the file adds, for the outcome `tests`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tests: Option<usize>,
-    /// The package of the file, for the outcome `package`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub package: Option<String>,
+    /// The number of single tests that the file adds.
+    pub tests: usize,
+    /// The packages whose tests the file adds, before the packages that depend
+    /// on them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<String>,
 }
 
 /// The tests to run.
@@ -122,6 +124,14 @@ pub struct Selection {
     pub files: Vec<FileSelection>,
 }
 
+/// What one file adds to the selection.
+#[derive(Debug, Default)]
+struct FileResult {
+    all: bool,
+    tests: BTreeSet<u32>,
+    packages: BTreeSet<String>,
+}
+
 /// Picks the tests for the changed files.
 ///
 /// `inputs` maps a path prefix to the packages that read the files under it.
@@ -135,30 +145,23 @@ pub fn select(
     let mut fallback = BTreeSet::new();
     let mut tests = BTreeSet::new();
     for file in changed {
-        let (outcome, found) = file_outcome(map, packages, inputs, file);
-        let mut row = FileSelection {
+        let result = file_result(map, packages, inputs, file);
+        let outcome = if result.all {
+            Outcome::All
+        } else if result.packages.is_empty() {
+            Outcome::Tests
+        } else {
+            Outcome::Package
+        };
+        selection.files.push(FileSelection {
             path: file.path.clone(),
             outcome,
-            tests: None,
-            package: None,
-        };
-        match &row.outcome {
-            Outcome::CommentsOnly => {}
-            Outcome::Tests => {
-                row.tests = Some(found.len());
-                tests.extend(found);
-            }
-            Outcome::Package => {
-                let owner = owner(packages, &file.path).map(|pkg| pkg.name.clone());
-                fallback.extend(owner.clone());
-                row.package = owner;
-            }
-            Outcome::InputRule => {
-                fallback.extend(input_packages(inputs, &file.path).into_iter().cloned());
-            }
-            Outcome::All => selection.all = true,
-        }
-        selection.files.push(row);
+            tests: result.tests.len(),
+            packages: result.packages.iter().cloned().collect(),
+        });
+        selection.all |= result.all;
+        tests.extend(result.tests);
+        fallback.extend(result.packages);
     }
     if selection.all {
         return selection;
@@ -180,66 +183,100 @@ pub fn select(
     selection
 }
 
-fn file_outcome(
+fn file_result(
     map: &TestMap,
     packages: &[PackageInfo],
     inputs: &BTreeMap<String, Vec<String>>,
     file: &ChangedFile,
-) -> (Outcome, BTreeSet<u32>) {
-    let empty = BTreeSet::new();
-    if !input_packages(inputs, &file.path).is_empty() {
-        return (Outcome::InputRule, empty);
+) -> FileResult {
+    let mut result = FileResult::default();
+    let mut ruled = false;
+    for path in std::iter::once(&file.path).chain(&file.old_path) {
+        let rules = input_packages(inputs, path);
+        ruled |= !rules.is_empty();
+        result.packages.extend(rules.into_iter().cloned());
     }
-    if owner(packages, &file.path).is_none() {
-        return (Outcome::All, empty);
+    let owners: Vec<&PackageInfo> = std::iter::once(&file.path)
+        .chain(&file.old_path)
+        .filter_map(|path| owner(packages, path))
+        .collect();
+    let workspace_file = [Some(&file.path), file.old_path.as_ref()]
+        .into_iter()
+        .flatten()
+        .any(|path| workspace_wide(path));
+    if workspace_file || owners.is_empty() {
+        // An input rule can name the readers of a file outside the packages.
+        result.all = !(ruled && !workspace_file && owners.is_empty());
+        return result;
     }
+    let owner_names = || owners.iter().map(|pkg| pkg.name.clone());
     let rust = std::path::Path::new(&file.path)
         .extension()
         .is_some_and(|ext| ext == "rs");
-    let old_path = match (&file.old_path, file.status) {
-        (Some(old_path), Status::Modified) if rust => old_path,
-        _ => return (Outcome::Package, empty),
+    let (Some(old_path), Status::Modified, true) = (&file.old_path, file.status, rust) else {
+        result.packages.extend(owner_names());
+        return result;
     };
-    let mut found = BTreeSet::new();
-    let mut code = false;
+    if file.hunks.is_empty() {
+        // git shows no lines, for example for a file that `.gitattributes`
+        // marks as binary.
+        result.packages.extend(owner_names());
+        return result;
+    }
     for hunk in &file.hunks {
-        if hunk.lines.iter().all(|line| comment_or_blank(line)) {
-            continue;
-        }
-        code = true;
-        match map.tests_on(old_path, change_of(hunk)) {
-            LineTests::Tests(tests) => found.extend(tests),
-            LineTests::Unknown => return (Outcome::Package, BTreeSet::new()),
+        match map.tests_on(old_path, change_of(*hunk)) {
+            LineTests::Tests { tests, functions }
+                if !functions
+                    .iter()
+                    .any(|range| is_const_fn(file.old_text.as_deref(), *range)) =>
+            {
+                result.tests.extend(tests);
+            }
+            _ => result.packages.extend(owner_names()),
         }
     }
-    if code {
-        (Outcome::Tests, found)
-    } else {
-        (Outcome::CommentsOnly, found)
-    }
+    result
 }
 
-/// The change of a hunk in the lines of the map commit. An insertion sits
-/// between two lines, so an insertion inside a function selects that function,
-/// and an insertion between two functions is unknown.
-fn change_of(hunk: &Hunk) -> Change {
+/// The change of a hunk in the lines of the map commit.
+const fn change_of(hunk: Hunk) -> Change {
     if hunk.old_count > 0 {
         let last = hunk.old_start.saturating_add(hunk.old_count - 1);
         Change::Lines((hunk.old_start, last))
     } else {
-        Change::Insertion(hunk.old_start.max(1))
+        Change::Insertion(hunk.old_start)
     }
 }
 
-/// True for a blank line and a line comment. A doc comment counts as a comment:
-/// nextest does not run doctests.
-fn comment_or_blank(line: &str) -> bool {
-    let text = line.trim();
-    text.is_empty() || text.starts_with("//")
+/// True when the first line of the function is a `const fn` signature. With no
+/// text, the answer is true, so the caller falls back to the package.
+fn is_const_fn(text: Option<&str>, (start, _): LineRange) -> bool {
+    let Some(text) = text else {
+        return true;
+    };
+    let index = usize::try_from(start.saturating_sub(1)).unwrap_or(usize::MAX);
+    text.lines()
+        .nth(index)
+        .is_none_or(|line| line.contains("const fn") || line.contains("const unsafe fn"))
+}
+
+/// True for a file that can change the build of each package: the lock file,
+/// the root manifest, a toolchain file, a Cargo config file, and a file
+/// outside the workspace root.
+fn workspace_wide(path: &str) -> bool {
+    path.starts_with("../")
+        || matches!(
+            path,
+            "Cargo.lock" | "Cargo.toml" | "rust-toolchain" | "rust-toolchain.toml"
+        )
+        || path.starts_with(".cargo/")
 }
 
 /// The package whose folder holds `path`. The deepest folder wins.
 fn owner<'a>(packages: &'a [PackageInfo], path: &str) -> Option<&'a PackageInfo> {
+    if path.starts_with("../") {
+        return None;
+    }
     packages
         .iter()
         .filter(|pkg| {
@@ -306,14 +343,15 @@ pub fn filter(selection: &Selection) -> String {
     let mut parts: Vec<String> = selection
         .packages
         .iter()
-        .map(|name| format!("package(={name})"))
+        .map(|name| format!("package({})", matcher(name)))
         .collect();
-    parts.extend(
-        selection
-            .tests
-            .iter()
-            .map(|test| format!("(binary_id(={}) & test(={}))", test.binary_id, test.name)),
-    );
+    parts.extend(selection.tests.iter().map(|test| {
+        format!(
+            "(binary_id({}) & test({}))",
+            matcher(&test.binary_id),
+            matcher(&test.name)
+        )
+    }));
     if parts.is_empty() {
         "none()".to_owned()
     } else {
@@ -321,8 +359,29 @@ pub fn filter(selection: &Selection) -> String {
     }
 }
 
+/// An exact nextest matcher for `text`. A text with a character outside a Rust
+/// path becomes an anchored regular expression, so `)` and `,` cannot end the
+/// matcher.
+fn matcher(text: &str) -> String {
+    let plain = text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-'));
+    if plain {
+        return format!("={text}");
+    }
+    let mut escaped = String::from("/^");
+    for c in text.chars() {
+        if c.is_ascii() && !c.is_ascii_alphanumeric() && c != '_' {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    escaped.push_str("$/");
+    escaped
+}
+
 /// Reads the output of `git diff --unified=0` into hunks, keyed by the path in
-/// the working tree. The caller takes the file list and the status from
+/// the new tree. The caller takes the file list and the status from
 /// `git diff --name-status`, so this parser needs only the hunks.
 pub fn parse_hunks(text: &str) -> BTreeMap<String, Vec<Hunk>> {
     let mut files: BTreeMap<String, Vec<Hunk>> = BTreeMap::new();
@@ -331,17 +390,11 @@ pub fn parse_hunks(text: &str) -> BTreeMap<String, Vec<Hunk>> {
     for line in text.split('\n') {
         if remaining > 0 {
             remaining -= 1;
-            if let Some(hunk) = current
-                .as_ref()
-                .and_then(|path| files.get_mut(path))
-                .and_then(|hunks| hunks.last_mut())
-            {
-                hunk.lines
-                    .push(line.get(1..).unwrap_or_default().to_owned());
-            }
             continue;
         }
         if let Some(path) = line.strip_prefix("+++ ") {
+            // git ends the header with a tab when the path has a space.
+            let path = path.strip_suffix('\t').unwrap_or(path);
             current = path.strip_prefix("b/").map(str::to_owned);
         } else if let Some(((old_start, old_count), (_, new_count))) = hunk_counts(line) {
             remaining = u64::from(old_count) + u64::from(new_count);
@@ -349,7 +402,6 @@ pub fn parse_hunks(text: &str) -> BTreeMap<String, Vec<Hunk>> {
                 files.entry(path.clone()).or_default().push(Hunk {
                     old_start,
                     old_count,
-                    lines: Vec::new(),
                 });
             }
         }
@@ -388,15 +440,18 @@ mod tests {
         ]
     }
 
-    // In crates/core/src/lib.rs, `parse` (lines 1-5) runs tests 0 and 1, and
-    // `unused` (lines 10-12) runs no test. Test 2 is in the leaf package.
+    const SOURCE: &str = "fn parse() {\n    a();\n    b();\n    c();\n}\n\n\n\nconst fn limit() -> u8 {\n    1\n}\nfn unused() {\n    d();\n}\n";
+
+    // In crates/core/src/lib.rs, `parse` (lines 1-5) runs tests 0 and 1,
+    // `limit` (lines 9-11) is a `const fn` that test 1 runs, and `unused`
+    // (lines 12-14) runs no test. Test 2 is in the leaf package.
     fn map() -> TestMap {
         let mut files = BTreeMap::new();
         files.insert(
             "crates/core/src/lib.rs".to_owned(),
             FileFunctions {
-                functions: vec![(1, 5), (10, 12)],
-                tests: vec![vec![0, 1], vec![]],
+                functions: vec![(1, 5), (9, 11), (12, 14)],
+                tests: vec![vec![0, 1], vec![1], vec![]],
             },
         );
         TestMap {
@@ -417,20 +472,29 @@ mod tests {
         }
     }
 
-    fn modified(path: &str, hunks: Vec<Hunk>) -> ChangedFile {
+    fn modified(path: &str, hunks: &[(u32, u32)]) -> ChangedFile {
         ChangedFile {
             path: path.to_owned(),
             old_path: Some(path.to_owned()),
             status: Status::Modified,
-            hunks,
+            hunks: hunks
+                .iter()
+                .map(|&(old_start, old_count)| Hunk {
+                    old_start,
+                    old_count,
+                })
+                .collect(),
+            old_text: Some(SOURCE.to_owned()),
         }
     }
 
-    fn hunk(old_start: u32, old_count: u32, lines: &[&str]) -> Hunk {
-        Hunk {
-            old_start,
-            old_count,
-            lines: lines.iter().map(|line| (*line).to_owned()).collect(),
+    fn other(path: &str, old_path: Option<&str>) -> ChangedFile {
+        ChangedFile {
+            path: path.to_owned(),
+            old_path: old_path.map(str::to_owned),
+            status: Status::Other,
+            hunks: Vec::new(),
+            old_text: None,
         }
     }
 
@@ -438,12 +502,13 @@ mod tests {
         select(&map(), &packages(), &BTreeMap::new(), changed)
     }
 
+    fn names(list: &[&str]) -> BTreeSet<String> {
+        list.iter().map(|name| (*name).to_owned()).collect()
+    }
+
     #[test]
     fn a_change_in_a_function_selects_the_tests_that_run_it_and_the_unmapped_tests() {
-        let selection = run(&[modified(
-            "crates/core/src/lib.rs",
-            vec![hunk(2, 1, &["let x = 1;", "let x = 2;"])],
-        )]);
+        let selection = run(&[modified("crates/core/src/lib.rs", &[(2, 1)])]);
         assert!(!selection.all);
         assert!(selection.packages.is_empty());
         assert_eq!(
@@ -455,6 +520,7 @@ mod tests {
             ])
         );
         assert_eq!(selection.unmapped, 1);
+        assert_eq!(selection.files[0].outcome, Outcome::Tests);
         assert_eq!(
             filter(&selection),
             "(binary_id(=cli::integration) & test(=parses_a_file)) | \
@@ -465,105 +531,110 @@ mod tests {
 
     #[test]
     fn a_change_in_a_function_that_no_test_runs_selects_only_the_unmapped_tests() {
-        let selection = run(&[modified(
-            "crates/core/src/lib.rs",
-            vec![hunk(11, 1, &["a()", "b()"])],
-        )]);
+        let selection = run(&[modified("crates/core/src/lib.rs", &[(13, 1)])]);
         assert_eq!(selection.tests, BTreeSet::from([test("leaf", "flaky")]));
         assert_eq!(selection.files[0].outcome, Outcome::Tests);
-        assert_eq!(selection.files[0].tests, Some(0));
-    }
-
-    #[test]
-    fn an_insertion_inside_a_function_selects_its_tests() {
-        let selection = run(&[modified(
-            "crates/core/src/lib.rs",
-            vec![hunk(3, 0, &["new_line();"])],
-        )]);
-        assert_eq!(selection.files[0].outcome, Outcome::Tests);
-        assert!(
-            selection
-                .tests
-                .contains(&test("core", "parse::tests::empty"))
-        );
+        assert_eq!(selection.files[0].tests, 0);
     }
 
     #[test]
     fn a_change_outside_each_function_selects_the_package_and_its_dependents() {
-        // Line 7 is between the two functions, for example a new test function.
-        let selection = run(&[modified(
-            "crates/core/src/lib.rs",
-            vec![hunk(7, 0, &["#[test]", "fn new_test() {}"])],
-        )]);
+        // Line 7 is between the functions: a comment, a type or a new test.
+        for hunks in [&[(7, 1)][..], &[(6, 0)], &[(0, 0)], &[(5, 0)]] {
+            let selection = run(&[modified("crates/core/src/lib.rs", hunks)]);
+            assert_eq!(selection.files[0].outcome, Outcome::Package, "{hunks:?}");
+            assert_eq!(selection.packages, names(&["cli", "core", "tool"]));
+        }
+    }
+
+    #[test]
+    fn a_known_hunk_keeps_its_tests_next_to_a_package_fallback() {
+        // The leaf package has a mapped test that runs `parse` of core.
+        let mut map = map();
+        if let Some(file) = map.files.get_mut("crates/core/src/lib.rs") {
+            file.tests[0].push(2);
+        }
+        let changed = [modified("crates/core/src/lib.rs", &[(2, 1), (7, 1)])];
+        let selection = select(&map, &packages(), &BTreeMap::new(), &changed);
+        assert_eq!(selection.packages, names(&["cli", "core", "tool"]));
+        assert!(selection.tests.contains(&test("leaf", "works")));
+    }
+
+    #[test]
+    fn a_change_to_a_const_fn_or_a_signature_selects_the_package() {
+        for hunks in [&[(10, 1)][..], &[(1, 1)]] {
+            let selection = run(&[modified("crates/core/src/lib.rs", hunks)]);
+            assert_eq!(selection.files[0].outcome, Outcome::Package, "{hunks:?}");
+        }
+    }
+
+    #[test]
+    fn a_modified_file_without_line_data_selects_its_package() {
+        let selection = run(&[modified("crates/core/src/lib.rs", &[])]);
         assert_eq!(selection.files[0].outcome, Outcome::Package);
-        assert_eq!(
-            selection.packages,
-            BTreeSet::from(["cli".to_owned(), "core".to_owned(), "tool".to_owned()])
-        );
-        // The unmapped test of the leaf package is outside these packages.
-        assert_eq!(selection.tests, BTreeSet::from([test("leaf", "flaky")]));
-        assert_eq!(
-            filter(&selection),
-            "package(=cli) | package(=core) | package(=tool) | \
-             (binary_id(=leaf) & test(=flaky))"
-        );
     }
 
     #[test]
-    fn a_comment_change_selects_no_test() {
-        let selection = run(&[modified(
-            "crates/core/src/lib.rs",
-            vec![hunk(7, 1, &["// old note", "/// new doc", ""])],
-        )]);
-        assert_eq!(selection.files[0].outcome, Outcome::CommentsOnly);
-        assert_eq!(selection.tests, BTreeSet::from([test("leaf", "flaky")]));
-    }
-
-    #[test]
-    fn a_new_file_and_a_file_that_is_not_rust_select_their_package() {
-        let added = ChangedFile {
-            path: "crates/leaf/src/new.rs".to_owned(),
-            old_path: None,
-            status: Status::Other,
-            hunks: Vec::new(),
-        };
-        let data = modified("crates/leaf/tests/data.json", vec![hunk(1, 1, &["{}"])]);
-        // A rename changes the module path, also with the same lines.
-        let renamed = ChangedFile {
-            path: "crates/leaf/src/b.rs".to_owned(),
-            old_path: Some("crates/leaf/src/a.rs".to_owned()),
-            status: Status::Other,
-            hunks: Vec::new(),
-        };
-        let selection = run(&[added, data, renamed]);
-        assert!(
-            selection
-                .files
-                .iter()
-                .all(|file| file.outcome == Outcome::Package)
-        );
-        assert_eq!(selection.packages, BTreeSet::from(["leaf".to_owned()]));
+    fn new_and_other_files_select_their_package_and_a_rename_selects_both_sides() {
+        let selection = run(&[
+            other("crates/leaf/src/new.rs", None),
+            modified("crates/leaf/tests/data.json", &[(1, 1)]),
+        ]);
+        assert_eq!(selection.packages, names(&["leaf"]));
         assert!(selection.tests.is_empty());
-        assert_eq!(selection.unmapped, 0);
+        let renamed = other(
+            "crates/leaf/tests/data.json",
+            Some("crates/core/tests/data.json"),
+        );
+        let selection = run(&[renamed]);
+        assert_eq!(selection.packages, names(&["cli", "core", "leaf", "tool"]));
     }
 
     #[test]
-    fn a_file_outside_each_package_selects_every_test_unless_an_input_rule_names_it() {
-        let fixture = modified("tests/fixtures/a/main.rs", vec![hunk(1, 1, &["x"])]);
-        let selection = run(std::slice::from_ref(&fixture));
+    fn workspace_files_and_files_outside_each_package_select_every_test() {
+        for path in [
+            "Cargo.lock",
+            "Cargo.toml",
+            ".cargo/config.toml",
+            "rust-toolchain.toml",
+            "../.cargo/config.toml",
+            "tests/fixtures/a/main.rs",
+        ] {
+            let selection = run(&[other(path, Some(path))]);
+            assert!(selection.all, "{path}");
+            assert_eq!(filter(&selection), "all()");
+        }
+        // A root package does not own the workspace files.
+        let mut with_root = packages();
+        with_root.push(package("root", "", &[], &[]));
+        let selection = select(
+            &map(),
+            &with_root,
+            &BTreeMap::new(),
+            &[other("Cargo.lock", Some("Cargo.lock"))],
+        );
         assert!(selection.all);
-        assert_eq!(filter(&selection), "all()");
+    }
 
-        let inputs = BTreeMap::from([("tests/fixtures/".to_owned(), vec!["leaf".to_owned()])]);
+    #[test]
+    fn an_input_rule_adds_its_packages() {
+        let inputs = BTreeMap::from([
+            ("tests/fixtures/".to_owned(), vec!["leaf".to_owned()]),
+            ("crates/core/data".to_owned(), vec!["leaf".to_owned()]),
+        ]);
+        let fixture = other("tests/fixtures/a/main.rs", Some("tests/fixtures/a/main.rs"));
         let selection = select(&map(), &packages(), &inputs, &[fixture]);
         assert!(!selection.all);
-        assert_eq!(selection.files[0].outcome, Outcome::InputRule);
-        assert_eq!(selection.packages, BTreeSet::from(["leaf".to_owned()]));
+        assert_eq!(selection.packages, names(&["leaf"]));
+        // A file in a package keeps its own package too.
+        let data = other("crates/core/data/x.json", Some("crates/core/data/x.json"));
+        let selection = select(&map(), &packages(), &inputs, &[data]);
+        assert_eq!(selection.packages, names(&["cli", "core", "leaf", "tool"]));
     }
 
     #[test]
     fn a_folder_whose_name_starts_like_a_package_folder_is_not_that_package() {
-        let selection = run(&[modified("crates/core-extra/x.rs", vec![hunk(1, 1, &["x"])])]);
+        let selection = run(&[modified("crates/core-extra/x.rs", &[(1, 1)])]);
         assert!(selection.all);
     }
 
@@ -576,7 +647,14 @@ mod tests {
     }
 
     #[test]
-    fn the_hunk_parser_keeps_the_old_lines_and_the_text() {
+    fn a_name_with_a_filter_character_becomes_an_anchored_regex() {
+        assert_eq!(matcher("a::b_c"), "=a::b_c");
+        assert_eq!(matcher("case)one, two"), "/^case\\)one\\,\\ two$/");
+        assert_eq!(matcher("a/b.c"), "/^a\\/b\\.c$/");
+    }
+
+    #[test]
+    fn the_hunk_parser_reads_old_lines_and_paths_with_a_space() {
         let diff = "diff --git a/src/a.rs b/src/a.rs\n\
                     --- a/src/a.rs\n\
                     +++ b/src/a.rs\n\
@@ -585,14 +663,19 @@ mod tests {
                     -    two();\n\
                     +    three();\n\
                     @@ -9,0 +9,1 @@\n\
-                    +// note\n";
+                    +// note\n\
+                    diff --git a/src/my module.rs b/src/my module.rs\n\
+                    --- a/src/my module.rs\t\n\
+                    +++ b/src/my module.rs\t\n\
+                    @@ -1 +1 @@\n\
+                    -a\n\
+                    +b\n";
         let hunks = parse_hunks(diff);
-        assert_eq!(
-            hunks["src/a.rs"],
-            vec![
-                hunk(3, 2, &["    one();", "    two();", "    three();"]),
-                hunk(9, 0, &["// note"]),
-            ]
-        );
+        let hunk = |old_start, old_count| Hunk {
+            old_start,
+            old_count,
+        };
+        assert_eq!(hunks["src/a.rs"], vec![hunk(3, 2), hunk(9, 0)]);
+        assert_eq!(hunks["src/my module.rs"], vec![hunk(1, 1)]);
     }
 }

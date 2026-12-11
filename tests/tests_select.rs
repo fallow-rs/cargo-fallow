@@ -175,7 +175,7 @@ fn a_changed_file_outside_each_package_selects_every_test() {
 }
 
 #[test]
-fn a_comment_selects_no_test_and_a_committed_change_counts() {
+fn a_committed_change_counts_and_a_comment_outside_each_function_selects_the_package() {
     let (dir, _) = repo();
     write(
         dir.path(),
@@ -184,8 +184,38 @@ fn a_comment_selects_no_test_and_a_committed_change_counts() {
     );
     git(dir.path(), &["commit", "-q", "-am", "note"]);
     let report = report(dir.path());
-    assert_eq!(report["files"][0]["outcome"], "comments-only");
-    assert_eq!(report["filter"], "none()");
+    assert_eq!(report["files"][0]["outcome"], "package");
+    assert_eq!(report["filter"], "package(=cli) | package(=core)");
+}
+
+#[test]
+fn a_path_with_a_space_keeps_its_line_data() {
+    let (dir, _) = repo();
+    write(
+        dir.path(),
+        "crates/core/src/my module.rs",
+        "pub fn f() {\n    1;\n}\n",
+    );
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-q", "-m", "module"]);
+    let commit = git(dir.path(), &["rev-parse", "HEAD"]);
+    let map = fs::read_to_string(dir.path().join("map.json")).expect("read the map");
+    let mut map: Value = serde_json::from_str(&map).expect("a map");
+    map["commit"] = json!(commit);
+    map["files"]["crates/core/src/my module.rs"] = json!({ "functions": [[1, 3]], "tests": [[0]] });
+    write(dir.path(), "map.json", &map.to_string());
+    write(
+        dir.path(),
+        "crates/core/src/my module.rs",
+        "pub fn f() {\n    2;\n}\n",
+    );
+    let report = report(dir.path());
+    assert_eq!(report["files"][0]["path"], "crates/core/src/my module.rs");
+    assert_eq!(report["files"][0]["outcome"], "tests", "{report}");
+    assert_eq!(
+        report["tests"],
+        json!([{ "binary_id": "core", "name": "tests::parses" }])
+    );
 }
 
 #[test]

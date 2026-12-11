@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::thread;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -45,9 +45,14 @@ pub struct Dirs {
 }
 
 impl Dirs {
-    /// The folders under the target folder of the workspace.
-    pub fn new(target_dir: &Path) -> Self {
-        let maps = target_dir.join("fallow").join("tests");
+    /// The folders under the target folder. Two workspaces can share a target
+    /// folder, so the folder name holds the hash of the workspace root.
+    pub fn new(target_dir: &Path, root: &Path) -> Self {
+        let key = xxhash_rust::xxh3::xxh3_64(root.to_string_lossy().as_bytes());
+        let maps = target_dir
+            .join("fallow")
+            .join("tests")
+            .join(format!("{key:016x}"));
         Self {
             target: maps.join("target"),
             profiles: maps.join("profiles"),
@@ -66,8 +71,8 @@ pub struct BuildInput<'a> {
     pub commit: &'a str,
     /// The cargo flags of the user, for example `--locked`.
     pub cargo_flags: &'a [String],
-    /// More arguments for `cargo nextest run`.
-    pub nextest_args: &'a [String],
+    /// The feature flags for each cargo call, for example `--all-features`.
+    pub feature_flags: &'a [String],
     /// The folder of each package. A test runs in the folder of its package.
     pub package_dirs: &'a [PathBuf],
 }
@@ -99,6 +104,15 @@ pub fn build(input: &BuildInput<'_>) -> Result<Built, CliError> {
         .ok_or_else(|| failed("`rustc -vV` does not name the host".to_owned()))?
         .to_owned();
     let dirs = input.dirs;
+    fs::create_dir_all(&dirs.maps).map_err(|err| io_failed("create the map folder", &err))?;
+    let lock = fs::File::create(dirs.maps.join("lock"))
+        .map_err(|err| io_failed("create the lock file", &err))?;
+    if lock.try_lock().is_err() {
+        return Err(failed(
+            "another `cargo fallow tests map` of this workspace runs now".to_owned(),
+        )
+        .with_help("Wait for the other run to end."));
+    }
     remove_folder(&dirs.profiles)?;
     fs::create_dir_all(&dirs.profiles)
         .map_err(|err| io_failed("create the profile folder", &err))?;
@@ -116,7 +130,8 @@ pub fn build(input: &BuildInput<'_>) -> Result<Built, CliError> {
     let suites = list(input, &env)?;
     let functions = export(input.root, &tools, dirs, &suites)?;
     let records = read_records(&dirs.profiles);
-    let map = join(input.commit, rustc, &suites, &functions, records);
+    let mut map = join(input.commit, rustc, &suites, &functions, records);
+    add_missing(&mut map, &suites);
     let path = cached_path(&dirs.maps, input.commit);
     map.write(&path)
         .map_err(|err| io_failed("write the test map", &err))?;
@@ -188,7 +203,8 @@ impl Env {
             .map(|(key, _)| (key.as_str(), std::env::var(key).ok()))
             .collect();
         let restore = serde_json::to_string(&restore).map_err(|err| failed(err.to_string()))?;
-        if let Ok(next) = std::env::var(&runner_var) {
+        if let Some(next) = configured_runner(input.root, &runner_var, host)? {
+            let next = serde_json::to_string(&next).map_err(|err| failed(err.to_string()))?;
             vars.push((NEXT_RUNNER_ENV.to_owned(), next));
         }
         vars.push((RESTORE_ENV.to_owned(), restore));
@@ -209,14 +225,86 @@ impl Env {
 fn default_profiles(folders: &[PathBuf]) -> BTreeSet<PathBuf> {
     folders
         .iter()
-        .filter_map(|folder| fs::read_dir(folder).ok())
-        .flat_map(|entries| entries.flatten().map(|entry| entry.path()))
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("default") && name.ends_with(".profraw"))
-        })
+        .flat_map(|folder| runner::default_profiles(folder))
         .collect()
+}
+
+/// The target runner that Cargo uses for the host: the environment variable,
+/// or `target.<host>.runner` of the nearest Cargo config file, then of the
+/// Cargo home. A `target.'cfg(...)'.runner` table is an error: this command
+/// cannot tell whether it applies.
+fn configured_runner(
+    root: &Path,
+    runner_var: &str,
+    host: &str,
+) -> Result<Option<Vec<String>>, CliError> {
+    if let Ok(value) = std::env::var(runner_var) {
+        return Ok(Some(value.split_whitespace().map(str::to_owned).collect()));
+    }
+    let home = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")));
+    let files = root
+        .ancestors()
+        .map(|dir| dir.join(".cargo"))
+        .chain(home)
+        .flat_map(|dir| [dir.join("config.toml"), dir.join("config")]);
+    for file in files {
+        if let Some(runner) = runner_in_file(&file, runner_var, host)? {
+            return Ok(Some(runner));
+        }
+    }
+    Ok(None)
+}
+
+/// The runner of `target.<host>` in one Cargo config file.
+fn runner_in_file(
+    file: &Path,
+    runner_var: &str,
+    host: &str,
+) -> Result<Option<Vec<String>>, CliError> {
+    let Some(doc) = fs::read_to_string(file)
+        .ok()
+        .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
+    else {
+        return Ok(None);
+    };
+    let Some(targets) = doc.get("target").and_then(toml_edit::Item::as_table_like) else {
+        return Ok(None);
+    };
+    for (key, item) in targets.iter() {
+        let runner = item.as_table_like().and_then(|table| table.get("runner"));
+        if key.starts_with("cfg(") && runner.is_some() {
+            return Err(failed(format!(
+                "`{}` sets a runner for `target.'{key}'`, and the map build cannot tell \
+                 whether it applies",
+                file.display()
+            ))
+            .with_help(format!(
+                "Set the runner for the host in `{runner_var}` while you build the map."
+            )));
+        }
+        if key == host
+            && let Some(value) = runner.and_then(toml_edit::Item::as_value)
+        {
+            return Ok(Some(runner_parts(value)));
+        }
+    }
+    Ok(None)
+}
+
+/// The program and arguments of a runner value: a string with spaces, or a list.
+fn runner_parts(value: &toml_edit::Value) -> Vec<String> {
+    match value {
+        toml_edit::Value::String(text) => {
+            text.value().split_whitespace().map(str::to_owned).collect()
+        }
+        toml_edit::Value::Array(items) => items
+            .iter()
+            .filter_map(|item| item.as_str().map(str::to_owned))
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn path_text(path: &Path) -> String {
@@ -227,9 +315,16 @@ fn run_tests(input: &BuildInput<'_>, env: &Env) -> Result<(), CliError> {
     let log = input.dirs.maps.join("nextest-run.log");
     let mut command = env.cargo(input.root);
     command
-        .args(["nextest", "run", "--workspace", "--no-fail-fast"])
+        .args([
+            "nextest",
+            "run",
+            "--workspace",
+            "--no-fail-fast",
+            "--retries",
+            "0",
+        ])
         .args(input.cargo_flags)
-        .args(input.nextest_args);
+        .args(input.feature_flags);
     let status = run_logged(command, &log)?;
     match status.code() {
         Some(0 | NEXTEST_TESTS_FAILED) => Ok(()),
@@ -271,6 +366,9 @@ struct Suites {
     tests: BTreeMap<PathBuf, (String, String)>,
     /// The other binaries, for example a binary that an integration test starts.
     other: BTreeSet<PathBuf>,
+    /// Each test that the run had to run. A test with no record still goes to
+    /// the map, with no data.
+    expected: Vec<TestId>,
 }
 
 #[derive(Deserialize)]
@@ -302,6 +400,21 @@ struct ListSuite {
     binary_path: PathBuf,
     #[serde(rename = "package-name")]
     package_name: String,
+    #[serde(default)]
+    testcases: BTreeMap<String, ListCase>,
+}
+
+#[derive(Deserialize)]
+struct ListCase {
+    #[serde(default)]
+    ignored: bool,
+    #[serde(rename = "filter-match")]
+    filter_match: Option<FilterMatch>,
+}
+
+#[derive(Deserialize)]
+struct FilterMatch {
+    status: String,
 }
 
 fn list(input: &BuildInput<'_>, env: &Env) -> Result<Suites, CliError> {
@@ -309,7 +422,8 @@ fn list(input: &BuildInput<'_>, env: &Env) -> Result<Suites, CliError> {
     let mut command = env.cargo(input.root);
     command
         .args(["nextest", "list", "--workspace", "--message-format", "json"])
-        .args(input.cargo_flags);
+        .args(input.cargo_flags)
+        .args(input.feature_flags);
     let file = fs::File::create(&log).map_err(|err| io_failed("create the list file", &err))?;
     let status = command
         .stdin(Stdio::null())
@@ -327,6 +441,18 @@ fn list(input: &BuildInput<'_>, env: &Env) -> Result<Suites, CliError> {
         .map_err(|err| failed(format!("cannot read the test list of nextest: {err}")))?;
     let mut suites = Suites::default();
     for suite in parsed.suites.into_values() {
+        for (name, case) in &suite.testcases {
+            let matches = case
+                .filter_match
+                .as_ref()
+                .is_none_or(|found| found.status == "matches");
+            if matches && !case.ignored {
+                suites.expected.push(TestId {
+                    binary_id: suite.binary_id.clone(),
+                    name: name.clone(),
+                });
+            }
+        }
         suites.tests.insert(
             canonical(&suite.binary_path),
             (suite.binary_id, suite.package_name),
@@ -352,6 +478,10 @@ fn canonical(path: &Path) -> PathBuf {
 #[derive(Debug, Default)]
 struct Functions {
     by_hash: FxHashMap<u64, Vec<(String, LineRange)>>,
+    /// The hash of each function name in an export, also outside the workspace.
+    /// A test that ran a function outside this set ran a binary whose export
+    /// failed, so its data is not complete.
+    known: FxHashSet<u64>,
     spans: usize,
 }
 
@@ -462,6 +592,7 @@ fn export_one(tools: &Tools, seed: &Path, binary: &Path, out: &Path) -> Option<E
 fn add_functions(found: &mut Functions, root: &Path, export: Export) {
     for data in export.data {
         for function in data.functions {
+            found.known.insert(runner::name_hash(&function.name));
             let Some(file) = function
                 .filenames
                 .first()
@@ -592,6 +723,19 @@ fn join(
     map
 }
 
+/// Adds each test that the run had to run and that has no record, for example a
+/// test that nextest stopped at its time limit, as a test with no data.
+fn add_missing(map: &mut TestMap, suites: &Suites) {
+    let known: BTreeSet<&TestId> = map.tests.iter().chain(&map.unmapped).collect();
+    let missing: Vec<TestId> = suites
+        .expected
+        .iter()
+        .filter(|test| !known.contains(test))
+        .cloned()
+        .collect();
+    map.unmapped.extend(missing);
+}
+
 /// Adds one test to the map and to the functions that it ran. A test with no
 /// usable data goes to `unmapped`.
 fn add_record(
@@ -608,9 +752,13 @@ fn add_record(
         binary_id: binary_id.clone(),
         name: record.name,
     };
+    let complete = record
+        .functions
+        .iter()
+        .all(|hash| functions.known.contains(hash));
     let index = u32::try_from(map.tests.len())
         .ok()
-        .filter(|_| record.usable);
+        .filter(|_| record.usable && complete);
     let Some(index) = index else {
         map.unmapped.push(test);
         return;
@@ -632,6 +780,24 @@ fn add_record(
 #[expect(clippy::expect_used, reason = "a test fails loudly")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cargo_config_runner_is_read_for_the_host_and_a_cfg_runner_is_an_error() {
+        let folder = tempfile::tempdir().expect("a temporary directory");
+        let file = folder.path().join("config.toml");
+        fs::write(
+            &file,
+            "[target.aarch64-apple-darwin]\nrunner = [\"wrap\", \"--mode\"]\n\n[target.x86_64-unknown-linux-gnu]\nrunner = \"other a\"\n",
+        )
+        .expect("write the config");
+        let found = runner_in_file(&file, "VAR", "aarch64-apple-darwin").expect("a valid config");
+        assert_eq!(found, Some(vec!["wrap".to_owned(), "--mode".to_owned()]));
+        let found =
+            runner_in_file(&file, "VAR", "x86_64-unknown-linux-gnu").expect("a valid config");
+        assert_eq!(found, Some(vec!["other".to_owned(), "a".to_owned()]));
+        fs::write(&file, "[target.'cfg(unix)']\nrunner = \"wrap\"\n").expect("write the config");
+        assert!(runner_in_file(&file, "VAR", "aarch64-apple-darwin").is_err());
+    }
 
     #[test]
     fn the_span_of_a_function_covers_its_own_file_only() {
@@ -679,6 +845,8 @@ mod tests {
             ("core".to_owned(), "core".to_owned()),
         );
         let mut functions = Functions::default();
+        // Hash 3 is a function outside the workspace. Hash 4 is in no export.
+        functions.known.extend([1, 2, 3]);
         functions
             .by_hash
             .insert(1, vec![("src/lib.rs".to_owned(), (1, 5))]);
@@ -700,10 +868,12 @@ mod tests {
                 record("a", true, vec![1]),
                 record("b", true, vec![1, 2, 3]),
                 record("c", false, vec![2]),
+                record("d", true, vec![2, 4]),
             ],
         );
         assert_eq!(map.tests.len(), 2);
-        assert_eq!(map.unmapped.len(), 1);
+        let unmapped: Vec<&str> = map.unmapped.iter().map(|test| test.name.as_str()).collect();
+        assert_eq!(unmapped, ["c", "d"]);
         assert_eq!(map.files["src/lib.rs"].functions, vec![(1, 5), (8, 9)]);
         assert_eq!(map.files["src/lib.rs"].tests, vec![vec![0, 1], vec![1]]);
         assert_eq!(map.packages["core"], "core");

@@ -21,8 +21,8 @@ use crate::mutation::process::new_command;
 pub const PROFILES_ENV: &str = "CARGO_FALLOW_TESTS_PROFILES";
 /// The path of `llvm-profdata`. The map build sets it.
 pub const PROFDATA_ENV: &str = "CARGO_FALLOW_TESTS_PROFDATA";
-/// The runner that was in force before the map build, split on whitespace. The
-/// runner starts the test binary through it.
+/// The runner that was in force before the map build, as a JSON list of the
+/// program and its arguments. The runner starts the test binary through it.
 pub const NEXT_RUNNER_ENV: &str = "CARGO_FALLOW_TESTS_NEXT_RUNNER";
 /// The variables that the map build set, with the value of the user before the
 /// build, as a JSON object of a name and a string or `null`. The test process
@@ -94,12 +94,30 @@ fn run_inner(args: &[OsString]) -> io::Result<u8> {
         None => root.join("list"),
     };
     fs::create_dir_all(&folder)?;
+    let cwd = std::env::current_dir()?;
+    let before = default_profiles(&cwd);
     let status = start(binary, rest, &folder)?.wait()?;
     let code = exit_code(status);
+    // A child with an empty environment writes `default*.profraw` in its working
+    // folder. Another test in the same folder can be the writer, so each test
+    // that sees a new file loses its data. The map build deletes the files.
+    let lost = default_profiles(&cwd).difference(&before).next().is_some();
     if let Some(name) = name {
-        let record = convert(&root, &folder, Path::new(binary), name, code == 0);
+        let mut record = convert(&root, &folder, Path::new(binary), name, code == 0 && !lost);
+        // A retry runs the test again in the same folder. The record keeps the
+        // data of each attempt, and a failed attempt makes it unusable.
+        let path = folder.join(RECORD);
+        if let Some(earlier) = fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Record>(&text).ok())
+        {
+            record.usable &= earlier.usable;
+            let mut functions: BTreeSet<u64> = record.functions.into_iter().collect();
+            functions.extend(earlier.functions);
+            record.functions = functions.into_iter().collect();
+        }
         let text = serde_json::to_string(&record).map_err(io::Error::other)?;
-        fs::write(folder.join(RECORD), text)?;
+        fs::write(path, text)?;
     } else {
         keep_seeds(&root, &folder);
     }
@@ -108,10 +126,9 @@ fn run_inner(args: &[OsString]) -> io::Result<u8> {
 
 fn start(binary: &OsString, rest: &[OsString], folder: &Path) -> io::Result<std::process::Child> {
     let next: Vec<String> = std::env::var(NEXT_RUNNER_ENV)
-        .unwrap_or_default()
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
     let mut command = match next.split_first() {
         Some((program, runner_args)) => {
             let mut command = new_command(program);
@@ -165,8 +182,10 @@ fn signal_code(_status: std::process::ExitStatus) -> u8 {
 /// that has none yet, and deletes the other profiles.
 fn convert(root: &Path, folder: &Path, binary: &Path, name: String, passed: bool) -> Record {
     let mut functions = BTreeSet::new();
-    let mut usable = passed;
-    for profile in profiles(folder) {
+    let found = profiles(folder);
+    // A test process always writes a profile. No profile means lost data.
+    let mut usable = passed && !found.is_empty();
+    for profile in found {
         if usable {
             match covered(&profile) {
                 Some(names) => functions.extend(names.iter().map(|name| name_hash(name))),
@@ -217,6 +236,22 @@ fn keep_seed(root: &Path, profile: &Path) -> bool {
         return true;
     }
     false
+}
+
+/// The profiles with the default name in a folder.
+pub fn default_profiles(folder: &Path) -> BTreeSet<PathBuf> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return BTreeSet::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("default") && name.ends_with(".profraw"))
+        })
+        .collect()
 }
 
 fn profiles(folder: &Path) -> Vec<PathBuf> {

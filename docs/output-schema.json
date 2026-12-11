@@ -6359,35 +6359,28 @@
           "description": "What the file selects."
         },
         "tests": {
-          "type": [
-            "integer",
-            "null"
-          ],
+          "type": "integer",
           "format": "uint",
           "minimum": 0,
-          "description": "The number of tests that the file adds, for the outcome `tests`."
+          "description": "The number of single tests that the file adds."
         },
-        "package": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "The package of the file, for the outcome `package`."
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The packages whose tests the file adds, before the packages that depend\non them."
         }
       },
       "required": [
         "path",
-        "outcome"
+        "outcome",
+        "tests"
       ],
       "description": "The selection of one file, for the report."
     },
     "TestsSelectOutcome": {
       "oneOf": [
-        {
-          "type": "string",
-          "const": "comments-only",
-          "description": "Each changed hunk changes only blank lines and comments."
-        },
         {
           "type": "string",
           "const": "tests",
@@ -6396,17 +6389,12 @@
         {
           "type": "string",
           "const": "package",
-          "description": "The map cannot tell. The file adds the tests of its package and of each\npackage that depends on it."
-        },
-        {
-          "type": "string",
-          "const": "input-rule",
-          "description": "An input rule names the packages that read the file."
+          "description": "The map cannot tell. The file adds the tests of each package in\n`packages` and of each package that depends on one."
         },
         {
           "type": "string",
           "const": "all",
-          "description": "The file is outside each package and no input rule names it, so the file\nselects every test."
+          "description": "The file selects every test."
         }
       ],
       "description": "The selection of one file."

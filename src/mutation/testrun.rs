@@ -364,16 +364,8 @@ pub fn prepare(tree: TestTree<'_>, label: &str) -> io::Result<Result<BuildMeta, 
     ]);
     command.args(tree.cargo_flags);
     command.args(tree.select);
-    let exit = run_to_files(
-        command,
-        &binaries,
-        &err,
-        LIST_LIMIT,
-        tree.guard,
-        Scope::Build,
-    )?;
-    if exit != Exit::Code(Some(0)) {
-        return Ok(Err(fs::read_to_string(err)?));
+    if let Err(failure) = list_step(command, &binaries, &err, LIST_LIMIT, tree.guard)? {
+        return Ok(Err(failure));
     }
     let meta = tree.logs.join(format!("{label}-metadata.json"));
     let err = tree.logs.join(format!("{label}-metadata.err"));
@@ -385,14 +377,29 @@ pub fn prepare(tree: TestTree<'_>, label: &str) -> io::Result<Result<BuildMeta, 
         "--no-deps",
     ]);
     command.args(tree.cargo_flags);
-    let exit = run_to_files(command, &meta, &err, LIST_LIMIT, tree.guard, Scope::Build)?;
-    if exit != Exit::Code(Some(0)) {
-        return Ok(Err(fs::read_to_string(err)?));
+    if let Err(failure) = list_step(command, &meta, &err, LIST_LIMIT, tree.guard)? {
+        return Ok(Err(failure));
     }
     Ok(Ok(BuildMeta {
         binaries,
         cargo: meta,
     }))
+}
+
+/// Runs one step of [`prepare`] with its output in two files. Returns the stderr
+/// text of a step that failed.
+fn list_step(
+    command: Command,
+    out: &Path,
+    err: &Path,
+    limit: Duration,
+    guard: &Guard,
+) -> io::Result<Result<(), String>> {
+    let exit = run_to_files(command, out, err, limit, guard, Scope::Build)?;
+    if exit != Exit::Code(Some(0)) {
+        return Ok(Err(fs::read_to_string(err)?));
+    }
+    Ok(Ok(()))
 }
 
 /// Runs nextest on the prepared binaries. The call runs no build and no cargo

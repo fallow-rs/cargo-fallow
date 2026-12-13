@@ -21,6 +21,7 @@ use crate::mutation::process::{
     Exit, cargo_with_flags, offline, run_to_files, stay_offline, with_active_mutant,
 };
 use crate::mutation::status::{Status, Verdict};
+use crate::mutation::wrapper;
 
 /// The exit code of nextest when tests ran and one failed.
 pub const NEXTEST_TESTS_FAILED: i32 = 100;
@@ -431,7 +432,7 @@ pub fn run_nextest(
         command.env("LLVM_PROFILE_FILE", profile);
     }
     // This run builds nothing, and a test that starts cargo gets a plain compiler.
-    command.env("RUSTC_WRAPPER", "");
+    wrapper::remove(&mut command);
     activate(&mut command, tree, spec)?;
     let out = tree.logs.join(format!("{}-nextest.json", spec.label));
     let err = tree.logs.join(format!("{}-nextest.err", spec.label));

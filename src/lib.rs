@@ -59,10 +59,12 @@ use crate::error::CliError;
 /// `args` starts with the binary name. Cargo runs the binary as
 /// `cargo-fallow fallow <args>`, and a direct call runs it as
 /// `cargo-fallow <args>`. Both forms give the same result.
+/// A build of `cargo fallow mutants` also starts the binary as its compiler wrapper.
 pub fn run(args: Vec<OsString>) -> ExitCode {
-    if let Some(code) = mutation::wrapper::run_if_wrapper(&args) {
-        return code;
-    }
+    mutation::wrapper::run_if_wrapper(&args).unwrap_or_else(|| run_cli(args))
+}
+
+fn run_cli(args: Vec<OsString>) -> ExitCode {
     let args = cli::strip_cargo_subcommand(args);
     let parsed = cli::parse(&args);
     if let Some(code) = refuse_badge(&parsed) {

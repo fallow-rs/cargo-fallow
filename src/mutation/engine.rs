@@ -21,7 +21,7 @@ use crate::mutation::coverage::{
 };
 use crate::mutation::diff::Changed;
 use crate::mutation::files::CrateFile;
-use crate::mutation::guard::{Guard, Scope};
+use crate::mutation::guard::{Guard, KillReason, Scope};
 use crate::mutation::id::id_text;
 use crate::mutation::journal::Journal;
 use crate::mutation::kill_matrix;
@@ -96,15 +96,19 @@ fn failure(action: &str, err: &io::Error) -> CliError {
 /// or that the machine has too little free memory.
 fn stop_on_kill(exit: &Exit) -> io::Result<()> {
     match exit {
-        Exit::Killed(reason) => Err(io::Error::other(reason.to_string())),
+        Exit::Killed(reason) => Err(io::Error::other(reason.clone())),
         _ => Ok(()),
     }
 }
 
-/// The error of a baseline run, with a hint for a guard kill.
+/// The error of a baseline run, with a hint for a kill at the limit of one test
+/// process. The flag does not help when the free memory is low, or for a build.
 fn baseline_failure(action: &str, err: &io::Error) -> CliError {
     let error = failure(action, err);
-    if err.to_string().contains("memory guard") {
+    let reason = err
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<KillReason>());
+    if matches!(reason, Some(KillReason::MemoryLimit { .. })) {
         return error
             .with_help("Raise `--memory-limit` when the tests of this package need more memory.");
     }
@@ -1961,6 +1965,39 @@ fn rebuild_limit(clean_build: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_kill_at_the_process_limit_gets_the_memory_limit_hint() {
+        let limit = KillReason::MemoryLimit {
+            footprint_kib: 2048,
+            limit_kib: 1024,
+        };
+        let Err(err) = stop_on_kill(&Exit::Killed(limit)) else {
+            panic!("a kill is an error");
+        };
+        assert!(baseline_failure("run the baseline", &err).help.is_some());
+        let low = KillReason::LowMemory {
+            free_percent: 10,
+            floor_percent: 25,
+            footprint_kib: 2048,
+        };
+        let Err(err) = stop_on_kill(&Exit::Killed(low)) else {
+            panic!("a kill is an error");
+        };
+        assert!(baseline_failure("run the baseline", &err).help.is_none());
+        let listing = ListFailure::new(
+            "cargo metadata",
+            &Exit::Killed(KillReason::Blind),
+            BASELINE_LIMIT,
+            String::new(),
+        );
+        let err = io::Error::other(format!("the schema does not build: {}", detail(&listing)));
+        assert!(
+            baseline_failure("run the schema baseline", &err)
+                .help
+                .is_none()
+        );
+    }
 
     #[test]
     fn a_rebuild_limit_comes_from_the_clean_build() {

@@ -358,7 +358,7 @@ pub struct ListFailure {
 }
 
 impl ListFailure {
-    fn new(step: &str, exit: &Exit, limit: Duration, stderr: String) -> Self {
+    pub fn new(step: &str, exit: &Exit, limit: Duration, stderr: String) -> Self {
         let reason = match exit {
             Exit::TimedOut => format!(
                 "`{step}` passed the time limit of {} seconds",
@@ -429,7 +429,8 @@ fn list_step(
 ) -> io::Result<Result<(), ListFailure>> {
     let exit = run_to_files(command, out, err, limit, guard, Scope::Build)?;
     if exit != Exit::Code(Some(0)) {
-        let stderr = fs::read_to_string(err)?;
+        // A stop at the limit can cut a character in two.
+        let stderr = String::from_utf8_lossy(&fs::read(err)?).into_owned();
         return Ok(Err(ListFailure::new(step, &exit, limit, stderr)));
     }
     Ok(Ok(()))
@@ -941,6 +942,13 @@ mod tests {
     fn a_listing_step_over_the_limit_reports_the_limit() {
         let text = failed_step("sleep 5", Duration::from_millis(200));
         assert!(text.contains("time limit of 0.2 seconds"), "{text}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_listing_step_with_bytes_that_are_not_utf8_keeps_the_reason() {
+        let text = failed_step("printf 'boom\\377' >&2; exit 101", Duration::from_secs(30));
+        assert!(text.contains("exit code 101"), "{text}");
     }
 
     #[cfg(unix)]

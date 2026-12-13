@@ -38,9 +38,12 @@ pub fn add_compiler_flags(command: &mut Command, extra: &str) {
         add_flags_to_env(command, extra);
         return;
     };
-    let real_rustdoc = std::env::var_os("RUSTDOC").unwrap_or_else(|| "rustdoc".into());
+    let real_rustdoc = std::env::var_os("RUSTDOC")
+        .or_else(|| std::env::var_os("CARGO_BUILD_RUSTDOC"))
+        .unwrap_or_else(|| "rustdoc".into());
     command
         .env("RUSTC_WRAPPER", &this)
+        .env("RUSTC_WORKSPACE_WRAPPER", "")
         .env("RUSTDOC", &this)
         .env(REAL_RUSTDOC, real_rustdoc)
         .env(EXTRA_FLAGS, extra);
@@ -65,7 +68,9 @@ pub fn remove(command: &mut Command) {
 fn add_flags_to_env(command: &mut Command, extra: &str) {
     let flags = format!("{BUILD_FLAGS} {extra}");
     let flags = flags.trim_end();
-    command.env("RUSTC_WRAPPER", "");
+    command
+        .env("RUSTC_WRAPPER", "")
+        .env("RUSTC_WORKSPACE_WRAPPER", "");
     match std::env::var("RUSTFLAGS") {
         Ok(own) => command.env("RUSTFLAGS", format!("{own} {flags}")),
         Err(_) => command.env("CARGO_BUILD_RUSTFLAGS", flags),
@@ -87,7 +92,12 @@ pub fn run_if_wrapper(args: &[OsString]) -> Option<ExitCode> {
     let extra = std::env::var(EXTRA_FLAGS).unwrap_or_default();
     let (program, flags) = compiler_call(args, real_rustdoc, primary, &extra);
     let mut command = new_command(program);
-    command.args(flags);
+    // The compiler, a proc macro and a doctest are no wrappers. So a doctest that
+    // starts `cargo-fallow` gets a normal CLI call.
+    command
+        .args(flags)
+        .env_remove(REAL_RUSTDOC)
+        .env_remove(EXTRA_FLAGS);
     Some(start(command))
 }
 
@@ -95,7 +105,7 @@ pub fn run_if_wrapper(args: &[OsString]) -> Option<ExitCode> {
 ///
 /// As `RUSTC_WRAPPER`, the binary gets the compiler path first. As `RUSTDOC`, it
 /// gets the arguments of `rustdoc`, and cargo starts each such call with a flag,
-/// for example `-vV` or `--crate-type`.
+/// for example `-vV` or `--crate-type`, or with an `@` argument file.
 fn compiler_call(
     args: &[OsString],
     real_rustdoc: OsString,
@@ -104,7 +114,10 @@ fn compiler_call(
 ) -> (PathBuf, Vec<OsString>) {
     let rest = args.get(1..).unwrap_or_default();
     match rest.split_first() {
-        Some((rustc, rest)) if !rustc.as_encoded_bytes().starts_with(b"-") => {
+        Some((rustc, rest))
+            if !rustc.as_encoded_bytes().starts_with(b"-")
+                && !rustc.as_encoded_bytes().starts_with(b"@") =>
+        {
             let mut flags = words(BUILD_FLAGS);
             if primary {
                 flags.extend(words(extra));
@@ -196,6 +209,14 @@ mod tests {
                 "-vV"
             ])
         );
+    }
+
+    #[test]
+    fn an_argument_file_goes_to_rustdoc() {
+        let args = os(&["cargo-fallow", "@/target/cargo-argfile.1"]);
+        let (program, flags) = compiler_call(&args, "rustdoc".into(), false, "");
+        assert_eq!(program, PathBuf::from("rustdoc"));
+        assert_eq!(flags, os(&["--cap-lints=warn", "@/target/cargo-argfile.1"]));
     }
 
     #[test]

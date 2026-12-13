@@ -20,6 +20,7 @@ use crate::mutation::coverage::{
     CoverageMap, INSTRUMENT, MapInput, Tools, build_map, find_tools, rustc_version,
 };
 use crate::mutation::diff::Changed;
+use crate::mutation::errors::{baseline_failure, detail, failure, stop_on_kill};
 use crate::mutation::files::CrateFile;
 use crate::mutation::guard::{Guard, Scope};
 use crate::mutation::id::id_text;
@@ -86,29 +87,6 @@ fn retry_can_change_a_timeout(limit: Duration, baseline_ms: u64) -> bool {
 fn mutant_limit(timeout: Option<Duration>, baseline_ms: u64) -> Duration {
     timeout
         .unwrap_or_else(|| (Duration::from_millis(baseline_ms) * TIMEOUT_FACTOR).max(MIN_TIMEOUT))
-}
-
-fn failure(action: &str, err: &io::Error) -> CliError {
-    CliError::new(ErrorCode::MutationFailed, format!("cannot {action}: {err}"))
-}
-
-/// A guard kill with no mutant says that the limit is too low for this package,
-/// or that the machine has too little free memory.
-fn stop_on_kill(exit: &Exit) -> io::Result<()> {
-    match exit {
-        Exit::Killed(reason) => Err(io::Error::other(reason.to_string())),
-        _ => Ok(()),
-    }
-}
-
-/// The error of a baseline run, with a hint for a guard kill.
-fn baseline_failure(action: &str, err: &io::Error) -> CliError {
-    let error = failure(action, err);
-    if err.to_string().contains("memory guard") {
-        return error
-            .with_help("Raise `--memory-limit` when the tests of this package need more memory.");
-    }
-    error
 }
 
 fn baseline_run(tree: TestTree<'_>, meta: &BuildMeta, label: &str) -> io::Result<TestRun> {
@@ -589,10 +567,10 @@ impl Engine<'_> {
         self.progress("building the clean copy");
         let meta = prepare(tree, "clean")
             .map_err(|err| failure("run a build", &err))?
-            .map_err(|text| {
+            .map_err(|failure| {
                 CliError::new(
                     ErrorCode::MutationFailed,
-                    format!("the package does not build:\n{}", tail(&text)),
+                    format!("the package does not build: {}", detail(&failure)),
                 )
             })?;
         self.progress("running the clean baseline");
@@ -752,10 +730,10 @@ impl Engine<'_> {
             rustflags: INSTRUMENT,
             ..self.tree(package, &self.dirs.target_coverage)
         };
-        let meta = prepare(tree, "coverage")?.map_err(|text| {
+        let meta = prepare(tree, "coverage")?.map_err(|failure| {
             io::Error::other(format!(
-                "the coverage build does not compile:\n{}",
-                tail(&text)
+                "the coverage build does not compile: {}",
+                detail(&failure)
             ))
         })?;
         let tests = ordered_tests(&clean.nextest, &BTreeSet::new());
@@ -1092,8 +1070,8 @@ impl Engine<'_> {
             return Ok(None);
         }
         self.progress("running the schema baseline");
-        let meta = prepare(tree, "schema")?.map_err(|text| {
-            io::Error::other(format!("the schema does not build:\n{}", tail(&text)))
+        let meta = prepare(tree, "schema")?.map_err(|failure| {
+            io::Error::other(format!("the schema does not build: {}", detail(&failure)))
         })?;
         let run = baseline_run(tree, &meta, "schema")?;
         if run.nextest.status != SuiteStatus::Completed && !self.options.no_run {
@@ -1798,10 +1776,10 @@ struct WorkspacePhase<'a> {
 
 /// Builds the test binaries of a tree. A build error stops the stage.
 fn prepare_or_error(tree: TestTree<'_>, label: &str) -> io::Result<BuildMeta> {
-    prepare(tree, label)?.map_err(|text| {
+    prepare(tree, label)?.map_err(|failure| {
         io::Error::other(format!(
-            "the tests of the workspace do not build:\n{}",
-            tail(&text)
+            "the tests of the workspace do not build: {}",
+            detail(&failure)
         ))
     })
 }
@@ -1922,13 +1900,6 @@ fn apply_verdict(row: &mut MutantRow, verdict: Verdict) {
     row.killers = verdict.killers;
 }
 
-/// The last lines of a long error text.
-fn tail(text: &str) -> String {
-    const LINES: usize = 40;
-    let lines: Vec<&str> = text.lines().collect();
-    lines[lines.len().saturating_sub(LINES)..].join("\n")
-}
-
 /// The schema tier first, then by position.
 pub(super) fn sort_rows(rows: &mut [MutantRow]) {
     rows.sort_by(|a, b| {
@@ -1983,13 +1954,5 @@ mod tests {
         assert!(retry_can_change_a_timeout(limit, 2000));
         assert!(retry_can_change_a_timeout(limit, 15_000));
         assert!(!retry_can_change_a_timeout(Duration::ZERO, 0));
-    }
-
-    #[test]
-    fn tail_keeps_the_last_lines() {
-        let text: Vec<String> = (0..50).map(|n| n.to_string()).collect();
-        let tail = tail(&text.join("\n"));
-        assert_eq!(tail.lines().count(), 40);
-        assert!(tail.ends_with("49"));
     }
 }

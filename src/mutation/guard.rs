@@ -145,6 +145,8 @@ impl fmt::Display for KillReason {
     }
 }
 
+impl std::error::Error for KillReason {}
+
 /// One watched tree in a check.
 #[derive(Debug, Clone)]
 struct Tree {

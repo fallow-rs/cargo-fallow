@@ -28,13 +28,14 @@
 //! - [`status`] holds the status set and the retry rules.
 //! - [`diff`] reads the changed lines of `--in-diff`.
 //! - [`plan`] lists the mutants, [`list`] gives the modes with no build,
-//!   [`engine`] runs the stages, [`workdir`] holds the
+//!   [`engine`] runs the stages, [`errors`] holds its errors, [`workdir`] holds the
 //!   copies, [`run`] is the entry point, and [`report`] holds the output.
 
 mod cache;
 pub mod coverage;
 pub mod diff;
 mod engine;
+mod errors;
 mod files;
 pub mod guard;
 mod id;

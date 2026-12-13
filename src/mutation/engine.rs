@@ -20,8 +20,9 @@ use crate::mutation::coverage::{
     CoverageMap, INSTRUMENT, MapInput, Tools, build_map, find_tools, rustc_version,
 };
 use crate::mutation::diff::Changed;
+use crate::mutation::errors::{baseline_failure, detail, failure, stop_on_kill};
 use crate::mutation::files::CrateFile;
-use crate::mutation::guard::{Guard, KillReason, Scope};
+use crate::mutation::guard::{Guard, Scope};
 use crate::mutation::id::id_text;
 use crate::mutation::journal::Journal;
 use crate::mutation::kill_matrix;
@@ -43,9 +44,9 @@ use crate::mutation::schema_build::{SchemaWriter, read_by_build};
 use crate::mutation::selection::{Picked, Selector, write_order};
 use crate::mutation::status::{OVERLAP, Status, Tier, Verdict, merge_retry};
 use crate::mutation::testrun::{
-    BuildMeta, KnownFailures, ListFailure, RunSpec, Suite, SuiteStatus, TestRun, TestTree,
-    build_targets, classify, compare, failures, filter_of_each, killers, known_failures,
-    lost_passes, prepare, run_doctests, run_nextest,
+    BuildMeta, KnownFailures, RunSpec, Suite, SuiteStatus, TestRun, TestTree, build_targets,
+    classify, compare, failures, filter_of_each, killers, known_failures, lost_passes, prepare,
+    run_doctests, run_nextest,
 };
 use crate::mutation::workdir::WorkDirs;
 use crate::mutation::workers::run_workers;
@@ -86,33 +87,6 @@ fn retry_can_change_a_timeout(limit: Duration, baseline_ms: u64) -> bool {
 fn mutant_limit(timeout: Option<Duration>, baseline_ms: u64) -> Duration {
     timeout
         .unwrap_or_else(|| (Duration::from_millis(baseline_ms) * TIMEOUT_FACTOR).max(MIN_TIMEOUT))
-}
-
-fn failure(action: &str, err: &io::Error) -> CliError {
-    CliError::new(ErrorCode::MutationFailed, format!("cannot {action}: {err}"))
-}
-
-/// A guard kill with no mutant says that the limit is too low for this package,
-/// or that the machine has too little free memory.
-fn stop_on_kill(exit: &Exit) -> io::Result<()> {
-    match exit {
-        Exit::Killed(reason) => Err(io::Error::other(reason.clone())),
-        _ => Ok(()),
-    }
-}
-
-/// The error of a baseline run, with a hint for a kill at the limit of one test
-/// process. The flag does not help when the free memory is low, or for a build.
-fn baseline_failure(action: &str, err: &io::Error) -> CliError {
-    let error = failure(action, err);
-    let reason = err
-        .get_ref()
-        .and_then(|inner| inner.downcast_ref::<KillReason>());
-    if matches!(reason, Some(KillReason::MemoryLimit { .. })) {
-        return error
-            .with_help("Raise `--memory-limit` when the tests of this package need more memory.");
-    }
-    error
 }
 
 fn baseline_run(tree: TestTree<'_>, meta: &BuildMeta, label: &str) -> io::Result<TestRun> {
@@ -1926,18 +1900,6 @@ fn apply_verdict(row: &mut MutantRow, verdict: Verdict) {
     row.killers = verdict.killers;
 }
 
-/// The last lines of a long error text.
-/// The reason of a failed listing step, then the end of its stderr text.
-fn detail(failure: &ListFailure) -> String {
-    format!("{failure}\n{}", tail(&failure.stderr))
-}
-
-fn tail(text: &str) -> String {
-    const LINES: usize = 40;
-    let lines: Vec<&str> = text.lines().collect();
-    lines[lines.len().saturating_sub(LINES)..].join("\n")
-}
-
 /// The schema tier first, then by position.
 pub(super) fn sort_rows(rows: &mut [MutantRow]) {
     rows.sort_by(|a, b| {
@@ -1967,39 +1929,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_kill_at_the_process_limit_gets_the_memory_limit_hint() {
-        let limit = KillReason::MemoryLimit {
-            footprint_kib: 2048,
-            limit_kib: 1024,
-        };
-        let Err(err) = stop_on_kill(&Exit::Killed(limit)) else {
-            panic!("a kill is an error");
-        };
-        assert!(baseline_failure("run the baseline", &err).help.is_some());
-        let low = KillReason::LowMemory {
-            free_percent: 10,
-            floor_percent: 25,
-            footprint_kib: 2048,
-        };
-        let Err(err) = stop_on_kill(&Exit::Killed(low)) else {
-            panic!("a kill is an error");
-        };
-        assert!(baseline_failure("run the baseline", &err).help.is_none());
-        let listing = ListFailure::new(
-            "cargo metadata",
-            &Exit::Killed(KillReason::Blind),
-            BASELINE_LIMIT,
-            String::new(),
-        );
-        let err = io::Error::other(format!("the schema does not build: {}", detail(&listing)));
-        assert!(
-            baseline_failure("run the schema baseline", &err)
-                .help
-                .is_none()
-        );
-    }
-
-    #[test]
     fn a_rebuild_limit_comes_from_the_clean_build() {
         assert_eq!(rebuild_limit(Duration::from_secs(1)), MIN_REBUILD_LIMIT);
         assert_eq!(
@@ -2025,13 +1954,5 @@ mod tests {
         assert!(retry_can_change_a_timeout(limit, 2000));
         assert!(retry_can_change_a_timeout(limit, 15_000));
         assert!(!retry_can_change_a_timeout(Duration::ZERO, 0));
-    }
-
-    #[test]
-    fn tail_keeps_the_last_lines() {
-        let text: Vec<String> = (0..50).map(|n| n.to_string()).collect();
-        let tail = tail(&text.join("\n"));
-        assert_eq!(tail.lines().count(), 40);
-        assert!(tail.ends_with("49"));
     }
 }

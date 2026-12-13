@@ -15,9 +15,9 @@ use std::time::{Duration, Instant};
 
 use crate::mutation::guard::{Guard, KillReason, Scope};
 use crate::mutation::probe::{Row, system_probe};
-use crate::mutation::wrapper;
 #[cfg(unix)]
 use crate::mutation::schema::{MUTANT_FD, mutant_record};
+use crate::mutation::wrapper;
 
 /// The time between two checks of a running child.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);

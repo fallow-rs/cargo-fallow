@@ -426,6 +426,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn run(script: &str, limit: Duration) -> (Exit, String) {
         let Ok(dir) = tempfile::tempdir() else {
             panic!("a temporary directory");

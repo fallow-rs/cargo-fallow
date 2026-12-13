@@ -133,11 +133,15 @@ fn start(mut command: Command) -> ExitCode {
     failed(command.get_program(), &err)
 }
 
-/// Starts the compiler as a child and ends with its exit code.
+/// Starts the compiler as a child and ends with its exit code. cargo reads only
+/// success or failure, so a code over 255 becomes a plain failure.
 #[cfg(not(unix))]
 fn start(mut command: Command) -> ExitCode {
     match command.status() {
-        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+        Ok(status) => status
+            .code()
+            .and_then(|code| u8::try_from(code).ok())
+            .map_or(ExitCode::FAILURE, ExitCode::from),
         Err(err) => failed(command.get_program(), &err),
     }
 }

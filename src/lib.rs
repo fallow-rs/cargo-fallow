@@ -60,6 +60,9 @@ use crate::error::CliError;
 /// `cargo-fallow fallow <args>`, and a direct call runs it as
 /// `cargo-fallow <args>`. Both forms give the same result.
 pub fn run(args: Vec<OsString>) -> ExitCode {
+    if let Some(code) = mutation::wrapper::run_if_wrapper(&args) {
+        return code;
+    }
     let args = cli::strip_cargo_subcommand(args);
     let parsed = cli::parse(&args);
     if let Some(code) = refuse_badge(&parsed) {

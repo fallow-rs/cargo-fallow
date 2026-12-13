@@ -1548,3 +1548,48 @@ fn find_fixture_binary(dir: &Path) -> Option<std::path::PathBuf> {
     }
     None
 }
+
+/// A test that starts a binary with a hyphen in its name reads the path from
+/// `CARGO_BIN_EXE_demo-cli`. The compiler gets that variable from cargo through
+/// the compiler wrapper. A wrapper in Dash drops it (fallow-rs/cargo-fallow#255).
+#[test]
+fn a_test_reads_the_path_of_a_binary_with_a_hyphen() {
+    let manifest = "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n[[bin]]\nname = \"demo-cli\"\npath = \"src/main.rs\"\n\n[workspace]\n";
+    let lib = r#"
+/// The greeting of the binary.
+///
+/// ```
+/// assert_eq!(fixture::greeting(2), "hi");
+/// ```
+pub fn greeting(count: u8) -> &'static str {
+    if count == 2 { "hi" } else { "bye" }
+}
+"#;
+    let main = "fn main() {\n    println!(\"{}\", fixture::greeting(2));\n}\n";
+    let test = r#"
+#[test]
+fn the_binary_prints_the_greeting() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_demo-cli"))
+        .output()
+        .expect("the binary runs");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "hi");
+}
+"#;
+    let run = run(
+        &[
+            ("Cargo.toml", manifest),
+            ("src/lib.rs", lib),
+            ("src/main.rs", main),
+            ("tests/cli.rs", test),
+        ],
+        &["--tier", "schema"],
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let mutants = run.mutants();
+    assert!(!mutants.is_empty(), "{}", run.report);
+    assert!(
+        mutants.iter().all(|mutant| mutant["status"] == "killed"),
+        "{}",
+        run.report
+    );
+}

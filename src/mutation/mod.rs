@@ -20,7 +20,8 @@
 //! - [`removal`] compiles, removes the mutants that break the build, and repeats.
 //! - [`testrun`] runs nextest and the doctests and reads the results.
 //! - [`guard`], [`probe`] and [`process`] keep the machine safe: a mutant runs
-//!   only under a time limit and a memory limit.
+//!   only under a time limit and a memory limit. [`wrapper`] adds the compiler
+//!   flags of each build.
 //! - [`coverage`] builds the map from each test to its lines, [`selection`] picks
 //!   the tests of one mutant, and [`cache`] and [`journal`] keep the map and the
 //!   results for the next run.
@@ -55,3 +56,4 @@ pub mod status;
 mod testrun;
 mod workdir;
 mod workers;
+pub mod wrapper;

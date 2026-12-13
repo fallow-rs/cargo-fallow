@@ -43,9 +43,9 @@ use crate::mutation::schema_build::{SchemaWriter, read_by_build};
 use crate::mutation::selection::{Picked, Selector, write_order};
 use crate::mutation::status::{OVERLAP, Status, Tier, Verdict, merge_retry};
 use crate::mutation::testrun::{
-    BuildMeta, KnownFailures, RunSpec, Suite, SuiteStatus, TestRun, TestTree, build_targets,
-    classify, compare, failures, filter_of_each, killers, known_failures, lost_passes, prepare,
-    run_doctests, run_nextest,
+    BuildMeta, KnownFailures, ListFailure, RunSpec, Suite, SuiteStatus, TestRun, TestTree,
+    build_targets, classify, compare, failures, filter_of_each, killers, known_failures,
+    lost_passes, prepare, run_doctests, run_nextest,
 };
 use crate::mutation::workdir::WorkDirs;
 use crate::mutation::workers::run_workers;
@@ -589,10 +589,10 @@ impl Engine<'_> {
         self.progress("building the clean copy");
         let meta = prepare(tree, "clean")
             .map_err(|err| failure("run a build", &err))?
-            .map_err(|text| {
+            .map_err(|failure| {
                 CliError::new(
                     ErrorCode::MutationFailed,
-                    format!("the package does not build:\n{}", tail(&text)),
+                    format!("the package does not build: {}", detail(&failure)),
                 )
             })?;
         self.progress("running the clean baseline");
@@ -752,10 +752,10 @@ impl Engine<'_> {
             rustflags: INSTRUMENT,
             ..self.tree(package, &self.dirs.target_coverage)
         };
-        let meta = prepare(tree, "coverage")?.map_err(|text| {
+        let meta = prepare(tree, "coverage")?.map_err(|failure| {
             io::Error::other(format!(
-                "the coverage build does not compile:\n{}",
-                tail(&text)
+                "the coverage build does not compile: {}",
+                detail(&failure)
             ))
         })?;
         let tests = ordered_tests(&clean.nextest, &BTreeSet::new());
@@ -1092,8 +1092,8 @@ impl Engine<'_> {
             return Ok(None);
         }
         self.progress("running the schema baseline");
-        let meta = prepare(tree, "schema")?.map_err(|text| {
-            io::Error::other(format!("the schema does not build:\n{}", tail(&text)))
+        let meta = prepare(tree, "schema")?.map_err(|failure| {
+            io::Error::other(format!("the schema does not build: {}", detail(&failure)))
         })?;
         let run = baseline_run(tree, &meta, "schema")?;
         if run.nextest.status != SuiteStatus::Completed && !self.options.no_run {
@@ -1798,10 +1798,10 @@ struct WorkspacePhase<'a> {
 
 /// Builds the test binaries of a tree. A build error stops the stage.
 fn prepare_or_error(tree: TestTree<'_>, label: &str) -> io::Result<BuildMeta> {
-    prepare(tree, label)?.map_err(|text| {
+    prepare(tree, label)?.map_err(|failure| {
         io::Error::other(format!(
-            "the tests of the workspace do not build:\n{}",
-            tail(&text)
+            "the tests of the workspace do not build: {}",
+            detail(&failure)
         ))
     })
 }
@@ -1923,6 +1923,11 @@ fn apply_verdict(row: &mut MutantRow, verdict: Verdict) {
 }
 
 /// The last lines of a long error text.
+/// The reason of a failed listing step, then the end of its stderr text.
+fn detail(failure: &ListFailure) -> String {
+    format!("{failure}\n{}", tail(&failure.stderr))
+}
+
 fn tail(text: &str) -> String {
     const LINES: usize = 40;
     let lines: Vec<&str> = text.lines().collect();

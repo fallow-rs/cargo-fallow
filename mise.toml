@@ -29,7 +29,6 @@ node = "26"
 # the aarch64 release asset.
 "github:rustsec/rustsec" = { version = "0.22.2", version_prefix = "cargo-audit/v" }
 "aqua:nextest-rs/nextest/cargo-nextest" = "0.9.146"
-"aqua:taiki-e/cargo-llvm-cov" = "0.9.1"
 
 # Same version as the `zizmor` job in ci.yml, which runs `uvx zizmor@1.26.1`.
 "aqua:zizmorcore/zizmor" = "1.26.1"

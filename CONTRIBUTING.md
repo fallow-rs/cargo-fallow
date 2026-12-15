@@ -120,7 +120,6 @@ hooks.
 | MSRV | `cargo +1.98.0 check --locked` and `cargo +1.98.0 check --locked --features precise` | none | `ci.yml` |
 | Commit messages | `commitlint` | commit-msg | `commitlint.yml` |
 | DCO sign-off | `node .github/scripts/check-dco.mjs` | commit-msg | `commitlint.yml` |
-| Line coverage | `cargo llvm-cov --features precise` on Linux | none | `coverage.yml`, weekly, floor 95.0% |
 | Fuzz smoke | `cargo +nightly-2026-07-20 fuzz run fuzz_parse -- -max_total_time=30` | none | `fuzz-smoke.yml`, main and weekly |
 | Visibility audit | `scripts/check-hawk.sh` | none | `hawk.yml`, weekly |
 | GitLab template scripts | `shellcheck -x ci/scripts/*.sh ci/tests/run.sh` and `bash ci/tests/run.sh` | none | `gitlab-template.yml` |
@@ -135,7 +134,7 @@ its configuration.
 `mise.toml` pins the version of each local tool. Run `mise install` to get
 them, or install each tool by hand at the version in that file. The tools
 are `typos`, `cargo-shear`, `cargo-deny`, `cargo-audit`,
-`cargo-nextest`, the `llvm-tools` component, `cargo-llvm-cov`, `actionlint`, `zizmor`, Node.js 22 and
+`cargo-nextest`, the `llvm-tools` component, `actionlint`, `zizmor`, Node.js 22 and
 Python 3. The Hawk audit needs `cargo hawk` 0.1.18 on the toolchain in `rust-toolchain.toml`.
 
 ### Gates that this repository does not have yet

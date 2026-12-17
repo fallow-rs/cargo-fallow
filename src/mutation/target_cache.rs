@@ -162,6 +162,10 @@ fn verify_owner_and_mode(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "Unix checks ownership and mode, and both platforms share one signature"
+)]
 fn verify_owner_and_mode(_path: &Path, _meta: &fs::Metadata) -> io::Result<()> {
     Ok(())
 }

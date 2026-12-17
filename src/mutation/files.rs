@@ -99,8 +99,20 @@ fn copy_entries(from: &Path, to: &Path, at_root: bool, skip: &[&Path]) -> io::Re
         } else if kind.is_symlink() {
             copy_link(&source, &destination)?;
         } else {
-            fs::copy(&source, &destination)?;
+            copy_file(&source, &destination)?;
         }
+    }
+    Ok(())
+}
+
+/// Copies a file and preserves its modification time so Cargo reuses compiled
+/// artifacts of unmodified workspace dependencies across runs on Linux too.
+fn copy_file(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::copy(source, destination)?;
+    if let Ok(mtime) = fs::metadata(source).and_then(|meta| meta.modified())
+        && let Ok(file) = fs::File::options().write(true).open(destination)
+    {
+        let _ = file.set_modified(mtime);
     }
     Ok(())
 }

@@ -11,6 +11,31 @@ it.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-17
+
+### Added
+
+- `cargo fallow tests map` runs each test of the workspace one time with
+  coverage and writes a map from each function to the tests that run it.
+  `cargo fallow tests select` reads the map and prints the tests that the
+  changes since the map commit can affect, also as a nextest filter
+  expression. See `docs/test-selection.md`.
+
+### Fixed
+
+- `cargo fallow mutants` now keeps each Cargo variable with a hyphen in its
+  name, for example `CARGO_BIN_EXE_demo-cli`. The `cargo-fallow` binary is now
+  the compiler wrapper, so a build no longer goes through `/bin/sh`. Before,
+  the clean build failed on a host where `/bin/sh` is Dash.
+- On Windows, `cargo fallow mutants` now uses the same compiler wrapper as on
+  Unix. The coverage flags reach only the selected package. The `rustflags` of
+  the project and the flags of the tool no longer replace each other.
+
+- When `cargo fallow mutants` cannot list the test binaries, the error now
+  gives the reason. It names the time limit, the stop by the memory guard, or
+  the exit code of `cargo nextest list` or `cargo metadata`. Before, a timeout
+  looked the same as a compile error.
+
 ## [0.6.0] - 2026-12-09
 
 ### Added

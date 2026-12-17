@@ -418,7 +418,7 @@ fn run_worker(
         )
     })?;
     guard
-        .start_watchdog(&exe, folder.join("roots"), folder, false)
+        .start_watchdog(&exe, folder.join("roots"), folder, None, false)
         .map_err(|err| failure("start the watchdog", &err))?;
     let mut command = process::new_command(&exe);
     command

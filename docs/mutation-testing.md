@@ -19,6 +19,7 @@ cargo fallow mutants --package my-crate --list --format json
 | --- | --- |
 | `--manifest-path <PATH>` | The `Cargo.toml` of the workspace or the package. |
 | `--package <NAME>` | The package to mutate. In a workspace with one package, you can omit this flag. |
+| `--target-cache <PATH>` | A dedicated Cargo target folder to reuse dependency builds across runs. See [Target cache](#target-cache). |
 | `--in-diff <REF>` | Run only the mutants on changed lines. See [Changed code](#changed-code). |
 | `--file <PATH>` | Mutate only the code in this file or folder. Give the path from the workspace root. You can repeat the flag. A value that matches no file is an error. |
 | `--exclude <ID>` | Run no mutant with this id, and give it the status `excluded`. You can repeat the flag. See [Exclude](#exclude). |
@@ -646,6 +647,38 @@ workspace, so `cargo clean` removes them. `--no-cache` disables both files.
   `--max-mutants` then counts only the new runs. A mutant with `runtime_error` runs
   again, because the state of the machine can cause that status. The command
   deletes the journal when each mutant has a result.
+
+### Target cache
+
+Each run builds up to three variants of the selected package: clean, coverage,
+and schema. All three builds share one Cargo target folder, so external
+dependencies compile once per run. Before a variant switch, the command runs
+`cargo clean -p` on the selected package so stale artifacts never remain.
+
+With `--target-cache <PATH>`, consecutive runs of different packages in one
+workspace reuse the same Cargo target folder:
+
+```bash
+cargo fallow mutants --package crate-a --target-cache ~/.cache/cargo-fallow/target
+cargo fallow mutants --package crate-b --target-cache ~/.cache/cargo-fallow/target
+```
+
+- Use a dedicated folder that only `cargo fallow mutants` writes to. Do not
+  point `--target-cache` at the workspace `target/` folder.
+- The command creates the folder with owner-only permissions when it does not
+  exist. On Unix, an existing folder must belong to the current user and must
+  not be writable by group or others. A symlink or a non-directory path is an
+  error.
+- An exclusive file lock guards the folder. A second run that targets the same
+  folder exits with code 2.
+- The folder records the tool version, the workspace root, the source tree
+  hash, and any dirty packages. When the source tree changes, the next run
+  cleans all workspace members and keeps external dependencies.
+- At the end of a run, the command cleans the mutated package and any tested
+  workspace dependents from the cache. If a run stops early, the next run cleans
+  them before its first build.
+- Using `--target-cache` with `--list`, `--from-report`, or
+  `--inspect --no-build` is an error.
 
 ## Limits
 

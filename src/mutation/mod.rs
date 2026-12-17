@@ -54,6 +54,7 @@ mod schema_build;
 mod selection;
 mod sites;
 pub mod status;
+mod target_cache;
 mod testrun;
 mod workdir;
 mod workers;

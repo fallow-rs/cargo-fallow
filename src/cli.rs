@@ -120,6 +120,8 @@ pub enum Parsed {
         roots: PathBuf,
         /// The folder of the run.
         sweep: Option<PathBuf>,
+        /// Another folder whose processes are swept, but never removed.
+        extra_sweep: Option<PathBuf>,
         /// True when the folder of the run goes when the parent is gone.
         remove: bool,
     },
@@ -247,6 +249,9 @@ enum Command {
         /// The folder of the run. A test binary in this folder dies with the parent.
         #[arg(long, value_name = "DIR")]
         sweep: Option<PathBuf>,
+        /// Another folder whose processes die with the parent. The watchdog does not remove this folder.
+        #[arg(long, value_name = "DIR")]
+        sweep_only: Option<PathBuf>,
         /// Remove the folder of the run when the parent is gone.
         #[arg(long)]
         remove: bool,
@@ -277,6 +282,13 @@ struct MutantsArgs {
     /// run uses a temporary folder.
     #[arg(long, value_name = "PATH")]
     work_dir: Option<PathBuf>,
+    /// A dedicated Cargo target folder to reuse dependency builds across runs.
+    /// The command creates the folder when it does not exist, locks it
+    /// exclusively during the run, and cleans mutated package artifacts between
+    /// builds. A symlink, a shared folder writable by other users, or a folder
+    /// in use by another run is an error.
+    #[arg(long, value_name = "PATH")]
+    target_cache: Option<PathBuf>,
     /// The output format.
     #[arg(long, value_enum, default_value_t = Format::Human)]
     format: Format,
@@ -304,7 +316,7 @@ struct MutantsArgs {
     inspect: Option<String>,
     /// With `--inspect`: read the coverage map only from the cache. The command then
     /// compiles nothing and runs no test. Exit 2 when the cache has no map.
-    #[arg(long, requires = "inspect")]
+    #[arg(long, requires = "inspect", conflicts_with = "target_cache")]
     no_build: bool,
     /// List the mutants of the package, and run nothing. The command compiles
     /// nothing and runs no test. Each mutant has the status `pending`, or `excluded`
@@ -312,6 +324,7 @@ struct MutantsArgs {
     #[arg(long, conflicts_with_all = [
         "fail_on_survivors", "timeout", "time_budget", "max_mutants", "no_retry",
         "no_doctests", "no_run", "keep_work_dir", "test_workspace", "kill_matrix",
+        "target_cache",
     ])]
     list: bool,
     /// The mutants to run.
@@ -372,8 +385,8 @@ struct MutantsArgs {
     /// `--format json`.
     /// Reads no workspace, compiles nothing and runs no test.
     #[arg(long, value_name = "PATH", conflicts_with_all = [
-        "manifest_path", "package", "work_dir", "in_diff", "fail_on_survivors", "inspect",
-        "no_build", "list", "tier", "jobs", "memory_limit_mib", "low_memory_percent",
+        "manifest_path", "package", "work_dir", "target_cache", "in_diff", "fail_on_survivors",
+        "inspect", "no_build", "list", "tier", "jobs", "memory_limit_mib", "low_memory_percent",
         "no_memory_guard", "timeout", "time_budget", "max_mutants", "no_retry", "kill_matrix",
         "no_doctests", "no_schema", "no_selection", "no_cache", "no_run", "keep_work_dir",
         "test_workspace", "files", "exclude", "locked", "offline", "frozen",
@@ -425,6 +438,7 @@ impl From<MutantsArgs> for crate::mutation::run::Options {
             cargo_flags: args.cargo.flags(),
             package: args.package,
             work_dir: args.work_dir,
+            target_cache: args.target_cache,
             tier: match args.tier {
                 TierArg::Schema => TierChoice::Schema,
                 TierArg::Rebuild => TierChoice::Rebuild,
@@ -777,10 +791,12 @@ pub fn parse(args: &[OsString]) -> Parsed {
             Some(Command::MutationWatchdog {
                 roots,
                 sweep,
+                sweep_only,
                 remove,
             }) => Parsed::Watchdog {
                 roots,
                 sweep,
+                extra_sweep: sweep_only,
                 remove,
             },
             Some(Command::Check(check)) => Parsed::Run(check.into()),

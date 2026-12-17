@@ -24,6 +24,7 @@ use crate::mutation::report::{
     InspectReport, InspectedMutant, KIND, LANGUAGE, MapSource, MutantRow, Report, Summary,
     actions_for, survivor_gate,
 };
+use crate::mutation::target_cache::{TargetState, WorkspaceTarget};
 use crate::mutation::workdir::{WorkDirs, prepare_copies};
 use crate::report::{SCHEMA_VERSION, TOOL_VERSION};
 use crate::workspace::{self, Member, Workspace};
@@ -78,6 +79,8 @@ pub struct Options {
     /// A new folder for the copies and the build output. Without a value the run
     /// uses a temporary folder and removes it at the end.
     pub work_dir: Option<PathBuf>,
+    /// A shared Cargo target folder for reusing dependency builds across runs.
+    pub target_cache: Option<PathBuf>,
     /// The selected tiers.
     pub tier: TierChoice,
     /// The test processes that run at the same time.
@@ -152,6 +155,83 @@ fn failure(action: &str, err: &io::Error) -> CliError {
     CliError::new(ErrorCode::MutationFailed, format!("cannot {action}: {err}"))
 }
 
+fn workdir_failure(err: &io::Error) -> CliError {
+    let message = err.to_string();
+    let action = if message.contains("target cache") {
+        "open the target cache"
+    } else {
+        "create the work folder"
+    };
+    if err.kind() == io::ErrorKind::InvalidInput {
+        return CliError::new(ErrorCode::InvalidArgument, message);
+    }
+    let error = failure(action, err);
+    if err.kind() == io::ErrorKind::WouldBlock {
+        error.with_help(
+            "Wait for the other run to finish, or pass a different `--target-cache` path.",
+        )
+    } else {
+        error
+    }
+}
+
+/// Resolves `path` as far as possible against the filesystem so overlap checks
+/// work even when the leaf directory does not exist yet.
+fn normalize_path(path: &Path) -> PathBuf {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
+    };
+    let mut suffix = Vec::new();
+    let mut current = absolute.as_path();
+    while !current.exists() {
+        let Some(name) = current.file_name() else {
+            return absolute;
+        };
+        suffix.push(name.to_os_string());
+        let Some(parent) = current.parent() else {
+            return absolute;
+        };
+        current = parent;
+    }
+    let mut resolved = current
+        .canonicalize()
+        .unwrap_or_else(|_| current.to_path_buf());
+    for part in suffix.into_iter().rev() {
+        resolved.push(part);
+    }
+    resolved
+}
+
+/// Rejects a `--target-cache` path that equals, sits inside, or contains the
+/// workspace's own `target` directory.
+fn check_target_cache_target_overlap(
+    target_cache: Option<&Path>,
+    workspace_target: &Path,
+) -> Result<(), CliError> {
+    let Some(cache) = target_cache else {
+        return Ok(());
+    };
+    let norm_cache = normalize_path(cache);
+    let norm_ws_target = normalize_path(workspace_target);
+    if norm_cache.starts_with(&norm_ws_target) || norm_ws_target.starts_with(&norm_cache) {
+        return Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "the target cache `{}` overlaps with the workspace target folder `{}`",
+                cache.display(),
+                workspace_target.display()
+            ),
+        )
+        .with_help(
+            "Give a dedicated folder outside the workspace `target/` directory, for example \
+             `~/.cache/cargo-fallow/target`.",
+        ));
+    }
+    Ok(())
+}
+
 /// Runs the command.
 pub fn run(options: &Options) -> Result<Report, CliError> {
     let start = Instant::now();
@@ -162,12 +242,17 @@ pub fn run(options: &Options) -> Result<Report, CliError> {
         .as_deref()
         .map(|reference| Changed::load(workspace.root.as_std_path(), reference))
         .transpose()?;
+    check_target_cache_target_overlap(
+        options.target_cache.as_deref(),
+        workspace.target_dir.as_std_path(),
+    )?;
     let dirs = WorkDirs::create(
         options.work_dir.as_deref(),
+        options.target_cache.as_deref(),
         options.keep_work_dir,
         workspace.root.as_std_path(),
     )
-    .map_err(|err| failure("create the work folder", &err))?;
+    .map_err(|err| workdir_failure(&err))?;
     let run = Run {
         options,
         workspace: &workspace,
@@ -212,6 +297,12 @@ impl<'a> Run<'a> {
     }
 
     fn engine(&self, guard: &'a Guard, dirs: &'a WorkDirs, files: &'a [CrateFile]) -> Engine<'a> {
+        let members = self
+            .workspace
+            .members
+            .iter()
+            .map(|member| member.name.clone())
+            .collect();
         Engine {
             options: self.options,
             guard,
@@ -224,6 +315,17 @@ impl<'a> Run<'a> {
             changed: self.changed,
             select: package_selection(self.workspace, self.member),
             alone: RwLock::new(()),
+            target_state: TargetState::new(
+                dirs,
+                &self.options.cargo_flags,
+                guard,
+                WorkspaceTarget {
+                    root: self.workspace.root.as_std_path().to_path_buf(),
+                    members,
+                    dependents: dependents_of(self.workspace, self.member),
+                    package: self.member.name.clone(),
+                },
+            ),
         }
     }
 
@@ -353,12 +455,18 @@ impl<'a> Run<'a> {
 /// Copies the source tree into the scratch folder, with no new lockfile. The key of
 /// the map in the cache comes from this copy.
 fn copy_scratch(workspace: &Workspace, dirs: &WorkDirs) -> Result<(), CliError> {
-    copy_tree(
-        workspace.root.as_std_path(),
-        &dirs.scratch,
-        Some(workspace.target_dir.as_std_path()),
-    )
-    .map_err(|err| failure("copy the source tree", &err))
+    let root = workspace.root.as_std_path();
+    let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let target_dir = workspace.target_dir.as_std_path();
+    let canonical_target = target_dir
+        .canonicalize()
+        .unwrap_or_else(|_| target_dir.to_path_buf());
+    let mut skip = vec![canonical_target.as_path()];
+    if let Some(cache) = dirs.shared_target() {
+        skip.push(cache);
+    }
+    copy_tree(&canonical_root, &dirs.scratch, &skip)
+        .map_err(|err| failure("copy the source tree", &err))
 }
 
 /// The command that inspects one mutant of this package, without the id.
@@ -403,12 +511,17 @@ pub fn inspect(options: &Options, id: &str) -> Result<InspectReport, CliError> {
     }
     let workspace = workspace::load(options.manifest_path.as_deref(), &options.cargo_flags)?;
     let (member, files, planned) = locate(&workspace, options.package.as_deref(), id)?;
+    check_target_cache_target_overlap(
+        options.target_cache.as_deref(),
+        workspace.target_dir.as_std_path(),
+    )?;
     let dirs = WorkDirs::create(
         options.work_dir.as_deref(),
+        options.target_cache.as_deref(),
         options.keep_work_dir,
         workspace.root.as_std_path(),
     )
-    .map_err(|err| failure("create the work folder", &err))?;
+    .map_err(|err| workdir_failure(&err))?;
     let run = Run {
         options,
         workspace: &workspace,
@@ -602,6 +715,9 @@ fn start_guard(options: &Options, dirs: &WorkDirs) -> Result<Guard, CliError> {
         Guard::disabled()
     };
     guard.set_run_folder(&dirs.root);
+    if let Some(cache) = dirs.shared_target() {
+        guard.add_run_folder(cache);
+    }
     if cfg!(unix) {
         let exe = std::env::current_exe().map_err(|err| failure("find this program", &err))?;
         guard
@@ -609,6 +725,7 @@ fn start_guard(options: &Options, dirs: &WorkDirs) -> Result<Guard, CliError> {
                 &exe,
                 dirs.root.join("watchdog-roots"),
                 &dirs.root,
+                dirs.shared_target(),
                 dirs.removes_folder(),
             )
             .map_err(|err| failure("start the watchdog", &err))?;

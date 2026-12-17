@@ -305,6 +305,7 @@ mod tests {
             cargo_flags: Vec::new(),
             package: None,
             work_dir: None,
+            target_cache: None,
             tier: crate::mutation::run::TierChoice::All,
             jobs: 1,
             memory_limit_mib: 4096,

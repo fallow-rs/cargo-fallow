@@ -93,9 +93,10 @@ fn run_cli(args: Vec<OsString>) -> ExitCode {
         Parsed::Watchdog {
             roots,
             sweep,
+            extra_sweep,
             remove,
         } => {
-            mutation::guard::run_watchdog(&roots, sweep.as_deref(), remove);
+            mutation::guard::run_watchdog(&roots, sweep.as_deref(), extra_sweep.as_deref(), remove);
             EXIT_OK
         }
         Parsed::Hooks(command) => hooks::run(&command),

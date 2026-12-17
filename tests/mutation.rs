@@ -903,7 +903,7 @@ fn an_invalid_mutant_record_aborts_the_test_process() {
     let run = run(&[("src/lib.rs", CHECK)], &["--tier", "schema", "--no-run"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     let schema = run.work.path().join("run/schema");
-    let target = run.work.path().join("run/target-schema");
+    let target = run.work.path().join("run/target");
     let record = run.work.path().join("record");
     let test = |value: &str| {
         fs::write(&record, value).expect("write the record");
@@ -956,7 +956,7 @@ fn the_switch_sees_the_mutant_while_other_processes_read_their_record() {
     fs::write(&record, format!("fallow-mutant:{killed}")).expect("write the record");
     // Cargo 1.100 puts test binaries in the build directory, not in
     // `debug/deps`, so search the whole profile directory.
-    let binary = find_fixture_binary(&run.work.path().join("run/target-schema/debug"))
+    let binary = find_fixture_binary(&run.work.path().join("run/target/debug"))
         .expect("the test binary of the fixture");
     let with_record = |program: &[&str]| {
         let mut command = Process::new("sh");

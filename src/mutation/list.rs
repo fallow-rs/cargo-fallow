@@ -109,7 +109,7 @@ mod tests {
         let Ok(dir) = tempfile::tempdir() else {
             panic!("a temporary directory");
         };
-        let Ok(dirs) = WorkDirs::create(None, false, dir.path()) else {
+        let Ok(dirs) = WorkDirs::create(None, None, false, dir.path()) else {
             panic!("create work dirs");
         };
         let files = [
@@ -137,6 +137,7 @@ mod tests {
             cargo_flags: Vec::new(),
             package: None,
             work_dir: None,
+            target_cache: None,
             tier: TierChoice::All,
             jobs: 1,
             memory_limit_mib: 0,
@@ -180,6 +181,17 @@ mod tests {
                 changed: None,
                 select: Vec::new(),
                 alone: RwLock::new(()),
+                target_state: crate::mutation::target_cache::TargetState::new(
+                    &dirs,
+                    &opts.cargo_flags,
+                    &guard,
+                    crate::mutation::target_cache::WorkspaceTarget {
+                        root: dir.path().to_path_buf(),
+                        members: vec!["p".to_owned()],
+                        dependents: Vec::new(),
+                        package: "p".to_owned(),
+                    },
+                ),
             };
             engine.selection_info(MapSource::Cached, 0, Some(&selector), 0, &[])
         };

@@ -43,6 +43,7 @@ use crate::mutation::schema::Mode;
 use crate::mutation::schema_build::{SchemaWriter, read_by_build};
 use crate::mutation::selection::{Picked, Selector, write_order};
 use crate::mutation::status::{OVERLAP, Status, Tier, Verdict, merge_retry};
+use crate::mutation::target_cache::{BuildKind, TargetState};
 use crate::mutation::testrun::{
     BuildMeta, KnownFailures, RunSpec, Suite, SuiteStatus, TestRun, TestTree, build_targets,
     classify, compare, failures, filter_of_each, killers, known_failures, lost_passes, prepare,
@@ -252,6 +253,8 @@ pub struct Engine<'a> {
     /// A normal test run holds this lock for reading. A second look at a kill holds
     /// it for writing, so no other test of this run can cause the failure.
     pub alone: RwLock<()>,
+    /// Tracks which variant of the selected package currently occupies `dirs.target`.
+    pub target_state: TargetState<'a>,
 }
 
 /// The result of the schema build.
@@ -288,7 +291,7 @@ impl Engine<'_> {
         }
         let scratch_package = self.dirs.scratch.join(&self.package_dir);
         let schema_package = self.dirs.schema.join(&self.package_dir);
-        let clean_tree = self.tree(&scratch_package, &self.dirs.target_scratch);
+        let clean_tree = self.tree(&scratch_package, &self.dirs.target);
         let cached = self.open_cache(&scratch_package)?;
         let plan = self.selection_plan(&scratch_package, cached.as_ref())?;
         let build_start = Instant::now();
@@ -300,11 +303,11 @@ impl Engine<'_> {
         let selector = coverage.map.map(Selector::new);
         let fail_alone = fail_alone_tests(selector.as_ref());
 
-        let schema_tree = self.tree(&schema_package, &self.dirs.target_schema);
-        let (mut schema, rows_schema) = self.schema_part(&schema_package)?;
         let (rebuild_info, rebuild_unread, rows_rebuild) = self
             .rebuild_stage(&rewrites, &scratch_package)
             .map_err(|err| failure("probe the rebuild mutants", &err))?;
+        let schema_tree = self.tree(&schema_package, &self.dirs.target);
+        let (mut schema, rows_schema) = self.schema_part(&schema_package)?;
 
         let mut baseline = Baseline {
             clean: Some(clean.clone()),
@@ -461,6 +464,7 @@ impl Engine<'_> {
         {
             journal.finish();
         }
+        self.target_state.finish();
         Ok(workspace)
     }
 
@@ -494,6 +498,9 @@ impl Engine<'_> {
             return Ok((info, None));
         }
         self.progress("building the tests of the workspace");
+        let ws_pkgs = self.target_state.package_and_dependents();
+        self.target_state
+            .switch(BuildKind::Clean, &ws_pkgs, "clean-for-ws-clean")?;
         let select = ["--workspace".to_owned()];
         let clean_tree = TestTree {
             select: &select,
@@ -520,6 +527,8 @@ impl Engine<'_> {
             ..phase.schema
         };
         let schema_part = if phase.schema_compiled && !schema_jobs.is_empty() {
+            self.target_state
+                .switch(BuildKind::Schema, &ws_pkgs, "clean-for-ws-schema")?;
             let meta = prepare_or_error(schema_tree, "workspace-schema")?;
             let spec = RunSpec {
                 label: "workspace-schema".to_owned(),
@@ -564,6 +573,9 @@ impl Engine<'_> {
     }
 
     fn clean_stage(&self, tree: TestTree<'_>) -> Result<(BuildMeta, TestRun), CliError> {
+        self.target_state
+            .prepare()
+            .map_err(|err| failure("prepare the target cache", &err))?;
         self.progress("building the clean copy");
         let meta = prepare(tree, "clean")
             .map_err(|err| failure("run a build", &err))?
@@ -573,6 +585,7 @@ impl Engine<'_> {
                     format!("the package does not build: {}", detail(&failure)),
                 )
             })?;
+        self.target_state.set_kind(BuildKind::Clean);
         self.progress("running the clean baseline");
         let clean = baseline_run(tree, &meta, "clean")
             .map_err(|err| baseline_failure("run the baseline", &err))?;
@@ -709,9 +722,6 @@ impl Engine<'_> {
                 failure("build the coverage map", &err)
                     .with_help("Pass `--no-selection` to run each test for each mutant.")
             })?;
-        // The build is only an input of the map. A failed removal only leaves
-        // files in a work folder.
-        let _ = fs::remove_dir_all(&self.dirs.target_coverage);
         Ok(Coverage {
             map: Some(map),
             source: MapSource::Built,
@@ -726,9 +736,11 @@ impl Engine<'_> {
         package: &Path,
         cached: Option<&CachedTree>,
     ) -> io::Result<CoverageMap> {
+        self.target_state
+            .switch_package(BuildKind::Coverage, "clean-for-coverage")?;
         let tree = TestTree {
             rustflags: INSTRUMENT,
-            ..self.tree(package, &self.dirs.target_coverage)
+            ..self.tree(package, &self.dirs.target)
         };
         let meta = prepare(tree, "coverage")?.map_err(|failure| {
             io::Error::other(format!(
@@ -852,9 +864,11 @@ impl Engine<'_> {
                 map_ms: 0,
             });
         }
-        let tree = self.tree(&package, &self.dirs.target_scratch);
+        let tree = self.tree(&package, &self.dirs.target);
         let (_, clean) = self.clean_stage(tree)?;
-        self.coverage_stage(plan, &clean, &package, cached.as_ref())
+        let coverage = self.coverage_stage(plan, &clean, &package, cached.as_ref())?;
+        self.target_state.finish();
+        Ok(coverage)
     }
 
     /// A limit for a mutant run, from a baseline of the same tree.
@@ -902,6 +916,8 @@ impl Engine<'_> {
                 ..SchemaStage::default()
             });
         }
+        self.target_state
+            .switch_package(BuildKind::Schema, "clean-for-schema")?;
         let mut writer = SchemaWriter::new(self.files, &self.dirs.schema);
         let result = self.removal_loop(&mut writer, package, &mut info)?;
         info.round_log.clone_from(&result.log);
@@ -932,7 +948,7 @@ impl Engine<'_> {
         info.rounds = i64::from(rounds);
         let probed = read_by_build(&result.kept, |left| {
             writer.write(&render_all(self.files, left, Mode::Probe))?;
-            self.compile(package, &self.dirs.target_schema, "probe")
+            self.compile(package, &self.dirs.target, "probe")
         })?;
         writer.write(&render_all(self.files, &result.kept, Mode::Schema))?;
         info.kept_compile_checked = probed.read.len();
@@ -1007,11 +1023,7 @@ impl Engine<'_> {
             round += 1;
             let compiled = writer.write(rendered).and_then(|bytes| {
                 info.schema_bytes = bytes;
-                self.compile(
-                    package,
-                    &self.dirs.target_schema,
-                    &format!("round-{round:02}"),
-                )
+                self.compile(package, &self.dirs.target, &format!("round-{round:02}"))
             });
             compiled.unwrap_or_else(|err| {
                 failed = Some(err);
@@ -1145,10 +1157,13 @@ impl Engine<'_> {
             return Ok((info, BTreeSet::new(), planned));
         }
         self.progress("probing the rebuild mutants");
+        let _ = self
+            .target_state
+            .enter_rebuild(false, "clean-for-rebuild-probe")?;
         let all: BTreeSet<u64> = planned.iter().map(|mutant| mutant.id).collect();
         let probed = read_by_build(&all, |left| {
             self.write_rebuild_probe(rewrites, left)?;
-            self.compile(package, &self.dirs.target_scratch, "rebuild-probe")
+            self.compile(package, &self.dirs.target, "rebuild-probe")
         });
         self.restore_scratch()?;
         let probed = probed?;
@@ -1401,6 +1416,15 @@ impl Engine<'_> {
         state: RunState<'_>,
         rows: &mut [MutantRow],
     ) -> io::Result<Option<StopReason>> {
+        if !jobs.is_empty() {
+            let workspace = setup.tree.select.iter().any(|flag| flag == "--workspace");
+            if self
+                .target_state
+                .enter_rebuild(workspace, "clean-for-rebuild")?
+            {
+                let _ = self.compile_within(setup.tree, "rebuild-base", BUILD_LIMIT, &[])?;
+            }
+        }
         for job in jobs {
             if let Some(reason) = self.stop_reason() {
                 return Ok(Some(reason));

@@ -72,14 +72,15 @@ fn load_file(workspace: &Path, visit: &Visit) -> Result<CrateFile, String> {
 }
 
 /// Copies a source tree. The copy leaves out each `.git` folder, the `target`
-/// folder at the root and the folder `skip`, and it copies a symbolic link as a
-/// link. `skip` is the real target folder, which can have another name.
-pub fn copy_tree(from: &Path, to: &Path, skip: Option<&Path>) -> io::Result<()> {
+/// folder at the root and every folder in `skip`, and it copies a symbolic link
+/// as a link. `skip` holds the real target folder and any shared target cache
+/// that may lie inside the workspace.
+pub fn copy_tree(from: &Path, to: &Path, skip: &[&Path]) -> io::Result<()> {
     fs::create_dir_all(to)?;
     copy_entries(from, to, true, skip)
 }
 
-fn copy_entries(from: &Path, to: &Path, at_root: bool, skip: Option<&Path>) -> io::Result<()> {
+fn copy_entries(from: &Path, to: &Path, at_root: bool, skip: &[&Path]) -> io::Result<()> {
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -88,7 +89,7 @@ fn copy_entries(from: &Path, to: &Path, at_root: bool, skip: Option<&Path>) -> i
         let left_out = kind.is_dir()
             && (name == ".git"
                 || (at_root && name == "target")
-                || skip.is_some_and(|skip| skip == source));
+                || skip.iter().any(|path| *path == source));
         if left_out {
             continue;
         }
@@ -98,8 +99,20 @@ fn copy_entries(from: &Path, to: &Path, at_root: bool, skip: Option<&Path>) -> i
         } else if kind.is_symlink() {
             copy_link(&source, &destination)?;
         } else {
-            fs::copy(&source, &destination)?;
+            copy_file(&source, &destination)?;
         }
+    }
+    Ok(())
+}
+
+/// Copies a file and preserves its modification time so Cargo reuses compiled
+/// artifacts of unmodified workspace dependencies across runs on Linux too.
+fn copy_file(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::copy(source, destination)?;
+    if let Ok(mtime) = fs::metadata(source).and_then(|meta| meta.modified())
+        && let Ok(file) = fs::File::options().write(true).open(destination)
+    {
+        let _ = file.set_modified(mtime);
     }
     Ok(())
 }
@@ -138,7 +151,7 @@ mod tests {
             panic!("write a file");
         };
         let to = dir.path().join("to");
-        let Ok(()) = copy_tree(&from, &to, None) else {
+        let Ok(()) = copy_tree(&from, &to, &[]) else {
             panic!("the copy works");
         };
         assert!(to.join("src/target/keep.rs").is_file());

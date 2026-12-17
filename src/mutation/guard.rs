@@ -222,8 +222,9 @@ struct Registry {
     cleared: BTreeMap<u32, u64>,
     /// The file for the watchdog. It holds the root of each tree.
     roots_file: Option<PathBuf>,
-    /// The folder of the run.
-    run_folder: Option<PathBuf>,
+    /// The folders of the run. Processes started from these folders with no
+    /// watched parent are swept as orphans.
+    run_folders: Vec<PathBuf>,
 }
 
 impl Registry {
@@ -355,12 +356,15 @@ impl Guard {
 
     /// Starts the watchdog process. `exe` is this program, and `roots` is a new
     /// file for the list of roots. `folder` is the folder of the run. The watchdog
-    /// removes it when `remove` is true and the parent dies.
+    /// removes it when `remove` is true and the parent dies. `extra_sweep` is an
+    /// external target cache folder whose processes are also swept, but the
+    /// watchdog never removes it.
     pub fn start_watchdog(
         &mut self,
         exe: &Path,
         roots: PathBuf,
         folder: &Path,
+        extra_sweep: Option<&Path>,
         remove: bool,
     ) -> io::Result<()> {
         fs::write(&roots, "")?;
@@ -373,6 +377,9 @@ impl Guard {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if let Some(extra) = extra_sweep {
+            command.arg("--sweep-only").arg(extra);
+        }
         if remove {
             command.arg("--remove");
         }
@@ -411,7 +418,13 @@ impl Guard {
     /// Sets the folder of the run. A process that runs from this folder and has no
     /// watched parent is an orphan of a test.
     pub fn set_run_folder(&self, folder: &Path) {
-        self.shared.lock().run_folder = Some(folder.to_path_buf());
+        self.shared.lock().run_folders = vec![folder.to_path_buf()];
+    }
+
+    /// Adds another folder whose processes are swept as orphans, such as an
+    /// external target cache.
+    pub fn add_run_folder(&self, folder: &Path) {
+        self.shared.lock().run_folders.push(folder.to_path_buf());
     }
 
     /// Kills each orphan of a test. A test can leave a child that runs on after the
@@ -510,15 +523,22 @@ fn rss_of(rows: &[Row], pid: u32) -> u64 {
 }
 
 fn sweep_orphans(shared: &Shared, probe: Option<&dyn Probe>) {
-    let Some(folder) = shared.lock().run_folder.clone() else {
+    let folders = shared.lock().run_folders.clone();
+    if folders.is_empty() {
         return;
-    };
+    }
+    for folder in &folders {
+        sweep_orphans_in(shared, probe, folder);
+    }
+}
+
+fn sweep_orphans_in(shared: &Shared, probe: Option<&dyn Probe>, folder: &Path) {
     let roots = || -> Vec<u32> { shared.lock().entries.values().map(|e| e.root).collect() };
     // The search and the table come first. A tree that starts later has no
     // process in them. A failed search reads the command line of each process.
-    let Some(found) = processes_from(&folder) else {
+    let Some(found) = processes_from(folder) else {
         let table = list_commands();
-        signal("-KILL", &processes_under(&table, &folder, &roots()));
+        signal("-KILL", &processes_under(&table, folder, &roots()));
         return;
     };
     if found.is_empty() {
@@ -528,7 +548,7 @@ fn sweep_orphans(shared: &Shared, probe: Option<&dyn Probe>) {
     // that the search found.
     let Some(rows) = probe.and_then(|probe| probe.table().ok()) else {
         let table = list_commands();
-        signal("-KILL", &processes_under(&table, &folder, &roots()));
+        signal("-KILL", &processes_under(&table, folder, &roots()));
         return;
     };
     let roots = roots();
@@ -811,10 +831,10 @@ fn kill(shared: &Shared, ticket: u64, reason: KillReason) {
 
 /// The hidden `mutation-watchdog` command. It waits until the pipe on stdin
 /// closes: that is the end of the parent, in any way. Then it kills each tree
-/// that the file lists and each process that runs from the folder of the run, and it
-/// removes that folder when `remove` is true. The parent can end through a signal,
-/// so it cannot do this work itself. The folder can hold many GiB.
-pub fn run_watchdog(roots: &Path, sweep: Option<&Path>, remove: bool) {
+/// that the file lists and each process that runs from the folders of the run,
+/// and it removes `sweep` when `remove` is true. It never removes `extra_sweep`.
+/// The parent can end through a signal, so it cannot do this work itself.
+pub fn run_watchdog(roots: &Path, sweep: Option<&Path>, extra_sweep: Option<&Path>, remove: bool) {
     let mut sink = Vec::new();
     // Each result of the read means that the parent is gone or that the pipe is
     // broken. Both end the wait.
@@ -824,15 +844,38 @@ pub fn run_watchdog(roots: &Path, sweep: Option<&Path>, remove: bool) {
             kill_tree(root);
         }
     }
-    let Some(folder) = sweep else {
+    if sweep.is_none() && extra_sweep.is_none() {
         return;
-    };
+    }
     let table = list_commands();
-    signal("-KILL", &processes_under(&table, folder, &[]));
-    if remove {
+    if let Some(folder) = sweep {
+        signal("-KILL", &processes_under(&table, folder, &[]));
+    }
+    if let Some(folder) = extra_sweep {
+        sweep_target_cache(&table, folder);
+    }
+    if remove && let Some(folder) = sweep {
         // A failed removal only leaves files in the temporary directory of the system.
         let _ = fs::remove_dir_all(folder);
     }
+}
+
+/// Sweeps processes running from a shared target cache only when no other run
+/// currently holds the cache lock.
+fn sweep_target_cache(table: &[crate::mutation::process::CommandRow], folder: &Path) {
+    let lock_path = folder.join(crate::mutation::target_cache::LOCK_FILE);
+    let lock_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .ok();
+    if let Some(file) = &lock_file
+        && file.try_lock().is_err()
+    {
+        return;
+    }
+    signal("-KILL", &processes_under(table, folder, &[]));
+    drop(lock_file);
 }
 
 #[cfg(test)]

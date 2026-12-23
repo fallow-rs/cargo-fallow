@@ -124,8 +124,7 @@ survived, the gate reports `warn`. The command exits 0 because you set the
 limit. A survivor still gives `fail`.
 
 A low-memory stop causes exit code 2 only if you set `--fail-on-survivors`
-and the gate reports `warn`. The command keeps the journal only if a mutant
-is still `pending`. Otherwise, it deletes the journal.
+and the gate reports `warn`. The command keeps the journal after each stop.
 See [Cache and journal](#cache-and-journal).
 
 ## Exclude
@@ -647,12 +646,14 @@ workspace, so `cargo clean` removes them. `--no-cache` disables both files.
   source file or a test gives a new map.
 - The journal has one line for each mutant with a result. Its key also includes
   the options that can change a status. If a limit or low memory stops
-  the run with mutants still `pending`, the command keeps the journal.
+  the run, the command keeps the journal.
   The journal also stays on disk after a crash. The next run
   with the same key reports those results and runs only the other mutants.
   `--max-mutants` then counts only the new runs. A mutant with `runtime_error` runs
   again, because the state of the machine can cause that status. The command
-  deletes the journal when each mutant has a result.
+  deletes the journal when nothing stopped the run and each mutant has a result.
+  The journal holds only the results of the package tests. After a stop in the
+  `--test-workspace` stage, the next run repeats that complete stage.
 
 ### Target cache
 
@@ -725,11 +726,12 @@ The `gaps` part of the report counts the code that a run does not test:
   mutant runs them only when its `reason` is `no test executes this line`. This
   stage uses no test selection, and a test that passes does not run a second
   time. If the run reaches `--time-budget` or memory runs low in this stage,
-  the command deletes the journal when no mutant is `pending`. The next
-  run then tests each mutant again. For example, suppose all mutants have
+  the command keeps the journal. The next run reads the package results from the
+  journal and repeats only this stage. A mutant that did not run in this stage
+  keeps its package result. For example, suppose all mutants have
   `no_coverage` after the package tests. If low memory stops the run before
   the first workspace job, all mutants keep `no_coverage`. The enforced gate
-  passes. The command deletes the journal and exits 0.
+  passes and the command exits 0. `stopped_by` shows that the run is not complete.
   `workspace_tests` has the counts.
 - A `.cargo/config.toml` above the workspace root also applies to the copy. But a
   relative path in that file then starts at the work folder.

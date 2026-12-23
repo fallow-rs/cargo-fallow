@@ -5769,7 +5769,7 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0,
-          "description": "The mutants that the journal gave. These mutants did not run again."
+          "description": "The mutants that the journal gave. The package tests did not run again for\nthese mutants."
         },
         "tests_run": {
           "type": "integer",

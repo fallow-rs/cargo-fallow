@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::mutation::cache::parts_hash;
 use crate::mutation::engine::CachedTree;
-use crate::mutation::report::MutantRow;
+use crate::mutation::report::{MutantRow, StopReason};
 use crate::mutation::run::Options;
 use crate::mutation::status::{Status, Tier};
 use crate::render;
@@ -168,10 +168,14 @@ impl Journal {
         file.sync_data()
     }
 
-    /// Removes the journal after a run where each mutant has a result. A failed
-    /// removal only makes the next run read old results of this same source.
-    pub fn finish(&self) {
-        let _ = fs::remove_file(&self.path);
+    /// Removes the journal after a complete run: no stop, and a result for each
+    /// mutant. A stop in the workspace stage leaves no mutant `pending`, but the
+    /// next run still needs the results of the package tests. A failed removal
+    /// only makes the next run read old results of this same source.
+    pub fn finish(&self, stopped_by: Option<StopReason>, rows: &[MutantRow]) {
+        if stopped_by.is_none() && rows.iter().all(|row| row.status != Status::Pending) {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -291,10 +295,20 @@ mod tests {
     }
 
     #[test]
-    fn finish_removes_the_file() {
+    fn only_a_complete_run_removes_the_file() {
         let (_dir, path) = path();
         let journal = open(&path);
-        journal.finish();
+        let mut survived = row("a", Tier::Schema);
+        survived.status = Status::Survived;
+        let pending = row("b", Tier::Schema);
+        journal.finish(None, &[survived.clone(), pending]);
+        assert!(path.exists(), "a mutant has no result");
+        // A stop in the workspace stage leaves no mutant pending.
+        for reason in [StopReason::TimeBudget, StopReason::LowMemory] {
+            journal.finish(Some(reason), std::slice::from_ref(&survived));
+            assert!(path.exists(), "{reason:?}");
+        }
+        journal.finish(None, &[survived]);
         assert!(!path.exists());
     }
 

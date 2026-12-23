@@ -447,7 +447,8 @@ pub struct SelectionInfo {
     pub mapped_tests: Vec<String>,
     /// The mutants with no coverage data on their lines, so they ran each test.
     pub mutants_without_line_data: usize,
-    /// The mutants that the journal gave. These mutants did not run again.
+    /// The mutants that the journal gave. The package tests did not run again for
+    /// these mutants.
     pub resumed: usize,
     /// The sum of `tests_run` over the mutants.
     pub tests_run: u64,

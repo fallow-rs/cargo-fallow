@@ -43,11 +43,12 @@ const OWNER_ONLY: u32 = 0o700;
 
 /// An exclusively locked target cache folder.
 ///
-/// The OS releases the lock when this value drops or when the process ends.
+/// The drop of this value releases the lock. When the process ends without a
+/// drop, the OS releases the lock at the close of the last copy of the descriptor.
 pub struct TargetCache {
     /// The canonical path of the target cache folder.
     pub path: PathBuf,
-    _lock: File,
+    lock: File,
 }
 
 impl TargetCache {
@@ -79,7 +80,7 @@ impl TargetCache {
         match lock.try_lock() {
             Ok(()) => Ok(Self {
                 path: canonical,
-                _lock: lock,
+                lock,
             }),
             Err(TryLockError::WouldBlock) => Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
@@ -90,6 +91,16 @@ impl TargetCache {
             )),
             Err(TryLockError::Error(err)) => Err(err),
         }
+    }
+}
+
+impl Drop for TargetCache {
+    /// Releases the lock explicitly. A child process that another thread starts
+    /// holds a copy of the descriptor until its `exec`. A close of only this
+    /// descriptor keeps the lock until then, and the next open fails.
+    fn drop(&mut self) {
+        // After a failed unlock, the close of the last copy releases the lock.
+        let _ = self.lock.unlock();
     }
 }
 
@@ -499,11 +510,17 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
         assert!(err.to_string().contains("in use"));
 
+        // A child process between `fork` and `exec` holds such a copy of the
+        // descriptor. The release must not wait for the close of the copy.
+        let Ok(copy) = first.lock.try_clone() else {
+            panic!("copy the lock descriptor");
+        };
         drop(first);
         let Ok(reopened) = TargetCache::open(&path) else {
             panic!("open after release succeeds");
         };
         assert!(reopened.path.is_dir());
+        drop(copy);
     }
 
     #[cfg(unix)]

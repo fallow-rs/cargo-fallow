@@ -514,6 +514,15 @@
             "type": "string"
           },
           "description": "The sorted names of the functions that share a line with the copy."
+        },
+        "tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The number of tokens from the start to the end of the copy. A file from\nversion 0.7.0 or older leaves the field out."
         }
       },
       "required": [

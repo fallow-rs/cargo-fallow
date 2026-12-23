@@ -378,14 +378,7 @@ fn plan_visibility(
 ) -> (Vec<visibility::Edit>, usize) {
     progress.step("Checking the visibility");
     let visibility_report = crate::visibility::fast_report(module_graph, options, workspace, scope);
-    let mut visibility_edits = visibility::plan(&visibility_report);
-    // An edit of a grouped `use` changes the names of the group that keep
-    // their uses too, so it stays for a person.
-    let root = workspace.root.as_std_path();
-    visibility_edits.retain(|edit| {
-        fs::read_to_string(root.join(&edit.path))
-            .is_ok_and(|text| !visibility::changes_a_group(&text, edit))
-    });
+    let visibility_edits = visibility::plan(&visibility_report);
     let fixable_rows = visibility_report
         .findings
         .iter()
@@ -1126,15 +1119,14 @@ fn unchanged(message: &str) -> CliError {
 }
 
 fn human(report: &FixReport) -> String {
-    let verb = if report.dry_run { "planned" } else { "applied" };
+    let (count, verb) = if report.dry_run {
+        (report.fixes.len(), "planned")
+    } else {
+        (report.total_fixed, "applied")
+    };
     let mut text = format!(
-        "cargo fallow fix: {} {} {verb}, {} {} left for a person\n",
-        report.fixes.len(),
-        if report.fixes.len() == 1 {
-            "edit"
-        } else {
-            "edits"
-        },
+        "cargo fallow fix: {count} {} {verb}, {} {} left for a person\n",
+        if count == 1 { "edit" } else { "edits" },
         report.skipped,
         if report.skipped == 1 {
             "finding"
@@ -1255,6 +1247,37 @@ mod tests {
             diagnostic: None,
             code_name: guarded.then(|| key.to_owned()),
         }
+    }
+
+    #[test]
+    fn the_human_header_counts_a_left_out_edit_only_as_left_for_a_person() {
+        let mut applied = edit("a::x", "src/a.rs");
+        applied.applied = true;
+        let mut left_out = edit("a::y", "src/a.rs");
+        left_out.skip_reason = Some(COMPILER_WARNING);
+        let mut report = FixReport {
+            schema_version: SCHEMA_VERSION,
+            version: TOOL_VERSION,
+            kind: "fix",
+            language: "rust",
+            dry_run: false,
+            fixes: vec![Fix::Visibility(applied), Fix::Visibility(left_out)],
+            total_fixed: 1,
+            skipped: 1,
+            skipped_packages: Vec::new(),
+        };
+        let header = |report: &FixReport| human(report).lines().next().map(str::to_owned);
+        assert_eq!(
+            header(&report).as_deref(),
+            Some("cargo fallow fix: 1 edit applied, 1 finding left for a person")
+        );
+        report.dry_run = true;
+        report.total_fixed = 0;
+        report.skipped = 0;
+        assert_eq!(
+            header(&report).as_deref(),
+            Some("cargo fallow fix: 2 edits planned, 0 findings left for a person")
+        );
     }
 
     #[test]

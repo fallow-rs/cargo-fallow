@@ -539,12 +539,16 @@ fn a_warning_that_matches_no_edit_leaves_out_the_edits_of_its_file() {
 }
 
 /// An item that only tests use and a `dead-public` item get no edit: a
-/// smaller keyword makes the compiler report them as dead code. Their actions
-/// stay for a person.
+/// smaller keyword makes the compiler report them as dead code. A name in a
+/// `pub use` group gets no edit, because the keyword applies to each name of
+/// the group. Their actions stay for a person, and they count in `skipped`.
 #[cfg(unix)]
 #[test]
-fn an_item_that_only_tests_use_and_a_dead_item_get_no_edit() {
-    let core = "pub fn used() { helper(); }\npub fn helper() {}\npub fn dead() {}\npub fn probe() {}\n\
+fn a_finding_that_fix_leaves_for_a_person_is_not_auto_fixable_and_counts_as_skipped() {
+    let core = "pub fn used() { helper(); one(); two(); three(); }\n\
+                pub fn helper() {}\npub fn dead() {}\npub fn probe() {}\n\
+                mod inner { pub fn one() {} pub fn two() {} pub fn three() {} }\n\
+                pub use inner::/* a; b */{one, two};\npub use inner::three;\n\
                 #[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        super::probe();\n    }\n}\n";
     let dir = workspace(core, APP);
     let cargo = fake_cargo(&dir, 0);
@@ -561,8 +565,8 @@ fn an_item_that_only_tests_use_and_a_dead_item_get_no_edit() {
         .iter()
         .filter_map(|fix| fix["item"].as_str())
         .collect();
-    assert_eq!(items, ["helper"], "{report}");
-    assert_eq!(report["skipped"], 2, "{report}");
+    assert_eq!(items, ["helper", "three"], "{report}");
+    assert_eq!(report["skipped"], 4, "{report}");
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
@@ -585,7 +589,7 @@ fn an_item_that_only_tests_use_and_a_dead_item_get_no_edit() {
     assert_eq!(dead["actions"][1]["type"], "remove-item", "{dead}");
     let probe = finding("probe");
     assert_eq!(probe["test_only"], true, "{probe}");
-    for finding in [dead, probe] {
+    for finding in [dead, probe, finding("one"), finding("two")] {
         assert!(
             finding["actions"]
                 .as_array()
@@ -595,7 +599,10 @@ fn an_item_that_only_tests_use_and_a_dead_item_get_no_edit() {
             "{finding}"
         );
     }
-    assert_eq!(finding("helper")["actions"][0]["auto_fixable"], true);
+    for item in ["helper", "three"] {
+        let finding = finding(item);
+        assert_eq!(finding["actions"][0]["auto_fixable"], true, "{finding}");
+    }
 }
 
 /// A warning that the workspace has before the edits is no new warning.

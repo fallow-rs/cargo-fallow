@@ -6820,7 +6820,7 @@
         },
         "auto_fixable": {
           "type": "boolean",
-          "description": "True for a `change-visibility` step of a finding with a keyword range:\n`cargo fallow fix` applies it, and checks the build after the edit. A\nchange can still need a change in other code, so `fix` leaves out an\nedit that breaks the build. An undecided candidate, a `remove-item`\nstep, a `dead-public` finding and a `test_only` finding stay false: a\nsmaller keyword on them makes the compiler report dead code."
+          "description": "True for a `change-visibility` step of a finding with a keyword range:\n`cargo fallow fix` applies it, and checks the build after the edit. A\nchange can still need a change in other code, so `fix` leaves out an\nedit that breaks the build. An undecided candidate, a `remove-item`\nstep, a `dead-public` finding and a `test_only` finding stay false: a\nsmaller keyword on them makes the compiler report dead code. A name in\na `pub use` with a `{...}` group stays false too: the keyword applies\nto each name of the group."
         },
         "description": {
           "type": "string",

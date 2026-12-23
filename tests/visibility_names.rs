@@ -212,13 +212,18 @@ fn a_path_through_a_type_in_macro_tokens_credits_its_members() {
         ("app/src/main.rs", "fn main() { mid::run(); }\n"),
         (
             "mid/src/lib.rs",
-            "mod flags;\nuse flags::Flags;\npub fn run() { Flags::make(); String::new(); }\n",
+            "mod flags;\nmod other;\nuse flags::{Flags, Flags as Renamed};\n\
+             pub fn run() { Flags::make(); Renamed::renamed(); String::new(); other::run(); }\n",
         ),
         (
             "mid/src/flags.rs",
             "bitflags::bitflags! { pub(crate) struct Flags: u8 { const A = 1; } }\n\
              impl Flags {\n    pub(crate) fn make() { Self::own(); }\n    pub(crate) fn own() {}\n    \
-             pub(crate) fn new() {}\n}\n",
+             pub(crate) fn renamed() {}\n    pub(crate) fn new() {}\n}\n",
+        ),
+        (
+            "mid/src/other.rs",
+            "struct Other;\nimpl Other { pub(crate) fn make() {} }\npub(crate) fn run() { Other::make(); }\n",
         ),
     ]);
     let (found, _) = findings(&dir, &[]);
@@ -227,6 +232,7 @@ fn a_path_through_a_type_in_macro_tokens_credits_its_members() {
         set(&[
             "unnecessary-restricted-visibility flags::Flags::new",
             "unnecessary-restricted-visibility flags::Flags::own",
+            "unnecessary-restricted-visibility other::Other::make",
         ])
     );
 }
@@ -244,7 +250,10 @@ fn a_path_through_a_glob_reexport_needs_the_item_visible_there() {
         (
             "mid/src/imp.rs",
             "pub(crate) fn seen() {}\npub(crate) fn own() {}\n\
-             pub(crate) fn go() { crate::unix::seen(); own(); }\n",
+             pub(crate) fn go() { crate::unix::seen(); own(); again(1); below::run(); }\n\
+             pub(crate) fn again(n: u8) { if n > 0 { crate::unix::again(n - 1); } }\n\
+             pub(crate) fn glob() {}\n\
+             mod below { use crate::unix::*; pub(super) fn run() { glob(); } }\n",
         ),
     ]);
     let (found, _) = findings(&dir, &[]);

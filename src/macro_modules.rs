@@ -12,32 +12,52 @@ use std::fs;
 use std::path::Path;
 
 use ra_ap_syntax::ast::{self, HasName};
-use ra_ap_syntax::{AstNode, NodeOrToken, SyntaxKind, SyntaxToken, TextRange, TextSize};
+use ra_ap_syntax::{
+    AstNode, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, TextRange, TextSize,
+};
 
 use crate::attrs::{AttrClass, attributes_of, plain_name};
-use crate::modules::{ModuleDecl, Visit, child_dir};
+use crate::modules::{ModuleDecl, Visit, enclosing_modules, module_folder};
 use crate::parse::{Edition, with_parsed};
 
 /// The files that `automod::dir!` does not declare.
 const AUTOMOD_SKIPS: [&str; 3] = ["mod.rs", "lib.rs", "main.rs"];
 
-/// One `mod name;` in the tokens of a macro call.
+/// The `mod name;` declarations in the tokens of one macro call.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MacroModule {
-    /// The declaration as Rust source, with its attributes, its visibility and
-    /// the inline modules around it in the tokens.
+pub struct MacroModules {
+    /// The declarations as Rust source, with their attributes, their
+    /// visibility and the inline modules around them in the tokens.
     pub source: String,
-    /// The offsets of the names of the modules in `source`, outermost first,
-    /// in the file of the call.
+    /// The offset of the name of each `mod` item in `source`, in the file of
+    /// the call and in the order of `source`.
     pub names: Vec<TextSize>,
 }
 
+impl MacroModules {
+    /// Adds the source of one `mod` item, or the head of an inline module.
+    fn push(&mut self, source: &str, name: TextSize) {
+        self.source.push_str(source);
+        self.source.push('\n');
+        self.names.push(name);
+    }
+}
+
+/// An inline module in the tokens of a macro call.
+struct Inline {
+    /// The source before the first item: the attributes, the visibility, the
+    /// name, the opening brace and the inner attributes.
+    head: String,
+    name: TextSize,
+    /// True when the source of the declarations holds the head. An inline
+    /// module with no `mod name;` in it stays out of that source.
+    written: bool,
+}
+
 /// The `mod name;` declarations in the tokens of a macro call in the place of
-/// an item.
-pub fn token_modules(call: &ast::MacroCall) -> Vec<MacroModule> {
-    let Some(tree) = call.token_tree() else {
-        return Vec::new();
-    };
+/// an item. `None` when the tokens have no such declaration.
+pub fn token_modules(call: &ast::MacroCall) -> Option<MacroModules> {
+    let tree = call.token_tree()?;
     let tokens: Vec<SyntaxToken> = tree
         .syntax()
         .descendants_with_tokens()
@@ -45,50 +65,80 @@ pub fn token_modules(call: &ast::MacroCall) -> Vec<MacroModule> {
         .filter(|token| !token.kind().is_trivia())
         .collect();
     let kind = |index: usize| tokens.get(index).map(SyntaxToken::kind);
+    let base = tree.syntax().text_range().start();
+    let all = tree.syntax().text().to_string();
     let text = |first: usize, last: usize| {
-        let base = tree.syntax().text_range().start();
         let range = TextRange::new(
             tokens[first].text_range().start(),
             tokens[last].text_range().end(),
         );
-        tree.syntax().text().slice(range - base).to_string()
+        &all[range - base]
     };
-    let mut found = Vec::new();
-    // One entry for each open brace: the head and the name offset of an inline
-    // module, or `None` for another group.
-    let mut open: Vec<Option<(String, TextSize)>> = Vec::new();
-    let mut head = None;
+    let mut found = MacroModules {
+        source: String::new(),
+        names: Vec::new(),
+    };
+    // One entry for each open brace: an inline module, or `None` for another
+    // group.
+    let mut open: Vec<Option<Inline>> = Vec::new();
+    let mut next = None;
     for index in 0..tokens.len() {
         match (kind(index), kind(index + 1), kind(index + 2)) {
-            (Some(SyntaxKind::L_CURLY), ..) => open.push(head.take()),
+            (Some(SyntaxKind::L_CURLY), ..) => open.push(next.take()),
             (Some(SyntaxKind::R_CURLY), ..) => {
-                open.pop();
-            }
-            (Some(SyntaxKind::MOD_KW), Some(SyntaxKind::IDENT), Some(end)) => {
-                let own = text(item_start(&tokens, index), index + 1);
-                let name = tokens[index + 1].text_range().start();
-                if end == SyntaxKind::L_CURLY {
-                    head = Some((own, name));
-                } else if end == SyntaxKind::SEMICOLON {
-                    let around: Vec<&(String, TextSize)> = open.iter().flatten().collect();
-                    let mut source = String::new();
-                    for (head, _) in &around {
-                        source.push_str(head);
-                        source.push_str(" {\n");
-                    }
-                    source.push_str(&own);
-                    source.push_str(";\n");
-                    source.push_str(&"}".repeat(around.len()));
-                    found.push(MacroModule {
-                        source,
-                        names: around.iter().map(|(_, name)| *name).chain([name]).collect(),
-                    });
+                if open.pop().flatten().is_some_and(|inline| inline.written) {
+                    found.source.push_str("}\n");
                 }
+            }
+            (Some(SyntaxKind::MOD_KW), Some(SyntaxKind::IDENT), Some(SyntaxKind::L_CURLY)) => {
+                let last = inner_attributes_end(&tokens, index + 2);
+                next = Some(Inline {
+                    head: text(item_start(&tokens, index), last).to_owned(),
+                    name: tokens[index + 1].text_range().start(),
+                    written: false,
+                });
+            }
+            (Some(SyntaxKind::MOD_KW), Some(SyntaxKind::IDENT), Some(SyntaxKind::SEMICOLON)) => {
+                for inline in open.iter_mut().flatten().filter(|inline| !inline.written) {
+                    found.push(&inline.head, inline.name);
+                    inline.written = true;
+                }
+                let own = text(item_start(&tokens, index), index + 2);
+                found.push(own, tokens[index + 1].text_range().start());
             }
             _ => {}
         }
     }
-    found
+    (!found.names.is_empty()).then_some(found)
+}
+
+/// The index of the last token of the inner attributes after the brace at
+/// `brace`, or `brace` when there are none.
+fn inner_attributes_end(tokens: &[SyntaxToken], brace: usize) -> usize {
+    let kind = |index: usize| tokens.get(index).map(SyntaxToken::kind);
+    let mut end = brace;
+    while (kind(end + 1), kind(end + 2), kind(end + 3))
+        == (
+            Some(SyntaxKind::POUND),
+            Some(SyntaxKind::BANG),
+            Some(SyntaxKind::L_BRACK),
+        )
+    {
+        let mut depth = 0_usize;
+        let close = (end + 3..tokens.len()).find(|&index| {
+            match tokens[index].kind() {
+                SyntaxKind::L_BRACK => depth += 1,
+                SyntaxKind::R_BRACK => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        });
+        let Some(close) = close else {
+            break;
+        };
+        end = close;
+    }
+    end
 }
 
 /// The index of the first token of the item whose `mod` keyword is at `index`:
@@ -155,22 +205,41 @@ pub fn automod_visibility(call: &ast::MacroCall) -> String {
         .collect()
 }
 
-/// One declaration for each file that an `automod::dir!` call in the file of
-/// `visit` declares. `inline` holds the names of the inline modules around the
-/// call.
-///
-/// The macro writes plain `mod` items, and rustc looks for their files in the
-/// module folder of the call. A call that compiles names that folder, so the
-/// function reads the module folder and not the argument of the macro.
-pub fn automod_files(workspace: &Path, visit: &Visit, inline: &[String]) -> Vec<ModuleDecl> {
-    let mut folder = workspace.join(child_dir(&visit.path, visit.is_mod_rs));
-    folder.extend(inline);
-    let Ok(entries) = fs::read_dir(folder) else {
+/// The module folders of an `automod::dir!` call, or an empty list for another
+/// call. Each one is a declaration with no name: [`folder_files`] gives the
+/// declarations of its files. `inline` holds the names of the inline modules
+/// around the call.
+pub fn folders(call: &ast::MacroCall, inline: &[String]) -> Vec<ModuleDecl> {
+    if !is_automod(call) {
         return Vec::new();
-    };
+    }
+    ModuleDecl {
+        name: String::new(),
+        inline_path: inline.to_vec(),
+        inline_folder: None,
+        path_attr: None,
+        under_cfg: false,
+        cfg_off: false,
+        test_only: false,
+    }
+    .in_folders_of(call.syntax())
+}
+
+/// One declaration for each file of a module folder from [`folders`], for a
+/// call in the file of `visit`.
+///
+/// The macro lists the folder that its argument names, but it writes plain
+/// `mod` items, so rustc loads the files from the module folder of the call.
+/// The function reads the module folder. When the argument names another
+/// folder, a file that only the module folder has also counts as declared.
+pub fn folder_files(workspace: &Path, visit: &Visit, folder: &ModuleDecl) -> Vec<ModuleDecl> {
+    let entries = module_folder(visit, folder)
+        .and_then(|path| fs::read_dir(workspace.join(path)).ok())
+        .into_iter()
+        .flatten();
     let mut files: Vec<String> = entries
         .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| !kind.is_dir()))
+        .filter(|entry| entry.path().is_file())
         .filter_map(|entry| entry.file_name().into_string().ok())
         .filter(|file| !AUTOMOD_SKIPS.contains(&file.as_str()))
         .collect();
@@ -179,14 +248,14 @@ pub fn automod_files(workspace: &Path, visit: &Visit, inline: &[String]) -> Vec<
         .iter()
         .filter_map(|file| {
             let stem = file.strip_suffix(".rs")?;
+            let mut name = stem.replace('-', "_");
+            if name.starts_with(|first: char| first.is_ascii_digit()) {
+                name.insert(0, '_');
+            }
             Some(ModuleDecl {
-                name: stem.replace('-', "_"),
-                inline_path: inline.to_vec(),
-                inline_folder: None,
-                path_attr: stem.contains('-').then(|| file.clone()),
-                under_cfg: false,
-                cfg_off: false,
-                test_only: false,
+                path_attr: (name != stem).then(|| file.clone()),
+                name,
+                ..folder.clone()
             })
         })
         .collect()
@@ -202,112 +271,130 @@ pub fn declarations(
     inline: &[String],
     test_only: bool,
 ) -> Vec<ModuleDecl> {
-    let mut found = if is_automod(call) {
-        automod_files(workspace, visit, inline)
-    } else {
-        token_modules(call)
-            .iter()
-            .flat_map(|module| module_files(module, visit.edition))
-            .map(|decl| ModuleDecl {
-                inline_path: inline.iter().chain(&decl.inline_path).cloned().collect(),
-                ..decl
-            })
-            .collect()
-    };
+    let mut found = token_declarations(call, inline, visit.edition);
+    for folder in folders(call, inline) {
+        found.extend(folder_files(workspace, visit, &folder));
+    }
     for decl in &mut found {
         decl.test_only |= test_only;
     }
     found
 }
 
-/// The declarations of one `mod name;` in macro tokens, one for each file that
-/// it can load.
-fn module_files(module: &MacroModule, edition: Edition) -> Vec<ModuleDecl> {
-    with_parsed(&module.source, edition, |file, _| {
-        let chain: Vec<ast::Module> = file
-            .syntax()
+/// The declarations of each `mod name;` in the tokens of a macro call, one for
+/// each file that it can load. `inline` holds the names of the inline modules
+/// around the call.
+pub fn token_declarations(
+    call: &ast::MacroCall,
+    inline: &[String],
+    edition: Edition,
+) -> Vec<ModuleDecl> {
+    let Some(modules) = token_modules(call) else {
+        return Vec::new();
+    };
+    let around = enclosing_modules(call.syntax());
+    with_parsed(&modules.source, edition, |file, _| {
+        file.syntax()
             .descendants()
             .filter_map(ast::Module::cast)
-            .collect();
-        let Some(own) = chain.last() else {
-            return Vec::new();
-        };
-        let mut names: Vec<String> = chain
-            .iter()
-            .filter_map(|module| module.name())
-            .map(|name| plain_name(&name))
-            .collect();
-        let decl = ModuleDecl {
-            name: names.pop().unwrap_or_default(),
-            inline_path: names,
-            inline_folder: None,
-            path_attr: None,
-            under_cfg: true,
-            cfg_off: true,
-            test_only: chain
-                .iter()
-                .any(|module| attributes_of(module.syntax()) == AttrClass::Test),
-        };
-        decl.for_module(own)
+            .filter(|module| module.item_list().is_none())
+            .flat_map(|module| {
+                let mut chain: Vec<ast::Module> = module
+                    .syntax()
+                    .ancestors()
+                    .filter_map(ast::Module::cast)
+                    .collect();
+                chain.reverse();
+                let mut names: Vec<String> = chain
+                    .iter()
+                    .filter_map(ast::Module::name)
+                    .map(|name| plain_name(&name))
+                    .collect();
+                let name = names.pop().unwrap_or_default();
+                ModuleDecl {
+                    name,
+                    inline_path: inline.iter().cloned().chain(names).collect(),
+                    inline_folder: None,
+                    path_attr: None,
+                    // The macro can add a `cfg` that the syntax does not show.
+                    under_cfg: true,
+                    cfg_off: true,
+                    test_only: chain.iter().any(is_test_module),
+                }
+                .for_module_in_call(&around, &module)
+            })
+            .collect()
     })
     .unwrap_or_default()
+}
+
+/// True for a module with `#[cfg(test)]` on it or `#![cfg(test)]` in it.
+fn is_test_module(module: &ast::Module) -> bool {
+    let is_test = |node: &SyntaxNode| attributes_of(node) == AttrClass::Test;
+    is_test(module.syntax())
+        || module
+            .item_list()
+            .is_some_and(|list| is_test(list.syntax()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The modules of the first macro call of `text`.
-    fn modules(text: &str) -> Vec<MacroModule> {
+    /// The modules and the declarations of the first macro call of `text`.
+    fn modules(text: &str) -> (MacroModules, Vec<ModuleDecl>) {
         let found = with_parsed(text, Edition::CURRENT, |file, _| {
-            file.syntax()
-                .descendants()
-                .find_map(ast::MacroCall::cast)
-                .map(|call| token_modules(&call))
+            let call = file.syntax().descendants().find_map(ast::MacroCall::cast)?;
+            let decls = token_declarations(&call, &[], Edition::CURRENT);
+            Some((token_modules(&call)?, decls))
         });
         match found {
             Ok(Some(found)) => found,
-            other => panic!("a macro call: {other:?}"),
+            other => panic!("a macro call with modules: {other:?}"),
         }
     }
 
     #[test]
     fn a_module_in_macro_tokens_keeps_its_attributes_and_its_inline_modules() {
         let text = "cfg_x! {\n#[cfg(test)] #[path = \"m.rs\"] pub(in crate::a) mod r#type;\n\
-                    fn f() { g(); }\npub mod outer { use b::c; mod inner; mod empty {} }\nmod last; }";
-        let found = modules(text);
-        let sources: Vec<String> = found
+                    fn f() { g(); }\npub mod outer { #![cfg(test)] use b::c; mod inner; mod empty {} \
+                    mod next; }\nmod last; }";
+        let (found, decls) = modules(text);
+        assert_eq!(
+            found
+                .source
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+            "#[cfg(test)] #[path = \"m.rs\"] pub(in crate::a) mod r#type; \
+             pub mod outer { #![cfg(test)] mod inner; mod next; } mod last;"
+        );
+        let names: Vec<&str> = found
+            .names
             .iter()
-            .map(|module| {
-                module
-                    .source
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
+            .map(|offset| &text[usize::from(*offset)..][..4])
+            .collect();
+        assert_eq!(names, ["r#ty", "oute", "inne", "next", "last"]);
+
+        let rows: Vec<(&str, usize, Option<&str>, bool)> = decls
+            .iter()
+            .map(|decl| {
+                (
+                    decl.name.as_str(),
+                    decl.inline_path.len(),
+                    decl.path_attr.as_deref(),
+                    decl.test_only,
+                )
             })
             .collect();
         assert_eq!(
-            sources,
+            rows,
             [
-                "#[cfg(test)] #[path = \"m.rs\"] pub(in crate::a) mod r#type;",
-                "pub mod outer { mod inner; }",
-                "mod last;",
+                ("type", 0, Some("m.rs"), true),
+                ("inner", 1, None, true),
+                ("next", 1, None, true),
+                ("last", 0, None, false),
             ]
         );
-        let names: Vec<&str> = found
-            .iter()
-            .flat_map(|module| &module.names)
-            .map(|offset| &text[usize::from(*offset)..][..4])
-            .collect();
-        assert_eq!(names, ["r#ty", "oute", "inne", "last"]);
-
-        let files = module_files(&found[0], Edition::CURRENT);
-        assert_eq!(files.len(), 1, "{files:?}");
-        assert_eq!(files[0].name, "type");
-        assert_eq!(files[0].path_attr.as_deref(), Some("m.rs"));
-        assert!(files[0].test_only);
-        let nested = module_files(&found[1], Edition::CURRENT);
-        assert_eq!(nested[0].inline_path, ["outer"]);
-        assert!(!nested[0].test_only);
     }
 }

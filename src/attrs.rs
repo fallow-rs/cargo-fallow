@@ -133,13 +133,17 @@ pub fn only_in_tests(condition: &str) -> bool {
 }
 
 /// True when a `cfg` condition with no whitespace can only hold when rustdoc
-/// collects the doc tests: `doctest`, or `all(..)` with such a part.
+/// collects the doc tests: `doctest`, `all(..)` with such a part, or `any(..)`
+/// with only such parts.
 pub fn only_in_doc_tests(condition: &str) -> bool {
+    let parts = |name: &str| {
+        let list = condition.strip_prefix(name)?.strip_suffix(')')?;
+        Some(split_list(list))
+    };
     condition == "doctest"
-        || condition
-            .strip_prefix("all(")
-            .and_then(|rest| rest.strip_suffix(')'))
-            .is_some_and(|list| split_list(list).into_iter().any(only_in_doc_tests))
+        || parts("all(").is_some_and(|parts| parts.into_iter().any(only_in_doc_tests))
+        || parts("any(")
+            .is_some_and(|parts| !parts.is_empty() && parts.into_iter().all(only_in_doc_tests))
 }
 
 /// The value of a `cfg` condition with no whitespace in a build with all

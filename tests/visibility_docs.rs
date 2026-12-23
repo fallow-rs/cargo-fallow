@@ -226,8 +226,10 @@ fn an_item_that_exists_only_for_doc_tests_gets_no_finding() {
             "pub fn run() {}\n\
              #[doc = include_str!(\"../README.md\")]\n#[cfg(doctest)]\npub struct ReadmeDoctests;\n\
              #[cfg(all(doctest, feature = \"std\"))]\npub struct FeatureDoctests;\n\
-             #[cfg(not(doctest))]\npub struct Dead;\n",
+             #[cfg(any(doctest))]\npub mod guide;\n\
+             #[cfg(any(doctest, feature = \"std\"))]\npub struct Dead;\n",
         ),
+        ("mid/src/guide.rs", "pub struct GuideDoctests;\n"),
         ("mid/README.md", "# mid\n"),
     ]);
     let (found, undecided) = findings(&dir, &[]);

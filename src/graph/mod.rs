@@ -28,8 +28,8 @@ use crate::graph::extract::{
     Binding, CodeInclude, DocInclude, FileFacts, ItemFlags, ItemKind, Origin, RawItem, RawRef,
     RefKind, Vis, doc_refs_of_markdown, extract, extract_and,
 };
-use crate::macro_modules::automod_files;
-use crate::modules::{ModuleDecl, SkippedFile, TargetRoot, Visit, normalize, walk};
+use crate::macro_modules::folder_files;
+use crate::modules::{SkippedFile, TargetRoot, Visit, normalize, walk};
 use crate::parse::Edition;
 use crate::structure::source::{has_generated_marker, is_generated};
 use crate::workspace::{Link, LinkKind, Member, Target, Workspace};
@@ -534,17 +534,13 @@ fn parse_target(root: &Path, target: &Target, want_scan: bool) -> CrateFiles {
 /// Adds a module for each file that an `automod::dir!` call of the file
 /// declares.
 fn declare_folders(root: &Path, visit: &Visit, facts: &mut FileFacts) {
-    for template in std::mem::take(&mut facts.module_folders) {
-        for decl in automod_files(root, visit, &template.inline) {
+    for (template, folder) in std::mem::take(&mut facts.module_folders) {
+        for decl in folder_files(root, visit, &folder) {
             facts.items.push(RawItem {
                 name: decl.name.clone(),
                 ..template.clone()
             });
-            facts.modules.push(ModuleDecl {
-                under_cfg: template.under_cfg,
-                cfg_off: template.under_cfg,
-                ..decl
-            });
+            facts.modules.push(decl);
         }
     }
 }
@@ -746,7 +742,15 @@ fn add_items(
             child.extend(raw.inline.iter().cloned());
             child.push(raw.name.clone());
             let child_id = module_id(graph, by_path, &child);
-            graph.modules[child_id].item = Some(id);
+            // A test build can declare the module a second time, with a mock
+            // file. The module is then not test code.
+            let mock = raw.test_only
+                && graph.modules[child_id]
+                    .item
+                    .is_some_and(|known| !graph.items[known].test_only);
+            if !mock {
+                graph.modules[child_id].item = Some(id);
+            }
             child_id
         });
         graph.items.push(Item {

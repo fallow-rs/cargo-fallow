@@ -112,14 +112,16 @@ pub struct PathResolution {
 
 /// What a path goes through on the way to its targets.
 #[derive(Debug, Default)]
-struct Trail {
+struct Trail<'a> {
     /// The modules, re-exports and types that the path goes through.
     items: Vec<ItemId>,
-    /// Each item that the path finds in a module through an import, with that
-    /// module. The item must be visible there: a glob re-export leaves out an
-    /// item that it cannot see.
-    seen: Vec<(ItemId, ModuleId)>,
+    /// Each module that the path looks a name up in, with that name.
+    lookups: Vec<(ModuleId, &'a str)>,
 }
+
+/// The items that a name gives through imports, each with the module of the
+/// import.
+type Seen = Vec<(ItemId, ModuleId)>;
 
 /// The resolver. Build it once for a graph.
 pub struct Resolver<'g> {
@@ -129,12 +131,16 @@ pub struct Resolver<'g> {
     by_name: FxHashMap<&'g str, Vec<ItemId>>,
     named: FxHashMap<(ModuleId, &'g str), Vec<usize>>,
     globs: Vec<Vec<usize>>,
+    /// For each name that an import gives with `as`, the names before `as`.
+    renames: FxHashMap<&'g str, Vec<&'g str>>,
     /// For each proc-macro crate and each helper crate, the crates where its
     /// output can be.
     expansion: FxHashMap<CrateId, Expansion>,
     memo: RefCell<FxHashMap<usize, Vec<Target>>>,
     glob_memo: RefCell<FxHashMap<usize, Vec<Target>>>,
     lookup_memo: RefCell<Vec<FxHashMap<String, Vec<Target>>>>,
+    /// The results of [`Resolver::seen_through`] by module and name.
+    seen_memo: RefCell<Vec<FxHashMap<String, Seen>>>,
     active: RefCell<FxHashSet<usize>>,
     /// For each lookup at depth 0 that runs now, the modules that its glob walk
     /// expanded, with the smallest depth. A nested lookup gets its own map.
@@ -243,6 +249,19 @@ fn import_indexes(graph: &Graph) -> ImportIndexes<'_> {
     (named, globs)
 }
 
+/// Indexes the imports with `as` by the name that they give.
+fn renames(graph: &Graph) -> FxHashMap<&str, Vec<&str>> {
+    let mut renames: FxHashMap<&str, Vec<&str>> = FxHashMap::default();
+    for import in &graph.imports {
+        if let (Binding::Name(name), Some(real)) = (&import.binding, import.path.last())
+            && name != real
+        {
+            renames.entry(name).or_default().push(real);
+        }
+    }
+    renames
+}
+
 impl<'g> Resolver<'g> {
     /// Indexes the graph.
     pub fn new(graph: &'g Graph) -> Self {
@@ -255,10 +274,12 @@ impl<'g> Resolver<'g> {
             by_name,
             named,
             globs,
+            renames: renames(graph),
             expansion: expansions(graph),
             memo: RefCell::new(FxHashMap::default()),
             glob_memo: RefCell::new(FxHashMap::default()),
             lookup_memo: RefCell::new(vec![FxHashMap::default(); graph.modules.len()]),
+            seen_memo: RefCell::new(vec![FxHashMap::default(); graph.modules.len()]),
             active: RefCell::new(FxHashSet::default()),
             expanded: RefCell::new(Vec::new()),
             origin_memo: RefCell::new(FxHashMap::default()),
@@ -333,14 +354,7 @@ impl<'g> Resolver<'g> {
                     import.global,
                     false,
                 );
-                push_targets(
-                    &mut credits.direct,
-                    base,
-                    class,
-                    &targets,
-                    &trail,
-                    self.graph,
-                );
+                self.push_targets(&mut credits.direct, base, class, &targets, &trail);
                 continue;
             }
             let targets = self.import_targets(index);
@@ -351,14 +365,7 @@ impl<'g> Resolver<'g> {
                 import.global,
                 false,
             );
-            push_targets(
-                &mut credits.direct,
-                base,
-                class,
-                &targets,
-                &trail,
-                self.graph,
-            );
+            self.push_targets(&mut credits.direct, base, class, &targets, &trail);
         }
         for (index, reference) in self.graph.refs.iter().enumerate() {
             let base = Credit {
@@ -525,14 +532,7 @@ impl<'g> Resolver<'g> {
         } else {
             class
         };
-        push_targets(
-            &mut credits.direct,
-            base,
-            class,
-            &targets,
-            &trail,
-            self.graph,
-        );
+        self.push_targets(&mut credits.direct, base, class, &targets, &trail);
         if base.origin != Origin::Signature {
             self.credit_tuple_fields(&mut credits.direct, base, class, &targets);
         }
@@ -571,14 +571,7 @@ impl<'g> Resolver<'g> {
                 unresolved = true;
                 continue;
             }
-            push_targets(
-                &mut credits.direct,
-                base,
-                Class::Untyped,
-                &targets,
-                &trail,
-                self.graph,
-            );
+            self.push_targets(&mut credits.direct, base, Class::Untyped, &targets, &trail);
         }
         if !unresolved {
             return;
@@ -790,36 +783,27 @@ impl<'g> Resolver<'g> {
 
     /// Resolves a path. Returns the targets, how sure the result is, and the
     /// items that the path goes through: modules, re-exports and types.
-    fn resolve_path(
+    fn resolve_path<'a>(
         &self,
         krate: CrateId,
         module: ModuleId,
-        segments: &[String],
+        segments: &'a [String],
         global: bool,
         doc: bool,
-    ) -> (Vec<Target>, Class, Trail) {
-        let Some((first, mut rest)) = segments.split_first() else {
-            return (Vec::new(), Class::Fallback, Trail::default());
-        };
-        let mut current = self.start(krate, module, first, global, doc);
+    ) -> (Vec<Target>, Class, Trail<'a>) {
         let mut trail = Trail::default();
-        let guessed = current.is_empty();
-        if guessed {
-            if rest.is_empty() {
-                return (Vec::new(), Class::Fallback, trail);
-            }
-            // The first name is not in scope. When no visible crate has a type
-            // or a module with that name, the path names something outside
-            // the workspace, such as `String::new`.
-            current = self.types_named(krate, first, doc);
-            if current.is_empty() {
-                current = self.members_of_hidden_type(krate, first, &rest[0], doc);
-                if current.is_empty() {
-                    return (vec![Target::Outside], Class::Exact, trail);
-                }
-                rest = &rest[1..];
-            }
+        let Some((first, rest)) = segments.split_first() else {
+            return (Vec::new(), Class::Fallback, trail);
+        };
+        if !global && !doc {
+            trail.lookups.push((module, first));
         }
+        let start = self.start(krate, module, first, global, doc);
+        let (mut current, class, rest) = if start.is_empty() {
+            self.guess(krate, first, rest, doc)
+        } else {
+            (start, Class::Exact, rest)
+        };
         for segment in rest {
             if current.iter().all(|target| *target == Target::Outside) {
                 return (current, Class::Exact, trail);
@@ -830,17 +814,42 @@ impl<'g> Resolver<'g> {
             }
             current = next;
         }
-        let class = if guessed {
-            Class::Fallback
-        } else {
-            Class::Exact
-        };
         (current, class, trail)
+    }
+
+    /// The targets of a path whose first name is not in scope, how sure they
+    /// are, and the segments after them.
+    fn guess<'a>(
+        &self,
+        krate: CrateId,
+        first: &str,
+        rest: &'a [String],
+        doc: bool,
+    ) -> (Vec<Target>, Class, &'a [String]) {
+        let Some((second, after)) = rest.split_first() else {
+            return (Vec::new(), Class::Fallback, rest);
+        };
+        let types = self.types_named(krate, first, doc);
+        if !types.is_empty() {
+            return (types, Class::Fallback, rest);
+        }
+        let members = self.members_of_hidden_type(krate, first, second, doc);
+        if !members.is_empty() {
+            return (members, Class::Exact, after);
+        }
+        // No visible crate has a type or a module with the name, so the path
+        // names something outside the workspace, such as `String::new`.
+        (vec![Target::Outside], Class::Exact, &[])
     }
 
     /// The sorted targets of one segment after each current target. Records
     /// the items that the path goes through.
-    fn step_all(&self, current: &[Target], segment: &str, trail: &mut Trail) -> Vec<Target> {
+    fn step_all<'a>(
+        &self,
+        current: &[Target],
+        segment: &'a str,
+        trail: &mut Trail<'a>,
+    ) -> Vec<Target> {
         let mut next = Vec::new();
         for target in current {
             match target {
@@ -850,18 +859,10 @@ impl<'g> Resolver<'g> {
                 }
                 Target::Outside => {}
             }
-            let found = self.step(*target, segment);
             if let Some(module) = self.module_of(*target) {
-                trail
-                    .seen
-                    .extend(found.iter().filter_map(|step| match step {
-                        Target::Item(item) if self.graph.items[*item].module != module => {
-                            Some((*item, module))
-                        }
-                        _ => None,
-                    }));
+                trail.lookups.push((module, segment));
             }
-            next.extend(found);
+            next.extend(self.step(*target, segment));
         }
         next.sort_unstable();
         next.dedup();
@@ -870,7 +871,8 @@ impl<'g> Resolver<'g> {
 
     /// The members called `member` in the inherent `impl` blocks of a type
     /// called `name` that has no item, for example a type in the tokens of
-    /// `bitflags!`. Such a block can only be for a type of its own crate.
+    /// `bitflags!`. Such a block can only be for a type of its own crate. An
+    /// import can give the type another name.
     fn members_of_hidden_type(
         &self,
         krate: CrateId,
@@ -878,9 +880,20 @@ impl<'g> Resolver<'g> {
         member: &str,
         doc: bool,
     ) -> Vec<Target> {
+        let mut names = vec![name];
+        let mut index = 0;
+        while let Some(renames) = names.get(index).map(|name| self.renames.get(name)) {
+            for &real in renames.into_iter().flatten() {
+                if !names.contains(&real) {
+                    names.push(real);
+                }
+            }
+            index += 1;
+        }
         visible_crates(self.graph, krate, doc)
             .into_iter()
-            .filter_map(|visible| self.members.get(&(visible, name)))
+            .flat_map(|visible| names.iter().map(move |&name| (visible, name)))
+            .filter_map(|key| self.members.get(&key))
             .flatten()
             .filter(|&&item| {
                 let entry = &self.graph.items[item];
@@ -892,6 +905,88 @@ impl<'g> Resolver<'g> {
             })
             .map(|&item| Target::Item(item))
             .collect()
+    }
+
+    /// The items that `name` gives in `module` through an import, each with
+    /// the module of that import: `module` or a module that a chain of glob
+    /// imports goes through. The item must be visible in each of them, because
+    /// a glob import leaves out an item that it cannot see.
+    fn seen_through(&self, module: ModuleId, name: &str) -> Seen {
+        let mut seen = Vec::new();
+        let mut modules = vec![module];
+        let mut index = 0;
+        while let Some(&current) = modules.get(index) {
+            index += 1;
+            let found = self.lookup(current, name, 0);
+            seen.extend(found.iter().filter_map(|target| match target {
+                Target::Item(item) if self.graph.items[*item].module != current => {
+                    Some((*item, current))
+                }
+                _ => None,
+            }));
+            let direct = self.declared[current].contains_key(name)
+                || self.named.contains_key(&(current, name));
+            if found.is_empty() || direct {
+                continue;
+            }
+            for &glob in &self.globs[current] {
+                for source in self.glob_targets(glob) {
+                    modules.extend(
+                        self.module_of(source)
+                            .filter(|source| !modules.contains(source)),
+                    );
+                }
+            }
+        }
+        seen
+    }
+
+    /// Adds the credits of a path: its targets, the items that it goes through
+    /// and the items that it finds through an import.
+    fn push_targets(
+        &self,
+        credits: &mut Vec<Credit>,
+        base: Credit,
+        class: Class,
+        targets: &[Target],
+        trail: &Trail<'_>,
+    ) {
+        let base = Credit {
+            outside: targets.contains(&Target::Outside),
+            ..base
+        };
+        let named = targets.iter().filter_map(|target| match target {
+            Target::Item(item) => Some(*item),
+            Target::Module(module) => self.graph.modules[*module].item,
+            Target::Outside => None,
+        });
+        credits.extend(named.map(|item| Credit {
+            item,
+            class,
+            ..base
+        }));
+        let through = Credit {
+            class: Class::Exact,
+            ..base
+        };
+        credits.extend(trail.items.iter().map(|&item| Credit { item, ..through }));
+        for &(module, name) in &trail.lookups {
+            let mut memo = self.seen_memo.borrow_mut();
+            if !memo[module].contains_key(name) {
+                let seen = self.seen_through(module, name);
+                memo[module].insert(name.to_owned(), seen);
+            }
+            for &(item, module) in &memo[module][name] {
+                // The path itself gives the credit from its own module.
+                if module != base.module {
+                    credits.push(Credit {
+                        item,
+                        module,
+                        ..through
+                    });
+                }
+            }
+        }
     }
 
     /// The types and modules called `name` in the visible crates.
@@ -1138,48 +1233,5 @@ impl<'g> Resolver<'g> {
             }
         }
         path.to_vec()
-    }
-}
-
-fn push_targets(
-    credits: &mut Vec<Credit>,
-    base: Credit,
-    class: Class,
-    targets: &[Target],
-    trail: &Trail,
-    graph: &Graph,
-) {
-    let base = Credit {
-        outside: targets.contains(&Target::Outside),
-        ..base
-    };
-    for target in targets {
-        let item = match target {
-            Target::Item(item) => Some(*item),
-            Target::Module(module) => graph.modules[*module].item,
-            Target::Outside => None,
-        };
-        if let Some(item) = item {
-            credits.push(Credit {
-                item,
-                class,
-                ..base
-            });
-        }
-    }
-    for &item in &trail.items {
-        credits.push(Credit {
-            item,
-            class: Class::Exact,
-            ..base
-        });
-    }
-    for &(item, module) in &trail.seen {
-        credits.push(Credit {
-            item,
-            module,
-            class: Class::Exact,
-            ..base
-        });
     }
 }

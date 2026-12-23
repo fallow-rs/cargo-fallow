@@ -892,15 +892,40 @@ fn each_cfg_attr_path_of_a_module_is_part_of_the_graph() {
     );
 }
 
+/// A test build can load a mock file for a module of the production code. The
+/// removal of a dependency of the production file then breaks the build.
+#[test]
+fn a_mock_file_for_a_test_build_does_not_make_the_module_test_code() {
+    let deps = format!("[dependencies]\n{}{}", path_dep("alpha"), path_dep("beta"));
+    let dir = workspace(
+        &deps,
+        &[
+            (
+                "app/src/lib.rs",
+                "#[cfg(not(test))]\nmod imp;\n#[cfg(test)]\n#[path = \"mock.rs\"]\nmod imp;\n",
+            ),
+            ("app/src/imp.rs", "pub fn f() { alpha::f(); }\n"),
+            ("app/src/mock.rs", "pub fn f() { beta::f(); }\n"),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        findings(&report),
+        set(&["misplaced-dependency app dependencies beta"]),
+        "{report}"
+    );
+}
+
 /// Without the module declarations of a macro call, each dependency that only
 /// such a module uses gets a false finding.
 #[test]
 fn a_module_that_a_macro_call_declares_is_part_of_the_graph() {
     let deps = format!(
-        "[dependencies]\n{}{}{}{}\n[dev-dependencies]\n{}{}{}",
+        "[dependencies]\n{}{}{}{}{}\n[dev-dependencies]\n{}{}{}",
         path_dep("alpha"),
         path_dep("beta"),
         path_dep("gamma"),
+        path_dep("theta"),
         path_dep("delta"),
         path_dep("epsilon"),
         path_dep("zeta"),
@@ -913,11 +938,13 @@ fn a_module_that_a_macro_call_declares_is_part_of_the_graph() {
                 "app/src/lib.rs",
                 "cfg_rt! {\n    /// Docs.\n    pub(crate) mod runtime;\n    pub mod outer { mod inner; }\n}\n\
                  cfg_if::cfg_if! {\n    if #[cfg(unix)] {\n        #[path = \"sys/unix.rs\"]\n        mod imp;\n    }\n}\n\
-                 cfg_rt! { #[cfg(test)] mod mocks; }\n",
+                 cfg_rt! { #[cfg(test)] mod mocks; }\n\
+                 #[path = \"moved\"]\nmod named { cfg_rt! { mod below; } }\n",
             ),
             ("app/src/runtime.rs", "pub fn f() { alpha::f(); }\n"),
             ("app/src/outer/inner.rs", "pub fn f() { beta::f(); }\n"),
             ("app/src/sys/unix.rs", "pub fn f() { gamma::f(); }\n"),
+            ("app/src/moved/below.rs", "pub fn f() { theta::f(); }\n"),
             ("app/src/mocks.rs", "pub fn f() { epsilon::f(); }\n"),
             (
                 "app/tests/suite/main.rs",

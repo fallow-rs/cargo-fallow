@@ -12,7 +12,7 @@ use crate::attrs::{AttrClass, attr_body, attributes_of, plain_name, start_after_
 use crate::graph::tokens::{
     OUTPUT_MACROS, TokenPath, paths_in_code, paths_in_tree, rust_code_blocks_at,
 };
-use crate::macro_modules::{automod_visibility, is_automod, token_modules};
+use crate::macro_modules::{automod_visibility, folders, token_declarations, token_modules};
 use crate::modules::ModuleDecl;
 use crate::parse::{Edition, ParseOutcome, with_parsed};
 
@@ -352,9 +352,10 @@ pub struct FileFacts {
     pub refs: Vec<RawRef>,
     /// The `mod name;` declarations, also in test code and in macro calls.
     pub modules: Vec<ModuleDecl>,
-    /// One `mod` item with no real name for each `automod::dir!` call. The call
-    /// declares such an item for each file of the module folder.
-    pub module_folders: Vec<RawItem>,
+    /// One `mod` item and its declaration, both with no real name, for each
+    /// module folder of an `automod::dir!` call. The call declares such an item
+    /// for each file of the folder.
+    pub module_folders: Vec<(RawItem, ModuleDecl)>,
     /// The files that `#[doc = include_str!(..)]` reads, relative to this file.
     pub doc_includes: Vec<String>,
     /// True when an inner attribute of the file allows the `dead_code` lint.
@@ -1041,7 +1042,7 @@ impl<'a> Walker<'a> {
             path_attr: None,
             under_cfg: self.under_cfg(),
             cfg_off: self.cfg_off(),
-            test_only: false,
+            test_only: self.test_only(),
         };
         self.facts.modules.extend(decl.for_module(&module));
     }
@@ -1393,58 +1394,54 @@ impl<'a> Walker<'a> {
 
     /// Adds the modules that a macro call in the place of an item declares.
     fn call_modules(&mut self, call: &ast::MacroCall) {
-        if is_automod(call) {
+        let inline = self.inline();
+        for folder in folders(call, &inline) {
             let source = format!("{} mod files;", automod_visibility(call));
-            let at = [call.syntax().text_range().start()];
-            let (items, _) = self.macro_modules(&source, &at, &[]);
-            self.facts.module_folders.extend(items);
-            return;
+            let at = call
+                .path()
+                .map_or_else(|| call.syntax().clone(), |path| path.syntax().clone());
+            let items = self.macro_items(&source, &[at.text_range().start()], &[]);
+            let folder = ModuleDecl {
+                under_cfg: self.under_cfg() || folder.under_cfg,
+                cfg_off: self.cfg_off() || folder.cfg_off,
+                test_only: self.test_only() || folder.test_only,
+                ..folder
+            };
+            let entries = items.into_iter().map(|item| (item, folder.clone()));
+            self.facts.module_folders.extend(entries);
         }
-        for module in token_modules(call) {
+        if let Some(modules) = token_modules(call) {
             // The macro can add a `cfg` that the syntax does not show.
-            let (items, decls) = self.macro_modules(&module.source, &module.names, &[UNKNOWN_CFG]);
-            for item in items {
-                // Two files in one inline module of the tokens give the item of
-                // that module twice.
-                let known = self.facts.items.iter().rev();
-                if !known.clone().any(|known| {
-                    known.flags.in_macro && (known.line, known.column) == (item.line, item.column)
-                }) {
-                    self.facts.items.push(item);
-                }
+            let items = self.macro_items(&modules.source, &modules.names, &[UNKNOWN_CFG]);
+            self.facts.items.extend(items);
+            let mut decls = token_declarations(call, &inline, self.edition);
+            for decl in &mut decls {
+                decl.test_only |= self.test_only();
             }
             self.facts.modules.extend(decls);
         }
     }
 
-    /// The items and the declarations of the modules in `source`, in the
-    /// context of the macro call that the walk is in. `names` holds the offset
-    /// of the name of each module in this file, and `cfg` the conditions that
-    /// the macro can add.
-    fn macro_modules(
-        &self,
-        source: &str,
-        names: &[TextSize],
-        cfg: &[&str],
-    ) -> (Vec<RawItem>, Vec<ModuleDecl>) {
+    /// The items of the modules in `source`, in the context of the macro call
+    /// that the walk is in. `names` holds the offset of the name of each module
+    /// in this file, and `cfg` the conditions that the macro can add.
+    fn macro_items(&self, source: &str, names: &[TextSize], cfg: &[&str]) -> Vec<RawItem> {
         let Ok(facts) = extract(source, self.edition) else {
-            return (Vec::new(), Vec::new());
+            return Vec::new();
         };
-        let join = |around: Vec<String>, own: Vec<String>| [around, own].concat();
         let mut conditions = self.conditions();
         conditions.extend(cfg.iter().map(|&condition| condition.to_owned()));
-        let hidden_cfg = !cfg.is_empty();
         let items = facts.items.into_iter().zip(names).map(|(item, &name)| {
             let (line, column) = self.line_col(usize::from(name));
             RawItem {
-                inline: join(self.inline(), item.inline),
+                inline: [self.inline(), item.inline].concat(),
                 line,
                 column,
                 end_line: line,
                 vis_span: None,
                 test_only: self.test_only() || item.test_only,
-                under_cfg: hidden_cfg || self.under_cfg() || item.under_cfg,
-                cfg: join(conditions.clone(), item.cfg),
+                under_cfg: !cfg.is_empty() || self.under_cfg() || item.under_cfg,
+                cfg: [conditions.clone(), item.cfg].concat(),
                 flags: ItemFlags {
                     in_macro: true,
                     ..item.flags
@@ -1452,13 +1449,7 @@ impl<'a> Walker<'a> {
                 ..item
             }
         });
-        let decls = facts.modules.into_iter().map(|decl| ModuleDecl {
-            inline_path: join(self.inline(), decl.inline_path),
-            under_cfg: hidden_cfg || self.under_cfg() || decl.under_cfg,
-            cfg_off: hidden_cfg || self.cfg_off() || decl.cfg_off,
-            ..decl
-        });
-        (items.collect(), decls.collect())
+        items.collect()
     }
 
     fn macro_def(&mut self, node: &SyntaxNode) {

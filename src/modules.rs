@@ -17,8 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use ra_ap_syntax::AstNode;
 use ra_ap_syntax::ast::{self, HasName};
+use ra_ap_syntax::{AstNode, SyntaxNode};
 
 use crate::attrs::{ModuleFile, module_files};
 use crate::parse::Edition;
@@ -53,8 +53,9 @@ pub struct ModuleDecl {
     /// tests is on the module.
     pub cfg_off: bool,
     /// True when the module exists only in a test build, for example with
-    /// `#[cfg(test)]`. The source walk of the structure checks sets it for
-    /// `#[cfg(test)]`. Each walk sets it for a `cfg_attr(test, path = "..")` file.
+    /// `#[cfg(test)]`. The graph and the source walk of the structure checks
+    /// set it for `#[cfg(test)]`. Each walk sets it for a
+    /// `cfg_attr(test, path = "..")` file.
     pub test_only: bool,
 }
 
@@ -70,35 +71,43 @@ impl ModuleDecl {
     /// `module` give the candidates. The `cfg` and test flags of each
     /// attribute add to the flags of the declaration.
     pub fn for_module(self, module: &ast::Module) -> Vec<Self> {
-        let mut outer: Vec<ast::Module> = module
-            .syntax()
-            .ancestors()
-            .skip(1)
-            .filter_map(ast::Module::cast)
-            .collect();
-        outer.reverse();
+        self.for_files(&enclosing_modules(module.syntax()), &module_files(module))
+    }
+
+    /// [`ModuleDecl::for_module`] for a `mod name;` item in the tokens of a
+    /// macro call. `around` holds the inline modules around the call.
+    pub fn for_module_in_call(self, around: &[InlineModule], module: &ast::Module) -> Vec<Self> {
+        let outer = [around, &enclosing_modules(module.syntax())].concat();
+        self.for_files(&outer, &module_files(module))
+    }
+
+    /// One declaration for each folder that the inline modules around `place`
+    /// can have.
+    pub fn in_folders_of(self, place: &SyntaxNode) -> Vec<Self> {
+        self.for_files(&enclosing_modules(place), &[ModuleFile::plain()])
+    }
+
+    /// One declaration for each combination of a folder of the inline modules
+    /// `outer`, outermost first, and a file.
+    fn for_files(self, outer: &[InlineModule], files: &[ModuleFile]) -> Vec<Self> {
         let mut folders = vec![(Folder::default(), ModuleFile::plain())];
         for (depth, inline) in outer.iter().enumerate() {
-            let name = inline
-                .name()
-                .map_or_default(|name| crate::attrs::plain_name(&name));
-            let choices = module_files(inline);
-            let name = name.as_str();
+            let name = inline.name.as_str();
             folders = folders
                 .iter()
                 .flat_map(|(folder, flags)| {
-                    choices
+                    inline
+                        .files
                         .iter()
                         .map(move |choice| (folder.nested(depth, name, choice), flags.join(choice)))
                 })
                 .take(MAX_INLINE_FOLDERS)
                 .collect();
         }
-        let files = module_files(module);
         let mut decls = Vec::with_capacity(folders.len() * files.len());
         for (folder, flags) in folders {
             let inline_folder = folder.finish();
-            for file in &files {
+            for file in files {
                 let file = flags.join(file);
                 decls.push(Self {
                     path_attr: file.path,
@@ -112,6 +121,31 @@ impl ModuleDecl {
         }
         decls
     }
+}
+
+/// An inline module around a declaration.
+#[derive(Debug, Clone)]
+pub struct InlineModule {
+    name: String,
+    /// The folder choices that its `path` attributes give.
+    files: Vec<ModuleFile>,
+}
+
+/// The inline modules around `place`, outermost first.
+pub fn enclosing_modules(place: &SyntaxNode) -> Vec<InlineModule> {
+    let mut outer: Vec<InlineModule> = place
+        .ancestors()
+        .skip(1)
+        .filter_map(ast::Module::cast)
+        .map(|module| InlineModule {
+            name: module
+                .name()
+                .map_or_default(|name| crate::attrs::plain_name(&name)),
+            files: module_files(&module),
+        })
+        .collect();
+    outer.reverse();
+    outer
 }
 
 /// The folder of the inline modules so far, relative to the module folder of
@@ -286,12 +320,49 @@ fn child_module_path(parent: &[String], module: &ModuleDecl) -> Vec<String> {
 
 /// The folder of the modules that a file declares: the folder of the file for
 /// a root or a `mod.rs` file, else a subfolder with the file stem.
-pub fn child_dir(path: &str, is_mod_rs: bool) -> PathBuf {
+fn child_dir(path: &str, is_mod_rs: bool) -> PathBuf {
     let path = Path::new(path);
     let parent = path.parent().unwrap_or_else(|| Path::new(""));
     match (is_mod_rs, path.file_stem()) {
         (false, Some(stem)) => parent.join(stem),
         _ => parent.to_path_buf(),
+    }
+}
+
+/// The folder of the files of `module`, a declaration in the file of `visit`.
+pub fn module_folder(visit: &Visit, module: &ModuleDecl) -> Option<PathBuf> {
+    let dir = child_dir(&visit.path, visit.is_mod_rs);
+    folder_in(&visit.path, &dir, module, false)
+}
+
+/// The folder of the inline modules around `module`: the module folder `dir`
+/// of the file plus their names, or the folder that a `path` attribute sets.
+/// Each `\` of a `path` value is a `/` when `slashes` is true.
+fn folder_in(
+    declaring_file: &str,
+    dir: &Path,
+    module: &ModuleDecl,
+    slashes: bool,
+) -> Option<PathBuf> {
+    let Some(moved) = &module.inline_folder else {
+        let mut base = dir.to_path_buf();
+        base.extend(&module.inline_path);
+        return Some(base);
+    };
+    let path = path_value(&moved.path, slashes);
+    if moved.from_file_folder {
+        Some(Path::new(declaring_file).parent()?.join(path))
+    } else {
+        Some(dir.join(path))
+    }
+}
+
+/// A `path` value, with each `\` as `/` when `slashes` is true.
+fn path_value(path: &Path, slashes: bool) -> PathBuf {
+    if slashes {
+        PathBuf::from(path.to_string_lossy().replace('\\', "/"))
+    } else {
+        path.to_path_buf()
     }
 }
 
@@ -328,26 +399,7 @@ fn resolve_in(
     module: &ModuleDecl,
     slashes: bool,
 ) -> Option<(String, bool)> {
-    let value = |path: &Path| -> PathBuf {
-        if slashes {
-            PathBuf::from(path.to_string_lossy().replace('\\', "/"))
-        } else {
-            path.to_path_buf()
-        }
-    };
-    // The folder of the enclosing inline modules: the module folder of the
-    // file plus their names, or the folder that a `path` attribute sets.
-    let folder = match &module.inline_folder {
-        None => {
-            let mut base = dir.to_path_buf();
-            base.extend(&module.inline_path);
-            base
-        }
-        Some(moved) if moved.from_file_folder => {
-            Path::new(declaring_file).parent()?.join(value(&moved.path))
-        }
-        Some(moved) => dir.join(value(&moved.path)),
-    };
+    let folder = folder_in(declaring_file, dir, module, slashes)?;
     if let Some(attr) = &module.path_attr {
         // Outside an inline module, the path starts at the folder of the
         // declaring file. Inside one, it starts at the folder of the inline
@@ -357,7 +409,7 @@ fn resolve_in(
         } else {
             folder
         };
-        let path = normalize(&base.join(value(Path::new(attr))))?;
+        let path = normalize(&base.join(path_value(Path::new(attr), slashes)))?;
         return workspace.join(&path).is_file().then_some((path, true));
     }
     let flat = normalize(&folder.join(format!("{}.rs", module.name)))?;

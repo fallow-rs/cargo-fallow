@@ -38,7 +38,7 @@ use crate::error::CliError;
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::RustGateName as Gate;
 use crate::gates::parse_edition;
-use crate::macro_modules::automod_files;
+use crate::macro_modules::folder_files;
 use crate::modules::{TargetRoot, normalize, walk};
 use crate::parse::with_parsed;
 use crate::render::Progress;
@@ -297,8 +297,8 @@ fn reach(
             None => scan_text(root, &visit.path, visit.edition)?,
         };
         let mut modules = found.modules.clone();
-        for inline in &found.module_folders {
-            modules.extend(automod_files(root, visit, inline));
+        for folder in &found.module_folders {
+            modules.extend(folder_files(root, visit, folder));
         }
         Ok(((visit.path.clone(), found), modules))
     });

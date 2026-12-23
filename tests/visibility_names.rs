@@ -169,3 +169,93 @@ fn a_doc_test_name_credit_and_a_normal_one_share_a_group() {
     let (found, _) = findings(&dir, &[]);
     assert_eq!(found, set(&[]));
 }
+
+/// A module and a function can share a name, because they are in different
+/// namespaces. The declared module does not hide the function that a glob
+/// import supplies. A name in the same namespace does hide it.
+#[test]
+fn a_glob_import_supplies_a_name_from_another_namespace() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        (
+            "mid/src/lib.rs",
+            "mod parse;\nuse parse::*;\nfn shadowed() {}\npub fn run() { parse(); shadowed(); }\n",
+        ),
+        (
+            "mid/src/parse.rs",
+            "pub(crate) fn parse() { shadowed() }\npub(crate) fn shadowed() {}\n",
+        ),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&["unnecessary-restricted-visibility parse::shadowed"])
+    );
+}
+
+/// A method call needs the trait in scope, and a glob import can be the only
+/// code that brings the trait there. A trait with the same method name that is
+/// not in scope gets no credit from the call.
+#[test]
+fn a_method_call_uses_the_trait_that_a_glob_import_supplies() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        (
+            "mid/src/lib.rs",
+            "mod ext;\nmod other;\nmod user;\npub fn run() { user::go(); other::go(); }\n",
+        ),
+        (
+            "mid/src/ext.rs",
+            "pub(crate) trait Called { fn twice(&self) -> u8; }\nimpl Called for u8 { fn twice(&self) -> u8 { *self } }\n\
+             pub(crate) trait InMacro { fn thrice(&self) -> u8; }\nimpl InMacro for u8 { fn thrice(&self) -> u8 { *self } }\n\
+             pub(crate) trait Path { fn make() -> u8; }\nimpl Path for u8 { fn make() -> u8 { 1 } }\n",
+        ),
+        (
+            "mid/src/other.rs",
+            "pub(crate) trait Local { fn twice(&self) -> u8; }\nimpl Local for u16 { fn twice(&self) -> u8 { 1 } }\n\
+             pub(crate) fn go() { 1u16.twice(); }\n",
+        ),
+        (
+            "mid/src/user.rs",
+            "use crate::ext::*;\npub(crate) fn go() { 1u8.twice(); assert_eq!(1u8.thrice(), 1); u8::make(); }\n",
+        ),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&["unnecessary-restricted-visibility other::Local"])
+    );
+}
+
+/// A build can apply each attribute inside `cfg_attr`, so the attribute holds
+/// the item the same as a plain one.
+#[test]
+fn an_attribute_inside_cfg_attr_holds_the_item() {
+    let found = |exported: &str, bound: &str, allowed: &str, derived: &str| {
+        let lib = format!(
+            "#[{exported}]\npub extern \"C\" fn exported() {{}}\n#[{bound}]\npub fn bound() {{}}\n\
+             #[{allowed}]\npub fn allowed() {{}}\n#[{derived}]\nstruct Derived {{ pub(crate) field: u8 }}\n\
+             #[cfg_attr(test, inline)]\npub fn dead() {{}}\npub fn run() {{ let _: Derived; }}\n"
+        );
+        let dir = workspace(&[
+            ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+            ("mid/src/lib.rs", &lib),
+        ]);
+        findings(&dir, &[])
+    };
+    let plain = found(
+        "unsafe(no_mangle)",
+        "wasm_bindgen",
+        "allow(dead_code)",
+        "derive(Debug)",
+    );
+    let conditional = found(
+        "cfg_attr(not(test), unsafe(no_mangle))",
+        "cfg_attr(feature = \"wasm\", wasm_bindgen)",
+        "cfg_attr(unix, cfg_attr(not(test), allow(dead_code)))",
+        "cfg_attr(feature = \"debug\", derive(Debug))",
+    );
+    assert_eq!(conditional, plain);
+    assert!(plain.0.contains("dead-public dead"), "{plain:?}");
+    assert!(!plain.0.contains("dead-public exported"), "{plain:?}");
+}

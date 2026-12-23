@@ -802,6 +802,74 @@ fn local_include_of_a_missing_file_gives_credit_to_each_dependency() {
     assert_eq!(findings(&report), set(&[]));
 }
 
+/// rustdoc tests the code blocks of a README that the library includes through
+/// the folder of the package.
+#[test]
+fn readme_doctest_through_the_package_folder_gives_credit() {
+    let deps = format!(
+        "[dev-dependencies]\n{}{}",
+        path_dep("alpha"),
+        path_dep("beta")
+    );
+    let dir = workspace(
+        &deps,
+        &[
+            (
+                "app/src/lib.rs",
+                "#![doc = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/README.md\"))]\n",
+            ),
+            ("app/README.md", "# App\n\n```\nalpha::f();\n```\n"),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        findings(&report),
+        set(&["unused-dev-dependency app dev-dependencies beta"])
+    );
+}
+
+/// The compiler loads the file of a `mod name;` that a macro such as
+/// `cfg_if!` passes on, so the code of that file uses its dependencies.
+#[test]
+fn module_file_in_a_macro_call_gives_credit() {
+    let names = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta"];
+    let deps: String = names.iter().map(|name| path_dep(name)).collect();
+    let dir = workspace(
+        &format!("[dependencies]\n{deps}"),
+        &[
+            (
+                "app/src/lib.rs",
+                "cfg_if::cfg_if! {\n    if #[cfg(unix)] {\n        mod unix;\n        pub use unix::*;\n    } else {\n        \
+                 #[path = \"imp/other.rs\"]\n        mod fallback;\n        mod missing;\n    }\n}\n\
+                 mod plain;\nmacro_rules! unused { () => { mod never; } }\n",
+            ),
+            (
+                "app/src/unix.rs",
+                "mod child;\n#[cfg(test)]\nmod tests;\npub fn g() { alpha::f(); }\n",
+            ),
+            ("app/src/unix/tests.rs", "use eta::f;\n"),
+            ("app/src/unix/child.rs", "use beta::f;\n"),
+            ("app/src/imp/other.rs", "pub fn g() { gamma::f(); }\n"),
+            ("app/src/plain.rs", "items! { mod outer { mod inner; } }\n"),
+            (
+                "app/src/plain/outer/inner.rs",
+                "pub fn g() { delta::f(); }\n",
+            ),
+            ("app/src/inner.rs", "pub fn g() { epsilon::f(); }\n"),
+            ("app/src/never.rs", "pub fn g() { zeta::f(); }\n"),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        findings(&report),
+        set(&[
+            "unused-dependency app dependencies epsilon",
+            "unused-dependency app dependencies zeta",
+            "misplaced-dependency app dependencies eta",
+        ])
+    );
+}
+
 /// A lock file that names no package. Cargo rewrites it when it resolves.
 const STALE_LOCK: &str = "# stale\nversion = 4\n";
 

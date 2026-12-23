@@ -5,7 +5,9 @@
 //! attributes gives one [`ModuleDecl`] for each file, so the walk reaches each
 //! platform file. The caller loads each file and returns the module
 //! declarations of that file, so the mutation command and the module graph use
-//! one walk. A declaration inside a macro call is not visible to the parser.
+//! one walk. A declaration inside a macro call is not visible to the parser, so
+//! the walk does not follow it. The module graph and the `files` check read the
+//! tokens of the call.
 //!
 //! A `path` attribute on an inline module sets the folder of the modules in
 //! it, like rustc does: `#[path = "imp"] mod outer { mod inner; }` loads
@@ -285,7 +287,7 @@ fn child_module_path(parent: &[String], module: &ModuleDecl) -> Vec<String> {
 
 /// The folder of the modules that a file declares: the folder of the file for
 /// a root or a `mod.rs` file, else a subfolder with the file stem.
-fn child_dir(path: &str, is_mod_rs: bool) -> PathBuf {
+pub fn child_dir(path: &str, is_mod_rs: bool) -> PathBuf {
     let path = Path::new(path);
     let parent = path.parent().unwrap_or_else(|| Path::new(""));
     match (is_mod_rs, path.file_stem()) {
@@ -300,7 +302,7 @@ fn child_dir(path: &str, is_mod_rs: bool) -> PathBuf {
 /// rustc on other hosts reads it as part of a name. The walk tries the value as
 /// it is, then with `/` for each `\`. A crate for Windows then has the same
 /// files on each host.
-fn resolve_module(
+pub fn resolve_module(
     workspace: &Path,
     declaring_file: &str,
     dir: &Path,

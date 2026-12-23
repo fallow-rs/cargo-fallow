@@ -19,6 +19,10 @@ makes true, such as `any()`, adds no file. A condition that each build makes
 true, such as `all()`, acts as a plain `#[path]` attribute. A file whose condition holds only
 in a test build, such as `cfg_attr(test, path = "mock.rs")`, is test code.
 
+A macro call in the place of an item can also declare modules, for example
+`cfg_if! { if #[cfg(unix)] { mod unix; } }`. The command reads the file of
+each such `mod name;` when the file exists.
+
 A `path` value can be a raw string, and the command resolves its escapes like
 rustc. A `path` on an inline module sets the folder of the modules in it, so
 `#[path = "imp"] mod outer { mod inner; }` loads `imp/inner.rs`. rustc on

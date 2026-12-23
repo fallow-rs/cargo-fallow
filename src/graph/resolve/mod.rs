@@ -44,6 +44,54 @@ enum Target {
     Outside,
 }
 
+/// The namespaces of a name. rustc looks up a type, a value and a macro with
+/// one name apart from each other.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Namespaces {
+    types: bool,
+    values: bool,
+    macros: bool,
+}
+
+impl Namespaces {
+    /// The namespaces that an item of `kind` can be in. The kind does not tell
+    /// if a struct has a constructor, so a struct counts in two of them. A
+    /// re-export counts in each one.
+    const fn of(kind: ItemKind) -> Self {
+        let (types, values, macros) = match kind {
+            ItemKind::Module
+            | ItemKind::Enum
+            | ItemKind::Union
+            | ItemKind::Trait
+            | ItemKind::TypeAlias
+            | ItemKind::AssocType
+            | ItemKind::Impl => (true, false, false),
+            ItemKind::Struct | ItemKind::Variant => (true, true, false),
+            ItemKind::Function
+            | ItemKind::Method
+            | ItemKind::Const
+            | ItemKind::AssocConst
+            | ItemKind::Static
+            | ItemKind::Field => (false, true, false),
+            ItemKind::Macro => (false, false, true),
+            ItemKind::Use => (true, true, true),
+        };
+        Self {
+            types,
+            values,
+            macros,
+        }
+    }
+
+    const fn join(self, other: Self) -> Self {
+        Self {
+            types: self.types || other.types,
+            values: self.values || other.values,
+            macros: self.macros || other.macros,
+        }
+    }
+}
+
 /// How sure a credit is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Class {
@@ -116,6 +164,8 @@ pub struct Resolver<'g> {
     declared: Vec<FxHashMap<&'g str, Vec<ItemId>>>,
     members: FxHashMap<(CrateId, &'g str), Vec<ItemId>>,
     by_name: FxHashMap<&'g str, Vec<ItemId>>,
+    /// The traits that declare a member of each name.
+    traits: FxHashMap<&'g str, Vec<ItemId>>,
     named: FxHashMap<(ModuleId, &'g str), Vec<usize>>,
     globs: Vec<Vec<usize>>,
     /// For each proc-macro crate and each helper crate, the crates where its
@@ -173,6 +223,19 @@ fn item_indexes(graph: &Graph) -> ItemIndexes<'_> {
         }
     }
     (declared, members, by_name)
+}
+
+/// Indexes the traits by the names of their members.
+fn trait_index(graph: &Graph) -> FxHashMap<&str, Vec<ItemId>> {
+    let mut traits: FxHashMap<&str, Vec<ItemId>> = FxHashMap::default();
+    for item in &graph.items {
+        if let Some(parent) = item.parent
+            && graph.items[parent].kind == ItemKind::Trait
+        {
+            traits.entry(item.name.as_str()).or_default().push(parent);
+        }
+    }
+    traits
 }
 
 /// The type name that owns the members of a parent item: the self type of an
@@ -242,6 +305,7 @@ impl<'g> Resolver<'g> {
             declared,
             members,
             by_name,
+            traits: trait_index(graph),
             named,
             globs,
             expansion: expansions(graph),
@@ -462,8 +526,12 @@ impl<'g> Resolver<'g> {
         match kind {
             RefKind::Path { segments, global } => {
                 self.credit_path(credits, base, segments, *global);
+                if let [_, .., last] = segments.as_slice() {
+                    self.credit_traits(credits, base, last);
+                }
             }
             RefKind::Method(name) => {
+                self.credit_traits(credits, base, name);
                 self.credit_names(credits, base, name, Class::Untyped, NameFilter::Method);
             }
             RefKind::Field(name) => {
@@ -475,6 +543,7 @@ impl<'g> Resolver<'g> {
                 field,
             } => self.credit_record_field(credits, base, segments, *global, field),
             RefKind::Member(name) => {
+                self.credit_traits(credits, base, name);
                 self.credit_names(credits, base, name, Class::Untyped, NameFilter::Member);
             }
             RefKind::Macro(name) => {
@@ -482,6 +551,39 @@ impl<'g> Resolver<'g> {
             }
             // The import of the attribute gives the credit.
             RefKind::Attribute(_) => {}
+        }
+    }
+
+    /// The credits of the traits that declare the member `name` and are in
+    /// scope at the code. A use of a trait member needs the trait in scope, and
+    /// a glob import can bring it there without its name. The scope of a
+    /// documentation test is not known, so each trait of the crates that it can
+    /// use counts.
+    fn credit_traits(&self, credits: &mut Credits, base: Credit, name: &str) {
+        let Some(traits) = self.traits.get(name) else {
+            return;
+        };
+        let doc = base.origin == Origin::Doc;
+        let visible = if doc {
+            visible_crates(self.graph, base.krate, true)
+        } else {
+            Vec::new()
+        };
+        for &item in traits {
+            let entry = &self.graph.items[item];
+            let in_scope = if doc {
+                visible.contains(&entry.krate)
+            } else {
+                self.lookup(base.module, &entry.name, 0)
+                    .contains(&Target::Item(item))
+            };
+            if in_scope {
+                credits.direct.push(Credit {
+                    item,
+                    class: Class::Untyped,
+                    ..base
+                });
+            }
         }
     }
 
@@ -835,6 +937,9 @@ impl<'g> Resolver<'g> {
         let mut next = Vec::new();
         for target in current {
             match target {
+                // A function or another value can share the name of a module
+                // or a type, but no path goes through it.
+                Target::Item(item) if !Namespaces::of(self.graph.items[*item].kind).types => {}
                 Target::Item(item) => through.push(*item),
                 Target::Module(module) => through.extend(self.graph.modules[*module].item),
                 Target::Outside => {}
@@ -965,8 +1070,9 @@ impl<'g> Resolver<'g> {
     }
 
     /// The targets of `name` in the scope of `module`: declared items, named
-    /// imports and then glob imports. The result of a call with no glob in
-    /// progress is kept, because a glob cycle can cut a result short.
+    /// imports and then glob imports, for each namespace. The result of a call
+    /// with no glob in progress is kept, because a glob cycle can cut a result
+    /// short.
     fn lookup(&self, module: ModuleId, name: &str, depth: usize) -> Vec<Target> {
         if let Some(found) = self.lookup_memo.borrow()[module].get(name) {
             return found.clone();
@@ -1004,17 +1110,19 @@ impl<'g> Resolver<'g> {
         for &index in self.named.get(&(module, name)).into_iter().flatten() {
             found.extend(self.import_targets(index));
         }
-        if found.is_empty() && depth < MAX_GLOB_DEPTH {
-            for &index in &self.globs[module] {
-                if self.active.borrow().contains(&index) {
-                    continue;
-                }
-                self.active.borrow_mut().insert(index);
-                for source in self.glob_targets(index) {
-                    found.extend(self.glob_step(source, name, depth + 1));
-                }
-                self.active.borrow_mut().remove(&index);
-            }
+        if found.is_empty() {
+            found = self.glob_lookup(module, name, depth);
+        } else if let Some(taken) = self.namespaces(&found)
+            && self.has_item_outside(name, taken)
+        {
+            // An explicit name hides the names of a glob import only in its own
+            // namespaces.
+            let more = self.glob_lookup(module, name, depth);
+            found.extend(more.into_iter().filter(|target| match target {
+                Target::Item(item) => self.is_outside(*item, taken),
+                Target::Module(_) => !taken.types,
+                Target::Outside => false,
+            }));
         }
         // Two glob paths can reach one item. Without the dedup, each memo
         // that a walk reads adds its copies again, so the result of a cycle of
@@ -1025,6 +1133,63 @@ impl<'g> Resolver<'g> {
             self.lookup_memo.borrow_mut()[module].insert(name.to_owned(), found.clone());
         }
         found
+    }
+
+    /// The targets of `name` in the glob imports of `module`.
+    fn glob_lookup(&self, module: ModuleId, name: &str, depth: usize) -> Vec<Target> {
+        let mut found = Vec::new();
+        if depth >= MAX_GLOB_DEPTH {
+            return found;
+        }
+        for &index in &self.globs[module] {
+            if self.active.borrow().contains(&index) {
+                continue;
+            }
+            self.active.borrow_mut().insert(index);
+            for source in self.glob_targets(index) {
+                found.extend(self.glob_step(source, name, depth + 1));
+            }
+            self.active.borrow_mut().remove(&index);
+        }
+        found
+    }
+
+    /// The namespaces of explicit names, or `None` when one of them leads to
+    /// a crate outside the workspace, which can have the name in each one.
+    fn namespaces(&self, targets: &[Target]) -> Option<Namespaces> {
+        let mut taken = Namespaces::default();
+        let mut reexport = false;
+        for target in targets {
+            match target {
+                Target::Item(item) if self.graph.items[*item].kind == ItemKind::Use => {
+                    reexport = true;
+                }
+                Target::Item(item) => {
+                    taken = taken.join(Namespaces::of(self.graph.items[*item].kind));
+                }
+                Target::Module(_) => taken.types = true,
+                Target::Outside => return None,
+            }
+        }
+        // A re-export with no known target can also be in each namespace.
+        (!reexport || taken != Namespaces::default()).then_some(taken)
+    }
+
+    /// True when an item called `name` is in a namespace that `taken` leaves
+    /// free. Without one, a walk of the glob imports finds nothing new.
+    fn has_item_outside(&self, name: &str, taken: Namespaces) -> bool {
+        self.by_name
+            .get(name)
+            .into_iter()
+            .flatten()
+            .any(|&item| self.is_outside(item, taken))
+    }
+
+    /// True for an item, but not a re-export, with a namespace that `taken`
+    /// leaves free.
+    fn is_outside(&self, item: ItemId, taken: Namespaces) -> bool {
+        let kind = self.graph.items[item].kind;
+        kind != ItemKind::Use && taken.join(Namespaces::of(kind)) != taken
     }
 
     /// The sources of a glob import. [`Resolver::settle_globs`] resolves

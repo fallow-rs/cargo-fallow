@@ -90,7 +90,7 @@ tests:
 | --- | --- |
 | A line in a known function | Each test that runs the function. A function that no test runs selects no test. |
 | New lines inside one known function | Each test that runs the function |
-| New lines that can end the function around them, for example a new test below an edited line of another test | Each test that runs the function, and each test of the package and of each package that depends on it |
+| New lines that no single function holds, for example a new test below an edited line of another test | Each test that runs the function, and each test of the package and of each package that depends on it |
 | A line outside each known function, for example a type, a constant, a comment or new lines between two functions | Each test of the package and of each package that depends on it |
 | The first line of a function, which can rename a test | Each test of the package and of each package that depends on it |
 | A line in a `const fn`, whose result can be a constant that the compiler computes | Each test of the package and of each package that depends on it |
@@ -105,10 +105,11 @@ A changed line in a closure or a nested function selects the tests of that
 function and of the function around it. A changed line outside the closure does
 not select a test that runs only the closure.
 
-New lines with a `}` can end the function around them. The command then parses
-the file of the working tree. When no single function or closure holds the new
-lines, or when the file does not parse, the change selects the package. The
-parser does not see a function in a macro call, for example in `proptest!`.
+When a changed line of a file has a brace, a function can end at another line.
+The command then parses the file of the working tree. When no single function or
+closure holds the new lines of a hunk, or when the file does not parse, the change
+selects the package. The parser does not see a function in a macro call, for
+example in `proptest!`.
 
 A package depends on another package through `[dependencies]` or
 `[build-dependencies]`. A package with a `[dev-dependencies]` entry on one of

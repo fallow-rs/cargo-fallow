@@ -168,8 +168,25 @@ fn a_test_below_an_edited_test_in_one_hunk_selects_the_package() {
     assert_eq!(added["files"][0]["outcome"], "package");
     assert_eq!(added["packages"], json!(["cli", "core"]));
 
+    // One hunk removes a `{`, so the `}` of the block ends `inner`. The hunk of
+    // the new test has no `}`.
+    let block = "fn inner() {\n    if true {\n        parse(\"\");\n    }\n}\n";
+    let early =
+        "fn inner() {\n        parse(\"\");\n    }\n\n#[test]\nfn added() {\n    parse(\"\");\n}\n";
+    let old = [LIB, block].concat();
+    write(dir.path(), "crates/core/src/lib.rs", &old);
+    git(dir.path(), &["commit", "-q", "-am", "block"]);
+    let map = fs::read_to_string(dir.path().join("map.json")).expect("read the map");
+    let mut map: Value = serde_json::from_str(&map).expect("a map");
+    map["commit"] = json!(git(dir.path(), &["rev-parse", "HEAD"]));
+    map["files"]["crates/core/src/lib.rs"] =
+        json!({ "functions": [[1, 3], [5, 7], [8, 12]], "tests": [[0, 1], [], [0]] });
+    write(dir.path(), "map.json", &map.to_string());
+    write(dir.path(), "crates/core/src/lib.rs", &[LIB, early].concat());
+    assert_eq!(report(dir.path())["files"][0]["outcome"], "package");
+
     // New lines with a `}` that stay in the function keep the single tests.
-    let inside = LIB.replace(
+    let inside = old.replace(
         "    text.len()\n",
         "    if text.is_empty() {\n        return 0;\n    }\n    text.len() + 1\n",
     );

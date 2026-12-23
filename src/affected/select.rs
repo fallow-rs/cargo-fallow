@@ -9,8 +9,8 @@
 //!   package and of each package that depends on it:
 //!   - a line outside each known function, for example a type, a constant, an
 //!     attribute, a comment or a new function;
-//!   - new lines that can close the function around them, so a new function can
-//!     follow in the same hunk;
+//!   - new lines that no single function holds, when the change of the file has
+//!     a brace: a new function can follow an edit in the same hunk;
 //!   - a line in a crate that runs at compile time: a proc-macro crate, a build
 //!     dependency, or a dependency of one of these. No test of a dependent
 //!     package runs its functions;
@@ -254,8 +254,9 @@ fn file_result(
         result.packages.extend(owner_names());
     }
     let edition = owners.first().map_or(Edition::CURRENT, |pkg| pkg.edition);
-    let new_text = file.new_text.as_deref();
-    let new_functions = LazyCell::new(|| function_ranges(new_text.unwrap_or_default(), edition));
+    let changes_a_brace = changes_a_brace(file);
+    let new_functions =
+        LazyCell::new(|| function_ranges(file.new_text.as_deref().unwrap_or_default(), edition));
     for hunk in &file.hunks {
         let LineTests::Tests { tests, functions } = map.tests_on(old_path, change_of(*hunk)) else {
             result.packages.extend(owner_names());
@@ -265,8 +266,7 @@ fn file_result(
         let const_fn = functions
             .iter()
             .any(|range| is_const_fn(file.old_text.as_deref(), *range));
-        if const_fn || (can_close_a_function(new_text, *hunk) && !is_inside(&new_functions, *hunk))
-        {
+        if const_fn || (changes_a_brace && !is_inside(&new_functions, *hunk)) {
             result.packages.extend(owner_names());
         }
     }
@@ -293,27 +293,38 @@ fn compile_time(packages: &[PackageInfo]) -> BTreeSet<&str> {
     found
 }
 
-/// True when a new line of the hunk has a `}`. Without one, the new lines
-/// cannot end the function around them. With no text, the answer is true.
-fn can_close_a_function(text: Option<&str>, hunk: Hunk) -> bool {
-    let Some(text) = text else {
+/// True when an old or a new line of the file change has a brace. Without one,
+/// each function keeps its end. The check reads the whole file: when one hunk
+/// removes a `{`, a `}` that does not change can end the function above the new
+/// lines of another hunk. With no text, the answer is true.
+fn changes_a_brace(file: &ChangedFile) -> bool {
+    let (Some(old), Some(new)) = (&file.old_text, &file.new_text) else {
         return true;
     };
     let size = |value: u32| usize::try_from(value).unwrap_or(usize::MAX);
-    text.lines()
-        .skip(size(hunk.new_start.saturating_sub(1)))
-        .take(size(hunk.new_count))
-        .any(|line| line.contains('}'))
+    let has_brace = |lines: &[&str], start: u32, count: u32| {
+        lines
+            .iter()
+            .skip(size(start.saturating_sub(1)))
+            .take(size(count))
+            .any(|line| line.contains(['{', '}']))
+    };
+    let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    file.hunks.iter().any(|hunk| {
+        has_brace(&old, hunk.old_start, hunk.old_count)
+            || has_brace(&new, hunk.new_start, hunk.new_count)
+    })
 }
 
-/// True when one function holds the new lines of the hunk between its first and
-/// its last line. The last line does not count, because another item can follow
-/// the `}` on it.
+/// True when the hunk has no new line, or when one function holds the new lines
+/// between its first and its last line. The last line does not count, because
+/// another item can follow the `}` on it.
 fn is_inside(functions: &[LineRange], hunk: Hunk) -> bool {
     let end = hunk.new_start.saturating_add(hunk.new_count);
-    functions
-        .iter()
-        .any(|&(first, last)| first < hunk.new_start && end <= last)
+    hunk.new_count == 0
+        || functions
+            .iter()
+            .any(|&(first, last)| first < hunk.new_start && end <= last)
 }
 
 /// The line range of each function and closure of a source. A source that does

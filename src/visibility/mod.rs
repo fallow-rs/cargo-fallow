@@ -1446,7 +1446,8 @@ fn item_root(graph: &Graph, surface: &Surface, item: ItemId) -> Option<Root> {
     let derived_variant = entry.kind == ItemKind::Variant
         && entry
             .parent
-            .is_some_and(|parent| graph.items[parent].flags.helper_derive);
+            .map(|parent| graph.items[parent].flags)
+            .is_some_and(|flags| flags.helper_derive || flags.cfg_helper_derive);
     let flags = &entry.flags;
     let held = flags.external
         || flags.trait_impl

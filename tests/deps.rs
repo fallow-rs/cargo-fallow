@@ -870,6 +870,109 @@ fn module_file_in_a_macro_call_gives_credit() {
     );
 }
 
+/// Each form of a module file under a macro call that rustc loads. In each
+/// case, only one file uses `alpha`.
+#[test]
+fn each_module_file_under_a_macro_call_gives_credit() {
+    const USE: &str = "pub fn g() { alpha::f(); }\n";
+    /// The name, the text of `lib.rs` and the other files.
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static [(&'static str, &'static str)],
+    );
+    let cases: &[Case] = &[
+        (
+            "a path on an inline module around the call",
+            "#[path = \"imp\"] mod outer { items! { mod inner; } }\n",
+            &[("app/src/imp/inner.rs", USE)],
+        ),
+        (
+            "a macro call in the tokens of a macro call",
+            "items! { mod a; items! { mod b; } }\n",
+            &[("app/src/a.rs", ""), ("app/src/b.rs", USE)],
+        ),
+        (
+            "a module of an included file",
+            "items! { mod outer; }\n",
+            &[
+                ("app/src/outer.rs", "include!(\"inc.rs\");\n"),
+                ("app/src/inc.rs", "mod child;\n"),
+                ("app/src/child.rs", USE),
+            ],
+        ),
+        (
+            "a test file and a production file with one module name",
+            "items! { mod outer; }\n",
+            &[
+                (
+                    "app/src/outer.rs",
+                    "#[cfg(test)] #[path = \"t.rs\"] mod imp;\n#[cfg(not(test))] #[path = \"p.rs\"] mod imp;\n",
+                ),
+                ("app/src/t.rs", ""),
+                ("app/src/p.rs", USE),
+            ],
+        ),
+        (
+            "the documentation of the module",
+            "items! { pub mod user; }\n",
+            &[
+                (
+                    "app/src/user.rs",
+                    "#![doc = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/README.md\"))]\n",
+                ),
+                ("app/README.md", "```\nalpha::f();\n```\n"),
+            ],
+        ),
+    ];
+    for (case, lib, files) in cases {
+        let mut all = vec![("app/src/lib.rs", *lib)];
+        all.extend_from_slice(files);
+        let section = if case.contains("documentation") {
+            "dev-dependencies"
+        } else {
+            "dependencies"
+        };
+        let dir = workspace(
+            &format!("[{section}]\n{}{}", path_dep("alpha"), path_dep("beta")),
+            &all,
+        );
+        let (_, report) = run(&dir, &[]);
+        let rule = section.trim_end_matches("dependencies");
+        assert_eq!(
+            findings(&report),
+            set(&[&format!("unused-{rule}dependency app {section} beta")]),
+            "{case}"
+        );
+    }
+}
+
+/// Only an `env!` call moves the folder of the path, not a comment with the
+/// name of the variable.
+#[test]
+fn a_comment_does_not_change_the_folder_of_a_readme() {
+    let deps = format!(
+        "[dev-dependencies]\n{}{}",
+        path_dep("alpha"),
+        path_dep("beta")
+    );
+    let dir = workspace(
+        &deps,
+        &[
+            (
+                "app/src/lib.rs",
+                "#![doc = include_str!(/* CARGO_MANIFEST_DIR */ \"../README.md\")]\n",
+            ),
+            ("app/README.md", "```\nalpha::f();\n```\n"),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        findings(&report),
+        set(&["unused-dev-dependency app dev-dependencies beta"])
+    );
+}
+
 /// A lock file that names no package. Cargo rewrites it when it resolves.
 const STALE_LOCK: &str = "# stale\nversion = 4\n";
 

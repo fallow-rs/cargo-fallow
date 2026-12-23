@@ -18,8 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use ra_ap_syntax::AstNode;
 use ra_ap_syntax::ast::{self, HasName};
+use ra_ap_syntax::{AstNode, SyntaxNode};
 
 use crate::attrs::{ModuleFile, module_files};
 use crate::parse::Edition;
@@ -66,25 +66,28 @@ pub struct ModuleDecl {
 const MAX_INLINE_FOLDERS: usize = 64;
 
 impl ModuleDecl {
+    /// The path of the module from the module of the declaring file.
+    pub fn module_path(&self) -> Vec<String> {
+        let mut path = self.inline_path.clone();
+        path.push(self.name.clone());
+        path
+    }
+
     /// One declaration for each file that the `mod name;` item `module` can
     /// load. The `path` attributes of the enclosing inline modules and of
     /// `module` give the candidates. The `cfg` and test flags of each
     /// attribute add to the flags of the declaration.
     pub fn for_module(self, module: &ast::Module) -> Vec<Self> {
-        let mut outer: Vec<ast::Module> = module
-            .syntax()
-            .ancestors()
-            .skip(1)
-            .filter_map(ast::Module::cast)
-            .collect();
-        outer.reverse();
+        self.for_files(&enclosing_modules(module.syntax()), &module_files(module))
+    }
+
+    /// One declaration for each file of `files` in each folder that the inline
+    /// modules `outer` give. See [`ModuleDecl::for_module`].
+    pub fn for_files(self, outer: &[InlineModule], files: &[ModuleFile]) -> Vec<Self> {
         let mut folders = vec![(Folder::default(), ModuleFile::plain())];
         for (depth, inline) in outer.iter().enumerate() {
-            let name = inline
-                .name()
-                .map_or_default(|name| crate::attrs::plain_name(&name));
-            let choices = module_files(inline);
-            let name = name.as_str();
+            let choices = &inline.folders;
+            let name = inline.name.as_str();
             folders = folders
                 .iter()
                 .flat_map(|(folder, flags)| {
@@ -95,11 +98,10 @@ impl ModuleDecl {
                 .take(MAX_INLINE_FOLDERS)
                 .collect();
         }
-        let files = module_files(module);
         let mut decls = Vec::with_capacity(folders.len() * files.len());
         for (folder, flags) in folders {
             let inline_folder = folder.finish();
-            for file in &files {
+            for file in files {
                 let file = flags.join(file);
                 decls.push(Self {
                     path_attr: file.path,
@@ -113,6 +115,32 @@ impl ModuleDecl {
         }
         decls
     }
+}
+
+/// An inline module around a declaration.
+#[derive(Debug, Clone)]
+pub struct InlineModule {
+    /// The name, without a `r#` prefix.
+    pub name: String,
+    /// The folders that its attributes give, see [`module_files`].
+    pub folders: Vec<ModuleFile>,
+}
+
+/// The inline modules around a node, outermost first.
+pub fn enclosing_modules(node: &SyntaxNode) -> Vec<InlineModule> {
+    let mut outer: Vec<InlineModule> = node
+        .ancestors()
+        .skip(1)
+        .filter_map(ast::Module::cast)
+        .map(|module| InlineModule {
+            name: module
+                .name()
+                .map_or_default(|name| crate::attrs::plain_name(&name)),
+            folders: module_files(&module),
+        })
+        .collect();
+    outer.reverse();
+    outer
 }
 
 /// The folder of the inline modules so far, relative to the module folder of

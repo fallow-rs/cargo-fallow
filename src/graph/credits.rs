@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 
 use crate::graph::extract::ItemKind;
 use crate::graph::resolve::Credit;
-use crate::graph::{CrateId, ItemId};
+use crate::graph::{CrateId, ItemId, ModuleId};
 
 /// The item kinds that a name credit can name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -32,6 +32,12 @@ pub enum NameFilter {
     Member,
     /// A `macro_rules!` macro: a macro call.
     Macro,
+    /// A trait that declares a member with the name.
+    Trait {
+        /// The module with the trait in scope, or `None` for a trait of each
+        /// module.
+        module: Option<ModuleId>,
+    },
 }
 
 impl NameFilter {
@@ -46,6 +52,7 @@ impl NameFilter {
             Self::Field => kind == ItemKind::Field,
             Self::Member => matches!(kind, ItemKind::Field | ItemKind::Method),
             Self::Macro => kind == ItemKind::Macro,
+            Self::Trait { .. } => kind == ItemKind::Trait,
         }
     }
 }

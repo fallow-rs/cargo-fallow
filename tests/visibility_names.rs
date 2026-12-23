@@ -259,3 +259,72 @@ fn an_attribute_inside_cfg_attr_holds_the_item() {
     assert!(plain.0.contains("dead-public dead"), "{plain:?}");
     assert!(!plain.0.contains("dead-public exported"), "{plain:?}");
 }
+
+/// The findings of a binary with this `main.rs` and one more file.
+fn findings_of(main: &str, path: &str, text: &str) -> BTreeSet<String> {
+    let dir = workspace(&[("app/src/main.rs", main), (path, text)]);
+    findings(&dir, &[]).0
+}
+
+/// Two glob imports lead to one module. The first way hides the function, the
+/// second one supplies it.
+#[test]
+fn a_name_that_one_glob_import_hides_comes_from_another_one() {
+    let main = "mod a { use crate::b::*; fn run() {} }\n\
+                mod b { pub(crate) fn run() {} pub(crate) fn local() {} fn k() { local() } }\n\
+                mod c { pub(crate) use crate::b::*; }\nmod other { mod run {} }\n\
+                use a::*;\nuse c::*;\nfn main() { run(); }\n";
+    assert_eq!(
+        findings_of(main, "app/src/unused.rs", ""),
+        set(&["unnecessary-restricted-visibility b::local"])
+    );
+}
+
+/// A struct with named fields has no constructor function, so it does not hide
+/// a function with its name. A unit struct has one.
+#[test]
+fn a_record_struct_does_not_hide_a_function() {
+    let main = "mod funcs { pub(crate) fn Parse() {} pub(crate) fn Unit() {} }\nuse funcs::*;\n\
+                struct Parse {}\nstruct Unit;\nfn main() { Parse(); let _ = Unit; }\n";
+    assert_eq!(
+        findings_of(main, "app/src/unused.rs", ""),
+        set(&["unnecessary-restricted-visibility funcs::Unit"])
+    );
+}
+
+/// The graph has no imports of a module file that a macro declares, so a
+/// method call there can use each trait with the method. A path through a
+/// module of the workspace names no trait member.
+#[test]
+fn a_trait_gets_credit_only_from_code_that_can_use_it() {
+    let ext = "pub(crate) trait Ext { fn read(&self) {} }\nimpl Ext for u8 {}\n\
+               pub(crate) fn go() { 1u8.read(); }\n";
+    let modules = "mod user;\nuse ext::go;\nfn main() { go(); user::go(); }\n";
+    let in_macro = format!("mod ext {{ {ext} }}\nitems! {{ {modules} }}\n");
+    assert_eq!(
+        findings_of(
+            &in_macro,
+            "app/src/user.rs",
+            "use crate::ext::*;\npub fn go() { 1u8.read(); }\n"
+        ),
+        set(&[])
+    );
+    let in_path = format!(
+        "mod ext {{ {ext} }}\nmod io {{ pub(crate) fn read() {{}} }}\nuse ext::*;\nfn main() {{ io::read(); go(); }}\n"
+    );
+    assert_eq!(
+        findings_of(&in_path, "app/src/unused.rs", ""),
+        set(&["unnecessary-restricted-visibility ext::Ext"])
+    );
+}
+
+/// A build without the feature has the attribute but not the derive, so the
+/// attribute is a macro and no derive helper.
+#[test]
+fn a_conditional_derive_does_not_explain_a_plain_attribute() {
+    let lib = "#[expose]\n#[cfg_attr(feature = \"serde\", derive(Thing))]\npub struct Kept;\n\
+               #[cfg_attr(feature = \"serde\", derive(Thing), helper)]\npub struct Dead;\n\
+               #[derive(Thing)]\n#[tool::expose]\npub struct WithPath;\n";
+    let dir = workspace(&[("mid/src/lib.rs", lib)]);
+    assert_eq!(findings(&dir, &[]).0, set(&["dead-public Dead"]));
+}

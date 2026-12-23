@@ -279,3 +279,20 @@ fn only_the_built_in_bench_attribute_is_a_test_condition() {
         "{report:#}"
     );
 }
+
+#[test]
+fn a_module_file_that_a_macro_declares_gives_credit() {
+    // The macro can put each `cfg` on the declaration.
+    let files = [
+        (
+            "src/lib.rs",
+            "#[cfg(test)]\nfn helper() {}\nmod platform {\n    items! { #[cfg(test)] mod tests; }\n}\n",
+        ),
+        (
+            "src/platform/tests.rs",
+            "pub fn t() {\n    crate::helper();\n}\n",
+        ),
+    ];
+    let (_, report) = boundaries(&workspace(TWO_BUILDS, &files));
+    assert_eq!(places(&report), Vec::<String>::new(), "{report:#}");
+}

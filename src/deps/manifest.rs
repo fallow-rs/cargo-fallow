@@ -93,6 +93,7 @@ pub fn entries(text: &str) -> Vec<Entry> {
         {
             let more = strip_comment(raw).trim();
             depth += bracket_balance(more);
+            value.push('\n');
             value.push_str(more);
         }
         record_key(&table, key, &value, &mut found, line);
@@ -143,16 +144,16 @@ fn record_key(table: &Table, key: &str, value: &str, found: &mut Vec<Entry>, lin
     }
 }
 
-/// True when an inline table has `workspace = true`.
+/// True when a value is an inline table with `workspace = true`.
 fn inline_inherits(value: &str) -> bool {
-    let compact: String = value.chars().filter(|ch| !ch.is_whitespace()).collect();
-    compact.starts_with('{')
-        && ["workspace", "\"workspace\"", "'workspace'"]
-            .iter()
-            .any(|key| {
-                compact.contains(&format!("{{{key}=true"))
-                    || compact.contains(&format!(",{key}=true"))
-            })
+    value.starts_with('{')
+        && value.parse::<toml_edit::Value>().is_ok_and(|table| {
+            table
+                .as_inline_table()
+                .and_then(|table| table.get("workspace"))
+                .and_then(toml_edit::Value::as_bool)
+                == Some(true)
+        })
 }
 
 fn push(
@@ -365,7 +366,7 @@ mod tests {
     fn inheritance_after_a_multi_line_value_is_found() {
         let text = "[dependencies]\na = { features = [\n    \"x\", # workspace = true\n], workspace = true }\n\
                     b = { version = \"1\", features = [\n    \"workspace = true\",\n] }\n\
-                    c = { \"workspace\" = true }\nd = \"1\"\n";
+                    c = { \"\\u0077orkspace\" = true }\nd = { path = \"a,'workspace'=true\" }\n";
         let inherits: Vec<(String, u32, bool)> = entries(text)
             .into_iter()
             .map(|entry| (entry.key, entry.line, entry.inherits))

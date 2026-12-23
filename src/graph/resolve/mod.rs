@@ -110,6 +110,17 @@ pub struct PathResolution {
     pub guessed: bool,
 }
 
+/// What a path goes through on the way to its targets.
+#[derive(Debug, Default)]
+struct Trail {
+    /// The modules, re-exports and types that the path goes through.
+    items: Vec<ItemId>,
+    /// Each item that the path finds in a module through an import, with that
+    /// module. The item must be visible there: a glob re-export leaves out an
+    /// item that it cannot see.
+    seen: Vec<(ItemId, ModuleId)>,
+}
+
 /// The resolver. Build it once for a graph.
 pub struct Resolver<'g> {
     graph: &'g Graph,
@@ -315,7 +326,7 @@ impl<'g> Resolver<'g> {
                 outside: false,
             };
             if import.binding == Binding::Glob {
-                let (targets, class, modules) = self.resolve_path(
+                let (targets, class, trail) = self.resolve_path(
                     import.krate,
                     import.module,
                     &import.path,
@@ -327,13 +338,13 @@ impl<'g> Resolver<'g> {
                     base,
                     class,
                     &targets,
-                    &modules,
+                    &trail,
                     self.graph,
                 );
                 continue;
             }
             let targets = self.import_targets(index);
-            let (_, class, modules) = self.resolve_path(
+            let (_, class, trail) = self.resolve_path(
                 import.krate,
                 import.module,
                 &import.path,
@@ -345,7 +356,7 @@ impl<'g> Resolver<'g> {
                 base,
                 class,
                 &targets,
-                &modules,
+                &trail,
                 self.graph,
             );
         }
@@ -420,9 +431,9 @@ impl<'g> Resolver<'g> {
         let guessed = segments
             .first()
             .is_some_and(|first| self.start(krate, module, first, global, false).is_empty());
-        let (targets, class, through) = self.resolve_path(krate, module, segments, global, false);
+        let (targets, class, trail) = self.resolve_path(krate, module, segments, global, false);
         let mut found = PathResolution {
-            through,
+            through: trail.items,
             exact: class == Class::Exact,
             guessed,
             ..PathResolution::default()
@@ -507,7 +518,7 @@ impl<'g> Resolver<'g> {
             );
             return;
         }
-        let (targets, class, modules) =
+        let (targets, class, trail) =
             self.resolve_path(base.krate, base.module, segments, global, doc);
         let class = if untyped_origin && class == Class::Fallback {
             Class::Untyped
@@ -519,7 +530,7 @@ impl<'g> Resolver<'g> {
             base,
             class,
             &targets,
-            &modules,
+            &trail,
             self.graph,
         );
         if base.origin != Origin::Signature {
@@ -555,8 +566,7 @@ impl<'g> Resolver<'g> {
         let mut unresolved = expansion.callers.is_empty();
         for &caller in &expansion.callers {
             let root = self.graph.crates[caller].root_module;
-            let (targets, class, through) =
-                self.resolve_path(caller, root, segments, global, false);
+            let (targets, class, trail) = self.resolve_path(caller, root, segments, global, false);
             if class != Class::Exact {
                 unresolved = true;
                 continue;
@@ -566,7 +576,7 @@ impl<'g> Resolver<'g> {
                 base,
                 Class::Untyped,
                 &targets,
-                &through,
+                &trail,
                 self.graph,
             );
         }
@@ -787,32 +797,36 @@ impl<'g> Resolver<'g> {
         segments: &[String],
         global: bool,
         doc: bool,
-    ) -> (Vec<Target>, Class, Vec<ItemId>) {
-        let Some((first, rest)) = segments.split_first() else {
-            return (Vec::new(), Class::Fallback, Vec::new());
+    ) -> (Vec<Target>, Class, Trail) {
+        let Some((first, mut rest)) = segments.split_first() else {
+            return (Vec::new(), Class::Fallback, Trail::default());
         };
         let mut current = self.start(krate, module, first, global, doc);
-        let mut through = Vec::new();
+        let mut trail = Trail::default();
         let guessed = current.is_empty();
         if guessed {
             if rest.is_empty() {
-                return (Vec::new(), Class::Fallback, through);
+                return (Vec::new(), Class::Fallback, trail);
             }
             // The first name is not in scope. When no visible crate has a type
             // or a module with that name, the path names something outside
             // the workspace, such as `String::new`.
             current = self.types_named(krate, first, doc);
             if current.is_empty() {
-                return (vec![Target::Outside], Class::Exact, through);
+                current = self.members_of_hidden_type(krate, first, &rest[0], doc);
+                if current.is_empty() {
+                    return (vec![Target::Outside], Class::Exact, trail);
+                }
+                rest = &rest[1..];
             }
         }
         for segment in rest {
             if current.iter().all(|target| *target == Target::Outside) {
-                return (current, Class::Exact, through);
+                return (current, Class::Exact, trail);
             }
-            let next = self.step_all(&current, segment, &mut through);
+            let next = self.step_all(&current, segment, &mut trail);
             if next.is_empty() {
-                return (current, Class::Fallback, through);
+                return (current, Class::Fallback, trail);
             }
             current = next;
         }
@@ -821,29 +835,63 @@ impl<'g> Resolver<'g> {
         } else {
             Class::Exact
         };
-        (current, class, through)
+        (current, class, trail)
     }
 
     /// The sorted targets of one segment after each current target. Records
     /// the items that the path goes through.
-    fn step_all(
-        &self,
-        current: &[Target],
-        segment: &str,
-        through: &mut Vec<ItemId>,
-    ) -> Vec<Target> {
+    fn step_all(&self, current: &[Target], segment: &str, trail: &mut Trail) -> Vec<Target> {
         let mut next = Vec::new();
         for target in current {
             match target {
-                Target::Item(item) => through.push(*item),
-                Target::Module(module) => through.extend(self.graph.modules[*module].item),
+                Target::Item(item) => trail.items.push(*item),
+                Target::Module(module) => {
+                    trail.items.extend(self.graph.modules[*module].item);
+                }
                 Target::Outside => {}
             }
-            next.extend(self.step(*target, segment));
+            let found = self.step(*target, segment);
+            if let Some(module) = self.module_of(*target) {
+                trail
+                    .seen
+                    .extend(found.iter().filter_map(|step| match step {
+                        Target::Item(item) if self.graph.items[*item].module != module => {
+                            Some((*item, module))
+                        }
+                        _ => None,
+                    }));
+            }
+            next.extend(found);
         }
         next.sort_unstable();
         next.dedup();
         next
+    }
+
+    /// The members called `member` in the inherent `impl` blocks of a type
+    /// called `name` that has no item, for example a type in the tokens of
+    /// `bitflags!`. Such a block can only be for a type of its own crate.
+    fn members_of_hidden_type(
+        &self,
+        krate: CrateId,
+        name: &str,
+        member: &str,
+        doc: bool,
+    ) -> Vec<Target> {
+        visible_crates(self.graph, krate, doc)
+            .into_iter()
+            .filter_map(|visible| self.members.get(&(visible, name)))
+            .flatten()
+            .filter(|&&item| {
+                let entry = &self.graph.items[item];
+                entry.name == member
+                    && entry.parent.is_some_and(|parent| {
+                        let block = &self.graph.items[parent];
+                        block.kind == ItemKind::Impl && !block.impl_trait
+                    })
+            })
+            .map(|&item| Target::Item(item))
+            .collect()
     }
 
     /// The types and modules called `name` in the visible crates.
@@ -1098,7 +1146,7 @@ fn push_targets(
     base: Credit,
     class: Class,
     targets: &[Target],
-    through: &[ItemId],
+    trail: &Trail,
     graph: &Graph,
 ) {
     let base = Credit {
@@ -1119,9 +1167,17 @@ fn push_targets(
             });
         }
     }
-    for &item in through {
+    for &item in &trail.items {
         credits.push(Credit {
             item,
+            class: Class::Exact,
+            ..base
+        });
+    }
+    for &(item, module) in &trail.seen {
+        credits.push(Credit {
+            item,
+            module,
             class: Class::Exact,
             ..base
         });

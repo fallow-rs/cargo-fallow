@@ -339,6 +339,8 @@ fn holds_of(
         (reexports, "module-with-reexports"),
         (entry.flags.macro_export, "macro-export"),
         (surface.macro_covered[item], "attribute-macro"),
+        (entry.flags.in_macro, "macro-module"),
+        (super::only_doc_tests(entry), "doc-test-item"),
         (surface.dead_allowed[item], "allow-dead-code"),
         (entry.flags.external, "external-symbol"),
         (entry.flags.trait_impl, "trait-impl"),

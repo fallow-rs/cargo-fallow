@@ -2,9 +2,9 @@
 //!
 //! The walk starts at each target root and follows the `mod` declarations,
 //! the `#[path]` attributes, the `path` values in `cfg_attr` attributes, the
-//! `mod name;` tokens in macro calls and the literal `include!`,
-//! `include_str!` and `include_bytes!` calls. A file that the walk does not
-//! reach is unused. These limits keep a guess from giving a finding:
+//! `mod name;` tokens in macro calls, the `automod::dir!` calls and the literal
+//! `include!`, `include_str!` and `include_bytes!` calls. A file that the walk
+//! does not reach is unused. These limits keep a guess from giving a finding:
 //!
 //! - The check reads only the target folders of a package: `src`, `tests`,
 //!   `benches`, `examples` and the folder of each target root.
@@ -14,8 +14,9 @@
 //!   each file of a package whose code the syntax cannot follow: a computed
 //!   `include!` path or a macro that declares a module from its input.
 //!
-//! The check cannot see a module that a macro of another crate declares. The
-//! `exclude` list of `[workspace.metadata.fallow.files]` covers such a file.
+//! The check cannot see a module that another macro of an external crate
+//! declares. The `exclude` list of `[workspace.metadata.fallow.files]` covers
+//! such a file.
 
 mod scan;
 
@@ -37,6 +38,7 @@ use crate::error::CliError;
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::RustGateName as Gate;
 use crate::gates::parse_edition;
+use crate::macro_modules::automod_files;
 use crate::modules::{TargetRoot, normalize, walk};
 use crate::parse::with_parsed;
 use crate::render::Progress;
@@ -294,7 +296,10 @@ fn reach(
             Some(found) => found,
             None => scan_text(root, &visit.path, visit.edition)?,
         };
-        let modules = found.modules.clone();
+        let mut modules = found.modules.clone();
+        for inline in &found.module_folders {
+            modules.extend(automod_files(root, visit, inline));
+        }
         Ok(((visit.path.clone(), found), modules))
     });
     let mut workspace_wide = None;
@@ -369,7 +374,13 @@ fn included_reach(root: &Path, path: &str) -> Option<&'static str> {
     let edition = crate::parse::Edition::CURRENT;
     let found = with_parsed(&source, edition, |file, _| scan::scan(file, path));
     match found {
-        Ok(found) if found.modules.is_empty() && found.includes.is_empty() => found.undecided,
+        Ok(found)
+            if found.modules.is_empty()
+                && found.module_folders.is_empty()
+                && found.includes.is_empty() =>
+        {
+            found.undecided
+        }
         Ok(_) => Some("an included file declares a module or includes a file"),
         Err(_) => Some("an included file does not parse"),
     }

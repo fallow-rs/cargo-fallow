@@ -123,6 +123,10 @@ expansion:
   `#[napi(object)]` struct,
 - items under `allow(dead_code)` or `expect(dead_code)`, also when the
   attribute is on an enclosing item, module or file,
+- each `mod` item in the tokens of a macro call, because the macro can need
+  its keyword. The items in the file of that module can get a finding,
+- `pub` items that only a build with `cfg(doctest)` compiles, because rustdoc
+  runs the code blocks of their documentation,
 - items behind a glob re-export.
 
 Three other uses keep an item at its visibility, because the change would add

@@ -605,6 +605,8 @@ impl Surface {
             return false;
         }
         if entry.flags.macro_export
+            || entry.flags.in_macro
+            || only_doc_tests(entry)
             || self.macro_covered[item]
             || matches!(entry.kind, ItemKind::Impl | ItemKind::Macro)
         {
@@ -973,6 +975,16 @@ fn restricted_kind(entry: &crate::graph::Item) -> bool {
         entry.kind,
         ItemKind::Use | ItemKind::Impl | ItemKind::Variant | ItemKind::Macro
     ) && !entry.flags.trait_impl
+        && !entry.flags.in_macro
+}
+
+/// True for an item that only a build with `cfg(doctest)` compiles. rustdoc
+/// runs the code blocks of its documentation, and no code names the item.
+fn only_doc_tests(entry: &crate::graph::Item) -> bool {
+    entry
+        .cfg
+        .iter()
+        .any(|condition| crate::attrs::only_in_doc_tests(condition))
 }
 
 /// True when each use of the item is in the module of the item or below it.

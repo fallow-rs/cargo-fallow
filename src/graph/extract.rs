@@ -6,12 +6,13 @@
 //! because the syntax tree cannot leave the sized stack of the parse.
 
 use ra_ap_syntax::ast::{self, HasAttrs, HasName, HasVisibility, VisibilityKind};
-use ra_ap_syntax::{AstNode, AstToken, SyntaxKind, SyntaxNode, WalkEvent};
+use ra_ap_syntax::{AstNode, AstToken, SyntaxKind, SyntaxNode, TextSize, WalkEvent};
 
 use crate::attrs::{AttrClass, attr_body, attributes_of, plain_name, start_after_comments};
 use crate::graph::tokens::{
     OUTPUT_MACROS, TokenPath, paths_in_code, paths_in_tree, rust_code_blocks_at,
 };
+use crate::macro_modules::{automod_visibility, is_automod, token_modules};
 use crate::modules::ModuleDecl;
 use crate::parse::{Edition, ParseOutcome, with_parsed};
 
@@ -127,6 +128,9 @@ pub struct ItemFlags {
     /// An attribute macro is on the item, for example `#[wasm_bindgen]`. Its
     /// output can use the item from any place.
     pub attr_macro: bool,
+    /// The item is a `mod` item that a macro call declares. The macro can need
+    /// its visibility.
+    pub in_macro: bool,
 }
 
 /// A range of text, with one-based lines and columns in characters. The end
@@ -346,8 +350,11 @@ pub struct FileFacts {
     pub uses: Vec<RawUse>,
     /// The references.
     pub refs: Vec<RawRef>,
-    /// The `mod name;` declarations, also in test code.
+    /// The `mod name;` declarations, also in test code and in macro calls.
     pub modules: Vec<ModuleDecl>,
+    /// One `mod` item with no real name for each `automod::dir!` call. The call
+    /// declares such an item for each file of the module folder.
+    pub module_folders: Vec<RawItem>,
     /// The files that `#[doc = include_str!(..)]` reads, relative to this file.
     pub doc_includes: Vec<String>,
     /// True when an inner attribute of the file allows the `dead_code` lint.
@@ -1370,6 +1377,9 @@ impl<'a> Walker<'a> {
         let Some(call) = ast::MacroCall::cast(node.clone()) else {
             return;
         };
+        if is_item_position(node) && !self.in_local_scope() && self.owner().is_none() {
+            self.call_modules(&call);
+        }
         let quoted = self.macro_name_refs(node, &call);
         if let Some(tree) = call.token_tree() {
             let origin = if writes_pub(tree.syntax()) {
@@ -1379,6 +1389,76 @@ impl<'a> Walker<'a> {
             };
             self.token_refs(tree.syntax(), origin, quoted);
         }
+    }
+
+    /// Adds the modules that a macro call in the place of an item declares.
+    fn call_modules(&mut self, call: &ast::MacroCall) {
+        if is_automod(call) {
+            let source = format!("{} mod files;", automod_visibility(call));
+            let at = [call.syntax().text_range().start()];
+            let (items, _) = self.macro_modules(&source, &at, &[]);
+            self.facts.module_folders.extend(items);
+            return;
+        }
+        for module in token_modules(call) {
+            // The macro can add a `cfg` that the syntax does not show.
+            let (items, decls) = self.macro_modules(&module.source, &module.names, &[UNKNOWN_CFG]);
+            for item in items {
+                // Two files in one inline module of the tokens give the item of
+                // that module twice.
+                let known = self.facts.items.iter().rev();
+                if !known.clone().any(|known| {
+                    known.flags.in_macro && (known.line, known.column) == (item.line, item.column)
+                }) {
+                    self.facts.items.push(item);
+                }
+            }
+            self.facts.modules.extend(decls);
+        }
+    }
+
+    /// The items and the declarations of the modules in `source`, in the
+    /// context of the macro call that the walk is in. `names` holds the offset
+    /// of the name of each module in this file, and `cfg` the conditions that
+    /// the macro can add.
+    fn macro_modules(
+        &self,
+        source: &str,
+        names: &[TextSize],
+        cfg: &[&str],
+    ) -> (Vec<RawItem>, Vec<ModuleDecl>) {
+        let Ok(facts) = extract(source, self.edition) else {
+            return (Vec::new(), Vec::new());
+        };
+        let join = |around: Vec<String>, own: Vec<String>| [around, own].concat();
+        let mut conditions = self.conditions();
+        conditions.extend(cfg.iter().map(|&condition| condition.to_owned()));
+        let hidden_cfg = !cfg.is_empty();
+        let items = facts.items.into_iter().zip(names).map(|(item, &name)| {
+            let (line, column) = self.line_col(usize::from(name));
+            RawItem {
+                inline: join(self.inline(), item.inline),
+                line,
+                column,
+                end_line: line,
+                vis_span: None,
+                test_only: self.test_only() || item.test_only,
+                under_cfg: hidden_cfg || self.under_cfg() || item.under_cfg,
+                cfg: join(conditions.clone(), item.cfg),
+                flags: ItemFlags {
+                    in_macro: true,
+                    ..item.flags
+                },
+                ..item
+            }
+        });
+        let decls = facts.modules.into_iter().map(|decl| ModuleDecl {
+            inline_path: join(self.inline(), decl.inline_path),
+            under_cfg: hidden_cfg || self.under_cfg() || decl.under_cfg,
+            cfg_off: hidden_cfg || self.cfg_off() || decl.cfg_off,
+            ..decl
+        });
+        (items.collect(), decls.collect())
     }
 
     fn macro_def(&mut self, node: &SyntaxNode) {

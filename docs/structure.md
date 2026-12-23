@@ -16,6 +16,11 @@ gate fails the run only when you give its flag. `--fail-on-issues` is the
 gate flag of each command. The older gate flag of a command, for example
 `--fail-on-violations`, does the same thing, with one exception for `size`.
 
+The `boundaries`, `size`, `complexity` and `dupes` commands read each file of
+the module tree of each target. A `mod name;` in the tokens of a macro call,
+such as `cfg_unix! { mod signal; }`, and an `automod::dir!` call add their
+files too.
+
 Without `--base` or `--staged`, the growth gate of `size` does not run. Thus
 `size --fail-on-issues` alone exits 0. `size --fail-on-growth` alone exits 2,
 because that flag asks for the growth gate.

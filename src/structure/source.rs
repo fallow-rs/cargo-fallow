@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use crate::attrs::{AttrClass, attributes_of, plain_name};
 use crate::gates::parse_edition;
+use crate::macro_modules;
 use crate::modules::{ModuleDecl, SkippedFile, TargetRoot, Visit, walk};
 use crate::parse::{ParseOutcome, with_parsed};
 use crate::structure::complexity::{Function, functions};
@@ -114,7 +115,7 @@ fn load_file(root: &Path, visit: &Visit, needs: Needs) -> Result<(File, Vec<Modu
             (
                 functions,
                 tokens,
-                (test_only, declarations(file, test_only)),
+                (test_only, declarations(root, visit, file, test_only)),
             )
         })
         .map_err(parse_reason)?;
@@ -349,24 +350,47 @@ impl<'a> LineIndex<'a> {
     }
 }
 
-/// The `mod name;` declarations of a file, also in inline modules.
-fn declarations(file: &ast::SourceFile, test_only: bool) -> Vec<ModuleDecl> {
+/// The `mod name;` declarations of a file, also in inline modules and in macro
+/// calls.
+fn declarations(
+    root: &Path,
+    visit: &Visit,
+    file: &ast::SourceFile,
+    test_only: bool,
+) -> Vec<ModuleDecl> {
     let mut found = Vec::new();
-    collect_declarations(file.items(), &mut Vec::new(), test_only, &mut found);
+    let in_call = |call: &ast::MacroCall, inline: &[String], test_only: bool| {
+        macro_modules::declarations(root, visit, call, inline, test_only)
+    };
+    collect_declarations(
+        file.items(),
+        &in_call,
+        &mut Vec::new(),
+        test_only,
+        &mut found,
+    );
     found
 }
 
 /// Collects the `mod name;` declarations. `test_only` is true inside an
-/// inline module that exists only in a test build.
+/// inline module that exists only in a test build. `in_call` gives the
+/// declarations in a macro call, for its inline modules and test state.
 fn collect_declarations(
     items: impl Iterator<Item = ast::Item>,
+    in_call: &impl Fn(&ast::MacroCall, &[String], bool) -> Vec<ModuleDecl>,
     inline: &mut Vec<String>,
     test_only: bool,
     found: &mut Vec<ModuleDecl>,
 ) {
     for item in items {
-        let ast::Item::Module(module) = item else {
-            continue;
+        let module = match item {
+            ast::Item::Module(module) => module,
+            ast::Item::MacroCall(call) => {
+                let test_only = test_only || attributes_of(call.syntax()) == AttrClass::Test;
+                found.extend(in_call(&call, inline, test_only));
+                continue;
+            }
+            _ => continue,
         };
         let Some(name) = module.name() else {
             continue;
@@ -377,7 +401,7 @@ fn collect_declarations(
             // An inner `#![cfg(test)]` of an inline module is on its item list.
             let test_only = test_only || is_test_item(list.syntax());
             inline.push(name);
-            collect_declarations(list.items(), inline, test_only, found);
+            collect_declarations(list.items(), in_call, inline, test_only, found);
             inline.pop();
             continue;
         }
@@ -397,6 +421,7 @@ fn collect_declarations(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parse::Edition;
 
     #[test]
     fn line_count_matches_wc_and_counts_a_last_partial_line() {
@@ -502,5 +527,46 @@ mod tests {
         assert_eq!(index.position(TextSize::from(0)), (1, 1));
         assert_eq!(index.position(TextSize::from(5)), (2, 2));
         assert_eq!(index.end_line(TextSize::from(3)), 1);
+    }
+
+    /// Without the declarations in a macro call, the metrics leave out each
+    /// file behind `cfg_x! { mod name; }` with no message.
+    #[test]
+    fn a_macro_call_declares_modules_with_the_test_state_of_its_place() {
+        let text = "cfg_x! { mod plain; }\n#[cfg(test)]\nmod tests { cfg_x! { mod inner; } }\n\
+                    fn f() { call! { mod local; } }\n";
+        let visit = Visit {
+            path: "src/lib.rs".to_owned(),
+            edition: Edition::CURRENT,
+            is_root: true,
+            is_mod_rs: true,
+            under_cfg: false,
+            cfg_off: false,
+            module_path: Vec::new(),
+            test_only: false,
+        };
+        let found = with_parsed(text, Edition::CURRENT, |file, _| {
+            declarations(Path::new("."), &visit, file, false)
+        });
+        let Ok(found) = found else {
+            panic!("the text parses");
+        };
+        let rows: Vec<(&str, &[String], bool)> = found
+            .iter()
+            .map(|decl| {
+                (
+                    decl.name.as_str(),
+                    decl.inline_path.as_slice(),
+                    decl.test_only,
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("plain", [].as_slice(), false),
+                ("inner", ["tests".to_owned()].as_slice(), true),
+            ]
+        );
     }
 }

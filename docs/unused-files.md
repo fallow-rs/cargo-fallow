@@ -17,6 +17,9 @@ files. A file that the command gets to is a used file:
 
 - a `mod name;` item, also in an inline module and in the tokens of a macro
   call such as `cfg_if!`,
+- an `automod::dir!` call, which declares a module for each file in the
+  module folder of the call. The command knows the call only with the
+  `automod::` path,
 - a `#[path = "..."]` attribute or a `path` value in a `cfg_attr` attribute,
   also on an inline module, where the value is the folder of the modules in
   it,
@@ -70,8 +73,8 @@ file. The command does not report a file in these cases:
 
 `summary.skipped_packages` names each skipped package and gives the reason.
 
-The command cannot find a module that a macro of another crate declares, for
-example a macro of a dependency. Add such a file to `exclude`.
+The command cannot find a module that another macro of an external crate
+declares. Add such a file to `exclude`.
 
 Each finding has the rule `unused-file`, the `error` severity and a
 `delete-file` action with `auto_fixable: false`. The `unused-files` gate fails

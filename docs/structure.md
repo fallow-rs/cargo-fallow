@@ -217,9 +217,9 @@ A run with a baseline matches each clone group in two steps:
 1. A group whose fingerprint is in the baseline matches that entry. The group
    must not have more copies than the saved group: the fingerprint reads the
    tokens of one copy, so a new identical copy keeps the fingerprint.
-2. A group with a new fingerprint can match a saved group that no fingerprint
-   matched. Each copy of the group must be a saved copy after an edit. A copy
-   is a saved copy after an edit when it is in the same file, and:
+2. A group that did not match in step 1 can match a saved group that no
+   fingerprint matched. Each copy of the group must be a saved copy after an
+   edit. A copy is a saved copy after an edit when it is in the same file, and:
    - each function that the copy touches is a function of the saved copy, or
    - the copy is outside each function, and it shares at least half of its
      lines with the saved copy.

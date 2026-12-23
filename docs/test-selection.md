@@ -94,7 +94,7 @@ tests:
 | The first line of a function, which can rename a test | Each test of the package and of each package that depends on it |
 | A line in a `const fn`, whose result can be a constant that the compiler computes | Each test of the package and of each package that depends on it |
 | A new, deleted, renamed or copied file, a file with no line data in `git diff`, or a file that is not Rust | Each test of the package and of each package that depends on it. A rename selects the package of each side. |
-| `Cargo.lock`, the root `Cargo.toml`, a toolchain file, a Cargo config file, also in a parent folder of the workspace | Each test |
+| In the workspace root: `Cargo.lock`, `Cargo.toml`, a toolchain file or a file in `.cargo/`. In a parent folder: a toolchain file or a Cargo config file | Each test |
 | A file in the workspace, outside each package | Each test, unless an input rule names the file |
 | Another file of the repository, outside the workspace root | No test |
 | Any change, or no change | Each test that has no data in the map |

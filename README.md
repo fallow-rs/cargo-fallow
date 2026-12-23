@@ -134,7 +134,8 @@ Gates:
 ```
 
 Each report lists the gates. A failed gate changes the exit code only when
-you add `--fail-on-issues`. All commands use the same exit codes:
+you enforce it. `--fail-on-issues` enforces most gates, and some gates have
+their own flag. All commands use the same exit codes:
 
 | Exit code | Meaning |
 |---|---|
@@ -289,9 +290,10 @@ the test selection and the limits.
 
 ## With scripts and coding agents
 
-In a script or a coding agent, add `--format json --quiet`. `--quiet` hides
-only the progress lines on stderr. The format sets the report on stdout. Each
-command then writes one JSON document to stdout:
+In a script or a coding agent, add `--format json`. The command then writes one
+JSON document to stdout. Also add `--quiet` to a command that has the flag, for
+example `check`. It hides only the progress lines on stderr. `init --ci github`
+always prints YAML. In the JSON document:
 
 - `kind` is the name of the document, and `schema_version` is the version of
   the document shape. `init` has no `schema_version`, and `explain` has neither.

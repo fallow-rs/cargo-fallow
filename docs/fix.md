@@ -176,4 +176,6 @@ findings that `fix` does not change). A dependency entry of `fixes` has
 `package`, `manifest_path`, `section`, `platform`, `dependency`, `line`,
 `applied`, and for a guarded edit `guarded`, `skip_reason` and `diagnostic`. A `change-visibility` entry has `type`, `rule` (the finding kind),
 `package`, `item`, `path`, `line`, `column`, `from`, `to`, `item_kind` and
-`applied`. `skipped_packages` names the packages that `deps` did not check.
+`applied`. A left-out entry also has `skip_reason` and `diagnostic`. A
+dependency entry has no `package`, `platform` or `line` when the value does not
+exist. `skipped_packages` names the packages that `deps` did not check.

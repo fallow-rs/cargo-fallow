@@ -2,8 +2,10 @@
 
 `cargo fallow api --base <REF>` reports the public API changes of the
 published libraries of the workspace. A published library is a library whose
-`publish` is not `false`. The command compares HEAD with the merge base of HEAD
-and the ref, the same as `size --base`. `cargo fallow check` does not run it.
+`publish` is not `false`. The command compares the working tree with the merge
+base of HEAD and the ref, so changes that are not committed count. On this page,
+the version of HEAD is the version in the working tree. `cargo fallow check`
+does not run the command.
 
 The command reads the same libraries that `visibility` treats as an external
 API (see [Visibility](visibility.md)):

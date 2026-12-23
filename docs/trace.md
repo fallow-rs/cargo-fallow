@@ -5,9 +5,10 @@ before you change or delete the item.
 
 A trace has no gate. The command exits 0 when the item exists, and exits 2
 for an unknown item. Only `--format human` and `--format json` are available.
-The trace ignores the baseline, `--changed-since` and `--fail-on-issues`. For
-`visibility --trace`, the `kinds` list of the configuration table still
-limits the finding kinds in the result.
+The baseline, `--changed-since` and `--fail-on-issues` do not change the result.
+`visibility --trace` still reads the baseline and the ref, so it exits 2 when one
+of them is not valid. For `visibility --trace`, the `kinds` list of the
+configuration table still limits the finding kinds in the result.
 
 ```bash
 cargo fallow visibility --trace my_crate::module::Type::method

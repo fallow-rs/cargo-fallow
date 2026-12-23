@@ -15,11 +15,12 @@ describes the output of `mutants`.
   `version`, `kind`, `language`, `workspace`, `checks`, `total_issues`,
   `health`, `findings`, `gate_outcomes` and `sections`. When
   `health.missing_checks` names a check, `health` has no `score` and no
-  `grade`. `sections` has the JSON report of each check that ran, keyed by
-  check name. Each section is the same as the output of the command with the
+  `grade`. When no check with a penalty runs, the report has no `health`.
+  `sections` has the JSON report of each check that ran, except `parse`, keyed
+  by check name. Each section is the same as the output of the command with the
   same name. `findings` has the findings of all checks in one shape: `id`,
   `check`, `rule`, `severity`, `message`, `location`, `related_locations` and
-  `actions`.
+  `actions`. A finding with no other place has no `related_locations`.
 - `sarif`: a SARIF 2.1.0 log on stdout, with one run. The results, the rules
   and the gate notifications come from the SARIF log of each check.
 - `codeclimate`: a JSON array with one CodeClimate issue for each finding, for
@@ -97,8 +98,9 @@ The gates of `check` are the gates of the checks that ran: `parse-error`,
 `visibility-findings`, `boundary-violations`, `file-growth` (size),
 `health-findings` (complexity), `duplication-findings` and
 `duplication-threshold` (dupes). Each gate except `unused-files` has the same
-name as a gate of the JavaScript CLI. The run fails when the `status` of a
-gate is `fail` and its `enforced` value is `true`.
+name as a gate of the JavaScript CLI. A run with a baseline also has the
+`stale-baseline` gate. The run fails when the `status` of a gate is `fail` and
+its `enforced` value is `true`.
 
 Each finding counts for the gate of its own check. `error-severity-findings`
 is the gate of `deps`, so it counts the `error` findings of `deps` only. For
@@ -172,7 +174,7 @@ cargo fallow check --format json --explain
 | Code | Meaning |
 | --- | --- |
 | `0` | No enforced gate failed. |
-| `1` | An enforced gate failed. For `mutants`, a survivor with `--fail-on-issues` or `--fail-on-survivors`. For `visibility`, a finding with `--fail-on-issues`. |
+| `1` | An enforced gate failed. For `mutants`, a survivor with `--fail-on-issues` or `--fail-on-survivors`. For `visibility`, an `error` finding with `--fail-on-issues`. |
 | `2` | The input was not valid, or the run could not complete. |
 
 All commands use these exit codes and the same error document.

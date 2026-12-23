@@ -41,7 +41,7 @@ For each shell command of the agent, the gate does these steps:
 
 1. It skips each command that is not a `git commit` or a `git push`. A
    command without the words `git` and `commit` or `push` does not start
-   `cargo-fallow`.
+   `cargo-fallow`, unless it has a `\u` escape or a `$` after `git`.
 2. It finds the workspace of the session folder, and of each folder that the
    command names (`cd`, `git -C`, `--work-tree`, `--git-dir`). A named folder
    counts only when it is in the same repository: in the work tree of the

@@ -280,7 +280,8 @@ and `CHANGELOG.md`. Test fixtures, the fuzz crate, corpus data, the changelog
 fragments and repository tools are not in the package.
 `scripts/check-package.mjs` reads the output of `cargo package --list`. The
 script fails when it finds a file outside that list, a missing required file, or
-a file over 128 KiB.
+a file over 128 KiB. It accepts `.cargo_vcs_info.json` and `Cargo.toml.orig`,
+which Cargo adds, and does not check their size.
 
 The `Package` CI job runs on each pull request:
 

@@ -35,9 +35,9 @@ cargo fallow check --changed-since origin/main --fail-on-issues
 - In the `dupes` summary, the counts of groups and families include only the
   groups in the report. The line, token and file counts are still for the
   whole workspace.
-- With `visibility --precise --fail-on-issues`, the run exits 2 when it leaves
-  a candidate undecided. This is also true when the candidate is outside the
-  scope.
+- With `visibility --precise --fail-on-issues`, the run exits 2 when the worker
+  fails or stops at a limit. This is also true when each candidate without a
+  decision is outside the scope.
 - A `check` run with the flag has no health score. Its `health` object has
   `scope: "changed"` and no penalties.
 - The run exits 2 for an unknown ref, a ref that starts with `-`, a shallow
@@ -137,14 +137,16 @@ cargo fallow check --baseline fallow-baseline.json --fail-on-issues
 ```
 
 - `--save-baseline <PATH>` writes the `id`, the `check` and the `rule` of
-  each finding to a JSON file. The run then exits 0. Commit the file.
+  each finding to a JSON file. The run then exits 0. Commit the file. The file
+  has no `parse-error` and no `stale-suppression` finding.
 - `--baseline <PATH>` removes each finding whose id is in the file. A removed
   finding does not count for a gate. A clone group of `dupes` has one entry,
   which is the `fingerprint` of the group and the place of each copy. After
   an edit inside a saved clone, the group still matches its entry. See
   [Clone groups in a baseline](structure.md#clone-groups-in-a-baseline).
-- The entries do not match by line number, so an edit above a finding does not
-  make its entry stale.
+- The entries match by id or by fingerprint, not by line number. Thus an edit
+  above a finding does not make its entry stale. One exception is an edited
+  clone outside each function, which matches by its lines.
 - The JSON report has a `baseline` field with `path`, `matched` and `stale`.
   `matched` is the number of entries that match a finding. `stale` lists the entries
   of the checks that ran that match no finding in the run. The human output

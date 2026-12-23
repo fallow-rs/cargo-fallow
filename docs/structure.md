@@ -276,6 +276,10 @@ test and snapshot folders, or files with a generator header or an
 `@generated` comment. `--base <REF>` compares HEAD with the merge base.
 `--staged` compares the index with HEAD.
 
+`size`, `complexity` and `dupes` skip a generated file. A comment that only
+mentions `@generated` does not make a file generated. See
+[Generated files](visibility.md#generated-files).
+
 `complexity` and `dupes` use the same models as fallow for JavaScript. A
 unit is a `fn` with a body, or a closure. To suppress a complexity finding,
 put `// fallow-ignore-next-line complexity` above the function. To suppress a

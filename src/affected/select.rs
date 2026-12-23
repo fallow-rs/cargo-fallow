@@ -9,6 +9,11 @@
 //!   package and of each package that depends on it:
 //!   - a line outside each known function, for example a type, a constant, an
 //!     attribute, a comment or a new function;
+//!   - a change after which the function no longer holds the lines of the hunk:
+//!     a new function can follow an edit in the same hunk;
+//!   - a line in a crate that runs at compile time: a proc-macro crate, a build
+//!     dependency, or a dependency of one of these. No test of a dependent
+//!     package runs its functions;
 //!   - the first line of a function, which can rename a test;
 //!   - a line in a `const fn`, whose result can be a constant that the compiler
 //!     computes, so no test runs it;
@@ -20,12 +25,17 @@
 //! - An input rule adds its packages for each file under its prefix.
 //! - Each test without usable data in the map is always part of the selection.
 
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use ra_ap_syntax::AstNode;
 use serde::Serialize;
 
 use crate::affected::map::{Change, LineRange, LineTests, TestId, TestMap};
 use crate::mutation::diff::hunk_counts;
+use crate::parse::{Edition, with_parsed};
+use crate::structure::complexity::functions;
+use crate::structure::source::LineIndex;
 
 /// One package of the workspace, for the selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +51,12 @@ pub struct PackageInfo {
     /// The workspace packages that this package uses through
     /// `[dev-dependencies]`.
     pub dev_deps: BTreeSet<String>,
+    /// The part of `deps` in `[build-dependencies]`.
+    pub build_deps: BTreeSet<String>,
+    /// True for a proc-macro crate.
+    pub proc_macro: bool,
+    /// The edition of the source.
+    pub edition: Edition,
 }
 
 /// One changed hunk of a file.
@@ -51,6 +67,10 @@ pub struct Hunk {
     pub old_start: u32,
     /// The number of lines of the hunk in the map commit.
     pub old_count: u32,
+    /// The first line of the hunk in the working tree.
+    pub new_start: u32,
+    /// The number of lines of the hunk in the working tree.
+    pub new_count: u32,
 }
 
 /// The kind of change of one file.
@@ -76,6 +96,8 @@ pub struct ChangedFile {
     pub hunks: Vec<Hunk>,
     /// The text of a modified Rust file in the map commit.
     pub old_text: Option<String>,
+    /// The text of a modified Rust file in the working tree.
+    pub new_text: Option<String>,
 }
 
 /// The selection of one file.
@@ -141,11 +163,12 @@ pub fn select(
     inputs: &BTreeMap<String, Vec<String>>,
     changed: &[ChangedFile],
 ) -> Selection {
+    let compile_time = compile_time(packages);
     let mut selection = Selection::default();
     let mut fallback = BTreeSet::new();
     let mut tests = BTreeSet::new();
     for file in changed {
-        let result = file_result(map, packages, inputs, file);
+        let result = file_result(map, packages, &compile_time, inputs, file);
         let outcome = if result.all {
             Outcome::All
         } else if result.packages.is_empty() {
@@ -186,6 +209,7 @@ pub fn select(
 fn file_result(
     map: &TestMap,
     packages: &[PackageInfo],
+    compile_time: &BTreeSet<&str>,
     inputs: &BTreeMap<String, Vec<String>>,
     file: &ChangedFile,
 ) -> FileResult {
@@ -223,19 +247,115 @@ fn file_result(
         result.packages.extend(owner_names());
         return result;
     }
+    let compile_time = owners
+        .iter()
+        .any(|pkg| compile_time.contains(pkg.name.as_str()));
+    let edition = owners.first().map_or(Edition::CURRENT, |pkg| pkg.edition);
+    let can_move_an_end = can_move_an_end(file);
+    let new_functions =
+        LazyCell::new(|| function_ranges(file.new_text.as_deref().unwrap_or_default(), edition));
     for hunk in &file.hunks {
-        match map.tests_on(old_path, change_of(*hunk)) {
-            LineTests::Tests { tests, functions }
-                if !functions
-                    .iter()
-                    .any(|range| is_const_fn(file.old_text.as_deref(), *range)) =>
-            {
-                result.tests.extend(tests);
-            }
-            _ => result.packages.extend(owner_names()),
+        let LineTests::Tests { tests, functions } = map.tests_on(old_path, change_of(*hunk)) else {
+            result.packages.extend(owner_names());
+            continue;
+        };
+        result.tests.extend(tests);
+        let const_fn = functions
+            .iter()
+            .any(|range| is_const_fn(file.old_text.as_deref(), *range));
+        // A nested function starts below the function around it.
+        let start = functions.iter().map(|range| range.0).min().unwrap_or(0);
+        let start = new_line(&file.hunks, start);
+        if compile_time || const_fn || (can_move_an_end && !is_held(&new_functions, start, *hunk)) {
+            result.packages.extend(owner_names());
         }
     }
     result
+}
+
+/// The packages whose code runs at compile time: each proc-macro crate, each
+/// build dependency, and each package that one of these uses.
+fn compile_time(packages: &[PackageInfo]) -> BTreeSet<&str> {
+    let mut queue: Vec<&str> = packages
+        .iter()
+        .flat_map(|pkg| {
+            let proc_macro = pkg.proc_macro.then_some(pkg.name.as_str());
+            pkg.build_deps.iter().map(String::as_str).chain(proc_macro)
+        })
+        .collect();
+    let mut found = BTreeSet::new();
+    while let Some(name) = queue.pop() {
+        if found.insert(name) {
+            let used = packages.iter().filter(|pkg| pkg.name == name);
+            queue.extend(used.flat_map(|pkg| pkg.deps.iter().map(String::as_str)));
+        }
+    }
+    found
+}
+
+/// True when a changed line of the file can move the end of a function: a line
+/// with a brace, a string quote or a block comment delimiter. The check reads
+/// each hunk, because one hunk can move the end of the function above another
+/// hunk. With no text, the answer is true.
+fn can_move_an_end(file: &ChangedFile) -> bool {
+    let (Some(old), Some(new)) = (&file.old_text, &file.new_text) else {
+        return true;
+    };
+    let size = |value: u32| usize::try_from(value).unwrap_or(usize::MAX);
+    let has_mark = |lines: &[&str], start: u32, count: u32| {
+        lines
+            .iter()
+            .skip(size(start.saturating_sub(1)))
+            .take(size(count))
+            .any(|line| {
+                line.contains(['{', '}', '"']) || line.contains("/*") || line.contains("*/")
+            })
+    };
+    let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    file.hunks.iter().any(|hunk| {
+        has_mark(&old, hunk.old_start, hunk.old_count)
+            || has_mark(&new, hunk.new_start, hunk.new_count)
+    })
+}
+
+/// The line in the working tree of a line of the map commit that no hunk
+/// changes.
+fn new_line(hunks: &[Hunk], line: u32) -> u32 {
+    hunks
+        .iter()
+        // The old start of an insertion is the line above it.
+        .filter(|hunk| hunk.old_start < line)
+        .fold(line, |line, hunk| {
+            line.saturating_add(hunk.new_count)
+                .saturating_sub(hunk.old_count)
+        })
+}
+
+/// True when one function of the working tree holds the line `start` and also
+/// the change of the hunk. `start` is the first line of the function that holds
+/// the old lines. The last line of a function does not count, because another
+/// item can follow the `}` on it.
+fn is_held(functions: &[LineRange], start: u32, hunk: Hunk) -> bool {
+    let end = hunk
+        .new_start
+        .saturating_add(hunk.new_count.saturating_sub(1));
+    functions
+        .iter()
+        .any(|&(first, last)| first <= start && end < last)
+}
+
+/// The line range of each function and closure of a source, with its attributes:
+/// the code of an attribute macro can have the line of the attribute in the map.
+/// A source that does not parse has no range, so the caller falls back to the
+/// package.
+fn function_ranges(text: &str, edition: Edition) -> Vec<LineRange> {
+    with_parsed(text, edition, |file, text| {
+        functions(file.syntax(), &LineIndex::new(text))
+            .iter()
+            .map(|function| (function.attr_line, function.end_line))
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// The change of a hunk in the lines of the map commit.
@@ -361,7 +481,7 @@ pub fn filter(selection: &Selection) -> String {
 
 /// An exact nextest matcher for `text`. A text with a character outside a Rust
 /// path becomes an anchored regular expression, so `)` and `,` cannot end the
-/// matcher.
+/// matcher. `<` and `>` stay as they are: `\<` and `\>` match a word boundary.
 fn matcher(text: &str) -> String {
     let plain = text
         .chars()
@@ -371,7 +491,7 @@ fn matcher(text: &str) -> String {
     }
     let mut escaped = String::from("/^");
     for c in text.chars() {
-        if c.is_ascii() && !c.is_ascii_alphanumeric() && c != '_' {
+        if c.is_ascii() && !c.is_ascii_alphanumeric() && !matches!(c, '_' | '<' | '>') {
             escaped.push('\\');
         }
         escaped.push(c);
@@ -396,12 +516,14 @@ pub fn parse_hunks(text: &str) -> BTreeMap<String, Vec<Hunk>> {
             // git ends the header with a tab when the path has a space.
             let path = path.strip_suffix('\t').unwrap_or(path);
             current = path.strip_prefix("b/").map(str::to_owned);
-        } else if let Some(((old_start, old_count), (_, new_count))) = hunk_counts(line) {
+        } else if let Some(((old_start, old_count), (new_start, new_count))) = hunk_counts(line) {
             remaining = u64::from(old_count) + u64::from(new_count);
             if let Some(path) = &current {
                 files.entry(path.clone()).or_default().push(Hunk {
                     old_start,
                     old_count,
+                    new_start,
+                    new_count,
                 });
             }
         }
@@ -427,6 +549,9 @@ mod tests {
             dir: dir.to_owned(),
             deps: deps.iter().map(|dep| (*dep).to_owned()).collect(),
             dev_deps: dev_deps.iter().map(|dep| (*dep).to_owned()).collect(),
+            build_deps: BTreeSet::new(),
+            proc_macro: false,
+            edition: Edition::CURRENT,
         }
     }
 
@@ -482,9 +607,12 @@ mod tests {
                 .map(|&(old_start, old_count)| Hunk {
                     old_start,
                     old_count,
+                    new_start: old_start,
+                    new_count: old_count,
                 })
                 .collect(),
             old_text: Some(SOURCE.to_owned()),
+            new_text: Some(SOURCE.to_owned()),
         }
     }
 
@@ -495,6 +623,7 @@ mod tests {
             status: Status::Other,
             hunks: Vec::new(),
             old_text: None,
+            new_text: None,
         }
     }
 
@@ -651,6 +780,8 @@ mod tests {
         assert_eq!(matcher("a::b_c"), "=a::b_c");
         assert_eq!(matcher("case)one, two"), "/^case\\)one\\,\\ two$/");
         assert_eq!(matcher("a/b.c"), "/^a\\/b\\.c$/");
+        // In a regex, `\<` and `\>` match a word boundary, not the character.
+        assert_eq!(matcher("conv<u8>"), "/^conv<u8>$/");
     }
 
     #[test]
@@ -671,11 +802,16 @@ mod tests {
                     -a\n\
                     +b\n";
         let hunks = parse_hunks(diff);
-        let hunk = |old_start, old_count| Hunk {
+        let hunk = |(old_start, old_count), (new_start, new_count)| Hunk {
             old_start,
             old_count,
+            new_start,
+            new_count,
         };
-        assert_eq!(hunks["src/a.rs"], vec![hunk(3, 2), hunk(9, 0)]);
-        assert_eq!(hunks["src/my module.rs"], vec![hunk(1, 1)]);
+        assert_eq!(
+            hunks["src/a.rs"],
+            vec![hunk((3, 2), (3, 1)), hunk((9, 0), (9, 1))]
+        );
+        assert_eq!(hunks["src/my module.rs"], vec![hunk((1, 1), (1, 1))]);
     }
 }

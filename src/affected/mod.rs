@@ -29,7 +29,9 @@ use serde::Serialize;
 
 use crate::cli::{CargoArgs, Format};
 use crate::error::{CliError, ErrorCode};
+use crate::gates::parse_edition;
 use crate::mutation::process::new_command;
+use crate::parse::Edition;
 use crate::render;
 use crate::workspace::{LinkKind, Workspace};
 
@@ -462,10 +464,22 @@ fn package_infos(workspace: &Workspace) -> Vec<PackageInfo> {
                 dir,
                 deps: std::collections::BTreeSet::new(),
                 dev_deps: std::collections::BTreeSet::new(),
+                build_deps: std::collections::BTreeSet::new(),
+                proc_macro: member
+                    .targets
+                    .iter()
+                    .any(|target| target.kind.iter().any(|kind| kind == "proc-macro")),
+                edition: member
+                    .targets
+                    .first()
+                    .map_or(Edition::CURRENT, |target| parse_edition(&target.edition)),
             };
             for link in &member.links {
                 if !names.contains(link.package.as_str()) {
                     continue;
+                }
+                if link.kind == LinkKind::Build {
+                    info.build_deps.insert(link.package.clone());
                 }
                 match link.kind {
                     LinkKind::Dev => info.dev_deps.insert(link.package.clone()),
@@ -579,6 +593,7 @@ fn changed_files(root: &Path, commit: &str) -> Result<Vec<ChangedFile>, CliError
                 status: Status::Other,
                 hunks: Vec::new(),
                 old_text: None,
+                new_text: None,
             }),
     );
     let mut found = Vec::new();
@@ -612,6 +627,10 @@ fn changed_files(root: &Path, commit: &str) -> Result<Vec<ChangedFile>, CliError
         }
         file.path = path.or_else(|| old_path.clone()).unwrap_or_default();
         file.old_path = old_path;
+        if file.old_text.is_some() {
+            // A failed read gives no text, as above.
+            file.new_text = std::fs::read_to_string(root.join(&file.path)).ok();
+        }
         found.push(file);
     }
     Ok(found)
@@ -657,6 +676,7 @@ fn parse_statuses(text: &str) -> Vec<ChangedFile> {
                 status: Status::Other,
                 hunks: Vec::new(),
                 old_text: None,
+                new_text: None,
             }
         } else {
             ChangedFile {
@@ -669,6 +689,7 @@ fn parse_statuses(text: &str) -> Vec<ChangedFile> {
                 },
                 hunks: Vec::new(),
                 old_text: None,
+                new_text: None,
             }
         };
         files.push(file);

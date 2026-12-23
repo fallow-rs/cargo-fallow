@@ -89,6 +89,18 @@ fn repo() -> (tempfile::TempDir, String) {
     (dir, commit)
 }
 
+/// Commits the working tree and moves the map to that commit, with `functions` as
+/// the functions of the library of `core`.
+fn commit_with_map(root: &Path, functions: &Value) {
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "source"]);
+    let map = fs::read_to_string(root.join("map.json")).expect("read the map");
+    let mut map: Value = serde_json::from_str(&map).expect("a map");
+    map["commit"] = json!(git(root, &["rev-parse", "HEAD"]));
+    map["files"]["crates/core/src/lib.rs"] = functions.clone();
+    write(root, "map.json", &map.to_string());
+}
+
 fn select(root: &Path, extra: &[&str]) -> Output {
     Command::new(BIN)
         .args([
@@ -150,6 +162,120 @@ fn a_change_in_a_function_that_no_test_runs_selects_no_test() {
     let report = report(dir.path());
     assert_eq!(report["tests"], json!([]));
     assert_eq!(report["filter"], "none()");
+}
+
+#[test]
+fn a_change_that_moves_the_end_of_a_function_selects_the_package() {
+    const EDIT: &str = "fn a() {\n    one();\n}\n";
+    const BLOCK: &str = "fn a() {\n    if x {\n        one();\n    }\n}\n";
+    const COMMENT: &str =
+        "fn a() {\n    /*\n    one();\n}\n#[test]\nfn b() {\n    */\n    two();\n}\n";
+    const NEW_TEST: &str = "\n#[test]\nfn b() {\n    two();\n}\n";
+    for (name, old, new, outcome) in [
+        // The hunk replaces line 2 only. The `}` of the new test takes the
+        // place of the old one.
+        (
+            "a new test in the hunk of an edit",
+            EDIT,
+            [&EDIT.replace("one", "three"), NEW_TEST].concat(),
+            "package",
+        ),
+        // The `}` of the block ends `a`, and the hunk of `b` has no `}`.
+        (
+            "a new test below a removed brace",
+            BLOCK,
+            [
+                &BLOCK.replace("    if x {\n", "").replace("}\n}\n", "}\n"),
+                NEW_TEST,
+            ]
+            .concat(),
+            "package",
+        ),
+        // Both hunks only remove a line, and each one stays in a function.
+        (
+            "a test in a removed comment",
+            COMMENT,
+            COMMENT.replace("    /*\n", "").replace("    */\n", ""),
+            "package",
+        ),
+        (
+            "a new block",
+            EDIT,
+            BLOCK.replace("one();\n    }\n", "zero();\n    }\n    one();\n"),
+            "tests",
+        ),
+        (
+            "a removed block below the first line",
+            BLOCK,
+            "fn a() {\n}\n".to_owned(),
+            "tests",
+        ),
+    ] {
+        let (dir, _) = repo();
+        // The first function moves `a`, so its first line has another number on
+        // each side.
+        let above = "fn top() {\n    1;\n}\n";
+        let last = 3 + old.lines().count();
+        write(dir.path(), "crates/core/src/lib.rs", &[above, old].concat());
+        commit_with_map(
+            dir.path(),
+            &json!({ "functions": [[1, 3], [4, last]], "tests": [[], [0]] }),
+        );
+        let above = above.replace("    1;\n", "    1;\n    2;\n");
+        write(
+            dir.path(),
+            "crates/core/src/lib.rs",
+            &[above.as_str(), &new].concat(),
+        );
+        let report = report(dir.path());
+        assert_eq!(report["files"][0]["outcome"], outcome, "{name}");
+        assert_eq!(report["files"][0]["tests"], 1, "{name}");
+    }
+}
+
+#[test]
+fn a_change_in_a_compile_time_crate_selects_its_dependents() {
+    for (package, dependency) in [
+        ("[lib]\nproc-macro = true\n", "dependencies"),
+        ("", "build-dependencies"),
+    ] {
+        let (dir, _) = repo();
+        let manifest = "[package]\nname = \"NAME\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n";
+        // `core` is a dependency of `tool`, and `cli` uses only `tool`.
+        write(
+            dir.path(),
+            "crates/tool/Cargo.toml",
+            &format!(
+                "{}{package}\n[dependencies]\ncore = {{ path = \"../core\" }}\n",
+                manifest.replace("NAME", "tool")
+            ),
+        );
+        write(dir.path(), "crates/tool/src/lib.rs", "");
+        write(
+            dir.path(),
+            "crates/cli/Cargo.toml",
+            &format!(
+                "{}[{dependency}]\ntool = {{ path = \"../tool\" }}\n",
+                manifest.replace("NAME", "cli")
+            ),
+        );
+        commit_with_map(
+            dir.path(),
+            &json!({ "functions": [[1, 3], [5, 7]], "tests": [[0, 1], []] }),
+        );
+        write(
+            dir.path(),
+            "crates/core/src/lib.rs",
+            &LIB.replace("    1\n", "    2\n"),
+        );
+        let report = report(dir.path());
+        assert_eq!(report["files"][0]["outcome"], "package", "{dependency}");
+        assert_eq!(
+            report["packages"],
+            json!(["cli", "core", "tool"]),
+            "{dependency}"
+        );
+    }
 }
 
 #[test]

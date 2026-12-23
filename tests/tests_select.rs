@@ -89,6 +89,18 @@ fn repo() -> (tempfile::TempDir, String) {
     (dir, commit)
 }
 
+/// Commits the working tree and moves the map to that commit, with `functions` as
+/// the functions of the library of `core`.
+fn commit_with_map(root: &Path, functions: &Value) {
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "source"]);
+    let map = fs::read_to_string(root.join("map.json")).expect("read the map");
+    let mut map: Value = serde_json::from_str(&map).expect("a map");
+    map["commit"] = json!(git(root, &["rev-parse", "HEAD"]));
+    map["files"]["crates/core/src/lib.rs"] = functions.clone();
+    write(root, "map.json", &map.to_string());
+}
+
 fn select(root: &Path, extra: &[&str]) -> Output {
     Command::new(BIN)
         .args([
@@ -153,47 +165,68 @@ fn a_change_in_a_function_that_no_test_runs_selects_no_test() {
 }
 
 #[test]
-fn a_test_below_an_edited_test_in_one_hunk_selects_the_package() {
-    let (dir, _) = repo();
-    // The hunk replaces line 2 only, so its old lines are all in `parse`. The
-    // `}` of the new test takes the place of the old one.
-    let edited = LIB.replace(
-        "    text.len()\n",
-        "    text.len() + 1\n}\n\n#[test]\nfn added() {\n    parse(\"\");\n",
-    );
-    write(dir.path(), "crates/core/src/lib.rs", &edited);
-    let diff = git(dir.path(), &["diff", "--unified=0"]);
-    assert_eq!(diff.matches("\n@@ -2 +2,6 @@").count(), 1, "{diff}");
-    let added = report(dir.path());
-    assert_eq!(added["files"][0]["outcome"], "package");
-    assert_eq!(added["packages"], json!(["cli", "core"]));
-
-    // One hunk removes a `{`, so the `}` of the block ends `inner`. The hunk of
-    // the new test has no `}`.
-    let block = "fn inner() {\n    if true {\n        parse(\"\");\n    }\n}\n";
-    let early =
-        "fn inner() {\n        parse(\"\");\n    }\n\n#[test]\nfn added() {\n    parse(\"\");\n}\n";
-    let old = [LIB, block].concat();
-    write(dir.path(), "crates/core/src/lib.rs", &old);
-    git(dir.path(), &["commit", "-q", "-am", "block"]);
-    let map = fs::read_to_string(dir.path().join("map.json")).expect("read the map");
-    let mut map: Value = serde_json::from_str(&map).expect("a map");
-    map["commit"] = json!(git(dir.path(), &["rev-parse", "HEAD"]));
-    map["files"]["crates/core/src/lib.rs"] =
-        json!({ "functions": [[1, 3], [5, 7], [8, 12]], "tests": [[0, 1], [], [0]] });
-    write(dir.path(), "map.json", &map.to_string());
-    write(dir.path(), "crates/core/src/lib.rs", &[LIB, early].concat());
-    assert_eq!(report(dir.path())["files"][0]["outcome"], "package");
-
-    // New lines with a `}` that stay in the function keep the single tests.
-    let inside = old.replace(
-        "    text.len()\n",
-        "    if text.is_empty() {\n        return 0;\n    }\n    text.len() + 1\n",
-    );
-    write(dir.path(), "crates/core/src/lib.rs", &inside);
-    let inside = report(dir.path());
-    assert_eq!(inside["files"][0]["outcome"], "tests");
-    assert_eq!(inside["packages"], json!([]));
+fn a_change_that_moves_the_end_of_a_function_selects_the_package() {
+    const EDIT: &str = "fn a() {\n    one();\n}\n";
+    const BLOCK: &str = "fn a() {\n    if x {\n        one();\n    }\n}\n";
+    const COMMENT: &str =
+        "fn a() {\n    /*\n    one();\n}\n#[test]\nfn b() {\n    */\n    two();\n}\n";
+    const NEW_TEST: &str = "\n#[test]\nfn b() {\n    two();\n}\n";
+    for (name, old, new, outcome) in [
+        // The hunk replaces line 2 only. The `}` of the new test takes the
+        // place of the old one.
+        (
+            "a new test in the hunk of an edit",
+            EDIT,
+            EDIT.replace("one", "three") + NEW_TEST,
+            "package",
+        ),
+        // The `}` of the block ends `a`, and the hunk of `b` has no `}`.
+        (
+            "a new test below a removed brace",
+            BLOCK,
+            BLOCK.replace("    if x {\n", "").replace("}\n}\n", "}\n") + NEW_TEST,
+            "package",
+        ),
+        // Both hunks only remove a line, and each one stays in a function.
+        (
+            "a test in a removed comment",
+            COMMENT,
+            COMMENT.replace("    /*\n", "").replace("    */\n", ""),
+            "package",
+        ),
+        (
+            "a new block",
+            EDIT,
+            BLOCK.replace("one();\n    }\n", "zero();\n    }\n    one();\n"),
+            "tests",
+        ),
+        (
+            "a removed block below the first line",
+            BLOCK,
+            "fn a() {\n}\n".to_owned(),
+            "tests",
+        ),
+    ] {
+        let (dir, _) = repo();
+        // The first function moves `a`, so its first line has another number on
+        // each side.
+        let above = "fn top() {\n    1;\n}\n";
+        let last = 3 + old.lines().count();
+        write(dir.path(), "crates/core/src/lib.rs", &[above, old].concat());
+        commit_with_map(
+            dir.path(),
+            &json!({ "functions": [[1, 3], [4, last]], "tests": [[], [0]] }),
+        );
+        let above = above.replace("    1;\n", "    1;\n    2;\n");
+        write(
+            dir.path(),
+            "crates/core/src/lib.rs",
+            &[above.as_str(), &new].concat(),
+        );
+        let report = report(dir.path());
+        assert_eq!(report["files"][0]["outcome"], outcome, "{name}");
+        assert_eq!(report["files"][0]["tests"], 1, "{name}");
+    }
 }
 
 #[test]
@@ -222,12 +255,10 @@ fn a_change_in_a_compile_time_crate_selects_its_dependents() {
                 manifest.replace("NAME", "cli")
             ),
         );
-        git(dir.path(), &["add", "."]);
-        git(dir.path(), &["commit", "-q", "-m", "tool"]);
-        let map = fs::read_to_string(dir.path().join("map.json")).expect("read the map");
-        let mut map: Value = serde_json::from_str(&map).expect("a map");
-        map["commit"] = json!(git(dir.path(), &["rev-parse", "HEAD"]));
-        write(dir.path(), "map.json", &map.to_string());
+        commit_with_map(
+            dir.path(),
+            &json!({ "functions": [[1, 3], [5, 7]], "tests": [[0, 1], []] }),
+        );
         write(
             dir.path(),
             "crates/core/src/lib.rs",

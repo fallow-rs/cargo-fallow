@@ -43,6 +43,23 @@ pub struct UnknownAttrs {
     pub conditional: bool,
 }
 
+impl UnknownAttrs {
+    /// True when one of the attributes is an attribute macro and no derive
+    /// helper. `helpers` is true for an item that can have a derive helper, and
+    /// `parent` has the flags of the item around it.
+    ///
+    /// A derive of the standard library declares no helper, so an unknown
+    /// attribute next to it is an attribute macro, for example
+    /// `#[napi(object)]` with `#[derive(Default)]`. A plain attribute is also
+    /// there in a build without the derive of a `cfg_attr`, so only a plain
+    /// derive can explain it.
+    pub const fn has_macro(self, helpers: bool, own: &ItemFlags, parent: &ItemFlags) -> bool {
+        let plain = helpers && (own.helper_derive || parent.helper_derive);
+        let conditional = plain || (helpers && (own.cfg_helper_derive || parent.cfg_helper_derive));
+        self.path || (self.plain && !plain) || (self.conditional && !conditional)
+    }
+}
+
 /// Adds the facts of one attribute body. `conditional` is true inside
 /// `cfg_attr`.
 pub fn read_attribute(

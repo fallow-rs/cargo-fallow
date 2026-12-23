@@ -982,19 +982,10 @@ impl<'a> Walker<'a> {
                 | SyntaxKind::TUPLE_FIELD
                 | SyntaxKind::VARIANT
         );
-        // A derive of the standard library declares no helper, so an unknown
-        // attribute next to it is an attribute macro, for example
-        // `#[napi(object)]` with `#[derive(Default)]`. A plain attribute is
-        // also there in a build without the derive of a `cfg_attr`, so only a
-        // plain derive can explain it.
         let parent = self
             .owner()
             .map_or_default(|parent| self.facts.items[parent].flags);
-        let helpers = can_have_helpers && (flags.helper_derive || parent.helper_derive);
-        let cfg_helpers =
-            helpers || (can_have_helpers && (flags.cfg_helper_derive || parent.cfg_helper_derive));
-        flags.attr_macro =
-            unknown.path || (unknown.plain && !helpers) || (unknown.conditional && !cfg_helpers);
+        flags.attr_macro = unknown.has_macro(can_have_helpers, &flags, &parent);
         if let Some(list) = ast::Module::cast(node.clone()).and_then(|module| module.item_list()) {
             flags.allow_dead |= inner_allows_dead(list.syntax());
         }

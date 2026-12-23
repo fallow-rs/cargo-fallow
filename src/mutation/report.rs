@@ -325,13 +325,14 @@ pub struct SchemaInfo {
     /// The result of the build.
     pub status: SchemaStatus,
     /// The mutants that ran as a rebuild, because the schema build changes the result
-    /// of a test that can see them.
+    /// of a test that can see them, or because the schema never compiled in the build
+    /// of the workspace.
     pub moved_to_rebuild: usize,
     /// The compile rounds, or -1 when the schema never compiled.
     pub rounds: i64,
     /// The size of the source files.
     pub source_bytes: usize,
-    /// The size of the schema files.
+    /// The size of the schema files in the build of the package.
     pub schema_bytes: usize,
     /// The mutants that the walk found.
     pub candidates: usize,
@@ -339,14 +340,16 @@ pub struct SchemaInfo {
     pub kept: usize,
     /// The kept mutants under a `cfg` attribute.
     pub kept_under_cfg: usize,
-    /// The kept mutants that a build reads, from the probe builds.
+    /// The kept mutants that a build reads, from the probe builds. With
+    /// `--test-workspace`, the build of the workspace also counts.
     pub kept_compile_checked: usize,
     /// False when a probe build had another error, so the probe proves nothing.
     /// Then each mutant runs, and a survivor can be code that no build reads.
     pub probe_verified: bool,
     /// The removed mutants.
     pub removed: Vec<RemovedMutant>,
-    /// One record for each compile round.
+    /// One record for each compile round. With `--test-workspace`, the rounds of the
+    /// workspace build come after the rounds of the package build.
     pub round_log: Vec<RoundRecord>,
     /// The errors of the last failed round.
     pub last_errors: Vec<ErrorSummary>,

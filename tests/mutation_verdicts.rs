@@ -1104,31 +1104,96 @@ fn test_workspace_runs_the_tests_of_the_other_members() {
     run.assert_all("killed");
 }
 
-/// A dependent can enable a feature of the package. The package build does not read
-/// that code, but a test of the dependent can detect its mutant.
-#[test]
-fn test_workspace_runs_a_rebuild_mutant_under_a_feature_of_a_dependent() {
+/// The [`WORKSPACE`] where only the dependent enables the feature `extra` of the
+/// package. `lib` is the source of the package.
+fn feature_workspace(lib: &'static str) -> [(&'static str, &'static str); 6] {
     let mut files = WORKSPACE;
     files[1].1 = "[package]\nname = \"core-x\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[features]\nextra = []\n";
     files[2].1 = "[package]\nname = \"app-x\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\ncore-x = { path = \"../core\", features = [\"extra\"] }\n";
-    files[3].1 = "#[cfg(feature = \"extra\")]\npub fn f(a: u8) -> bool {\n    a == 1\n}\n#[cfg(any())]\npub fn off(a: u8) -> bool {\n    a == 2\n}\n#[test]\nfn unrelated() {}\n";
+    files[3].1 = lib;
+    files
+}
+
+/// A dependent can enable a feature of the package. The package build does not read
+/// that code, but a test of the dependent can detect its mutant.
+#[test]
+fn test_workspace_runs_a_mutant_under_a_feature_of_a_dependent() {
+    let files = feature_workspace(
+        "#[cfg(feature = \"extra\")]\npub fn f(a: u8) -> bool {\n    a == 1\n}\n#[cfg(any())]\npub fn off(a: u8) -> bool {\n    a == 2\n}\n#[test]\nfn unrelated() {}\n",
+    );
+    for mode in [&["--no-schema"][..], &[], &["--no-selection"]] {
+        let flags = [
+            &["-p", "core-x", "--test-workspace", "--tier", "schema"],
+            mode,
+        ]
+        .concat();
+        let run = run_in(".", &files, &flags);
+        let rows = run.mutants();
+        assert_eq!(rows.len(), 2, "{}", run.report);
+        assert_eq!(rows[0]["status"], "killed", "{}", run.report);
+        assert_eq!(rows[0]["killed_by"], "app-x::it t", "{}", run.report);
+        assert_eq!(rows[1]["status"], "no_coverage", "{}", run.report);
+    }
+}
+
+/// The package build does not read the code of the feature, so only the build of the
+/// workspace finds the mutant that breaks the schema. The other mutants stay in it.
+#[test]
+fn test_workspace_removes_a_schema_mutant_that_breaks_only_the_workspace() {
+    let files = feature_workspace(
+        "#[cfg(feature = \"extra\")]\npub fn f(a: u8) -> bool {\n    a == 1\n}\n#[cfg(feature = \"extra\")]\npub fn join(a: String, b: &str) -> String {\n    a + b\n}\n#[test]\nfn unrelated() {}\n",
+    );
     let run = run_in(
         ".",
         &files,
-        &[
-            "-p",
-            "core-x",
-            "--test-workspace",
-            "--tier",
-            "schema",
-            "--no-schema",
-        ],
+        &["-p", "core-x", "--test-workspace", "--no-doctests"],
     );
-    let rows = run.mutants();
-    assert_eq!(rows.len(), 2, "{}", run.report);
-    assert_eq!(rows[0]["status"], "killed", "{}", run.report);
-    assert_eq!(rows[0]["killed_by"], "app-x::it t", "{}", run.report);
-    assert_eq!(rows[1]["status"], "no_coverage", "{}", run.report);
+    let row = |replacement: &str| {
+        run.mutants()
+            .iter()
+            .find(|mutant| mutant["replacement"] == replacement)
+            .unwrap_or_else(|| panic!("no mutant {replacement}: {}\n{}", run.report, run.stderr))
+    };
+    assert_eq!(row("!=")["status"], "killed", "{}", run.report);
+    assert_eq!(row("!=")["tier"], "schema", "{}", run.report);
+    assert_eq!(row("-")["status"], "compile_error", "{}", run.report);
+    assert_eq!(row("-")["tier"], "rebuild", "{}", run.report);
+    assert_eq!(row("-")["removed_from_schema"], true, "{}", run.report);
+    let schema = &run.report["schema"];
+    assert_eq!(schema["removed"][0]["id"], row("-")["id"], "{schema}");
+    let count = |field: &str| schema[field].as_u64().expect("a count");
+    assert_eq!(count("kept") + 1, count("candidates"), "{schema}");
+    assert_eq!(count("kept_compile_checked"), count("kept"), "{schema}");
+}
+
+/// The tests of the workspace also decide a mutant when the package has no test, or
+/// when only a doctest of the package passes with it.
+#[test]
+fn test_workspace_runs_a_mutant_with_no_nextest_test_in_the_package() {
+    for lib in [
+        "pub fn f(a: u8) -> bool {\n    a == 1\n}\n",
+        "/// ```\n/// let _ = core_x::f(1);\n/// ```\npub fn f(a: u8) -> bool {\n    a == 1\n}\n#[test]\nfn unrelated() {}\n",
+    ] {
+        let mut files = WORKSPACE;
+        files[3].1 = lib;
+        let run = run_in(
+            ".",
+            &files,
+            &["-p", "core-x", "--test-workspace", "--tier", "schema"],
+        );
+        run.assert_all("killed");
+        assert_eq!(run.mutants()[0]["killed_by"], "app-x::it t");
+    }
+    // With no test in the workspace, no run can show a survivor.
+    let mut files = WORKSPACE;
+    files[3].1 = "pub fn f(a: u8) -> bool {\n    a == 1\n}\n";
+    files[5] = ("app/tests/it.rs", "");
+    let run = run_in(
+        ".",
+        &files,
+        &["-p", "core-x", "--test-workspace", "--tier", "schema"],
+    );
+    run.assert_all("no_coverage");
 }
 
 /// A mutant that no test in the workspace detects is a survivor, also when no test of

@@ -5510,7 +5510,7 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0,
-          "description": "The mutants that ran as a rebuild, because the schema build changes the result\nof a test that can see them."
+          "description": "The mutants that ran as a rebuild, because the schema build changes the result\nof a test that can see them, or because the schema never compiled in the build\nof the workspace."
         },
         "rounds": {
           "type": "integer",
@@ -5527,7 +5527,7 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0,
-          "description": "The size of the schema files."
+          "description": "The size of the schema files in the build of the package."
         },
         "candidates": {
           "type": "integer",
@@ -5551,7 +5551,7 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0,
-          "description": "The kept mutants that a build reads, from the probe builds."
+          "description": "The kept mutants that a build reads, from the probe builds. With\n`--test-workspace`, the build of the workspace also counts."
         },
         "probe_verified": {
           "type": "boolean",
@@ -5569,7 +5569,7 @@
           "items": {
             "$ref": "#/$defs/RoundRecord"
           },
-          "description": "One record for each compile round."
+          "description": "One record for each compile round. With `--test-workspace`, the rounds of the\nworkspace build come after the rounds of the package build."
         },
         "last_errors": {
           "type": "array",

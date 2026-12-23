@@ -153,6 +153,80 @@ fn a_change_in_a_function_that_no_test_runs_selects_no_test() {
 }
 
 #[test]
+fn a_test_below_an_edited_test_in_one_hunk_selects_the_package() {
+    let (dir, _) = repo();
+    // The hunk replaces line 2 only, so its old lines are all in `parse`. The
+    // `}` of the new test takes the place of the old one.
+    let edited = LIB.replace(
+        "    text.len()\n",
+        "    text.len() + 1\n}\n\n#[test]\nfn added() {\n    parse(\"\");\n",
+    );
+    write(dir.path(), "crates/core/src/lib.rs", &edited);
+    let diff = git(dir.path(), &["diff", "--unified=0"]);
+    assert_eq!(diff.matches("\n@@ -2 +2,6 @@").count(), 1, "{diff}");
+    let added = report(dir.path());
+    assert_eq!(added["files"][0]["outcome"], "package");
+    assert_eq!(added["packages"], json!(["cli", "core"]));
+
+    // New lines with a `}` that stay in the function keep the single tests.
+    let inside = LIB.replace(
+        "    text.len()\n",
+        "    if text.is_empty() {\n        return 0;\n    }\n    text.len() + 1\n",
+    );
+    write(dir.path(), "crates/core/src/lib.rs", &inside);
+    let inside = report(dir.path());
+    assert_eq!(inside["files"][0]["outcome"], "tests");
+    assert_eq!(inside["packages"], json!([]));
+}
+
+#[test]
+fn a_change_in_a_compile_time_crate_selects_its_dependents() {
+    for (package, dependency) in [
+        ("[lib]\nproc-macro = true\n", "dependencies"),
+        ("", "build-dependencies"),
+    ] {
+        let (dir, _) = repo();
+        let manifest = "[package]\nname = \"NAME\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n";
+        // `core` is a dependency of `tool`, and `cli` uses only `tool`.
+        write(
+            dir.path(),
+            "crates/tool/Cargo.toml",
+            &format!(
+                "{}{package}\n[dependencies]\ncore = {{ path = \"../core\" }}\n",
+                manifest.replace("NAME", "tool")
+            ),
+        );
+        write(dir.path(), "crates/tool/src/lib.rs", "");
+        write(
+            dir.path(),
+            "crates/cli/Cargo.toml",
+            &format!(
+                "{}[{dependency}]\ntool = {{ path = \"../tool\" }}\n",
+                manifest.replace("NAME", "cli")
+            ),
+        );
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-q", "-m", "tool"]);
+        let map = fs::read_to_string(dir.path().join("map.json")).expect("read the map");
+        let mut map: Value = serde_json::from_str(&map).expect("a map");
+        map["commit"] = json!(git(dir.path(), &["rev-parse", "HEAD"]));
+        write(dir.path(), "map.json", &map.to_string());
+        write(
+            dir.path(),
+            "crates/core/src/lib.rs",
+            &LIB.replace("    1\n", "    2\n"),
+        );
+        let report = report(dir.path());
+        assert_eq!(report["files"][0]["outcome"], "package", "{dependency}");
+        assert_eq!(
+            report["packages"],
+            json!(["cli", "core", "tool"]),
+            "{dependency}"
+        );
+    }
+}
+
+#[test]
 fn a_new_file_selects_its_package_and_its_dependents() {
     let (dir, _) = repo();
     write(

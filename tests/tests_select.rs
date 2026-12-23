@@ -177,14 +177,18 @@ fn a_change_that_moves_the_end_of_a_function_selects_the_package() {
         (
             "a new test in the hunk of an edit",
             EDIT,
-            EDIT.replace("one", "three") + NEW_TEST,
+            [&EDIT.replace("one", "three"), NEW_TEST].concat(),
             "package",
         ),
         // The `}` of the block ends `a`, and the hunk of `b` has no `}`.
         (
             "a new test below a removed brace",
             BLOCK,
-            BLOCK.replace("    if x {\n", "").replace("}\n}\n", "}\n") + NEW_TEST,
+            [
+                &BLOCK.replace("    if x {\n", "").replace("}\n}\n", "}\n"),
+                NEW_TEST,
+            ]
+            .concat(),
             "package",
         ),
         // Both hunks only remove a line, and each one stays in a function.

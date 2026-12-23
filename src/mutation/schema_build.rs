@@ -17,6 +17,18 @@ pub struct Probed {
     pub verified: bool,
 }
 
+impl Probed {
+    /// The mutants of `all` that no build reads. A probe that proves nothing gives
+    /// no such mutant, so each mutant runs.
+    pub fn unread(&self, all: &BTreeSet<u64>) -> BTreeSet<u64> {
+        if self.verified {
+            all.difference(&self.read).copied().collect()
+        } else {
+            BTreeSet::new()
+        }
+    }
+}
+
 /// Finds the mutants that a build reads.
 ///
 /// cargo stops at the library when the library has an error, so a mutant in a

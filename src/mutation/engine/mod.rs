@@ -39,7 +39,7 @@ use crate::mutation::report::{
 };
 use crate::mutation::rewrites::{FileRewrites, apply, render_probe};
 use crate::mutation::run::{Options, file_selected, millis};
-use crate::mutation::schema_build::read_by_build;
+use crate::mutation::schema_build::{Probed, SchemaWriter, read_by_build};
 use crate::mutation::selection::{Picked, Selector, write_order};
 use crate::mutation::status::{OVERLAP, Status, Tier, Verdict, merge_retry};
 use crate::mutation::target_cache::{BuildKind, TargetState};
@@ -256,8 +256,14 @@ pub struct Engine<'a> {
 
 /// The result of the schema build.
 #[derive(Default)]
-struct SchemaStage {
+struct SchemaStage<'a> {
     info: SchemaInfo,
+    /// The files on the disk. `None` when no schema compiled.
+    writer: Option<SchemaWriter<'a>>,
+    /// The mutants in the schema.
+    kept: BTreeSet<u64>,
+    /// The kept mutants that a build reads.
+    read: BTreeSet<u64>,
     /// The kept mutants that no build reads.
     unread: BTreeSet<u64>,
     /// The mutants that the removal loop removed, with the compiler message.
@@ -351,14 +357,14 @@ impl Engine<'_> {
             has_test,
             &mut rows,
         )?;
-        let phase = WorkspacePhase {
+        let mut phase = WorkspacePhase {
+            stage: &mut schema,
             schema: schema_tree,
             clean: clean_tree,
-            schema_compiled: schema_setup.is_some(),
             rebuild_limit,
         };
         let workspace = self.end_of_run(
-            &phase,
+            &mut phase,
             all_jobs,
             &mut stopped_by,
             journal.as_ref(),
@@ -388,7 +394,7 @@ impl Engine<'_> {
     }
 
     /// Builds the schema of the mutants of the schema tier.
-    fn schema_part(&self, package: &Path) -> Result<(SchemaStage, Vec<Planned>), CliError> {
+    fn schema_part(&self, package: &Path) -> Result<(SchemaStage<'_>, Vec<Planned>), CliError> {
         let planned = self.schema_tier_mutants();
         if !self.options.tier.has_schema() || self.options.no_schema {
             return Ok((SchemaStage::default(), planned));
@@ -419,18 +425,27 @@ impl Engine<'_> {
         if self.options.no_run {
             return Ok((None, 0));
         }
+        let mut resumed = 0;
+        let (schema_jobs, rebuild_jobs) =
+            restore_jobs(state.journal, schema_jobs, rebuild_jobs, rows, &mut resumed);
         if !has_test {
-            // No test that passes: no run can see a difference.
+            // The workspace tests can still see a difference, so there the cap counts.
+            let (schema_jobs, rebuild_jobs) = if self.options.test_workspace {
+                self.apply_cap(schema_jobs, rebuild_jobs)
+            } else {
+                (schema_jobs, rebuild_jobs)
+            };
+            // No test of the package passes: no run of them can see a difference.
             for job in schema_jobs.iter().chain(&rebuild_jobs) {
                 let verdict =
                     Verdict::with_reason(Status::NoCoverage, "the package has no test that passes");
                 apply_verdict(&mut rows[job.row], verdict);
+                if let Some(journal) = state.journal {
+                    journal.record(&rows[job.row]);
+                }
             }
-            return Ok((None, 0));
+            return Ok((None, resumed));
         }
-        let mut resumed = 0;
-        let (schema_jobs, rebuild_jobs) =
-            restore_jobs(state.journal, schema_jobs, rebuild_jobs, rows, &mut resumed);
         let stopped_by = self.execute(schema_jobs, rebuild_jobs, tiers, state, rows)?;
         Ok((stopped_by, resumed))
     }
@@ -439,7 +454,7 @@ impl Engine<'_> {
     /// journal when the run is complete.
     fn end_of_run(
         &self,
-        phase: &WorkspacePhase<'_>,
+        phase: &mut WorkspacePhase<'_, '_>,
         jobs: (Vec<Job>, Vec<Job>),
         stopped_by: &mut Option<StopReason>,
         journal: Option<&Journal>,
@@ -787,8 +802,39 @@ impl Engine<'_> {
         Ok(())
     }
 
-    fn compile(&self, package: &Path, target: &Path, label: &str) -> io::Result<Build> {
-        self.compile_within(self.tree(package, target), label, BUILD_LIMIT, &[])
+    /// Finds the mutants of `all` that a build of the package reads. With
+    /// `--test-workspace`, a member can enable a feature of the package, so the build
+    /// of the workspace also counts. `write` puts a probe at each mutant of its set.
+    fn probe<W>(
+        &self,
+        package: &Path,
+        label: &str,
+        all: &BTreeSet<u64>,
+        mut write: W,
+    ) -> io::Result<Probed>
+    where
+        W: FnMut(&BTreeSet<u64>) -> io::Result<()>,
+    {
+        let tree = self.tree(package, &self.dirs.target);
+        let select = workspace_select();
+        let workspace = self.options.test_workspace.then_some(TestTree {
+            select: &select,
+            ..tree
+        });
+        let mut total = Probed {
+            read: BTreeSet::new(),
+            verified: true,
+        };
+        for tree in std::iter::once(tree).chain(workspace) {
+            let left = all.difference(&total.read).copied().collect();
+            let probed = read_by_build(&left, |left| {
+                write(left)?;
+                self.compile_within(tree, label, BUILD_LIMIT, &[])
+            })?;
+            total.verified &= probed.verified;
+            total.read.extend(probed.read);
+        }
+        Ok(total)
     }
 
     /// Builds `tree`. `targets` selects the binaries, and an empty list builds each
@@ -826,7 +872,7 @@ impl Engine<'_> {
     /// The limit comes from the schema build, because a switch adds time.
     fn schema_setup<'t>(
         &self,
-        schema: &SchemaStage,
+        schema: &SchemaStage<'_>,
         tree: TestTree<'t>,
         clean: &TestRun,
         fail_alone: &BTreeSet<String>,
@@ -896,9 +942,7 @@ impl Engine<'_> {
         })
     }
 
-    /// Finds the rebuild mutants that no build reads. With `--test-workspace`, a
-    /// member can enable a feature of the package, so the build of the workspace
-    /// also counts.
+    /// Finds the rebuild mutants that no build reads.
     fn rebuild_stage(
         &self,
         rewrites: &[FileRewrites],
@@ -917,28 +961,14 @@ impl Engine<'_> {
         let _ = self
             .target_state
             .enter_rebuild(self.options.test_workspace, "clean-for-rebuild-probe")?;
-        let mut unread: BTreeSet<u64> = planned.iter().map(|mutant| mutant.id).collect();
-        let tree = self.tree(package, &self.dirs.target);
-        let select = ["--workspace".to_owned()];
-        let workspace = self.options.test_workspace.then_some(TestTree {
-            select: &select,
-            ..tree
-        });
-        let probed = std::iter::once(tree).chain(workspace).try_for_each(|tree| {
-            let probed = read_by_build(&unread, |left| {
-                self.write_rebuild_probe(&planned, left)?;
-                self.compile_within(tree, "rebuild-probe", BUILD_LIMIT, &[])
-            })?;
-            info.probe_verified &= probed.verified;
-            unread.retain(|id| !probed.read.contains(id));
-            io::Result::Ok(())
+        let all: BTreeSet<u64> = planned.iter().map(|mutant| mutant.id).collect();
+        let probed = self.probe(package, "rebuild-probe", &all, |left| {
+            self.write_rebuild_probe(&planned, left)
         });
         self.restore_scratch()?;
-        probed?;
-        if !info.probe_verified {
-            unread.clear();
-        }
-        Ok((info, unread, planned))
+        let probed = probed?;
+        info.probe_verified = probed.verified;
+        Ok((info, probed.unread(&all), planned))
     }
 
     fn write_rebuild_probe(&self, planned: &[Planned], left: &BTreeSet<u64>) -> io::Result<()> {
@@ -966,7 +996,7 @@ impl Engine<'_> {
     fn assign(
         &self,
         schema_planned: Vec<Planned>,
-        schema: &SchemaStage,
+        schema: &SchemaStage<'_>,
         rebuild_planned: Vec<Planned>,
         rebuild_unread: &BTreeSet<u64>,
         rows: &mut Vec<MutantRow>,
@@ -984,7 +1014,7 @@ impl Engine<'_> {
     fn assign_schema(
         &self,
         mut planned: Planned,
-        schema: &SchemaStage,
+        schema: &SchemaStage<'_>,
         rows: &mut Vec<MutantRow>,
         (schema_jobs, rebuild_jobs): &mut (Vec<Job>, Vec<Job>),
         excluded: &mut Vec<Job>,
@@ -1541,6 +1571,11 @@ const NO_TEST: &str = "no test executes this line";
 /// data, so a pass does not show that they execute the mutant.
 const NO_TEST_BUT_DOCTESTS: &str =
     "no nextest test executes this line, and the doctests pass with the mutant";
+
+/// The flags that select each package of the workspace.
+fn workspace_select() -> [String; 1] {
+    ["--workspace".to_owned()]
+}
 
 /// The selected tests of one tier and optional extra doctests, as the kill matrix names them.
 fn covering_of(p: &Picked, s: &TierRun<'_>, extra: Option<&TierRun<'_>>) -> Option<Vec<String>> {

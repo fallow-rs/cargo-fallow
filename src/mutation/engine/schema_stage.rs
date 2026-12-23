@@ -4,20 +4,23 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
-use super::{Engine, SchemaStage, summarize};
+use super::{BUILD_LIMIT, Engine, SchemaStage, summarize};
 use crate::mutation::id::id_text;
-use crate::mutation::removal::{Build, LoopResult, Removal, render_all, run_loop};
+use crate::mutation::removal::{
+    Build, LoopResult, Removal, RoundRecord, render_all, run_loop, site_mutants,
+};
 use crate::mutation::report::{RemovedMutant, SchemaInfo, SchemaStatus};
 use crate::mutation::schema::Mode;
-use crate::mutation::schema_build::{SchemaWriter, read_by_build};
+use crate::mutation::schema_build::SchemaWriter;
 use crate::mutation::target_cache::BuildKind;
+use crate::mutation::testrun::TestTree;
 
 impl Engine<'_> {
     pub(super) fn schema_stage(
         &self,
         package: &Path,
         candidates: usize,
-    ) -> io::Result<SchemaStage> {
+    ) -> io::Result<SchemaStage<'_>> {
         let source_bytes = self.files.iter().map(|file| file.original.len()).sum();
         let mut info = SchemaInfo {
             status: SchemaStatus::NoSites,
@@ -34,10 +37,20 @@ impl Engine<'_> {
                 ..SchemaStage::default()
             });
         }
-        self.target_state
-            .switch_package(BuildKind::Schema, "clean-for-schema")?;
+        if self.options.test_workspace {
+            // The probe also builds the members that depend on the package.
+            let packages = self.target_state.package_and_dependents();
+            self.target_state
+                .switch(BuildKind::Schema, &packages, "clean-for-schema")?;
+        } else {
+            self.target_state
+                .switch_package(BuildKind::Schema, "clean-for-schema")?;
+        }
         let mut writer = SchemaWriter::new(self.files, &self.dirs.schema);
-        let result = self.removal_loop(&mut writer, package, &mut info)?;
+        let tree = self.tree(package, &self.dirs.target);
+        let start = site_mutants(self.files).collect();
+        let (result, bytes) = self.removal_loop(&mut writer, tree, start, "round")?;
+        info.schema_bytes = bytes;
         info.round_log.clone_from(&result.log);
         info.last_errors = summarize(&result.last_errors);
         info.kept = result.kept.len();
@@ -64,23 +77,66 @@ impl Engine<'_> {
         };
         info.status = SchemaStatus::Compiled;
         info.rounds = i64::from(rounds);
-        let probed = read_by_build(&result.kept, |left| {
-            writer.write(&render_all(self.files, left, Mode::Probe))?;
-            self.compile(package, &self.dirs.target, "probe")
+        let probed = self.probe(package, "probe", &result.kept, |left| {
+            writer
+                .write(&render_all(self.files, left, Mode::Probe))
+                .map(|_| ())
         })?;
         writer.write(&render_all(self.files, &result.kept, Mode::Schema))?;
         info.kept_compile_checked = probed.read.len();
         info.probe_verified = probed.verified;
-        let unread: BTreeSet<u64> = if probed.verified {
-            result.kept.difference(&probed.read).copied().collect()
-        } else {
-            BTreeSet::new()
-        };
         Ok(SchemaStage {
             info,
-            unread,
+            writer: Some(writer),
+            unread: probed.unread(&result.kept),
+            kept: result.kept,
+            read: probed.read,
             removed,
             never_compiled: false,
+        })
+    }
+
+    /// Writes a schema with only the mutants in `start`, and removes each mutant that
+    /// breaks the build of the workspace. Returns the mutants of the final schema, or
+    /// no mutant when that schema never compiled.
+    ///
+    /// A member can enable a feature of the package. The build of the package does not
+    /// read the code of that feature, so its removal loop cannot find these mutants.
+    pub(super) fn workspace_schema(
+        &self,
+        stage: &mut SchemaStage<'_>,
+        tree: TestTree<'_>,
+        start: BTreeSet<u64>,
+    ) -> io::Result<BTreeSet<u64>> {
+        let Some(writer) = &mut stage.writer else {
+            return Ok(BTreeSet::new());
+        };
+        let (result, _) = self.removal_loop(writer, tree, start, "workspace-round")?;
+        let info = &mut stage.info;
+        // The rounds of the package build come first in the report.
+        let before = u32::try_from(info.round_log.len()).unwrap_or(u32::MAX);
+        info.rounds += i64::try_from(result.log.len()).unwrap_or(i64::MAX);
+        info.round_log
+            .extend(result.log.iter().map(|record| RoundRecord {
+                round: before + record.round,
+                ..record.clone()
+            }));
+        info.last_errors = summarize(&result.last_errors);
+        for removal in &result.removed {
+            stage.kept.remove(&removal.id);
+            stage.read.remove(&removal.id);
+            info.removed.push(RemovedMutant {
+                round: before + removal.round,
+                ..self.removed_row(removal)
+            });
+        }
+        info.kept = stage.kept.len();
+        info.kept_under_cfg = self.count_under_cfg(&stage.kept);
+        info.kept_compile_checked = stage.read.len();
+        Ok(if result.rounds.is_some() {
+            result.kept
+        } else {
+            BTreeSet::new()
         })
     }
 
@@ -129,25 +185,29 @@ impl Engine<'_> {
         }
     }
 
+    /// Runs the removal loop on `tree` from the mutants in `start`. Also returns the
+    /// size of the last schema.
     fn removal_loop(
         &self,
         writer: &mut SchemaWriter<'_>,
-        package: &Path,
-        info: &mut SchemaInfo,
-    ) -> io::Result<LoopResult> {
+        tree: TestTree<'_>,
+        start: BTreeSet<u64>,
+        label: &str,
+    ) -> io::Result<(LoopResult, usize)> {
         let mut round = 0_u32;
+        let mut size = 0;
         let mut failed = None;
-        let result = run_loop(self.files, |rendered| {
+        let result = run_loop(self.files, start, |rendered| {
             round += 1;
             let compiled = writer.write(rendered).and_then(|bytes| {
-                info.schema_bytes = bytes;
-                self.compile(package, &self.dirs.target, &format!("round-{round:02}"))
+                size = bytes;
+                self.compile_within(tree, &format!("{label}-{round:02}"), BUILD_LIMIT, &[])
             });
             compiled.unwrap_or_else(|err| {
                 failed = Some(err);
                 Build::default()
             })
         });
-        failed.map_or(Ok(result), Err)
+        failed.map_or(Ok((result, size)), Err)
     }
 }

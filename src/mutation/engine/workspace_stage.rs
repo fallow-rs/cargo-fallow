@@ -4,11 +4,13 @@ use std::collections::BTreeSet;
 use std::io;
 use std::time::{Duration, Instant};
 
-use super::{Engine, Job, NO_TEST, RunState, baseline_with, rebuild_limit};
+use super::{
+    Engine, Job, RunState, SchemaStage, TierRun, baseline_with, rebuild_limit, workspace_select,
+};
 use crate::mutation::errors::detail;
-use crate::mutation::report::{MutantRow, SchemaInfo, StopReason, WorkspaceTests};
+use crate::mutation::report::{MutantRow, StopReason, WorkspaceTests};
 use crate::mutation::run::millis;
-use crate::mutation::status::Status;
+use crate::mutation::status::{Status, Tier};
 use crate::mutation::target_cache::BuildKind;
 use crate::mutation::testrun::{BuildMeta, RunSpec, TestTree, failures, prepare};
 
@@ -16,10 +18,11 @@ use crate::mutation::testrun::{BuildMeta, RunSpec, TestTree, failures, prepare};
 const WORKSPACE_BASELINE_LIMIT: Duration = Duration::from_hours(2);
 
 /// The trees of the run against the tests of the workspace.
-pub(super) struct WorkspacePhase<'a> {
+pub(super) struct WorkspacePhase<'a, 'w> {
+    /// The schema build of the package.
+    pub(super) stage: &'a mut SchemaStage<'w>,
     pub(super) schema: TestTree<'a>,
     pub(super) clean: TestTree<'a>,
-    pub(super) schema_compiled: bool,
     pub(super) rebuild_limit: Duration,
 }
 
@@ -43,18 +46,16 @@ impl Engine<'_> {
     /// these mutants with no further compile.
     pub(super) fn workspace_stage(
         &self,
-        phase: &WorkspacePhase<'_>,
+        phase: &mut WorkspacePhase<'_, '_>,
         (schema_jobs, rebuild_jobs): (Vec<Job>, Vec<Job>),
         rows: &mut [MutantRow],
     ) -> io::Result<(WorkspaceTests, Option<StopReason>)> {
         let start = Instant::now();
-        let open = |job: &Job| {
-            let row = &rows[job.row];
-            matches!(row.status, Status::Survived)
-                || (row.status == Status::NoCoverage && row.reason.as_deref() == Some(NO_TEST))
-        };
-        let schema_jobs: Vec<Job> = schema_jobs.into_iter().filter(&open).collect();
-        let rebuild_jobs: Vec<Job> = rebuild_jobs.into_iter().filter(&open).collect();
+        // A job with no coverage is in a build, but no test of the package detects it.
+        let open =
+            |job: &Job| matches!(rows[job.row].status, Status::Survived | Status::NoCoverage);
+        let mut schema_jobs: Vec<Job> = schema_jobs.into_iter().filter(&open).collect();
+        let mut rebuild_jobs: Vec<Job> = rebuild_jobs.into_iter().filter(&open).collect();
         let mut info = WorkspaceTests::default();
         if schema_jobs.is_empty() && rebuild_jobs.is_empty() {
             return Ok((info, None));
@@ -63,7 +64,7 @@ impl Engine<'_> {
         let ws_pkgs = self.target_state.package_and_dependents();
         self.target_state
             .switch(BuildKind::Clean, &ws_pkgs, "clean-for-ws-clean")?;
-        let select = ["--workspace".to_owned()];
+        let select = workspace_select();
         let clean_tree = TestTree {
             select: &select,
             ..phase.clean
@@ -79,6 +80,11 @@ impl Engine<'_> {
         self.progress("running the baseline of the workspace");
         let clean = baseline_with(clean_tree, &clean_meta, &spec)?;
         info.failures = failures(&clean).into_iter().collect();
+        if clean.nextest.pass + clean.doc.pass == 0 {
+            // No test of the workspace passes, so the package result stays.
+            info.elapsed_ms = millis(start.elapsed());
+            return Ok((info, None));
+        }
         let no_tests = BTreeSet::new();
         let mut clean_setup =
             self.clean_setup(clean_tree, clean_meta, &clean, &no_tests, rebuild_limit)?;
@@ -88,9 +94,26 @@ impl Engine<'_> {
             select: &select,
             ..phase.schema
         };
-        let schema_part = if phase.schema_compiled && !schema_jobs.is_empty() {
+        let schema_compiled = if phase.stage.writer.is_some() && !schema_jobs.is_empty() {
             self.target_state
                 .switch(BuildKind::Schema, &ws_pkgs, "clean-for-ws-schema")?;
+            let start = schema_jobs.iter().map(|job| job.planned.id).collect();
+            let kept = self.workspace_schema(phase.stage, schema_tree, start)?;
+            for mut job in schema_jobs.extract_if(.., |job| !kept.contains(&job.planned.id)) {
+                // A schema that never compiled leaves mutants that broke nothing.
+                let removed = !phase.stage.kept.contains(&job.planned.id);
+                phase.stage.info.moved_to_rebuild += usize::from(!removed);
+                for row in [&mut job.planned.row, &mut rows[job.row]] {
+                    row.tier = Tier::Rebuild;
+                    row.removed_from_schema = removed;
+                }
+                rebuild_jobs.push(job);
+            }
+            !kept.is_empty()
+        } else {
+            false
+        };
+        let schema_part = if schema_compiled {
             let meta = prepare_or_error(schema_tree, "workspace-schema")?;
             let spec = RunSpec {
                 label: "workspace-schema".to_owned(),
@@ -104,43 +127,59 @@ impl Engine<'_> {
         } else {
             None
         };
-        let mut unused = SchemaInfo::default();
         let (schema_jobs, rebuild_jobs) = self.move_jobs_of_lost_tests(
             (schema_jobs, rebuild_jobs),
             schema_part.as_ref().map(|(_, run)| (&clean, run)),
             None,
             rows,
-            &mut unused,
+            &mut phase.stage.info,
         );
+        let setups = (schema_part.as_ref().map(|(setup, _)| setup), &clean_setup);
+        let stopped = self.run_open_jobs(&schema_jobs, &rebuild_jobs, setups, rows, &mut info)?;
+        info.elapsed_ms = millis(start.elapsed());
+        Ok((info, stopped))
+    }
+
+    /// Runs the jobs against the tests of the workspace and counts the results. A job
+    /// that a stop leaves out keeps the row of the package tests.
+    fn run_open_jobs(
+        &self,
+        schema_jobs: &[Job],
+        rebuild_jobs: &[Job],
+        (schema_setup, clean_setup): (Option<&TierRun<'_>>, &TierRun<'_>),
+        rows: &mut [MutantRow],
+        info: &mut WorkspaceTests,
+    ) -> io::Result<Option<StopReason>> {
         let before = rows.to_vec();
         // A job that a stop leaves out stays `pending` and gets its package row back.
-        for job in schema_jobs.iter().chain(&rebuild_jobs) {
+        for job in schema_jobs.iter().chain(rebuild_jobs) {
             rows[job.row].status = Status::Pending;
         }
         let state = RunState {
             selector: None,
             journal: None,
         };
-        let mut stopped = match &schema_part {
-            Some((setup, _)) => self.run_schema_jobs(&schema_jobs, setup, state, rows)?,
+        let mut stopped = match schema_setup {
+            Some(setup) => self.run_schema_jobs(schema_jobs, setup, state, rows)?,
             None => None,
         };
         if stopped.is_none() {
-            stopped = self.run_rebuild_jobs(&rebuild_jobs, &clean_setup, state, rows)?;
+            stopped = self.run_rebuild_jobs(rebuild_jobs, clean_setup, state, rows)?;
         }
-        for job in schema_jobs.iter().chain(&rebuild_jobs) {
+        for job in schema_jobs.iter().chain(rebuild_jobs) {
             let (row, package_row) = (&mut rows[job.row], &before[job.row]);
             if row.status == Status::Pending {
                 row.clone_from(package_row);
                 continue;
             }
             row.tests_run += package_row.tests_run;
+            row.doctests_run += package_row.doctests_run;
+            row.duration_ms += package_row.duration_ms;
             info.mutants_run += 1;
             if matches!(row.status, Status::Killed | Status::Timeout) {
                 info.detected += 1;
             }
         }
-        info.elapsed_ms = millis(start.elapsed());
-        Ok((info, stopped))
+        Ok(stopped)
     }
 }

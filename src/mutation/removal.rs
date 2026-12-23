@@ -228,22 +228,27 @@ pub fn probed_mutants(build: &Build) -> BTreeSet<u64> {
         .collect()
 }
 
-/// Runs the loop. `build` writes the rendered files and compiles them.
-pub fn run_loop<B>(files: &[CrateFile], mut build: B) -> LoopResult
-where
-    B: FnMut(&[Rendered]) -> Build,
-{
-    let order: Vec<u64> = files
+/// The mutants of all sites, in the order of the source.
+pub fn site_mutants(files: &[CrateFile]) -> impl Iterator<Item = u64> {
+    files
         .iter()
         .flat_map(|file| &file.found.sites)
         .flat_map(|site| &site.mutants)
         .map(|mutant| mutant.id)
-        .collect();
+}
+
+/// Runs the loop from the mutants in `start`. `build` writes the rendered files and
+/// compiles them.
+pub fn run_loop<B>(files: &[CrateFile], start: BTreeSet<u64>, mut build: B) -> LoopResult
+where
+    B: FnMut(&[Rendered]) -> Build,
+{
+    let order: Vec<u64> = site_mutants(files).collect();
     let mut state = LoopState {
         files,
         build: &mut build,
         result: LoopResult {
-            kept: order.iter().copied().collect(),
+            kept: start,
             ..LoopResult::default()
         },
         round: 0,
@@ -438,6 +443,11 @@ mod tests {
             is_root: true,
             under_cfg: false,
         }]
+    }
+
+    /// Runs the loop from all mutants.
+    fn run_loop(files: &[CrateFile], build: impl FnMut(&[Rendered]) -> Build) -> LoopResult {
+        super::run_loop(files, site_mutants(files).collect(), build)
     }
 
     fn error_at(rendered: &str, needle: &str) -> CompilerError {

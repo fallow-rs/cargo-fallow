@@ -131,14 +131,17 @@ In the other formats, it writes the error to stderr.
 - Each `document-<name>` definition describes one document. There is one for
   the report of each command (`check`, `deps`, `fix`, `visibility`, `files`,
   `boundaries`, `size`, `complexity`, `dupes`, `api`, `mutants`, `explain` and
-  `init`). The others are the traces of `--trace` (`visibility-trace`,
-  `deps-trace` and `dupes-trace`), the inspect report of `mutants --inspect`
-  (`mutants-inspect`), the reports of `tests map` (`tests-map`) and
-  `tests select` (`tests-select`), the baseline file (`baseline`), the snapshot
-  of `check --save-snapshot` (`health-snapshot`), the reports of `hooks install`
-  and `hooks uninstall` (`hooks`), `hooks status` (`hooks-status`),
-  `agent install` and `agent uninstall` (`agent`), `agent status`
-  (`agent-status`), and the error document (`error`).
+  `init`). The schema also defines these documents.
+  - The `--trace` reports use `visibility-trace`, `deps-trace` and `dupes-trace`.
+  - `mutants --inspect` uses `mutants-inspect`.
+  - `tests map` and `tests select` use `tests-map` and `tests-select`.
+  - The baseline file uses `baseline`. A snapshot from `check --save-snapshot`
+    uses `health-snapshot`.
+  - `hooks install` and `hooks uninstall` use `hooks`. `hooks status` uses
+    `hooks-status`.
+  - `agent install` and `agent uninstall` use `agent`. `agent status` uses
+    `agent-status`.
+  - The error document uses `error`.
 - Each document has `schema_version` 1, except those of `init` and `explain`
   and the error document. When a change removes a field or changes
   the type of a field, the maintainers increment the version of that report.

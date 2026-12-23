@@ -58,9 +58,9 @@ For each shell command of the agent, the gate does these steps:
    that the base commit has. The result of the base commit stays as a cache
    in the git folder (`.git/cargo-fallow-gate/`), so a retry after a block
    runs one check. A commit cannot add a file there.
-5. When an enforced gate fails, it blocks the command (exit code 2), and
-   prints the failed gates, one line for each finding that caused the block and
-   the path of the report. It prints at most 50 findings.
+5. If an enforced gate fails, the hook blocks the command and exits 2.
+   It prints the failed gates and the path of the report. It also prints
+   one line for each finding that caused the block, up to 50 findings.
 
 ```text
 cargo-fallow-gate: blocked by cargo-fallow 0.2.0 in /work/ripgrep

@@ -154,12 +154,14 @@ cargo fallow check --baseline fallow-baseline.json --fail-on-issues
 - The `stale-baseline` gate fails when an entry is stale. To enforce this
   gate, use `--fail-on-stale-baseline`. To remove the stale entries, save the
   baseline again.
-- A run with `--changed-since` does not look for stale entries, so the gate
-  is `skipped`. The same is true for a run with a flag that limits the
-  findings: `visibility --kind`, the `--mode`, `--min-tokens`, `--min-lines`,
-  `--production` and `--no-production` flags of `dupes`, the limit flags of
-  `complexity`, the `--base` and `--staged` flags of `check`, and each `size`
-  run.
+- With `--changed-since`, the command skips the stale entry check and reports
+  `skipped`. Each `size` run also skips this check. These options have the
+  same effect.
+  - `visibility` with `--kind`
+  - `dupes` with `--mode`, `--min-tokens`, `--min-lines`, `--production` or
+    `--no-production`
+  - `complexity` with a limit flag
+  - `check` with `--base` or `--staged`
 - In a `check` run, only the entries of the checks that ran can be stale.
 - You cannot use `--save-baseline` with `--changed-since` or with
   `--baseline`.

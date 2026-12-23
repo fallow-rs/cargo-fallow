@@ -35,10 +35,10 @@ cargo fallow api --base origin/main --fail-on-issues
 
 ## How the command compares
 
-The command reads each `.rs` file and each `Cargo.toml` of the merge base with
-`git archive`, runs `cargo metadata --no-deps` on it, and builds the module
-graph of both versions. git only reads: the command changes no index, no ref and
-no work tree.
+The command uses `git archive` to read each `.rs` file and each `Cargo.toml`
+from the merge base. It runs `cargo metadata --no-deps` on that copy.
+It builds a module graph for each version. The command leaves the index,
+refs and work tree unchanged.
 
 The key of an item is each path that another crate can write:
 

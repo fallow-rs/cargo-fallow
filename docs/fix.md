@@ -156,9 +156,9 @@ cargo fallow fix --yes --only visibility   # only the visibility edits
   command removes or moves an entry, the comment above the entry is removed
   or moved with it.
 - After a dependency edit, the command loads the workspace again with
-  `cargo metadata`. When the load fails and no guarded edit is left, the
-  command writes back the old bytes of each file and exits 2 with the
-  `CARGO_FALLOW_FIX_FAILED` code.
+  `cargo metadata`. If the load fails and no guarded edit remains, the
+  command restores the original bytes of each file. It then exits 2 with
+  the code `CARGO_FALLOW_FIX_FAILED`.
 - When stdin is not a terminal, the command needs `--yes`. Without `--yes`,
   the command changes nothing and exits 2. A run with `--dry-run` does not
   need `--yes`. In a terminal, the command applies the edits also without

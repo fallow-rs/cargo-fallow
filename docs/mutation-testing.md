@@ -119,12 +119,13 @@ Only a `survived` mutant fails the gate. A mutant that no test executes gets
 `no_coverage`, and that status does not fail the gate. `summary.no_coverage` gives
 the number of these mutants.
 
-When `--time-budget` or `--max-mutants` leaves mutants `pending` and no mutant
-survived, the gate status is `warn` and the exit code is 0, because you set that
-limit. A survivor still gives `fail`. A stop for low memory is not a limit that
-you set. If the run stops for low memory with `--fail-on-survivors` and no
-survivor, the exit code is 2, because the gate has no pass or fail result. In
-each of these cases, the next run reads the finished results from the journal.
+If `--time-budget` or `--max-mutants` leaves mutants `pending` and none
+survived, the gate reports `warn`. The command exits 0 because you set the
+limit. A survivor still gives `fail`.
+
+A low-memory stop causes exit code 2 only if you set `--fail-on-survivors`
+and the gate reports `warn`. The command keeps the journal only if a mutant
+is still `pending`. Otherwise, it deletes the journal.
 See [Cache and journal](#cache-and-journal).
 
 ## Exclude
@@ -645,8 +646,9 @@ workspace, so `cargo clean` removes them. `--no-cache` disables both files.
   the compiler version, `RUSTFLAGS` and the cargo-fallow version. Any change to a
   source file or a test gives a new map.
 - The journal has one line for each mutant with a result. Its key also includes
-  the options that can change a status. When a run stops (`--time-budget`,
-  `--max-mutants`, low memory, a crash), the journal stays on disk. The next run
+  the options that can change a status. If a limit or low memory stops
+  the run with mutants still `pending`, the command keeps the journal.
+  The journal also stays on disk after a crash. The next run
   with the same key reports those results and runs only the other mutants.
   `--max-mutants` then counts only the new runs. A mutant with `runtime_error` runs
   again, because the state of the machine can cause that status. The command
@@ -670,10 +672,10 @@ cargo fallow mutants --package crate-b --target-cache ~/.cache/cargo-fallow/targ
 
 - Use a dedicated folder that only `cargo fallow mutants` writes to. A folder
   that equals, contains or is inside the workspace `target/` folder is an error.
-- The command creates the folder when it does not exist. On Unix, the new folder
-  has owner-only permissions, and an existing folder must belong to the current
-  user and must not be writable by group or others. A symlink or a non-directory
-  path is an error.
+- The command creates the folder when it does not exist. On Unix, only
+  the owner can access the new folder. The current user must own an
+  existing folder. The group and other users must have no write permission.
+  The command rejects symlinks and paths to files that are not folders.
 - An exclusive file lock guards the folder. A second run that targets the same
   folder exits with code 2.
 - The folder records the tool version, the workspace root, the source tree
@@ -722,9 +724,13 @@ The `gaps` part of the report counts the code that a run does not test:
   flag, each `survived` mutant runs each test of the workspace. A `no_coverage`
   mutant runs them only when its `reason` is `no test executes this line`. This
   stage uses no test selection, and a test that passes does not run a second
-  time. If a run reaches `--time-budget` or has low memory in this stage and no
-  mutant is `pending`, the command deletes the journal. The next run then tests
-  each mutant again. `workspace_tests` has the counts.
+  time. If the run reaches `--time-budget` or memory runs low in this stage,
+  the command deletes the journal when no mutant is `pending`. The next
+  run then tests each mutant again. For example, suppose all mutants have
+  `no_coverage` after the package tests. If low memory stops the run before
+  the first workspace job, all mutants keep `no_coverage`. The enforced gate
+  passes. The command deletes the journal and exits 0.
+  `workspace_tests` has the counts.
 - A `.cargo/config.toml` above the workspace root also applies to the copy. But a
   relative path in that file then starts at the work folder.
 - A test that closes each inherited file descriptor disables the schema switch. A

@@ -480,34 +480,23 @@ fn kept_groups(groups: Vec<CloneGroup>, loaded: &Loaded, scope: &Scope) -> Vec<C
     // A clone group has one baseline entry: its fingerprint and the place of
     // each copy. Each fingerprint must match before the copies of the other
     // groups can match a saved group.
-    let copies: Vec<Vec<Region>> = scoped.iter().map(|group| regions(group, loaded)).collect();
-    let exact: Vec<bool> = scoped
-        .iter()
-        .zip(&copies)
-        .map(|(group, copies)| {
-            scope.keeps_entry(Entry {
-                instances: copies.clone(),
-                ..Entry::new("dupes", DUPES_RULE, &group.fingerprint)
-            })
-        })
-        .collect();
-    let candidates: Vec<(CloneGroup, Vec<Region>)> = scoped
+    let (candidates, entries): (Vec<CloneGroup>, Vec<Entry>) = scoped
         .into_iter()
-        .zip(copies)
-        .zip(exact)
-        .filter(|(_, kept)| *kept)
-        .map(|(pair, _)| pair)
-        .collect();
-    let found: Vec<Vec<Region>> = candidates
-        .iter()
-        .map(|(_, copies)| copies.clone())
-        .collect();
-    let edited = scope.absorbs_edited_clones(&found);
+        .map(|group| {
+            let entry = Entry {
+                instances: regions(&group, loaded),
+                ..Entry::new("dupes", DUPES_RULE, &group.fingerprint)
+            };
+            (group, entry)
+        })
+        .filter(|(_, entry)| scope.keeps_entry(entry.clone()))
+        .unzip();
+    let edited = scope.absorbs_edited_clones(&entries);
     candidates
         .into_iter()
         .zip(edited)
         .filter(|(_, absorbed)| !absorbed)
-        .map(|((group, _), _)| group)
+        .map(|(group, _)| group)
         .collect()
 }
 

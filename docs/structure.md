@@ -217,9 +217,10 @@ A run with a baseline matches each clone group in two steps:
 1. A group whose fingerprint is in the baseline matches that entry. The group
    must not have more copies than the saved group: the fingerprint reads the
    tokens of one copy, so a new identical copy keeps the fingerprint.
-2. A group that did not match in step 1 can match a saved group that no
-   fingerprint matched. Each copy of the group must be a saved copy after an
-   edit. A copy is a saved copy after an edit when it is in the same file, and:
+2. A group whose fingerprint is not in the baseline can match a saved group
+   that no fingerprint matched. Each copy of the group must be a saved copy
+   after an edit. A copy is a saved copy after an edit when it is in the same
+   file, and:
    - each function that the copy touches is a function of the saved copy, or
    - the copy is outside each function, and it shares at least half of its
      lines with the saved copy.
@@ -231,6 +232,10 @@ groups together have no more lines than the saved group. An edit can also
 join two saved clones in the same functions. The joined group then matches
 both saved groups.
 
+A saved clone can hold a block that repeats inside it. An edit of one copy can
+then give a group with more copies than the saved group. This group matches
+when its copies together have no more lines than the saved copies.
+
 A matched group counts as known, and its saved group is not stale. Thus an
 edit that changes, extends or shortens the code inside a saved clone does
 not fail the gate. An edit above the clone moves its lines, but it does not
@@ -240,15 +245,15 @@ A group still counts as new in these cases:
 
 - The group has a copy in a file or a function that the saved group does not
   have, for example a copy that grew into the next function.
+- The group has more copies than the saved group, and its copies together have
+  more lines than the saved copies. For example, a third copy inside a
+  function of the saved group makes the group new.
 - The group is in the functions of a saved clone, but the saved clone has its
   own group, or the lines of the saved clone are used up. For example, an
   edit inside a saved clone that also adds a second, separate clone to the
   same functions gives one new group.
 - The group is in code that had no saved clone, for example two lines that
   an edit made equal.
-
-Step 2 does not compare the number of copies. Thus a third copy inside a
-function of the saved group does not make the group new.
 
 A function name has the form of the `complexity` report: `name`, or
 `Type::name` in an `impl`. Two functions with the same name in one file, for

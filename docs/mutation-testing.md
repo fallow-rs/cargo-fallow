@@ -722,8 +722,10 @@ The `gaps` part of the report counts the code that a run does not test:
   mutant can therefore survive without the flag and be killed with it.
   `gaps.untested_dependents` and the human report name those members. With the
   flag, each `survived` mutant runs each test of the workspace. A `no_coverage`
-  mutant runs them only when its `reason` is `no test executes this line`. This
-  stage uses no test selection, and a test that passes does not run a second
+  mutant runs them only when its `reason` is `no test executes this line`. A
+  member can enable a feature of the package. A rebuild mutant in the code of
+  such a feature also runs these tests. This stage
+  uses no test selection, and a test that passes does not run a second
   time. If the run reaches `--time-budget` or memory runs low in this stage,
   the command keeps the journal. The next run reads the package results from the
   journal and repeats only this stage. A mutant that did not run in this stage

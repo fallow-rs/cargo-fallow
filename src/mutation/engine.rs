@@ -1141,6 +1141,9 @@ impl Engine<'_> {
         })
     }
 
+    /// Finds the rebuild mutants that no build reads. With `--test-workspace`, a
+    /// member can enable a feature of the package, so the build of the workspace
+    /// also counts.
     fn rebuild_stage(
         &self,
         rewrites: &[FileRewrites],
@@ -1158,20 +1161,28 @@ impl Engine<'_> {
         self.progress("probing the rebuild mutants");
         let _ = self
             .target_state
-            .enter_rebuild(false, "clean-for-rebuild-probe")?;
-        let all: BTreeSet<u64> = planned.iter().map(|mutant| mutant.id).collect();
-        let probed = read_by_build(&all, |left| {
-            self.write_rebuild_probe(&planned, left)?;
-            self.compile(package, &self.dirs.target, "rebuild-probe")
+            .enter_rebuild(self.options.test_workspace, "clean-for-rebuild-probe")?;
+        let mut unread: BTreeSet<u64> = planned.iter().map(|mutant| mutant.id).collect();
+        let tree = self.tree(package, &self.dirs.target);
+        let select = ["--workspace".to_owned()];
+        let workspace = self.options.test_workspace.then_some(TestTree {
+            select: &select,
+            ..tree
+        });
+        let probed = std::iter::once(tree).chain(workspace).try_for_each(|tree| {
+            let probed = read_by_build(&unread, |left| {
+                self.write_rebuild_probe(&planned, left)?;
+                self.compile_within(tree, "rebuild-probe", BUILD_LIMIT, &[])
+            })?;
+            info.probe_verified &= probed.verified;
+            unread.retain(|id| !probed.read.contains(id));
+            io::Result::Ok(())
         });
         self.restore_scratch()?;
-        let probed = probed?;
-        info.probe_verified = probed.verified;
-        let unread = if probed.verified {
-            all.difference(&probed.read).copied().collect()
-        } else {
-            BTreeSet::new()
-        };
+        probed?;
+        if !info.probe_verified {
+            unread.clear();
+        }
         Ok((info, unread, planned))
     }
 

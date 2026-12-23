@@ -8,7 +8,6 @@
 //! status `compile_error`.
 
 use std::collections::BTreeMap;
-use std::fmt::Write;
 use std::ops::Range;
 
 use ra_ap_syntax::ast::{self, HasName};
@@ -27,6 +26,9 @@ use crate::parse::{Edition, ParseOutcome, with_parsed};
 pub enum ProbeSpot {
     /// Around an expression, as `({ name; expr })`.
     Wrap(Range<usize>),
+    /// Around the body of a match arm, as `{ name; expr }`. The arm of a block needs
+    /// no comma, and parentheses around the block would then be a syntax error.
+    ArmBody(Range<usize>),
     /// Around a shorthand struct field `x`, as `x: ({ name; x })`.
     ShorthandField(Range<usize>),
     /// At the start of a block, after this offset.
@@ -252,7 +254,7 @@ impl Walk<'_> {
                 range: range_of(arm.syntax()),
                 replacement: String::new(),
                 under_cfg,
-                probe: ProbeSpot::Wrap(range_of(expr.syntax())),
+                probe: ProbeSpot::ArmBody(range_of(expr.syntax())),
                 schema: arm_guard_form(arm),
             });
         }
@@ -277,7 +279,7 @@ impl Walk<'_> {
                 range: range_of(condition.syntax()),
                 replacement: replacement.to_owned(),
                 under_cfg,
-                probe: ProbeSpot::Wrap(range_of(expr.syntax())),
+                probe: ProbeSpot::ArmBody(range_of(expr.syntax())),
                 schema: Some((
                     range_of(condition.syntax()),
                     splice(&range_of(condition.syntax())),
@@ -358,6 +360,7 @@ impl Walk<'_> {
         };
         let probe = match part.probe {
             ProbeSpot::Wrap(range) => ProbeSpot::Wrap(map(range)),
+            ProbeSpot::ArmBody(range) => ProbeSpot::ArmBody(map(range)),
             ProbeSpot::ShorthandField(range) => ProbeSpot::ShorthandField(map(range)),
             ProbeSpot::AfterBrace(offset) => ProbeSpot::AfterBrace(self.offsets.original(offset)),
         };
@@ -780,32 +783,27 @@ pub fn render_probe<'a>(
     // Each entry is an offset and a text to insert there. An outer wrap opens
     // before an inner one and closes after it.
     let mut opens: Vec<(usize, usize, String)> = Vec::new();
-    let mut closes: Vec<(usize, usize, &str)> = Vec::new();
+    let mut closes: Vec<(usize, usize, String, &str)> = Vec::new();
     for (id, probe) in probes {
         let name = format!("{PROBE_PREFIX}{id:x}");
-        match probe {
-            ProbeSpot::Wrap(range) => {
-                let mut text = String::new();
-                // A write to a `String` cannot fail.
-                let _ = write!(text, "({{ {name}; ");
-                opens.push((range.start, usize::MAX - range.end, text));
-                closes.push((range.end, range.start, " })"));
-            }
+        let (range, open, close) = match probe {
+            ProbeSpot::Wrap(range) => (range, format!("({{ {name}; "), " })"),
+            ProbeSpot::ArmBody(range) => (range, format!("{{ {name}; "), " }"),
             ProbeSpot::ShorthandField(range) => {
                 let field_name = &original[range.clone()];
-                let mut text = String::new();
-                // A write to a `String` cannot fail.
-                let _ = write!(text, "{field_name}: ({{ {name}; ");
-                opens.push((range.start, usize::MAX - range.end, text));
-                closes.push((range.end, range.start, " })"));
+                (range, format!("{field_name}: ({{ {name}; "), " })")
             }
             ProbeSpot::AfterBrace(offset) => {
                 opens.push((*offset, usize::MAX, format!(" {name}; ")));
+                continue;
             }
-        }
+        };
+        closes.push((range.end, range.start, open.clone(), close));
+        opens.push((range.start, usize::MAX - range.end, open));
     }
     opens.sort();
-    closes.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    // The text of the open orders the wraps of one range, so each close matches.
+    closes.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| (b.1, &b.2).cmp(&(a.1, &a.2))));
     let mut out = String::with_capacity(original.len() + opens.len() * 32);
     let (mut open_at, mut close_at, mut cursor) = (0, 0, 0);
     while open_at < opens.len() || close_at < closes.len() {
@@ -816,7 +814,7 @@ pub fn render_probe<'a>(
         cursor = offset;
         // A close at an offset comes first: the expression before it ends there.
         if next_close <= next_open {
-            out.push_str(closes[close_at].2);
+            out.push_str(closes[close_at].3);
             close_at += 1;
         } else {
             out.push_str(&opens[open_at].2);
@@ -1415,6 +1413,16 @@ mod tests {
     #[test]
     fn probe_of_an_arm_wraps_only_its_expression() {
         let text = all_probes("const X: u8 = match 1 { 1 => 2, _ => 3 };");
-        assert_eq!(text, "const X: u8 = match 1 { 1 => ({ P; 2 }), _ => 3 };");
+        assert_eq!(text, "const X: u8 = match 1 { 1 => { P; 2 }, _ => 3 };");
+    }
+
+    /// The disabled code of a probe build must also parse.
+    #[test]
+    fn probe_of_a_block_arm_with_no_comma_stays_a_block() {
+        let text = all_probes("const X: u8 = match 1 { 1 => { 2 } 2 => 3 + 4, _ => 5 };");
+        assert_eq!(
+            text,
+            "const X: u8 = match 1 { 1 => { P; { 2 } } 2 => ({ P; { P; 3 + 4 } }), _ => 5 };"
+        );
     }
 }

@@ -15,16 +15,18 @@ describes the output of `mutants`.
   `version`, `kind`, `language`, `workspace`, `checks`, `total_issues`,
   `health`, `findings`, `gate_outcomes` and `sections`. When
   `health.missing_checks` names a check, `health` has no `score` and no
-  `grade`. `sections` has the JSON report of each check that ran, keyed by
-  check name. Each section is the same as the output of the command with the
+  `grade`. When no check with a penalty runs, the report has no `health`.
+  `sections` has the JSON report of each check that ran, except `parse`, keyed
+  by check name. Each section is the same as the output of the command with the
   same name. `findings` has the findings of all checks in one shape: `id`,
   `check`, `rule`, `severity`, `message`, `location`, `related_locations` and
-  `actions`.
+  `actions`. A finding with no other place has no `related_locations`.
 - `sarif`: a SARIF 2.1.0 log on stdout, with one run. The results, the rules
   and the gate notifications come from the SARIF log of each check.
 - `codeclimate`: a JSON array with one CodeClimate issue for each finding, for
-  the code quality report of GitLab. Each command has this format. The
-  [GitLab CI template](gitlab.md) writes it for the merge request widget.
+  the code quality report of GitLab. Each command that reports findings has this
+  format. The [GitLab CI template](gitlab.md) writes it for the merge request
+  widget.
 - `compact`: one line for each finding, `path:line:col: rule: message`, for
   grep and for agents. A finding with no column has `path:line: rule: message`,
   and a finding with no line has `path: rule: message`. A line break in a
@@ -78,24 +80,27 @@ different, but GitHub shows the same result. When the run has an error,
 `github-annotations` writes an `::error` command, and `github-summary` writes
 a short summary.
 
-All commands have the `compact`, `markdown`, `github-annotations` and
-`github-summary` formats, with two exceptions: `fix` and `mutants --inspect`.
-These two exit 2 with any of the four formats. A `mutants --list` run has no
-findings, so these formats show no mutant.
+Each static check, `check`, `api` and `mutants` have the `compact`, `markdown`,
+`github-annotations` and `github-summary` formats. The other commands do not
+have them. `--trace`, `mutants --inspect` and `mutants --from-report` have only
+`human` and `json`, and exit 2 with another format. A `mutants --list` run has
+no findings, so these formats show no mutant.
 
 A finding `id` and a CodeClimate `fingerprint` have the same value. The value
 is 16 hex digits of an FNV-1a hash of the check, the rule and the identity of
 the finding. Where a name is unique, the identity uses the name, for example
 the dependency key, or the crate and the item path. Because of this, an edit
-above a finding does not change its id. The JavaScript CLI uses the same hash.
+above such a finding does not change its id. The id of a `code-duplication`
+or a `stale-suppression` finding uses its line. The JavaScript CLI uses the same hash.
 
 The gates of `check` are the gates of the checks that ran: `parse-error`,
 `error-severity-findings` (deps), `unused-files` (files),
 `visibility-findings`, `boundary-violations`, `file-growth` (size),
 `health-findings` (complexity), `duplication-findings` and
 `duplication-threshold` (dupes). Each gate except `unused-files` has the same
-name as a gate of the JavaScript CLI. The run fails when the `status` of a
-gate is `fail` and its `enforced` value is `true`.
+name as a gate of the JavaScript CLI. A run with a baseline also has the
+`stale-baseline` gate. The run fails when the `status` of a gate is `fail` and
+its `enforced` value is `true`.
 
 Each finding counts for the gate of its own check. `error-severity-findings`
 is the gate of `deps`, so it counts the `error` findings of `deps` only. For
@@ -105,9 +110,9 @@ example, a `code-duplication` finding with the `error` severity counts for
 while the report has `error` findings of other checks.
 
 cargo-fallow parses each target root file on a separate thread. The stack
-size of that thread comes from the file length, so deep nesting does not
-crash the run. When a file needs more stack than cargo-fallow can reserve, the
-file counts for the `parse-error` gate with `reason: "nesting-too-deep"`.
+size of that thread comes from the nesting depth of the file, so deep nesting
+does not crash the run. When a file nests too deep to parse, the file counts
+for the `parse-error` gate with `reason: "nesting-too-deep"`.
 
 A target root file that is not valid UTF-8 text is not a parse error.
 cargo-fallow writes a warning to stderr, and the `parse-error` gate does not
@@ -125,13 +130,20 @@ In the other formats, it writes the error to stderr.
 
 - Each `document-<name>` definition describes one document. There is one for
   the report of each command (`check`, `deps`, `fix`, `visibility`, `files`,
-  `boundaries`, `size`, `complexity`, `dupes` and `mutants`). The others are
-  the inspect report of `mutants --inspect` (`mutants-inspect`), the baseline
-  file (`baseline`), the reports of `hooks install` and `hooks uninstall`
-  (`hooks`), `hooks status` (`hooks-status`), `agent install` and
-  `agent uninstall` (`agent`), `agent status` (`agent-status`), and the error document
-  (`error`).
-- Each report has `schema_version` 1. When a change removes a field or changes
+  `boundaries`, `size`, `complexity`, `dupes`, `api`, `mutants`, `explain` and
+  `init`). The schema also defines these documents.
+  - The `--trace` reports use `visibility-trace`, `deps-trace` and `dupes-trace`.
+  - `mutants --inspect` uses `mutants-inspect`.
+  - `tests map` and `tests select` use `tests-map` and `tests-select`.
+  - The baseline file uses `baseline`. A snapshot from `check --save-snapshot`
+    uses `health-snapshot`.
+  - `hooks install` and `hooks uninstall` use `hooks`. `hooks status` uses
+    `hooks-status`.
+  - `agent install` and `agent uninstall` use `agent`. `agent status` uses
+    `agent-status`.
+  - The error document uses `error`.
+- Each document has `schema_version` 1, except those of `init` and `explain`
+  and the error document. When a change removes a field or changes
   the type of a field, the maintainers increment the version of that report.
 - A test generates the schema and compares it with the file. When a report
   changes and the schema file does not, CI fails. To write the file again, run
@@ -165,7 +177,7 @@ cargo fallow check --format json --explain
 | Code | Meaning |
 | --- | --- |
 | `0` | No enforced gate failed. |
-| `1` | An enforced gate failed. For `mutants`, a survivor with `--fail-on-issues` or `--fail-on-survivors`. For `visibility`, a finding with `--fail-on-issues`. |
+| `1` | An enforced gate failed. For `mutants`, a survivor with `--fail-on-issues` or `--fail-on-survivors`. For `visibility`, an `error` finding with `--fail-on-issues`. |
 | `2` | The input was not valid, or the run could not complete. |
 
 All commands use these exit codes and the same error document.

@@ -2,8 +2,10 @@
 
 `cargo fallow api --base <REF>` reports the public API changes of the
 published libraries of the workspace. A published library is a library whose
-`publish` is not `false`. The command compares HEAD with the merge base of HEAD
-and the ref, the same as `size --base`. `cargo fallow check` does not run it.
+`publish` is not `false`. The command compares the working tree with the merge
+base of HEAD and the ref, so changes that are not committed count. On this page,
+the version of HEAD is the version in the working tree. `cargo fallow check`
+does not run the command.
 
 The command reads the same libraries that `visibility` treats as an external
 API (see [Visibility](visibility.md)):
@@ -33,10 +35,10 @@ cargo fallow api --base origin/main --fail-on-issues
 
 ## How the command compares
 
-The command reads the full tree of the merge base with `git archive`, runs
-`cargo metadata --no-deps` on it, and builds the module graph of both
-versions. git only reads: the command changes no index, no ref and no work
-tree.
+The command uses `git archive` to read each `.rs` file and each `Cargo.toml`
+from the merge base. It runs `cargo metadata --no-deps` on that copy.
+It builds a module graph for each version. The command leaves the index,
+refs and work tree unchanged.
 
 The key of an item is each path that another crate can write:
 
@@ -93,8 +95,8 @@ summary has `base`, `merge_base`, `crates`, `added`, `removed` and `changed`.
 - `before` and `after` are the headers, or `null`. More than one header, for
   example one for each `cfg` variant, are joined with ` | `.
 - For a removal, `file` and `line` point to the nearest item around the path
-  at HEAD, or to the root file of the library. When the library is gone, they
-  point to its manifest.
+  at HEAD, or to the root file of the library. For a removed feature or a
+  removed library, they point to the manifest.
 - SARIF, CodeClimate and the annotations show the removals and the changes.
   An addition is only in the JSON report and in the counts.
 - The rules are `api-removal`, `api-change` and `api-addition`. See

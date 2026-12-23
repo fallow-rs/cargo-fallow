@@ -217,9 +217,9 @@ A run with a baseline matches each clone group in two steps:
 1. A group whose fingerprint is in the baseline matches that entry. The group
    must not have more copies than the saved group: the fingerprint reads the
    tokens of one copy, so a new identical copy keeps the fingerprint.
-2. A group with a new fingerprint can match a saved group that no fingerprint
-   matched. Each copy of the group must be a saved copy after an edit. A copy
-   is a saved copy after an edit when it is in the same file, and:
+2. A group that did not match in step 1 can match a saved group that no
+   fingerprint matched. Each copy of the group must be a saved copy after an
+   edit. A copy is a saved copy after an edit when it is in the same file, and:
    - each function that the copy touches is a function of the saved copy, or
    - the copy is outside each function, and it shares at least half of its
      lines with the saved copy.
@@ -240,13 +240,15 @@ A group still counts as new in these cases:
 
 - The group has a copy in a file or a function that the saved group does not
   have, for example a copy that grew into the next function.
-- The group has more copies than the saved group, for example a third copy.
 - The group is in the functions of a saved clone, but the saved clone has its
   own group, or the lines of the saved clone are used up. For example, an
   edit inside a saved clone that also adds a second, separate clone to the
   same functions gives one new group.
 - The group is in code that had no saved clone, for example two lines that
   an edit made equal.
+
+Step 2 does not compare the number of copies. Thus a third copy inside a
+function of the saved group does not make the group new.
 
 A function name has the form of the `complexity` report: `name`, or
 `Type::name` in an `impl`. Two functions with the same name in one file, for
@@ -352,8 +354,9 @@ CRAP = CC^2 * (1 - cov)^3 + CC
 `CC` is the cyclomatic complexity that the limit reads, so it follows
 `cyclomatic-policy`. `cov` is the share of the `DA` lines in
 the span of the function that have a count above 0. The lines inside a
-closure or an inner `fn` belong to that unit, not to the parent. Make the
-LCOV file with `cargo llvm-cov`:
+closure or an inner `fn` belong to that unit, not to the parent. The first and
+the last line of that unit count for both. Make the LCOV file with
+`cargo llvm-cov`:
 
 ```bash
 cargo llvm-cov --lcov --output-path lcov.info

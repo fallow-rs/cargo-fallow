@@ -40,7 +40,8 @@ two gates can run in one repository.
 For each shell command of the agent, the gate does these steps:
 
 1. It skips each command that is not a `git commit` or a `git push`. A
-   command without the words `git` and `commit` or `push` starts no process.
+   command without the words `git` and `commit` or `push` does not start
+   `cargo-fallow`, unless it has a `\u` escape or a `$` after `git`.
 2. It finds the workspace of the session folder, and of each folder that the
    command names (`cd`, `git -C`, `--work-tree`, `--git-dir`). A named folder
    counts only when it is in the same repository: in the work tree of the
@@ -57,9 +58,9 @@ For each shell command of the agent, the gate does these steps:
    that the base commit has. The result of the base commit stays as a cache
    in the git folder (`.git/cargo-fallow-gate/`), so a retry after a block
    runs one check. A commit cannot add a file there.
-5. When an enforced gate fails, it blocks the command (exit code 2), and
-   prints one line for each new finding, the failed gates and the path of the
-   report.
+5. If an enforced gate fails, the hook blocks the command and exits 2.
+   It prints the failed gates and the path of the report. It also prints
+   one line for each finding that caused the block, up to 50 findings.
 
 ```text
 cargo-fallow-gate: blocked by cargo-fallow 0.2.0 in /work/ripgrep

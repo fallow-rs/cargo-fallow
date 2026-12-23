@@ -35,9 +35,9 @@ cargo fallow check --changed-since origin/main --fail-on-issues
 - In the `dupes` summary, the counts of groups and families include only the
   groups in the report. The line, token and file counts are still for the
   whole workspace.
-- With `visibility --precise --fail-on-issues`, the run exits 2 when it leaves
-  a candidate undecided. This is also true when the candidate is outside the
-  scope.
+- With `visibility --precise --fail-on-issues`, the run exits 2 when the worker
+  fails or stops at a limit. This is also true when each candidate without a
+  decision is outside the scope.
 - A `check` run with the flag has no health score. Its `health` object has
   `scope: "changed"` and no penalties.
 - The run exits 2 for an unknown ref, a ref that starts with `-`, a shallow
@@ -113,7 +113,10 @@ code-duplication = "off"
   or `allow-entry`), which
   sets each rule of that kind. The
   third is `boundaries`, which sets each boundary rule. When the table has
-  more than one of these names, the first name in this order wins.
+  more than one of these names, the first name in this order wins. The first
+  name works only for a rule of `crates`, `sources` or `modules`. The first
+  name of an `items`, `reexports` or `cfg` rule makes the run exit 2. For such
+  a rule, use the kind.
 - `code-duplication = "off"` hides each clone group, but the
   `duplication-threshold` gate still judges the percentage. Use it to gate
   the percentage only, without a warning for each group. To remove the gate,
@@ -134,26 +137,31 @@ cargo fallow check --baseline fallow-baseline.json --fail-on-issues
 ```
 
 - `--save-baseline <PATH>` writes the `id`, the `check` and the `rule` of
-  each finding to a JSON file. The run then exits 0. Commit the file.
+  each finding to a JSON file. The run then exits 0. Commit the file. The file
+  has no `parse-error` and no `stale-suppression` finding.
 - `--baseline <PATH>` removes each finding whose id is in the file. A removed
   finding does not count for a gate. A clone group of `dupes` has one entry,
   which is the `fingerprint` of the group and the place of each copy. After
   an edit inside a saved clone, the group still matches its entry. See
   [Clone groups in a baseline](structure.md#clone-groups-in-a-baseline).
-- The ids do not use line numbers, so an edit above a finding does not change
-  its id.
+- The entries match by id or by fingerprint, not by line number. Thus an edit
+  above a finding does not make its entry stale. One exception is an edited
+  clone outside each function, which matches by its lines.
 - The JSON report has a `baseline` field with `path`, `matched` and `stale`.
-  `matched` lists the entries that match a finding. `stale` lists the entries
+  `matched` is the number of entries that match a finding. `stale` lists the entries
   of the checks that ran that match no finding in the run. The human output
   has a `Baseline:` line.
 - The `stale-baseline` gate fails when an entry is stale. To enforce this
   gate, use `--fail-on-stale-baseline`. To remove the stale entries, save the
   baseline again.
-- A run with `--changed-since` does not look for stale entries, so the gate
-  is `skipped`. The same is true for a run with a flag that limits the
-  findings: `visibility --kind`, the `--mode`, `--min-tokens` and
-  `--min-lines` flags of `dupes`, the limit flags of `complexity`, and each
-  `size` run.
+- With `--changed-since`, the command skips the stale entry check and reports
+  `skipped`. Each `size` run also skips this check. These options have the
+  same effect.
+  - `visibility` with `--kind`
+  - `dupes` with `--mode`, `--min-tokens`, `--min-lines`, `--production` or
+    `--no-production`
+  - `complexity` with a limit flag
+  - `check` with `--base` or `--staged`
 - In a `check` run, only the entries of the checks that ran can be stale.
 - You cannot use `--save-baseline` with `--changed-since` or with
   `--baseline`.
@@ -250,7 +258,7 @@ comments:
 | `visibility` | `visibility`, `dead-public`, `unnecessary-public` or `unnecessary-restricted-visibility` | Above the item |
 | `boundaries` | `boundaries` or the `rule` name of the configuration | Above the line of the violation |
 | `size` | `size`, `grown-file` or `new-large-file` | A file comment in the file |
-| `complexity` | `complexity` | Above the function |
+| `complexity` | `complexity` or `complexity-crap` | Above the function |
 | `dupes` | `dupes` or `code-duplication` | Above the copy |
 
 A rule name can use `-` or `_`. Each command, and each section of `check`,
@@ -266,11 +274,12 @@ A run does not report a comment as stale in these cases:
 
 - The run has a flag that limits the findings. These are the same flags as
   for stale baseline entries.
-- The comment is a `size` comment, and the run has no growth comparison. A
-  `check` run has no growth comparison for `size`.
+- The comment is a `size` comment.
 - The comment is in a package that `deps` or `files` skipped, and the comment
   is for that check.
 - The run has `--changed-since` or `--package`, and the comment is outside
   the files of the scope.
 
-When a kind names no check and no rule, the run writes a warning to stderr.
+When a kind names no check and no rule, the run writes a warning to stderr. The
+run also writes this warning for the name of an `items`, `reexports` or `cfg`
+boundary rule, but the comment still hides the finding.

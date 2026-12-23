@@ -57,7 +57,7 @@ cargo fallow visibility --precise
 | `--public-crate <CRATE>` | A library whose exported items are an external API. Each other library is internal. The flag can repeat. |
 | `--uniform-fields` | When all fields of a struct have the same written visibility, the command changes them as a group. |
 | `--kind <KIND>` | Report only this kind: `dead-public`, `unnecessary-public` or `unnecessary-restricted-visibility`. The flag can repeat. |
-| `--fail-on-issues` | Exit 1 when the run has a finding. |
+| `--fail-on-issues` | Exit 1 when a finding has the `error` severity. |
 | `--locked`, `--offline`, `--frozen` | Give the flag to `cargo metadata`. |
 | `--changed-since <REF>` | Report only the findings in the files that changed since the fork point of `REF`. See [Changed files](adoption.md#changed-files). |
 | `--save-baseline <PATH>`, `--baseline <PATH>`, `--fail-on-stale-baseline` | Save the findings, or leave out the saved findings. See [Baselines](adoption.md#baselines). |
@@ -65,8 +65,9 @@ cargo fallow visibility --precise
 | `--precise` | Decide the undecided candidates with rust-analyzer. See below. |
 | `--trace <CRATE::PATH>` | Show each use and each credit that keeps one item, instead of the report. See [Trace](trace.md). |
 
-You can set the same options in the `[workspace.metadata.fallow.visibility]`
-table of the root `Cargo.toml`. A flag has priority over the table. A list
+You can set `production`, `exclude-crates`, `public-crates`, `uniform-fields`,
+`consumers` and `kinds` in the `[workspace.metadata.fallow.visibility]` table
+of the root `Cargo.toml`. A flag has priority over the table. A list
 flag replaces the list of the table, and `--uniform-fields` turns the option
 on. If the table has an unknown key, the run stops with exit code 2 and the
 code `CARGO_FALLOW_INVALID_CONFIG`.
@@ -124,7 +125,7 @@ expansion:
   attribute is on an enclosing item, module or file,
 - items behind a glob re-export.
 
-Two other uses keep an item at its visibility, because the change would add
+Three other uses keep an item at its visibility, because the change would add
 a warning:
 
 - A type in the signature of an item that stays `pub`. Parameter and return
@@ -245,8 +246,8 @@ enum variant has no keyword, so its action has the type `remove-item`. A
 `dead-public` finding has a second action of type `remove-item`.
 
 A `change-visibility` action of a finding has `auto_fixable: true`, and
-`cargo fallow fix` applies it (see [Fix](fix.md#fix)). These actions have
-`auto_fixable: false`:
+`cargo fallow fix` applies it, except on a `pub use` with a `{...}` group (see
+[Fix](fix.md#fix)). These actions have `auto_fixable: false`:
 
 - a `remove-item` action;
 - the action of a `dead-public` finding and of a finding with

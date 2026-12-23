@@ -44,6 +44,10 @@ cargo fallow fix --yes --only visibility   # only the visibility edits
   `pub(crate)`, and the command removes a restricted keyword. The edit counts
   characters, not bytes, so a wide character before the keyword on the same
   line does not put the edit at the wrong place.
+- The command does not change a `pub use` with a `{...}` group, because the
+  keyword applies to each name of the group. Such a finding can have
+  `auto_fixable: true`, but it is not in `fixes` and does not count in
+  `skipped`.
 - When a `pub use` has a finding, the analysis does not report the target of
   that `pub use` in the same run. Each change is then valid together with the
   other changes. The next run reports the target.
@@ -151,9 +155,10 @@ cargo fallow fix --yes --only visibility   # only the visibility edits
 - The command keeps the comments and the format of each `Cargo.toml`. When the
   command removes or moves an entry, the comment above the entry is removed
   or moved with it.
-- After the edits, the command loads the workspace again with
-  `cargo metadata`. When the load fails, the command writes back the old bytes
-  of each file and exits 2 with the `CARGO_FALLOW_FIX_FAILED` code.
+- After a dependency edit, the command loads the workspace again with
+  `cargo metadata`. If the load fails and no guarded edit remains, the
+  command restores the original bytes of each file. It then exits 2 with
+  the code `CARGO_FALLOW_FIX_FAILED`.
 - When stdin is not a terminal, the command needs `--yes`. Without `--yes`,
   the command changes nothing and exits 2. A run with `--dry-run` does not
   need `--yes`. In a terminal, the command applies the edits also without
@@ -170,5 +175,7 @@ findings that `fix` does not change). A dependency entry of `fixes` has
 `type` (`remove-dependency` or `move-to-dev-dependencies`), `rule`,
 `package`, `manifest_path`, `section`, `platform`, `dependency`, `line`,
 `applied`, and for a guarded edit `guarded`, `skip_reason` and `diagnostic`. A `change-visibility` entry has `type`, `rule` (the finding kind),
-`package`, `item`, `path`, `line`, `column`, `from`, `to` and `applied`.
-`skipped_packages` names the packages that `deps` did not check.
+`package`, `item`, `path`, `line`, `column`, `from`, `to`, `item_kind` and
+`applied`. A left-out entry also has `skip_reason` and `diagnostic`. A
+dependency entry has no `package`, `platform` or `line` when the value does not
+exist. `skipped_packages` names the packages that `deps` did not check.

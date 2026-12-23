@@ -5,9 +5,10 @@ before you change or delete the item.
 
 A trace has no gate. The command exits 0 when the item exists, and exits 2
 for an unknown item. Only `--format human` and `--format json` are available.
-The trace ignores the baseline, `--changed-since` and `--fail-on-issues`. For
-`visibility --trace`, the `kinds` list of the configuration table still
-limits the finding kinds in the result.
+The baseline, `--changed-since` and `--fail-on-issues` do not change the result.
+`visibility --trace` still reads the baseline and the ref, so it exits 2 when one
+of them is not valid. For `visibility --trace`, the `kinds` list of the
+configuration table still limits the finding kinds in the result.
 
 ```bash
 cargo fallow visibility --trace my_crate::module::Type::method
@@ -63,8 +64,9 @@ of `used_by`) and `via`, which is one of these values:
 output of a macro crate such as `serde_derive` uses the dependency) or
 `include` (an `include!` call that cargo-fallow cannot read). The `used`
 field of a declaration is `true` when the code of its package uses the
-dependency. `findings` lists the `deps` findings of the dependency.
-`skipped` lists the declaring packages that the check skipped.
+dependency. `findings` lists the `deps` findings of the dependency, except
+`feature-unification-drift`. `skipped` lists the declaring packages that the
+check skipped.
 
 For `dupes --trace <FINGERPRINT>`, give the `fingerprint` of a clone group.
 Use the same `--mode`, `--min-tokens` and `--min-lines` as the run that

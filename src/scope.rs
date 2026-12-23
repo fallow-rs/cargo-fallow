@@ -492,9 +492,9 @@ impl Scope {
         self.baseline.is_some() || self.recorder.is_some()
     }
 
-    /// For each clone group, by its copies, true when a saved clone group of
-    /// the baseline matches it after an edit.
-    pub fn absorbs_edited_clones(&self, groups: &[Vec<crate::baseline::Region>]) -> Vec<bool> {
+    /// For each clone group, true when a saved clone group of the baseline
+    /// matches it after an edit.
+    pub fn absorbs_edited_clones(&self, groups: &[crate::baseline::Entry]) -> Vec<bool> {
         self.baseline.as_ref().map_or_else(
             || vec![false; groups.len()],
             |baseline| baseline.absorbs_edited_clones(groups),

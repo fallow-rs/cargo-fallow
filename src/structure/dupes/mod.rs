@@ -480,56 +480,58 @@ fn kept_groups(groups: Vec<CloneGroup>, loaded: &Loaded, scope: &Scope) -> Vec<C
     // A clone group has one baseline entry: its fingerprint and the place of
     // each copy. Each fingerprint must match before the copies of the other
     // groups can match a saved group.
-    let copies: Vec<Vec<Region>> = scoped.iter().map(|group| regions(group, loaded)).collect();
-    let exact: Vec<bool> = scoped
-        .iter()
-        .zip(&copies)
-        .map(|(group, copies)| {
-            scope.keeps_entry(Entry {
-                instances: copies.clone(),
-                ..Entry::new("dupes", DUPES_RULE, &group.fingerprint)
-            })
-        })
-        .collect();
-    let candidates: Vec<(CloneGroup, Vec<Region>)> = scoped
+    let (candidates, entries): (Vec<CloneGroup>, Vec<Entry>) = scoped
         .into_iter()
-        .zip(copies)
-        .zip(exact)
-        .filter(|(_, kept)| *kept)
-        .map(|(pair, _)| pair)
-        .collect();
-    let found: Vec<Vec<Region>> = candidates
-        .iter()
-        .map(|(_, copies)| copies.clone())
-        .collect();
-    let edited = scope.absorbs_edited_clones(&found);
+        .map(|group| {
+            let entry = Entry {
+                instances: regions(&group, loaded),
+                ..Entry::new("dupes", DUPES_RULE, &group.fingerprint)
+            };
+            (group, entry)
+        })
+        .filter(|(_, entry)| scope.keeps_entry(entry.clone()))
+        .unzip();
+    let edited = scope.absorbs_edited_clones(&entries);
     candidates
         .into_iter()
         .zip(edited)
         .filter(|(_, absorbed)| !absorbed)
-        .map(|((group, _), _)| group)
+        .map(|(group, _)| group)
         .collect()
 }
 
-/// The lines and the functions of each copy of `group`, as a baseline saves
-/// them.
+/// The lines, the functions and the tokens of each copy of `group`, as a
+/// baseline saves them.
 fn regions(group: &CloneGroup, loaded: &Loaded) -> Vec<Region> {
     group
         .instances
         .iter()
         .map(|instance| {
-            let functions = loaded
+            let file = loaded
                 .files
                 .binary_search_by(|file| file.path.as_str().cmp(&instance.file))
-                .map_or_default(|index| touched_functions(&loaded.files[index], instance));
+                .ok()
+                .map(|index| &loaded.files[index]);
             Region {
                 file: instance.file.clone(),
                 start_line: instance.start_line,
                 end_line: instance.end_line,
-                functions,
+                functions: file.map_or_default(|file| touched_functions(file, instance)),
+                tokens: file.map(|file| count_tokens(file, instance)),
             }
         })
         .collect()
+}
+
+/// The number of tokens from the start to the end of `instance`.
+fn count_tokens(file: &File, instance: &Instance) -> u32 {
+    let first = file.tokens.partition_point(|token| {
+        (token.line, token.column) < (instance.start_line, instance.start_col)
+    });
+    let end = file.tokens.partition_point(|token| {
+        (token.end_line, token.end_column) <= (instance.end_line, instance.end_col)
+    });
+    u32::try_from(end.saturating_sub(first)).unwrap_or(u32::MAX)
 }
 
 /// The sorted names of the functions that share a line with `instance`.

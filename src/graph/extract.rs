@@ -8,7 +8,7 @@
 use ra_ap_syntax::ast::{self, HasAttrs, HasName, HasVisibility, VisibilityKind};
 use ra_ap_syntax::{AstNode, AstToken, SyntaxKind, SyntaxNode, WalkEvent};
 
-use crate::attrs::{AttrClass, attr_body, attributes_of, plain_name};
+use crate::attrs::{AttrClass, attr_body, attributes_of, plain_name, start_after_comments};
 use crate::graph::tokens::{
     OUTPUT_MACROS, TokenPath, paths_in_code, paths_in_tree, rust_code_blocks_at,
 };
@@ -210,7 +210,7 @@ pub struct RawUse {
     pub binding: Binding,
     /// The index of the item of a named `pub` re-export.
     pub item: Option<usize>,
-    /// The one-based line of the `use` item.
+    /// The one-based line of the first attribute or keyword of the `use` item.
     pub line: u32,
     /// The `cfg` conditions on the `use` item and on each enclosing node of
     /// the file.
@@ -319,8 +319,9 @@ pub struct RawRef {
     /// True when a `cfg` that can be off in a build with all features and
     /// tests is on an enclosing node.
     pub under_cfg: bool,
-    /// The one-based line where the syntax node of the reference starts: the
-    /// path, the method call, the macro call or the attribute owner. Zero when
+    /// The one-based line where the syntax node of the reference starts, after
+    /// the comments above it: the path, the method call, the macro call or the
+    /// attribute owner. Zero when
     /// the place is not known, for a code block of an included Markdown file.
     pub line: u32,
     /// The `cfg` conditions on each enclosing node of the file.
@@ -567,7 +568,7 @@ impl<'a> Walker<'a> {
     }
 
     fn enter(&mut self, node: &SyntaxNode) {
-        self.cursor = usize::from(node.text_range().start());
+        self.cursor = usize::from(start_after_comments(node));
         let first_item = self.facts.items.len();
         if let Some(owner) = ast::AnyHasAttrs::cast(node.clone()) {
             self.attr_frames(node, &owner);
@@ -857,7 +858,7 @@ impl<'a> Walker<'a> {
             .children()
             .find(|child| child.kind() == SyntaxKind::NAME)
             .map_or_else(
-                || node.text_range().start(),
+                || start_after_comments(node),
                 |child| child.text_range().start(),
             );
         self.add_item_at(node, usize::from(name_offset), name, kind, vis)

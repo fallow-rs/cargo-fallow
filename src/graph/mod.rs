@@ -233,7 +233,7 @@ pub struct Import {
     pub item: Option<ItemId>,
     /// The file of the `use` item.
     pub file: FileId,
-    /// The one-based line of the `use` item.
+    /// The one-based line of the first attribute or keyword of the `use` item.
     pub line: u32,
     /// The `cfg` conditions on the `use` item and on each enclosing node of
     /// its file.

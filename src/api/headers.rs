@@ -22,7 +22,7 @@ use ra_ap_syntax::ast::{self, HasAttrs, HasGenericParams, HasName};
 use ra_ap_syntax::{AstNode, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::attrs::{attr_body, split_list};
+use crate::attrs::{attr_body, split_list, start_after_comments};
 use crate::parse::{Edition, with_parsed};
 use crate::structure::source::{LineIndex, is_space_or_comment};
 
@@ -53,7 +53,7 @@ pub fn facts(text: &str, edition: Edition) -> Facts {
         for node in file.syntax().descendants() {
             if matches!(node.kind(), SyntaxKind::USE | SyntaxKind::IMPL) {
                 if is_hidden(&node) {
-                    let first = index.position(node.text_range().start()).0;
+                    let first = index.position(start_after_comments(&node)).0;
                     let last = index.end_line(node.text_range().end());
                     found.hidden_lines.extend(first..=last);
                 }
@@ -335,5 +335,11 @@ mod tests {
         assert!(!one(text, "open").hidden);
         let lines = facts(text, Edition::Edition2024).hidden_lines;
         assert!(lines.contains(&5) && lines.contains(&7) && !lines.contains(&3));
+        // The comment at the end of a line is in the node of the next item.
+        for hidden in ["pub use a::C;", "impl C {}"] {
+            let text = format!("pub use a::B; // stable\n#[doc(hidden)]\n{hidden}\n");
+            let lines = facts(&text, Edition::Edition2024).hidden_lines;
+            assert!(!lines.contains(&1) && lines.contains(&2), "{text}");
+        }
     }
 }

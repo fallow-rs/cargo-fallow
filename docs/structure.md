@@ -22,7 +22,7 @@ because that flag asks for the growth gate.
 
 | Command | Reports | Gate flag | Gate |
 | --- | --- | --- | --- |
-| `cargo fallow boundaries` | Violations of the crate, source, module, item and glob re-export rules | `--fail-on-issues` or `--fail-on-violations` | `boundary-violations` |
+| `cargo fallow boundaries` | Violations of the crate, source, module, item, glob re-export and `cfg` rules | `--fail-on-issues` or `--fail-on-violations` | `boundary-violations` |
 | `cargo fallow size` | Files and functions over the line limits, and growth of a large file | `--fail-on-issues` or `--fail-on-growth`. The gate needs `--base <REF>` or `--staged`, also in `cargo fallow check` | `file-growth` |
 | `cargo fallow complexity` | Functions over the cyclomatic or the cognitive limit. With `--coverage <LCOV>`, also functions at or over the CRAP limit | `--fail-on-issues` or `--fail-on-complexity` | `health-findings` |
 | `cargo fallow dupes` | Clone groups on normalized token streams | `--fail-on-issues` or `--fail-on-clones`, and `--threshold <PERCENT>` | `duplication-findings`, `duplication-threshold` |

@@ -113,10 +113,7 @@ code-duplication = "off"
   or `allow-entry`), which
   sets each rule of that kind. The
   third is `boundaries`, which sets each boundary rule. When the table has
-  more than one of these names, the first name in this order wins. The first
-  name works only for a rule of `crates`, `sources` or `modules`. The first
-  name of an `items`, `reexports` or `cfg` rule makes the run exit 2. For such
-  a rule, use the kind.
+  more than one of these names, the first name in this order wins.
 - `code-duplication = "off"` hides each clone group, but the
   `duplication-threshold` gate still judges the percentage. Use it to gate
   the percentage only, without a warning for each group. To remove the gate,
@@ -256,7 +253,7 @@ comments:
 | `deps` | `deps` or a rule, for example `unused-dependency` | Above the entry in `Cargo.toml`, or a file comment in the manifest |
 | `files` | `files` or `unused-file` | A file comment in the unused file |
 | `visibility` | `visibility`, `dead-public`, `unnecessary-public` or `unnecessary-restricted-visibility` | Above the item |
-| `boundaries` | `boundaries` or the `rule` name of the configuration | Above the line of the violation |
+| `boundaries` | `boundaries` or the `rule` name of the configuration | Above the line of the violation. For a `use` item, above its attributes |
 | `size` | `size`, `grown-file` or `new-large-file` | A file comment in the file |
 | `complexity` | `complexity` or `complexity-crap` | Above the function |
 | `dupes` | `dupes` or `code-duplication` | Above the copy |
@@ -280,6 +277,4 @@ A run does not report a comment as stale in these cases:
 - The run has `--changed-since` or `--package`, and the comment is outside
   the files of the scope.
 
-When a kind names no check and no rule, the run writes a warning to stderr. The
-run also writes this warning for the name of an `items`, `reexports` or `cfg`
-boundary rule, but the comment still hides the finding.
+When a kind names no check and no rule, the run writes a warning to stderr.

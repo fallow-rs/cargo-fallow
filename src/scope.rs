@@ -689,19 +689,18 @@ fn unjudged_folders(json: &Value, folders: &BTreeMap<String, String>) -> Vec<Str
         .collect()
 }
 
-/// The names of the boundary rules in the configuration. A suppression
-/// comment can name one.
+/// The names of the boundary rules in the configuration. The rules table and a
+/// suppression comment can name one. Each array of the `boundaries` table is a
+/// list of rules, so a new kind of rule needs no change here.
 fn boundary_rules(workspace: &Workspace) -> Vec<String> {
-    let rules = workspace
+    workspace
         .metadata
         .get("fallow")
-        .and_then(|root| root.get("boundaries"));
-    let Some(rules) = rules else {
-        return Vec::new();
-    };
-    ["crates", "sources", "modules"]
-        .iter()
-        .filter_map(|key| rules.get(key).and_then(Value::as_array))
+        .and_then(|root| root.get("boundaries"))
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(serde_json::Map::values)
+        .filter_map(Value::as_array)
         .flatten()
         .filter_map(|rule| rule.get("rule").and_then(Value::as_str))
         .map(str::to_owned)

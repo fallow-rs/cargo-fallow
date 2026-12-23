@@ -47,13 +47,13 @@ jobs:
         with:
           toolchain: nightly-2026-07-20
 
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           workspaces: fuzz -> target
           key: fuzz-smoke-nightly-2026-07-20-cargo-fuzz-0.13.2
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-fuzz@0.13.2
           fallback: cargo-install

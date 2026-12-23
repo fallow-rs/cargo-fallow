@@ -192,6 +192,9 @@ pub struct Item {
     pub end_line: u32,
     /// The written visibility keyword, when the item has one.
     pub vis_span: Option<crate::graph::extract::Span>,
+    /// True for a name in a `use` with a `{...}` group. The visibility keyword
+    /// applies to each name of the group.
+    pub in_use_group: bool,
     /// The enclosing item.
     pub parent: Option<ItemId>,
     /// The self type path of an `impl` block.
@@ -737,6 +740,7 @@ fn add_items(
             column: raw.column,
             end_line: raw.end_line,
             vis_span: raw.vis_span,
+            in_use_group: raw.in_use_group,
             parent: None,
             impl_self: raw.impl_self.clone(),
             impl_trait: raw.impl_trait.is_some(),

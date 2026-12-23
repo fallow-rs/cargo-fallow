@@ -181,7 +181,9 @@ pub struct Action {
     /// change can still need a change in other code, so `fix` leaves out an
     /// edit that breaks the build. An undecided candidate, a `remove-item`
     /// step, a `dead-public` finding and a `test_only` finding stay false: a
-    /// smaller keyword on them makes the compiler report dead code.
+    /// smaller keyword on them makes the compiler report dead code. A name in
+    /// a `pub use` with a `{...}` group stays false too: the keyword applies
+    /// to each name of the group.
     pub auto_fixable: bool,
     /// What the step does.
     pub description: &'static str,
@@ -229,27 +231,25 @@ impl VisibilityReport {
             precise,
             enforced,
         } = inputs;
-        let rows = |findings: &[Finding]| -> Vec<FindingRow> {
-            let mut rows: Vec<FindingRow> =
-                findings.iter().map(|finding| row(graph, finding)).collect();
+        let rows = |findings: &[Finding], decided: bool| -> Vec<FindingRow> {
+            let mut rows: Vec<FindingRow> = findings
+                .iter()
+                .map(|finding| {
+                    let mut row = row(graph, finding);
+                    for action in &mut row.actions {
+                        action.auto_fixable = decided && fixable(graph, finding, action);
+                    }
+                    row
+                })
+                .collect();
             rows.sort_by(|a, b| {
                 (&a.file, a.line, a.column, a.kind, &a.item)
                     .cmp(&(&b.file, b.line, b.column, b.kind, &b.item))
             });
             rows
         };
-        let mut findings = rows(&analysis.findings);
-        for row in &mut findings {
-            // A smaller keyword on a dead item, or on an item that only tests
-            // use, makes the compiler report dead code, so these stay for a
-            // person.
-            let narrows = row.kind != FindingKind::DeadPublic.label() && !row.test_only;
-            for action in &mut row.actions {
-                action.auto_fixable =
-                    narrows && action.kind == CHANGE_ACTION && action.range.is_some();
-            }
-        }
-        let undecided = rows(&analysis.undecided);
+        let findings = rows(&analysis.findings, true);
+        let undecided = rows(&analysis.undecided, false);
         let mut summary = Summary {
             undecided: undecided.len(),
             ..Summary::default()
@@ -480,6 +480,18 @@ impl VisibilityReport {
     }
 }
 
+/// True when `fix` applies the action of a decided finding. A smaller keyword
+/// on a dead item, or on an item that only tests use, makes the compiler
+/// report dead code. The keyword of a `use` group also changes the names that
+/// keep their uses. These actions stay for a person.
+fn fixable(graph: &Graph, finding: &Finding, action: &Action) -> bool {
+    finding.kind != FindingKind::DeadPublic
+        && !finding.test_only
+        && !graph.items[finding.item].in_use_group
+        && action.kind == CHANGE_ACTION
+        && action.range.is_some()
+}
+
 fn crate_row(graph: &Graph, entry: &crate::graph::Crate) -> CrateRow {
     CrateRow {
         package: entry.package.clone(),
@@ -652,7 +664,7 @@ fn row(graph: &Graph, finding: &Finding) -> FindingRow {
         visibility: written.clone(),
         suggested: suggested.clone(),
         test_only: finding.test_only,
-        actions: actions(finding, written, suggested, range),
+        actions: actions(finding, item.in_use_group, written, suggested, range),
     }
 }
 
@@ -661,6 +673,7 @@ fn row(graph: &Graph, finding: &Finding) -> FindingRow {
 /// `#[cfg(test)]`.
 fn actions(
     finding: &Finding,
+    in_use_group: bool,
     written: String,
     suggested: String,
     range: Option<Range>,
@@ -670,6 +683,8 @@ fn actions(
         auto_fixable: false,
         description: if finding.test_only {
             TEST_ONLY_STEP
+        } else if in_use_group && finding.kind == FindingKind::UnnecessaryPublic {
+            USE_GROUP_STEP
         } else {
             description(finding.kind)
         },
@@ -697,6 +712,11 @@ fn actions(
 const TEST_ONLY_STEP: &str = "Only test code uses the item. Put `#[cfg(test)]` on it, or move it \
                               into the test module. A smaller keyword alone makes the compiler \
                               report dead code.";
+
+/// The step of an `unnecessary-public` finding on a name in a `use` group.
+const USE_GROUP_STEP: &str = "Move the name out of the `{...}` group into its own \
+                              `pub(crate) use`. The keyword of the group applies to each of its \
+                              names, so `fix` does not apply this step.";
 
 /// A variant has no visibility keyword of its own, so its one step is to
 /// remove it.

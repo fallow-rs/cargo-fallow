@@ -301,8 +301,6 @@ always prints YAML. In the JSON document:
 - Each finding of `check` has `id`, `check`, `rule`, `severity`, `location` and
   an `actions[]` array. A single command has its own finding fields.
   `cargo fallow fix` considers only actions with `auto_fixable: true`.
-  It skips grouped `pub use` declarations even when the report marks an
-  `unnecessary-public` action as `auto_fixable`.
 - With `--explain`, the document has a `_meta.rules` object. It gives the
   meaning and the fix of each rule that has a finding.
 - `cargo fallow schema` prints the JSON Schema of each document.

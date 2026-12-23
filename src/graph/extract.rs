@@ -169,6 +169,9 @@ pub struct RawItem {
     pub end_line: u32,
     /// The written visibility keyword, when the item has one.
     pub vis_span: Option<Span>,
+    /// True for a name in a `use` with a `{...}` group. The visibility keyword
+    /// applies to each name of the group.
+    pub in_use_group: bool,
     /// True when the item exists only in test builds.
     pub test_only: bool,
     /// True when a `cfg` attribute other than a test condition is on the item
@@ -899,6 +902,9 @@ impl<'a> Walker<'a> {
             column,
             end_line,
             vis_span,
+            in_use_group: ast::Use::cast(node.clone())
+                .and_then(|item| item.use_tree())
+                .is_some_and(|tree| tree.use_tree_list().is_some()),
             test_only: self.test_only(),
             under_cfg: self.under_cfg(),
             cfg: self.conditions(),

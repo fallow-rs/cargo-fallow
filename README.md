@@ -265,7 +265,8 @@ Survived (2)
   change. cargo-fallow kills a test process above 4096 MiB (`--memory-limit`
   sets another limit). If `cargo fallow` dies, a watchdog kills the tests.
 - Each result goes to a journal. When a run stops early, the next run with the
-  same source and options reads the journal and tests only the other mutants.
+  same source and options reads the journal and runs the package tests only for
+  the other mutants.
 
 [Mutation testing](docs/mutation-testing.md) describes the tiers, each status,
 the test selection and the limits.

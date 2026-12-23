@@ -442,7 +442,7 @@ impl Engine<'_> {
     }
 
     /// Runs the stage of the workspace when the flag asks for it, and removes the
-    /// journal when each mutant has a result.
+    /// journal when the run is complete.
     fn end_of_run(
         &self,
         phase: &WorkspacePhase<'_>,
@@ -459,10 +459,8 @@ impl Engine<'_> {
             workspace = Some(info);
             *stopped_by = stop;
         }
-        if let Some(journal) = journal
-            && rows.iter().all(|row| row.status != Status::Pending)
-        {
-            journal.finish();
+        if let Some(journal) = journal {
+            journal.finish(*stopped_by, rows);
         }
         self.target_state.finish();
         Ok(workspace)
@@ -489,12 +487,8 @@ impl Engine<'_> {
         };
         let schema_jobs: Vec<Job> = schema_jobs.into_iter().filter(&open).collect();
         let rebuild_jobs: Vec<Job> = rebuild_jobs.into_iter().filter(&open).collect();
-        let mutants_run = schema_jobs.len() + rebuild_jobs.len();
-        let mut info = WorkspaceTests {
-            mutants_run,
-            ..WorkspaceTests::default()
-        };
-        if mutants_run == 0 {
+        let mut info = WorkspaceTests::default();
+        if schema_jobs.is_empty() && rebuild_jobs.is_empty() {
             return Ok((info, None));
         }
         self.progress("building the tests of the workspace");
@@ -550,7 +544,11 @@ impl Engine<'_> {
             rows,
             &mut unused,
         );
-        let before: Vec<u64> = rows.iter().map(|row| row.tests_run).collect();
+        let before = rows.to_vec();
+        // A job that a stop leaves out stays `pending` and gets its package row back.
+        for job in schema_jobs.iter().chain(&rebuild_jobs) {
+            rows[job.row].status = Status::Pending;
+        }
         let state = RunState {
             selector: None,
             journal: None,
@@ -563,8 +561,14 @@ impl Engine<'_> {
             stopped = self.run_rebuild_jobs(&rebuild_jobs, &clean_setup, state, rows)?;
         }
         for job in schema_jobs.iter().chain(&rebuild_jobs) {
-            rows[job.row].tests_run += before[job.row];
-            if matches!(rows[job.row].status, Status::Killed | Status::Timeout) {
+            let (row, package_row) = (&mut rows[job.row], &before[job.row]);
+            if row.status == Status::Pending {
+                row.clone_from(package_row);
+                continue;
+            }
+            row.tests_run += package_row.tests_run;
+            info.mutants_run += 1;
+            if matches!(row.status, Status::Killed | Status::Timeout) {
                 info.detected += 1;
             }
         }

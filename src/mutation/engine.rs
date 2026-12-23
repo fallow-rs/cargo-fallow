@@ -26,9 +26,7 @@ use crate::mutation::guard::{Guard, Scope};
 use crate::mutation::id::id_text;
 use crate::mutation::journal::Journal;
 use crate::mutation::kill_matrix;
-use crate::mutation::plan::{
-    Planned, keep_rebuild_only, lines_of, rebuild_mutants, rewrites_of, schema_mutants,
-};
+use crate::mutation::plan::{Planned, keep_rebuild_only, lines_of, rebuild_mutants, rewrites_of};
 use crate::mutation::process::{Exit, cargo, offline, run_to_files, stay_offline};
 use crate::mutation::removal::{
     Build, CompilerError, LoopResult, Removal, parse_build, render_all, run_loop,
@@ -303,11 +301,11 @@ impl Engine<'_> {
         let selector = coverage.map.map(Selector::new);
         let fail_alone = fail_alone_tests(selector.as_ref());
 
-        let (rebuild_info, rebuild_unread, rows_rebuild) = self
+        let (mut rebuild_info, rebuild_unread, rows_rebuild) = self
             .rebuild_stage(&rewrites, &scratch_package)
             .map_err(|err| failure("probe the rebuild mutants", &err))?;
         let schema_tree = self.tree(&schema_package, &self.dirs.target);
-        let (mut schema, rows_schema) = self.schema_part(&schema_package)?;
+        let (mut schema, rows_schema) = self.schema_part(&schema_package, &mut rebuild_info)?;
 
         let mut baseline = Baseline {
             clean: Some(clean.clone()),
@@ -390,13 +388,18 @@ impl Engine<'_> {
         ))
     }
 
-    /// Builds the schema of the mutants of the schema tier.
-    fn schema_part(&self, package: &Path) -> Result<(SchemaStage, Vec<Planned>), CliError> {
-        if !self.options.tier.has_schema() {
-            return Ok((SchemaStage::default(), Vec::new()));
-        }
-        let planned = schema_mutants(self.files);
+    /// Builds the schema of the mutants of the schema tier. With `--no-schema`, these
+    /// mutants count as candidates of the rebuild tier.
+    fn schema_part(
+        &self,
+        package: &Path,
+        rebuild: &mut RebuildInfo,
+    ) -> Result<(SchemaStage, Vec<Planned>), CliError> {
+        let planned = self.schema_operator_mutants();
         if self.options.no_schema {
+            rebuild.candidates += planned.len();
+        }
+        if !self.options.tier.has_schema() || self.options.no_schema {
             return Ok((SchemaStage::default(), planned));
         }
         self.progress("compiling the schema");
@@ -1233,9 +1236,6 @@ impl Engine<'_> {
         (schema_jobs, rebuild_jobs): &mut (Vec<Job>, Vec<Job>),
         excluded: &mut Vec<Job>,
     ) {
-        if self.options.no_schema {
-            planned.row.tier = Tier::Rebuild;
-        }
         if exclude(&self.options.exclude, &mut planned.row) {
             let row = rows.len();
             rows.push(planned.row.clone());

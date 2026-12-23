@@ -468,6 +468,44 @@ fn inspect_without_a_build_reads_the_map_of_an_earlier_inspect() {
     assert_eq!(run.json()["code"], "CARGO_FALLOW_NO_CACHED_MAP");
 }
 
+/// The planned tier is the tier of a run, so `--no-schema` leaves no schema mutant.
+#[test]
+fn list_with_no_schema_gives_each_mutant_the_rebuild_tier() {
+    let dir = workspace();
+    let fake = FakeCargo::new();
+    let list = |flags: &[&str]| {
+        let base = ["--list", "-p", "b", "--no-cache", "--format", "json"];
+        let run = mutants(dir.path(), Some(&fake), &[&base, flags].concat());
+        assert_eq!(run.code, Some(0), "{}", run.stderr);
+        run.json()
+    };
+    for (tier, planned) in [
+        ("all", "schema"),
+        ("schema", "schema"),
+        ("rebuild", "rebuild"),
+    ] {
+        let with_schema = list(&["--tier", tier]);
+        let no_schema = list(&["--tier", tier, "--no-schema"]);
+        let mut ids = Vec::new();
+        for (report, expected) in [(&with_schema, planned), (&no_schema, "rebuild")] {
+            let rows = report["mutants"].as_array().expect("the mutants");
+            assert!(!rows.is_empty(), "{tier}: {report}");
+            assert!(
+                rows.iter().all(|row| row["tier"] == expected),
+                "{tier}: {report}"
+            );
+            for name in ["schema", "rebuild"] {
+                let count = if name == expected { rows.len() } else { 0 };
+                assert_eq!(report[name]["candidates"], count, "{tier}: {report}");
+            }
+            let mut found: Vec<String> = rows.iter().map(|row| row["id"].to_string()).collect();
+            found.sort_unstable();
+            ids.push(found);
+        }
+        assert_eq!(ids[0], ids[1], "{tier}: `--no-schema` changed the mutants");
+    }
+}
+
 #[test]
 fn list_excludes_the_named_mutant_and_rejects_a_bad_id() {
     let dir = workspace();

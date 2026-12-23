@@ -912,7 +912,7 @@ fn a_cargo_flag_reaches_each_cargo_call_in_the_copies() {
 }
 
 #[test]
-fn excluding_each_survivor_passes_the_gate_and_keeps_order() {
+fn excluding_each_survivor_passes_the_gate() {
     let source = fixture(&[("src/lib.rs", KNOWN)]);
     let survivor = id_on_line(source.path(), 8);
 
@@ -971,16 +971,25 @@ fn excluding_each_survivor_passes_the_gate_and_keeps_order() {
         human.stdout
     );
     assert!(!human.stdout.contains("Survived ("), "{}", human.stdout);
+}
 
-    // Excluding a later mutant at one site keeps the planned order and uses
-    // the rebuild tier under `--no-schema`.
+/// The exclusion of a later mutant at one site keeps the planned order.
+#[test]
+fn no_schema_gives_the_same_order_tiers_and_counts_in_a_list_and_a_run() {
     let colocated = fixture(&[(
         "src/lib.rs",
         "pub fn less(a: u8) -> bool {\n    a < 2\n}\n#[cfg(test)]\nmod t {\n    #[test]\n    fn ok() { assert!(super::less(1)); }\n}\n",
     )]);
     let listed = mutants(
         colocated.path(),
-        &["--list", "--tier", "schema", "--format", "json"],
+        &[
+            "--list",
+            "--tier",
+            "schema",
+            "--no-schema",
+            "--format",
+            "json",
+        ],
     )
     .json();
     let list_ids: Vec<&str> = listed["mutants"]
@@ -1014,6 +1023,18 @@ fn excluding_each_survivor_passes_the_gate_and_keeps_order() {
     assert_eq!(run_ids, list_ids, "{no_schema}");
     assert_eq!(rows[1]["status"], "excluded", "{no_schema}");
     assert_eq!(rows[1]["tier"], "rebuild", "{no_schema}");
+    for (row, planned) in rows
+        .iter()
+        .zip(listed["mutants"].as_array().expect("the mutants"))
+    {
+        assert_eq!(row["tier"], planned["tier"], "{listed} {no_schema}");
+    }
+    for tier in ["schema", "rebuild"] {
+        assert_eq!(
+            no_schema[tier]["candidates"], listed[tier]["candidates"],
+            "{tier}: {listed} {no_schema}"
+        );
+    }
 }
 
 const KILL_MATRIX_LIB: &str = "\

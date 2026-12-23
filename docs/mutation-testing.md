@@ -249,9 +249,8 @@ values are specific to `--list`:
 - `schema.candidates` and `rebuild.candidates` give the number of mutants in each
   tier.
 - `tier` is the planned tier. If a mutant breaks the schema build, a run of
-  both tiers moves it to the rebuild tier. With `--no-schema`, the list still
-  gives the tier `schema` to the type-safe operators, but a run gives them the
-  tier `rebuild`.
+  both tiers moves it to the rebuild tier. With `--no-schema`, each mutant has
+  the tier `rebuild`, as in a run, and `schema.candidates` is 0.
 - A run can find that no build compiles the code of a rebuild mutant. The run then
   reports that mutant as `no_coverage`.
 - `selection.map` is `cached` when the cache has a map for this source, else

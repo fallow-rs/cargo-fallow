@@ -17,7 +17,7 @@ need and where the code is hard to change. It uses the syntax of the code and
 - Find `.rs` files that no target compiles (`files`).
 - Find `pub` and `pub(crate)` items that can have a smaller visibility
   (`visibility`).
-- Check crate, module and source rules (`boundaries`).
+- Check crate, module, source, item, re-export and `cfg` rules (`boundaries`).
 - Find large files and functions, complex functions and duplicated code
   (`size`, `complexity`, `dupes`).
 - Report the public API changes of the published libraries (`api --base`).

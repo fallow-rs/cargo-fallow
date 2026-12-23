@@ -5,7 +5,7 @@
 //! decides it, see [`cfg_constant`] and [`cfg_value_all_features`].
 
 use ra_ap_syntax::ast::{self, HasAttrs};
-use ra_ap_syntax::{AstNode, AstToken, SyntaxNode};
+use ra_ap_syntax::{AstNode, AstToken, SyntaxKind, SyntaxNode, TextSize};
 
 /// The strongest class of the attributes on one node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +28,23 @@ pub fn attributes_of(node: &SyntaxNode) -> AttrClass {
         }
     }
     class
+}
+
+/// The start of the first attribute or keyword of a node. The parser puts the
+/// comments above an item in the node of the item, also a comment at the end of
+/// the line before it.
+pub fn start_after_comments(node: &SyntaxNode) -> TextSize {
+    node.children_with_tokens()
+        .find(|child| {
+            !matches!(
+                child.kind(),
+                SyntaxKind::WHITESPACE | SyntaxKind::COMMENT | SyntaxKind::DOC_COMMENT
+            )
+        })
+        .map_or_else(
+            || node.text_range().start(),
+            |child| child.text_range().start(),
+        )
 }
 
 /// The text between the brackets of an attribute, without whitespace.

@@ -27,7 +27,7 @@ use crate::cli::Format;
 /// The structure subcommands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Check the crate, module and source rules in
+    /// Check the crate, module, source, item, re-export and cfg rules in
     /// `[workspace.metadata.fallow.boundaries]`.
     Boundaries(BoundariesArgs),
     /// Report large files and functions. With `--base` or `--staged`, also report

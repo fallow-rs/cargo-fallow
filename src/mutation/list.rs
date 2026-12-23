@@ -6,6 +6,7 @@ use crate::mutation::coverage::CoverageMap;
 use crate::mutation::engine::{Engine, Stages, sort_rows};
 use crate::mutation::plan::{Planned, rebuild_mutants, schema_mutants};
 use crate::mutation::report::{Baseline, MapSource, MutantRow, RebuildInfo, SchemaInfo};
+use crate::mutation::rewrites::FileRewrites;
 use crate::mutation::selection::Selector;
 use crate::mutation::status::Tier;
 
@@ -23,19 +24,34 @@ impl Engine<'_> {
             .and_then(|cached| cached.cache.read_map(cached.key)))
     }
 
-    /// The mutants of the schema operators, each with the tier of this run. With
-    /// `--no-schema` there is no schema build, so each one is a rebuild mutant.
-    pub(super) fn schema_operator_mutants(&self) -> Vec<Planned> {
-        if !self.options.tier.has_schema() {
+    /// The mutants that the schema build holds. With `--no-schema` there is none.
+    pub(super) fn schema_tier_mutants(&self) -> Vec<Planned> {
+        if self.options.no_schema {
             return Vec::new();
         }
-        let mut planned = schema_mutants(self.files);
+        self.schema_operator_mutants()
+    }
+
+    /// The mutants that start as rebuilds. With `--no-schema`, the mutants of the
+    /// schema operators come first.
+    pub(super) fn rebuild_tier_mutants(&self, rewrites: &[FileRewrites]) -> Vec<Planned> {
+        let mut planned = Vec::new();
         if self.options.no_schema {
+            planned = self.schema_operator_mutants();
             for mutant in &mut planned {
                 mutant.row.tier = Tier::Rebuild;
             }
         }
+        planned.extend(rebuild_mutants(self.files, rewrites));
         planned
+    }
+
+    fn schema_operator_mutants(&self) -> Vec<Planned> {
+        if self.options.tier.has_schema() {
+            schema_mutants(self.files)
+        } else {
+            Vec::new()
+        }
     }
 
     /// Each mutant of this run with the status `pending`, or `excluded` when
@@ -45,9 +61,9 @@ impl Engine<'_> {
     pub fn list(&self) -> Result<(Vec<MutantRow>, Stages), CliError> {
         let (rewrites, rewrites_outside_diff) = self.find_rewrites();
         let mut rows: Vec<MutantRow> = self
-            .schema_operator_mutants()
+            .schema_tier_mutants()
             .into_iter()
-            .chain(rebuild_mutants(self.files, &rewrites))
+            .chain(self.rebuild_tier_mutants(&rewrites))
             .map(|planned| {
                 let mut row = planned.row;
                 crate::mutation::report::exclude(&self.options.exclude, &mut row);

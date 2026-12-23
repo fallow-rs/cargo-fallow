@@ -6,7 +6,7 @@ use crate::mutation::coverage::LineRange;
 use crate::mutation::files::CrateFile;
 use crate::mutation::id::id_text;
 use crate::mutation::report::MutantRow;
-use crate::mutation::rewrites::{FileRewrites, Rewrite, find_rewrites, schema_sites};
+use crate::mutation::rewrites::{FileRewrites, ProbeSpot, Rewrite, find_rewrites, schema_sites};
 use crate::mutation::schema::mutated_text;
 use crate::mutation::sites::{Shape, Site};
 use crate::mutation::status::{Status, Tier};
@@ -28,6 +28,8 @@ pub struct Planned {
     /// True when the mutant is in a constant context. A coverage map says nothing
     /// about such code, because the compiler can evaluate it.
     pub constant: bool,
+    /// The place of the probe in a rebuild.
+    pub probe: ProbeSpot,
     /// The row of the report.
     pub row: MutantRow,
 }
@@ -104,6 +106,9 @@ pub fn schema_mutants(files: &[CrateFile]) -> Vec<Planned> {
                             under_cfg: site.under_cfg,
                         },
                     ),
+                    // Only a mutant of a schema operator can start as a rebuild,
+                    // and its site is an expression.
+                    probe: ProbeSpot::Wrap(range.clone()),
                     range,
                     text,
                     constant: false,
@@ -132,6 +137,7 @@ fn rebuild_mutant(file: &CrateFile, index: usize, rewrite: &Rewrite) -> Planned 
         range: rewrite.range.clone(),
         text: rewrite.replacement.clone(),
         constant: rewrite.constant,
+        probe: rewrite.probe.clone(),
         row: row(
             file,
             &RowInput {

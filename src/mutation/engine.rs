@@ -26,7 +26,7 @@ use crate::mutation::guard::{Guard, Scope};
 use crate::mutation::id::id_text;
 use crate::mutation::journal::Journal;
 use crate::mutation::kill_matrix;
-use crate::mutation::plan::{Planned, keep_rebuild_only, lines_of, rebuild_mutants, rewrites_of};
+use crate::mutation::plan::{Planned, keep_rebuild_only, lines_of, rewrites_of};
 use crate::mutation::process::{Exit, cargo, offline, run_to_files, stay_offline};
 use crate::mutation::removal::{
     Build, CompilerError, LoopResult, Removal, parse_build, render_all, run_loop,
@@ -35,7 +35,7 @@ use crate::mutation::report::{
     Baseline, ErrorSummary, MapSource, MutantRow, RebuildInfo, RemovedMutant, SchemaInfo,
     SchemaStatus, SelectionInfo, StopReason, WorkspaceTests, exclude,
 };
-use crate::mutation::rewrites::{FileRewrites, Rewrite, apply, render_probe};
+use crate::mutation::rewrites::{FileRewrites, apply, render_probe};
 use crate::mutation::run::{Options, file_selected, millis};
 use crate::mutation::schema::Mode;
 use crate::mutation::schema_build::{SchemaWriter, read_by_build};
@@ -301,11 +301,11 @@ impl Engine<'_> {
         let selector = coverage.map.map(Selector::new);
         let fail_alone = fail_alone_tests(selector.as_ref());
 
-        let (mut rebuild_info, rebuild_unread, rows_rebuild) = self
+        let (rebuild_info, rebuild_unread, rows_rebuild) = self
             .rebuild_stage(&rewrites, &scratch_package)
             .map_err(|err| failure("probe the rebuild mutants", &err))?;
         let schema_tree = self.tree(&schema_package, &self.dirs.target);
-        let (mut schema, rows_schema) = self.schema_part(&schema_package, &mut rebuild_info)?;
+        let (mut schema, rows_schema) = self.schema_part(&schema_package)?;
 
         let mut baseline = Baseline {
             clean: Some(clean.clone()),
@@ -388,17 +388,9 @@ impl Engine<'_> {
         ))
     }
 
-    /// Builds the schema of the mutants of the schema tier. With `--no-schema`, these
-    /// mutants count as candidates of the rebuild tier.
-    fn schema_part(
-        &self,
-        package: &Path,
-        rebuild: &mut RebuildInfo,
-    ) -> Result<(SchemaStage, Vec<Planned>), CliError> {
-        let planned = self.schema_operator_mutants();
-        if self.options.no_schema {
-            rebuild.candidates += planned.len();
-        }
+    /// Builds the schema of the mutants of the schema tier.
+    fn schema_part(&self, package: &Path) -> Result<(SchemaStage, Vec<Planned>), CliError> {
+        let planned = self.schema_tier_mutants();
         if !self.options.tier.has_schema() || self.options.no_schema {
             return Ok((SchemaStage::default(), planned));
         }
@@ -1154,7 +1146,7 @@ impl Engine<'_> {
         rewrites: &[FileRewrites],
         package: &Path,
     ) -> io::Result<(RebuildInfo, BTreeSet<u64>, Vec<Planned>)> {
-        let planned = rebuild_mutants(self.files, rewrites);
+        let planned = self.rebuild_tier_mutants(rewrites);
         let mut info = RebuildInfo {
             candidates: planned.len(),
             unknown_return_types: rewrites.iter().map(|file| file.unknown_return_types).sum(),
@@ -1169,7 +1161,7 @@ impl Engine<'_> {
             .enter_rebuild(false, "clean-for-rebuild-probe")?;
         let all: BTreeSet<u64> = planned.iter().map(|mutant| mutant.id).collect();
         let probed = read_by_build(&all, |left| {
-            self.write_rebuild_probe(rewrites, left)?;
+            self.write_rebuild_probe(&planned, left)?;
             self.compile(package, &self.dirs.target, "rebuild-probe")
         });
         self.restore_scratch()?;
@@ -1183,20 +1175,15 @@ impl Engine<'_> {
         Ok((info, unread, planned))
     }
 
-    fn write_rebuild_probe(
-        &self,
-        rewrites: &[FileRewrites],
-        left: &BTreeSet<u64>,
-    ) -> io::Result<()> {
-        for (file, found) in self.files.iter().zip(rewrites) {
-            let enabled: Vec<&Rewrite> = found
-                .rewrites
+    fn write_rebuild_probe(&self, planned: &[Planned], left: &BTreeSet<u64>) -> io::Result<()> {
+        for (index, file) in self.files.iter().enumerate() {
+            let probes = planned
                 .iter()
-                .filter(|rewrite| left.contains(&rewrite.id))
-                .collect();
+                .filter(|mutant| mutant.file == index && left.contains(&mutant.id))
+                .map(|mutant| (mutant.id, &mutant.probe));
             fs::write(
                 self.dirs.scratch.join(&file.path),
-                render_probe(&file.original, &enabled),
+                render_probe(&file.original, probes),
             )?;
         }
         Ok(())
@@ -1243,11 +1230,6 @@ impl Engine<'_> {
             return;
         }
         let row = rows.len();
-        if self.options.no_schema {
-            rows.push(planned.row.clone());
-            rebuild_jobs.push(Job { row, planned });
-            return;
-        }
         let message = schema
             .removed
             .iter()

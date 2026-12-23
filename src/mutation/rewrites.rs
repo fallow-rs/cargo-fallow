@@ -771,16 +771,19 @@ pub fn apply(original: &str, range: &Range<usize>, replacement: &str) -> String 
     text
 }
 
-/// Writes a probe build of a file. Each mutant in `rewrites` gets an undefined
+/// Writes a probe build of a file. Each mutant id in `probes` gets an undefined
 /// name at its place, so the compiler reports the mutants that a build reads.
-pub fn render_probe(original: &str, rewrites: &[&Rewrite]) -> String {
+pub fn render_probe<'a>(
+    original: &str,
+    probes: impl IntoIterator<Item = (u64, &'a ProbeSpot)>,
+) -> String {
     // Each entry is an offset and a text to insert there. An outer wrap opens
     // before an inner one and closes after it.
     let mut opens: Vec<(usize, usize, String)> = Vec::new();
     let mut closes: Vec<(usize, usize, &str)> = Vec::new();
-    for rewrite in rewrites {
-        let name = format!("{PROBE_PREFIX}{:x}", rewrite.id);
-        match &rewrite.probe {
+    for (id, probe) in probes {
+        let name = format!("{PROBE_PREFIX}{id:x}");
+        match probe {
             ProbeSpot::Wrap(range) => {
                 let mut text = String::new();
                 // A write to a `String` cannot fail.
@@ -1381,8 +1384,8 @@ mod tests {
 
     fn all_probes(source: &str) -> String {
         let found = found(source);
-        let refs: Vec<&Rewrite> = found.rewrites.iter().collect();
-        let mut text = render_probe(source, &refs);
+        let probes = found.rewrites.iter().map(|r| (r.id, &r.probe));
+        let mut text = render_probe(source, probes);
         for rewrite in &found.rewrites {
             text = text.replace(&format!("{PROBE_PREFIX}{:x}", rewrite.id), "P");
         }

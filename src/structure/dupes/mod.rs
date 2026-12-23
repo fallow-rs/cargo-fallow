@@ -500,25 +500,38 @@ fn kept_groups(groups: Vec<CloneGroup>, loaded: &Loaded, scope: &Scope) -> Vec<C
         .collect()
 }
 
-/// The lines and the functions of each copy of `group`, as a baseline saves
-/// them.
+/// The lines, the functions and the tokens of each copy of `group`, as a
+/// baseline saves them.
 fn regions(group: &CloneGroup, loaded: &Loaded) -> Vec<Region> {
     group
         .instances
         .iter()
         .map(|instance| {
-            let functions = loaded
+            let file = loaded
                 .files
                 .binary_search_by(|file| file.path.as_str().cmp(&instance.file))
-                .map_or_default(|index| touched_functions(&loaded.files[index], instance));
+                .ok()
+                .map(|index| &loaded.files[index]);
             Region {
                 file: instance.file.clone(),
                 start_line: instance.start_line,
                 end_line: instance.end_line,
-                functions,
+                functions: file.map_or_default(|file| touched_functions(file, instance)),
+                tokens: file.map(|file| count_tokens(file, instance)),
             }
         })
         .collect()
+}
+
+/// The number of tokens from the start to the end of `instance`.
+fn count_tokens(file: &File, instance: &Instance) -> u32 {
+    let first = file.tokens.partition_point(|token| {
+        (token.line, token.column) < (instance.start_line, instance.start_col)
+    });
+    let end = file.tokens.partition_point(|token| {
+        (token.end_line, token.end_column) <= (instance.end_line, instance.end_col)
+    });
+    u32::try_from(end.saturating_sub(first)).unwrap_or(u32::MAX)
 }
 
 /// The sorted names of the functions that share a line with `instance`.

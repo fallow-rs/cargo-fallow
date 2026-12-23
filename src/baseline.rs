@@ -77,6 +77,10 @@ pub struct Region {
     /// The sorted names of the functions that share a line with the copy.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub functions: Vec<String>,
+    /// The number of tokens from the start to the end of the copy. A file from
+    /// version 0.7.0 or older leaves the field out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u32>,
 }
 
 impl Region {
@@ -139,12 +143,18 @@ fn span(copies: &[Region]) -> u32 {
     copies.iter().map(Region::lines).max().unwrap_or_default()
 }
 
-/// The saved ids, with the number of saved copies of each.
+/// The index in `entries` of each saved id.
 fn saved_ids(entries: &[Entry]) -> BTreeMap<String, usize> {
     entries
         .iter()
-        .map(|entry| (entry.id.clone(), entry.instances.len()))
+        .enumerate()
+        .map(|(index, entry)| (entry.id.clone(), index))
         .collect()
+}
+
+/// The token count of all copies together, or `None` when a copy has none.
+fn total_tokens(copies: &[Region]) -> Option<u64> {
+    copies.iter().map(|copy| copy.tokens.map(u64::from)).sum()
 }
 
 /// The line count of all copies together.
@@ -152,11 +162,27 @@ fn total_lines(copies: &[Region]) -> u64 {
     copies.iter().map(|copy| u64::from(copy.lines())).sum()
 }
 
+/// True when `found` has more copies than `saved`, for two groups with the
+/// same fingerprint. Copies that share a line are one region, so a line break
+/// changes the number of regions. The tokens show if a copy is new.
+fn has_more_copies(saved: &[Region], found: &[Region]) -> bool {
+    let one_copy = found.iter().filter_map(|copy| copy.tokens).min();
+    match (total_tokens(saved), total_tokens(found), one_copy) {
+        (Some(before), Some(after), Some(one)) => after >= before + u64::from(one),
+        _ => found.len() > saved.len(),
+    }
+}
+
 /// True when `found` has a copy that an edit of `saved` does not explain. An
 /// edit of one copy can expose a block that repeats inside the saved clone, so
-/// more copies are not new while they have no more lines than the saved copies.
+/// more copies are not new while they have no more tokens than the saved
+/// copies. Without saved tokens, the lines decide.
 fn adds_copy(saved: &[Region], found: &[Region]) -> bool {
-    found.len() > saved.len() && total_lines(found) > total_lines(saved)
+    let grows = match (total_tokens(saved), total_tokens(found)) {
+        (Some(before), Some(after)) => after > before,
+        _ => total_lines(found) > total_lines(saved),
+    };
+    found.len() > saved.len() && grows
 }
 
 /// True when each copy of `found` is a copy of `saved` after an edit, and
@@ -192,8 +218,7 @@ pub struct File {
 pub struct Loaded {
     /// The path of the file, as the user gave it.
     pub path: String,
-    /// The ids of the file, with the number of saved copies of a clone
-    /// group. The number is 0 for an entry with no copies.
+    /// The ids of the file, with the index of each in `entries`.
     ids: BTreeMap<String, usize>,
     /// The entries of the file.
     entries: Vec<Entry>,
@@ -257,21 +282,18 @@ impl Loaded {
     /// copies than the saved group is new duplication, also with an equal
     /// fingerprint, because the fingerprint reads the tokens of one copy.
     pub fn absorbs_entry(&self, entry: &Entry) -> bool {
-        !self.has_more_copies(entry) && self.absorbs(&entry.id)
+        let new_copy = self.ids.get(&entry.id).is_some_and(|&index| {
+            let saved = &self.entries[index].instances;
+            !saved.is_empty() && has_more_copies(saved, &entry.instances)
+        });
+        !new_copy && self.absorbs(&entry.id)
     }
 
-    /// True when the baseline holds the fingerprint of the clone group with
-    /// fewer copies.
-    fn has_more_copies(&self, entry: &Entry) -> bool {
-        self.ids
-            .get(&entry.id)
-            .is_some_and(|&saved| saved > 0 && entry.instances.len() > saved)
-    }
-
-    /// The clone groups that a saved clone group matches after an edit. A group
-    /// whose fingerprint is saved with fewer copies is new duplication, so it
-    /// matches no saved group. Another group matches a saved group that no
-    /// fingerprint matched, when each copy of the group is a copy of the
+    /// The clone groups that a saved clone group matches after an edit.
+    /// `groups` holds the groups that [`Self::absorbs_entry`] refused. A group
+    /// with a saved fingerprint is new duplication, so it matches no saved
+    /// group, and its saved group matches no other group. Another group matches
+    /// a saved group when each copy of the group is a copy of the
     /// saved group after an edit (see [`same_copy`]). The group with the
     /// least distance (see [`distance`]) matches. An edit can split a clone,
     /// so a further group matches while the matched groups together have no
@@ -281,18 +303,27 @@ impl Loaded {
     ///
     /// Call it after [`Self::absorbs_entry`] has seen each group of the run.
     pub fn absorbs_edited_clones(&self, groups: &[Entry]) -> Vec<bool> {
+        let refused: BTreeSet<&str> = groups
+            .iter()
+            .map(|group| group.id.as_str())
+            .filter(|id| self.ids.contains_key(*id))
+            .collect();
         let mut pairs: Vec<(u64, usize, usize)> = {
             let matched = self.matched.lock().unwrap_or_else(PoisonError::into_inner);
             self.entries
                 .iter()
                 .enumerate()
-                .filter(|(_, entry)| !entry.instances.is_empty() && !matched.contains(&entry.id))
+                .filter(|(_, entry)| {
+                    !entry.instances.is_empty()
+                        && !matched.contains(&entry.id)
+                        && !refused.contains(entry.id.as_str())
+                })
                 .flat_map(|(saved, entry)| {
                     groups
                         .iter()
                         .enumerate()
                         .filter(|(_, group)| {
-                            !self.has_more_copies(group)
+                            !refused.contains(group.id.as_str())
                                 && covers(&entry.instances, &group.instances)
                         })
                         .map(move |(found, group)| {
@@ -438,6 +469,7 @@ mod tests {
             start_line,
             end_line,
             functions: Vec::new(),
+            tokens: None,
         }
     }
 
@@ -633,10 +665,41 @@ mod tests {
         assert_eq!(
             baseline.absorbs_edited_clones(&[
                 clone_entry("dup:2", copies.clone()),
-                clone_entry("dup:3", copies),
+                clone_entry("dup:3", copies.clone()),
             ]),
             [false, true]
         );
+        // The saved group of the new copy does not hide another clone.
+        let baseline = loaded(vec![clone_entry("dup:2", pair(20))]);
+        assert_eq!(
+            baseline.absorbs_edited_clones(&[
+                clone_entry("dup:2", copies),
+                clone_entry("dup:4", pair(20)),
+            ]),
+            [false, false]
+        );
+    }
+
+    #[test]
+    fn the_tokens_and_not_the_lines_decide_if_an_edited_clone_has_a_new_copy() {
+        let copy = |file: &str, lines: u32, tokens: Option<u32>| Region {
+            tokens,
+            ..region(file, 1, lines)
+        };
+        let saved = [copy("a.rs", 10, Some(100)), copy("b.rs", 10, Some(100))];
+        let found = |lines: u32, tokens: Option<u32>| {
+            [
+                copy("a.rs", lines, tokens),
+                copy("a.rs", lines, tokens),
+                copy("b.rs", lines, tokens),
+            ]
+        };
+        assert!(!adds_copy(&saved, &found(30, Some(50))));
+        assert!(adds_copy(&saved, &found(5, Some(90))));
+        // A baseline without tokens compares the lines.
+        let old = [copy("a.rs", 10, None), copy("b.rs", 10, None)];
+        assert!(adds_copy(&old, &found(30, Some(50))));
+        assert!(!adds_copy(&old, &found(5, Some(90))));
     }
 
     #[test]

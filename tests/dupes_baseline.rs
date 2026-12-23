@@ -193,6 +193,39 @@ fn a_third_copy_inside_a_function_of_the_saved_clone_fails() {
 }
 
 #[test]
+fn a_new_copy_on_a_shared_line_fails_but_a_line_break_does_not() {
+    let dir = workspace();
+    let block = block();
+    let first = |copies: &str| {
+        format!(
+            "pub fn first(items: &[u32]) -> u32 {{\n    assert!(!items.is_empty());\n{copies}    return one;\n}}\n"
+        )
+    };
+    let one = first(&format!("{block}    let one = total;\n"));
+    let joined = first(&format!("{} let one = total; {block}", block.trim_end()));
+    let split = first(&format!("{block}    let one = total;\n{block}"));
+    write(dir.path(), "src/a.rs", &one);
+    write(
+        dir.path(),
+        "src/b.rs",
+        &format!(
+            "pub fn second(items: &[u32]) -> String {{\n    let name = \"b\";\n{block}    format!(\"{{name}}{{total}}{{extra}}\")\n}}\n"
+        ),
+    );
+    dupes(&dir, &["--save-baseline", BASELINE]);
+    write(dir.path(), "src/a.rs", &joined);
+    let (code, report) = gated(&dir);
+    assert_eq!(code, 1, "{report}");
+    let copies = report["findings"][0]["instances"].as_array().map(Vec::len);
+    assert_eq!(copies, Some(2), "the copies on one line are one instance");
+
+    dupes(&dir, &["--save-baseline", BASELINE]);
+    write(dir.path(), "src/a.rs", &split);
+    let (code, report) = gated(&dir);
+    assert_eq!(code, 0, "{report}");
+}
+
+#[test]
 fn an_edit_that_exposes_a_repeat_inside_the_saved_clone_keeps_it() {
     let dir = workspace();
     let block = block();

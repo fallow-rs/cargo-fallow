@@ -208,15 +208,18 @@ group. See [Trace](trace.md).
 The fingerprint of a clone group is a hash of its normalized tokens. An edit
 inside a copy changes the tokens, so the group gets a new fingerprint. For
 this reason, the [baseline](adoption.md#baselines) entry of a clone group
-also has an `instances` list: the file, the first line, the last line and the
-`functions` of each copy. `functions` holds the names of the functions that
-share a line with the copy, in the form of the `complexity` report.
+also has an `instances` list: the file, the first line, the last line, the
+`functions` and the `tokens` of each copy. `functions` holds the names of the
+functions that share a line with the copy, in the form of the `complexity`
+report. `tokens` is the number of tokens from the start to the end of the copy.
 
 A run with a baseline matches each clone group in two steps:
 
 1. A group whose fingerprint is in the baseline matches that entry. The group
    must not have more copies than the saved group: the fingerprint reads the
-   tokens of one copy, so a new identical copy keeps the fingerprint.
+   tokens of one copy, so a new identical copy keeps the fingerprint. The
+   `tokens` show the new copy, also when two copies share a line. A group with
+   a new copy is new, and its saved group matches no other group.
 2. A group whose fingerprint is not in the baseline can match a saved group
    that no fingerprint matched. Each copy of the group must be a saved copy
    after an edit. A copy is a saved copy after an edit when it is in the same
@@ -234,7 +237,7 @@ both saved groups.
 
 A saved clone can hold a block that repeats inside it. An edit of one copy can
 then give a group with more copies than the saved group. This group matches
-when its copies together have no more lines than the saved copies.
+when its copies together have no more tokens than the saved copies.
 
 A matched group counts as known, and its saved group is not stale. Thus an
 edit that changes, extends or shortens the code inside a saved clone does
@@ -246,7 +249,7 @@ A group still counts as new in these cases:
 - The group has a copy in a file or a function that the saved group does not
   have, for example a copy that grew into the next function.
 - The group has more copies than the saved group, and its copies together have
-  more lines than the saved copies. For example, a third copy inside a
+  more tokens than the saved copies. For example, a third copy inside a
   function of the saved group makes the group new.
 - The group is in the functions of a saved clone, but the saved clone has its
   own group, or the lines of the saved clone are used up. For example, an
@@ -257,9 +260,14 @@ A group still counts as new in these cases:
 
 A function name has the form of the `complexity` report: `name`, or
 `Type::name` in an `impl`. Two functions with the same name in one file, for
-example in two `impl` blocks of one type, count as one function. A baseline
-from an older version has no `instances`, so only step 1 applies, without
-the copy count. Save the baseline again to add them.
+example in two `impl` blocks of one type, count as one function.
+
+A baseline from an older version can have entries with missing fields. Save the
+baseline again to add them.
+
+- Without `instances`, only step 1 applies, without the check for a new copy.
+- Without `tokens`, the number of copies decides in step 1, and the number of
+  lines decides in step 2.
 
 The growth rule of `size` is the rule of `scripts/check-file-size.mjs` in
 fallow, applied to `.rs` files. A file over the limit must not grow, and a new

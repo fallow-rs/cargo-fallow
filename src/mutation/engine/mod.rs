@@ -5,6 +5,9 @@
 //! 3. Run the schema mutants through workers, with one switch value per process.
 //! 4. Run the rebuild mutants one by one in the scratch copy.
 
+mod schema_stage;
+mod workspace_stage;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -14,6 +17,7 @@ use std::sync::{Mutex, PoisonError, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use self::workspace_stage::WorkspacePhase;
 use crate::error::{CliError, ErrorCode};
 use crate::mutation::cache::{Cache, parts_hash, tree_hash};
 use crate::mutation::coverage::{
@@ -28,17 +32,14 @@ use crate::mutation::journal::Journal;
 use crate::mutation::kill_matrix;
 use crate::mutation::plan::{Planned, keep_rebuild_only, lines_of, rewrites_of};
 use crate::mutation::process::{Exit, cargo, offline, run_to_files, stay_offline};
-use crate::mutation::removal::{
-    Build, CompilerError, LoopResult, Removal, parse_build, render_all, run_loop,
-};
+use crate::mutation::removal::{Build, CompilerError, parse_build};
 use crate::mutation::report::{
-    Baseline, ErrorSummary, MapSource, MutantRow, RebuildInfo, RemovedMutant, SchemaInfo,
-    SchemaStatus, SelectionInfo, StopReason, WorkspaceTests, exclude,
+    Baseline, ErrorSummary, MapSource, MutantRow, RebuildInfo, SchemaInfo, SchemaStatus,
+    SelectionInfo, StopReason, WorkspaceTests, exclude,
 };
 use crate::mutation::rewrites::{FileRewrites, apply, render_probe};
 use crate::mutation::run::{Options, file_selected, millis};
-use crate::mutation::schema::Mode;
-use crate::mutation::schema_build::{SchemaWriter, read_by_build};
+use crate::mutation::schema_build::read_by_build;
 use crate::mutation::selection::{Picked, Selector, write_order};
 use crate::mutation::status::{OVERLAP, Status, Tier, Verdict, merge_retry};
 use crate::mutation::target_cache::{BuildKind, TargetState};
@@ -60,8 +61,6 @@ const BASELINE_LIMIT: Duration = Duration::from_mins(30);
 const TIMEOUT_FACTOR: u32 = 5;
 /// The shortest limit of a mutant run.
 const MIN_TIMEOUT: Duration = Duration::from_secs(20);
-/// The time limit of one baseline suite of the whole workspace.
-const WORKSPACE_BASELINE_LIMIT: Duration = Duration::from_hours(2);
 /// A rebuild of a mutant builds less than the clean build, and this share of the
 /// clean build leaves room for host load. A mutant in a `const fn` can loop in the
 /// compiler for hours, because the lint cap turns off the lint that stops it.
@@ -461,116 +460,6 @@ impl Engine<'_> {
         Ok(workspace)
     }
 
-    /// Runs each mutant that the tests of the package do not detect against the tests
-    /// of each workspace member.
-    ///
-    /// The tests of the package are fast and the coverage map holds them, so they run
-    /// first. A workspace can hold many tests, and such a run needs one build of each
-    /// test binary, so only the remaining mutants get this run. A schema build runs
-    /// these mutants with no further compile.
-    fn workspace_stage(
-        &self,
-        phase: &WorkspacePhase<'_>,
-        (schema_jobs, rebuild_jobs): (Vec<Job>, Vec<Job>),
-        rows: &mut [MutantRow],
-    ) -> io::Result<(WorkspaceTests, Option<StopReason>)> {
-        let start = Instant::now();
-        let open = |job: &Job| {
-            let row = &rows[job.row];
-            matches!(row.status, Status::Survived)
-                || (row.status == Status::NoCoverage && row.reason.as_deref() == Some(NO_TEST))
-        };
-        let schema_jobs: Vec<Job> = schema_jobs.into_iter().filter(&open).collect();
-        let rebuild_jobs: Vec<Job> = rebuild_jobs.into_iter().filter(&open).collect();
-        let mut info = WorkspaceTests::default();
-        if schema_jobs.is_empty() && rebuild_jobs.is_empty() {
-            return Ok((info, None));
-        }
-        self.progress("building the tests of the workspace");
-        let ws_pkgs = self.target_state.package_and_dependents();
-        self.target_state
-            .switch(BuildKind::Clean, &ws_pkgs, "clean-for-ws-clean")?;
-        let select = ["--workspace".to_owned()];
-        let clean_tree = TestTree {
-            select: &select,
-            ..phase.clean
-        };
-        let build_start = Instant::now();
-        let clean_meta = prepare_or_error(clean_tree, "workspace-clean")?;
-        let rebuild_limit = rebuild_limit(build_start.elapsed()).max(phase.rebuild_limit);
-        let spec = RunSpec {
-            label: "workspace-clean".to_owned(),
-            limit: WORKSPACE_BASELINE_LIMIT,
-            ..RunSpec::new(self.options.jobs)
-        };
-        self.progress("running the baseline of the workspace");
-        let clean = baseline_with(clean_tree, &clean_meta, &spec)?;
-        info.failures = failures(&clean).into_iter().collect();
-        let no_tests = BTreeSet::new();
-        let mut clean_setup =
-            self.clean_setup(clean_tree, clean_meta, &clean, &no_tests, rebuild_limit)?;
-        clean_setup.order = None;
-        clean_setup.retry_a_pass = false;
-        let schema_tree = TestTree {
-            select: &select,
-            ..phase.schema
-        };
-        let schema_part = if phase.schema_compiled && !schema_jobs.is_empty() {
-            self.target_state
-                .switch(BuildKind::Schema, &ws_pkgs, "clean-for-ws-schema")?;
-            let meta = prepare_or_error(schema_tree, "workspace-schema")?;
-            let spec = RunSpec {
-                label: "workspace-schema".to_owned(),
-                ..spec
-            };
-            let run = baseline_with(schema_tree, &meta, &spec)?;
-            let mut setup = self.schema_tier(schema_tree, meta, &clean, &run, &no_tests)?;
-            setup.order = None;
-            setup.retry_a_pass = false;
-            Some((setup, run))
-        } else {
-            None
-        };
-        let mut unused = SchemaInfo::default();
-        let (schema_jobs, rebuild_jobs) = self.move_jobs_of_lost_tests(
-            (schema_jobs, rebuild_jobs),
-            schema_part.as_ref().map(|(_, run)| (&clean, run)),
-            None,
-            rows,
-            &mut unused,
-        );
-        let before = rows.to_vec();
-        // A job that a stop leaves out stays `pending` and gets its package row back.
-        for job in schema_jobs.iter().chain(&rebuild_jobs) {
-            rows[job.row].status = Status::Pending;
-        }
-        let state = RunState {
-            selector: None,
-            journal: None,
-        };
-        let mut stopped = match &schema_part {
-            Some((setup, _)) => self.run_schema_jobs(&schema_jobs, setup, state, rows)?,
-            None => None,
-        };
-        if stopped.is_none() {
-            stopped = self.run_rebuild_jobs(&rebuild_jobs, &clean_setup, state, rows)?;
-        }
-        for job in schema_jobs.iter().chain(&rebuild_jobs) {
-            let (row, package_row) = (&mut rows[job.row], &before[job.row]);
-            if row.status == Status::Pending {
-                row.clone_from(package_row);
-                continue;
-            }
-            row.tests_run += package_row.tests_run;
-            info.mutants_run += 1;
-            if matches!(row.status, Status::Killed | Status::Timeout) {
-                info.detected += 1;
-            }
-        }
-        info.elapsed_ms = millis(start.elapsed());
-        Ok((info, stopped))
-    }
-
     fn clean_stage(&self, tree: TestTree<'_>) -> Result<(BuildMeta, TestRun), CliError> {
         self.target_state
             .prepare()
@@ -896,140 +785,6 @@ impl Engine<'_> {
             .with_help("Fix the tests, then run the command again."));
         }
         Ok(())
-    }
-
-    fn schema_stage(&self, package: &Path, candidates: usize) -> io::Result<SchemaStage> {
-        let source_bytes = self.files.iter().map(|file| file.original.len()).sum();
-        let mut info = SchemaInfo {
-            status: SchemaStatus::NoSites,
-            source_bytes,
-            schema_bytes: source_bytes,
-            candidates,
-            kept: candidates,
-            probe_verified: true,
-            ..SchemaInfo::default()
-        };
-        if candidates == 0 {
-            return Ok(SchemaStage {
-                info,
-                ..SchemaStage::default()
-            });
-        }
-        self.target_state
-            .switch_package(BuildKind::Schema, "clean-for-schema")?;
-        let mut writer = SchemaWriter::new(self.files, &self.dirs.schema);
-        let result = self.removal_loop(&mut writer, package, &mut info)?;
-        info.round_log.clone_from(&result.log);
-        info.last_errors = summarize(&result.last_errors);
-        info.kept = result.kept.len();
-        info.kept_under_cfg = self.count_under_cfg(&result.kept);
-        info.removed = result
-            .removed
-            .iter()
-            .map(|removal| self.removed_row(removal))
-            .collect();
-        let removed = result
-            .removed
-            .iter()
-            .map(|removal| (removal.id, removal.message.clone()))
-            .collect();
-        let Some(rounds) = result.rounds else {
-            info.status = SchemaStatus::NeverCompiled;
-            info.rounds = -1;
-            return Ok(SchemaStage {
-                info,
-                removed,
-                never_compiled: true,
-                ..SchemaStage::default()
-            });
-        };
-        info.status = SchemaStatus::Compiled;
-        info.rounds = i64::from(rounds);
-        let probed = read_by_build(&result.kept, |left| {
-            writer.write(&render_all(self.files, left, Mode::Probe))?;
-            self.compile(package, &self.dirs.target, "probe")
-        })?;
-        writer.write(&render_all(self.files, &result.kept, Mode::Schema))?;
-        info.kept_compile_checked = probed.read.len();
-        info.probe_verified = probed.verified;
-        let unread: BTreeSet<u64> = if probed.verified {
-            result.kept.difference(&probed.read).copied().collect()
-        } else {
-            BTreeSet::new()
-        };
-        Ok(SchemaStage {
-            info,
-            unread,
-            removed,
-            never_compiled: false,
-        })
-    }
-
-    fn count_under_cfg(&self, kept: &BTreeSet<u64>) -> usize {
-        self.files
-            .iter()
-            .flat_map(|file| {
-                file.found
-                    .sites
-                    .iter()
-                    .filter(|site| file.under_cfg || site.under_cfg)
-            })
-            .flat_map(|site| &site.mutants)
-            .filter(|mutant| kept.contains(&mutant.id))
-            .count()
-    }
-
-    fn removed_row(&self, removal: &Removal) -> RemovedMutant {
-        let found = self.files.iter().find_map(|file| {
-            file.found.sites.iter().find_map(|site| {
-                site.mutants
-                    .iter()
-                    .find(|mutant| mutant.id == removal.id)
-                    .map(|mutant| (file, site, mutant))
-            })
-        });
-        RemovedMutant {
-            id: id_text(removal.id),
-            file: found.map_or_default(|(file, _, _)| file.path.clone()),
-            line: found.map_or(0, |(file, site, _)| {
-                file.original[..site.report_range().start]
-                    .matches('\n')
-                    .count()
-                    + 1
-            }),
-            replacement: found.map_or_default(|(_, _, mutant)| {
-                mutant
-                    .text
-                    .clone()
-                    .unwrap_or_else(|| mutant.replacement.to_owned())
-            }),
-            round: removal.round,
-            how: removal.how,
-            code: removal.code.clone(),
-            message: removal.message.clone(),
-        }
-    }
-
-    fn removal_loop(
-        &self,
-        writer: &mut SchemaWriter<'_>,
-        package: &Path,
-        info: &mut SchemaInfo,
-    ) -> io::Result<LoopResult> {
-        let mut round = 0_u32;
-        let mut failed = None;
-        let result = run_loop(self.files, |rendered| {
-            round += 1;
-            let compiled = writer.write(rendered).and_then(|bytes| {
-                info.schema_bytes = bytes;
-                self.compile(package, &self.dirs.target, &format!("round-{round:02}"))
-            });
-            compiled.unwrap_or_else(|err| {
-                failed = Some(err);
-                Build::default()
-            })
-        });
-        failed.map_or(Ok(result), Err)
     }
 
     fn compile(&self, package: &Path, target: &Path, label: &str) -> io::Result<Build> {
@@ -1786,24 +1541,6 @@ const NO_TEST: &str = "no test executes this line";
 /// data, so a pass does not show that they execute the mutant.
 const NO_TEST_BUT_DOCTESTS: &str =
     "no nextest test executes this line, and the doctests pass with the mutant";
-
-/// The trees of the run against the tests of the workspace.
-struct WorkspacePhase<'a> {
-    schema: TestTree<'a>,
-    clean: TestTree<'a>,
-    schema_compiled: bool,
-    rebuild_limit: Duration,
-}
-
-/// Builds the test binaries of a tree. A build error stops the stage.
-fn prepare_or_error(tree: TestTree<'_>, label: &str) -> io::Result<BuildMeta> {
-    prepare(tree, label)?.map_err(|failure| {
-        io::Error::other(format!(
-            "the tests of the workspace do not build: {}",
-            detail(&failure)
-        ))
-    })
-}
 
 /// The selected tests of one tier and optional extra doctests, as the kill matrix names them.
 fn covering_of(p: &Picked, s: &TierRun<'_>, extra: Option<&TierRun<'_>>) -> Option<Vec<String>> {

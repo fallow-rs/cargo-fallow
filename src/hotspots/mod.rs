@@ -303,8 +303,10 @@ pub fn attach(
 
 /// The hotspots of the scored files, sorted by score, the highest first, then
 /// by path. A file needs `min_commits` commits in the window, and some
-/// complexity: a file with no branch is not a hotspot. `window` is the start
-/// and the end of the history window, in seconds since the Unix epoch.
+/// complexity: a file with no function is not a hotspot. A file with no branch
+/// can be a hotspot, because each function has a cyclomatic complexity of at
+/// least 1. `window` is the start and the end of the history window, in seconds
+/// since the Unix epoch.
 pub fn hotspots(
     scores: &[FileScore],
     churn: &churn::Churn,

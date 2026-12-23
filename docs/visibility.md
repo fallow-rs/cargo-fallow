@@ -254,8 +254,8 @@ A `change-visibility` action of a finding has `auto_fixable: true`, and
   `test_only: true`, because a smaller keyword makes the compiler report dead
   code. Put `#[cfg(test)]` on an item that only tests use;
 - the action of a name in a `pub use` with a `{...}` group, because the keyword
-  applies to each name of the group. Move the name to its own
-  `pub(crate) use`;
+  applies to each name of the group. For an `unnecessary-public` finding with
+  `test_only: false`, move the name to its own `pub(crate) use`;
 - the action of each undecided candidate.
 
 `undecided` lists the candidates that are used only by a name match without a

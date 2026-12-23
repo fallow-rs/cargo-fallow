@@ -46,8 +46,9 @@ cargo fallow fix --yes --only visibility   # only the visibility edits
   line does not put the edit at the wrong place.
 - The command does not change a `pub use` with a `{...}` group, because the
   keyword applies to each name of the group. Such a finding has
-  `auto_fixable: false` and counts in `skipped`. To fix it by hand, move the
-  name to its own `pub(crate) use`.
+  `auto_fixable: false` and counts in `skipped`. To fix an
+  `unnecessary-public` finding with `test_only: false` by hand, move the name
+  to its own `pub(crate) use`.
 - When a `pub use` has a finding, the analysis does not report the target of
   that `pub use` in the same run. Each change is then valid together with the
   other changes. The next run reports the target.

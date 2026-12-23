@@ -673,24 +673,34 @@ mod tests {
     }
 }
 ";
-    let run = run(&[("src/lib.rs", lib)], &["--tier", "all"]);
-    let report = &run.report;
-    assert_eq!(run.code, Some(0), "{}", run.stderr);
-    let off: Vec<&Value> = run
-        .mutants()
-        .iter()
-        .filter(|mutant| mutant["line"] == 7)
-        .collect();
-    // `==` in the schema tier, and two return values in the rebuild tier.
-    assert_eq!(off.len(), 3, "{report}");
-    for mutant in off {
-        assert_eq!(mutant["status"], "no_coverage", "{report}");
-        assert!(
-            mutant["reason"]
-                .as_str()
-                .is_some_and(|reason| reason.contains("no build reads")),
-            "{report}"
-        );
+    // `==` and two return values, and only `==` with `--tier schema`. With
+    // `--no-schema` and no line data, only the probe finds that no build reads them.
+    let cases: [(&[&str], usize); 3] = [
+        (&["--tier", "all"], 3),
+        (&["--tier", "all", "--no-schema", "--no-selection"], 3),
+        (&["--tier", "schema", "--no-schema", "--no-selection"], 1),
+    ];
+    for (flags, count) in cases {
+        let run = run(&[("src/lib.rs", lib)], flags);
+        let report = &run.report;
+        assert_eq!(run.code, Some(0), "{}", run.stderr);
+        assert_eq!(report["rebuild"]["probe_verified"], true, "{report}");
+        let (off, built): (Vec<&Value>, Vec<&Value>) =
+            run.mutants().iter().partition(|mutant| mutant["line"] == 7);
+        assert_eq!(off.len(), count, "{flags:?}: {report}");
+        for mutant in off {
+            assert_eq!(mutant["status"], "no_coverage", "{flags:?}: {report}");
+            assert!(
+                mutant["reason"]
+                    .as_str()
+                    .is_some_and(|reason| reason.contains("no build reads")),
+                "{flags:?}: {report}"
+            );
+        }
+        assert_eq!(built.len(), count, "{flags:?}: {report}");
+        for mutant in built {
+            assert_ne!(mutant["status"], "no_coverage", "{flags:?}: {report}");
+        }
     }
 }
 

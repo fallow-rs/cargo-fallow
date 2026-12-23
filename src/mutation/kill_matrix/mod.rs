@@ -176,8 +176,12 @@ impl Scope {
             reasons.push("the run held only the mutants of `--in-diff`".to_owned());
         }
         match self.tier {
-            TierChoice::Schema => reasons.push("the run held only the schema tier".to_owned()),
-            TierChoice::Rebuild => reasons.push("the run held only the rebuild tier".to_owned()),
+            TierChoice::Schema => {
+                reasons.push("the run held only the mutants of `--tier schema`".to_owned());
+            }
+            TierChoice::Rebuild => {
+                reasons.push("the run held only the mutants of `--tier rebuild`".to_owned());
+            }
             TierChoice::All => {}
         }
         match self.stopped_by {

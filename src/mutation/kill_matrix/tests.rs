@@ -309,14 +309,14 @@ fn a_run_of_part_of_the_package_or_with_no_second_look_withholds_the_candidates(
                 tier: TierChoice::Schema,
                 ..WHOLE
             },
-            "the run held only the schema tier",
+            "the run held only the mutants of `--tier schema`",
         ),
         (
             Scope {
                 tier: TierChoice::Rebuild,
                 ..WHOLE
             },
-            "the run held only the rebuild tier",
+            "the run held only the mutants of `--tier rebuild`",
         ),
         (
             Scope {

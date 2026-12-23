@@ -32,11 +32,11 @@ cargo fallow tests map --features my-feature
 ```
 
 The command builds the workspace with `-C instrument-coverage` in its own target
-folder, `target/fallow/tests/target`. Then it runs one `cargo nextest run
---workspace`. A target runner gives each test process its own profile folder,
-so one parallel run gives the data of each test. A spawned binary of the
-workspace writes its profile to the same folder, so the map also sees the code
-that an integration test runs in a child process.
+folder, `target/fallow/tests/<workspace key>/target`. Then it runs one
+`cargo nextest run --workspace`. A target runner gives each test process its own
+profile folder, so one parallel run gives the data of each test. A spawned
+binary of the workspace writes its profile to the same folder, so the map also
+sees the code that an integration test runs in a child process.
 
 After each test, the runner keeps only the names of the functions that ran,
 and deletes the raw profiles. One `llvm-cov export` of each binary then gives
@@ -65,7 +65,8 @@ A child process that a test starts with an empty environment does not see
 `LLVM_PROFILE_FILE`. It writes its profile as `default*.profraw` in its working
 folder, and the map does not get its lines. Each test that runs in that folder
 while such a file appears stays in the map with no data. The build deletes these
-files and reports their number as `lost_profiles`. To keep the data, give the
+files and reports their number as `lost_profiles`. It looks only in the workspace
+root and in the package folders. To keep the data, give the
 child the `LLVM_PROFILE_FILE` value of the test, also after `env_clear()`.
 
 ## Select the tests
@@ -94,12 +95,13 @@ tests:
 | A line in a `const fn`, whose result can be a constant that the compiler computes | Each test of the package and of each package that depends on it |
 | A new, deleted, renamed or copied file, a file with no line data in `git diff`, or a file that is not Rust | Each test of the package and of each package that depends on it. A rename selects the package of each side. |
 | `Cargo.lock`, the root `Cargo.toml`, a toolchain file, a Cargo config file, also in a parent folder of the workspace | Each test |
-| A file outside each package | Each test, unless an input rule names the file |
-| Any change | Each test that has no data in the map |
+| A file in the workspace, outside each package | Each test, unless an input rule names the file |
+| Another file of the repository, outside the workspace root | No test |
+| Any change, or no change | Each test that has no data in the map |
 
-A change to a function also selects each test that enters a closure or other
-function inside it. A closure can change the code of the function around it
-without a call.
+A changed line in a closure or a nested function selects the tests of that
+function and of the function around it. A changed line outside the closure does
+not select a test that runs only the closure.
 
 A package depends on another package through `[dependencies]` or
 `[build-dependencies]`. A package with a `[dev-dependencies]` entry on one of
@@ -145,9 +147,10 @@ both documents.
 
 - `0`: the command ran.
 - `2`: an error. `CARGO_FALLOW_NO_TEST_MAP` means that no cached map has a
-  commit that `HEAD` contains. `CARGO_FALLOW_TEST_MAP_FAILED` means that the
-  instrumented build or a tool failed. `tests map` on a working tree with
-  changes gives `CARGO_FALLOW_INVALID_ARGUMENT`.
+  commit that `HEAD` contains, or that the command cannot read the cached map.
+  `CARGO_FALLOW_TEST_MAP_FAILED` means that the instrumented build or a tool
+  failed. `tests map` on a working tree with changes gives
+  `CARGO_FALLOW_INVALID_ARGUMENT`.
 
 ## Limits
 

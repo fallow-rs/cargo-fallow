@@ -63,8 +63,9 @@ of `used_by`) and `via`, which is one of these values:
 output of a macro crate such as `serde_derive` uses the dependency) or
 `include` (an `include!` call that cargo-fallow cannot read). The `used`
 field of a declaration is `true` when the code of its package uses the
-dependency. `findings` lists the `deps` findings of the dependency.
-`skipped` lists the declaring packages that the check skipped.
+dependency. `findings` lists the `deps` findings of the dependency, except
+`feature-unification-drift`. `skipped` lists the declaring packages that the
+check skipped.
 
 For `dupes --trace <FINGERPRINT>`, give the `fingerprint` of a clone group.
 Use the same `--mode`, `--min-tokens` and `--min-lines` as the run that

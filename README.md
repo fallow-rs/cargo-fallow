@@ -271,16 +271,17 @@ the test selection and the limits.
 
 ## What cargo-fallow guarantees
 
-- If the source does not change, the report does not change. Finding ids do
-  not use line numbers, so an edit above a finding keeps its id.
+- If the source does not change, the report does not change. Most finding ids
+  do not use line numbers, so an edit above such a finding keeps its id. The id
+  of a `code-duplication` or a `stale-suppression` finding uses its line.
 - When cargo-fallow cannot tell from the syntax if code uses an item, it
   counts the item as used. Examples are a method call on an unknown type, a
   name in macro tokens, and an `include!` from `OUT_DIR`.
 - A `check` run does not change `Cargo.lock`, also when `deps` resolves the
   dependencies.
 - cargo-fallow parses each file on a thread with a stack sized for that file,
-  so a deeply nested file cannot crash the run. A file that does not parse
-  fails the `parse-error` gate.
+  so a deeply nested file cannot crash the run. A target root file that does
+  not parse fails the `parse-error` gate.
 - Each JSON document matches the [JSON Schema](docs/output-schema.json). A test
   in CI fails when a report and the schema differ.
 - cargo-fallow computes finding ids and the health score the same way as
@@ -292,11 +293,11 @@ In a script or a coding agent, add `--format json --quiet`. `--quiet` hides
 only the progress lines on stderr. The format sets the report on stdout. Each
 command then writes one JSON document to stdout:
 
-- `kind` is the name of the command, and `schema_version` is the version of
-  the document shape.
-- Each finding has `id`, `check`, `rule`, `severity`, `location` and an
-  `actions[]` array. When `auto_fixable` is `true`, `cargo fallow fix` can
-  apply the action.
+- `kind` is the name of the document, and `schema_version` is the version of
+  the document shape. `init` has no `schema_version`, and `explain` has neither.
+- Each finding of `check` has `id`, `check`, `rule`, `severity`, `location` and
+  an `actions[]` array. A single command has its own finding fields. When
+  `auto_fixable` is `true`, `cargo fallow fix` can apply the action.
 - With `--explain`, the document has a `_meta.rules` object. It gives the
   meaning and the fix of each rule that has a finding.
 - `cargo fallow schema` prints the JSON Schema of each document.

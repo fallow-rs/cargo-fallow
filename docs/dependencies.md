@@ -49,7 +49,7 @@ To resolve the dependencies, the command runs `cargo metadata` with all
 features and without `--no-deps`. The resolve gives the library name and the
 `links` key of each dependency. Cargo can use the network for the resolve. To
 prevent network access, use `--offline` or `--frozen`. Each command that
-reads the workspace accepts the three flags, but only `deps`, `check`, `fix`
+analyzes the workspace accepts the three flags, but only `deps`, `check`, `fix`
 and `init` resolve the dependencies.
 
 After the run, `Cargo.lock` is the same as before the run. If Cargo created a
@@ -75,7 +75,8 @@ Each finding has the fields `package`, `manifest_path`, `line`, `section`,
 rename) and `actions`. `cargo fallow fix` applies each action with
 `auto_fixable: true`. Some `error` findings need a decision from a person (see
 [Fix](fix.md#fix)). Their actions have `auto_fixable: false`, and so do the
-actions of each warning.
+actions of each rule with the severity `warn` in this table. A level in
+`[workspace.metadata.fallow.rules]` does not change `auto_fixable`.
 
 The `error-severity-findings` gate counts the `error` findings only. The gate
 fails the run only when you give `--fail-on-issues`.
@@ -228,10 +229,10 @@ The rule judges only the features that no user outside the workspace can
 turn on: the features of a package with `publish = false`. A package that a
 registry can publish gets no finding, because users can turn on its
 features with a dependency entry or with `cargo install --features`. A
-library in `exclude-crates` of `[workspace.metadata.fallow.visibility]` gets
-no finding either. A feature with a value, for example `["dep:serde"]` or
-`["log/std"]`, turns on a dependency or a feature, so the rule does not
-report it.
+library in `exclude-crates` or `public-crates` of
+`[workspace.metadata.fallow.visibility]` gets no finding either. A feature with
+a value, for example `["dep:serde"]` or `["log/std"]`, turns on a dependency or
+a feature, so the rule does not report it.
 
 A feature gets credit when one of these names it:
 

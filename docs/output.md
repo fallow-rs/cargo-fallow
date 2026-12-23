@@ -23,8 +23,9 @@ describes the output of `mutants`.
 - `sarif`: a SARIF 2.1.0 log on stdout, with one run. The results, the rules
   and the gate notifications come from the SARIF log of each check.
 - `codeclimate`: a JSON array with one CodeClimate issue for each finding, for
-  the code quality report of GitLab. Each command has this format. The
-  [GitLab CI template](gitlab.md) writes it for the merge request widget.
+  the code quality report of GitLab. Each command that reports findings has this
+  format. The [GitLab CI template](gitlab.md) writes it for the merge request
+  widget.
 - `compact`: one line for each finding, `path:line:col: rule: message`, for
   grep and for agents. A finding with no column has `path:line: rule: message`,
   and a finding with no line has `path: rule: message`. A line break in a
@@ -78,16 +79,18 @@ different, but GitHub shows the same result. When the run has an error,
 `github-annotations` writes an `::error` command, and `github-summary` writes
 a short summary.
 
-All commands have the `compact`, `markdown`, `github-annotations` and
-`github-summary` formats, with two exceptions: `fix` and `mutants --inspect`.
-These two exit 2 with any of the four formats. A `mutants --list` run has no
-findings, so these formats show no mutant.
+Each static check, `check`, `api` and `mutants` have the `compact`, `markdown`,
+`github-annotations` and `github-summary` formats. The other commands do not
+have them. `--trace`, `mutants --inspect` and `mutants --from-report` have only
+`human` and `json`, and exit 2 with another format. A `mutants --list` run has
+no findings, so these formats show no mutant.
 
 A finding `id` and a CodeClimate `fingerprint` have the same value. The value
 is 16 hex digits of an FNV-1a hash of the check, the rule and the identity of
 the finding. Where a name is unique, the identity uses the name, for example
 the dependency key, or the crate and the item path. Because of this, an edit
-above a finding does not change its id. The JavaScript CLI uses the same hash.
+above such a finding does not change its id. The id of a `code-duplication`
+or a `stale-suppression` finding uses its line. The JavaScript CLI uses the same hash.
 
 The gates of `check` are the gates of the checks that ran: `parse-error`,
 `error-severity-findings` (deps), `unused-files` (files),
@@ -105,9 +108,9 @@ example, a `code-duplication` finding with the `error` severity counts for
 while the report has `error` findings of other checks.
 
 cargo-fallow parses each target root file on a separate thread. The stack
-size of that thread comes from the file length, so deep nesting does not
-crash the run. When a file needs more stack than cargo-fallow can reserve, the
-file counts for the `parse-error` gate with `reason: "nesting-too-deep"`.
+size of that thread comes from the nesting depth of the file, so deep nesting
+does not crash the run. When a file nests too deep to parse, the file counts
+for the `parse-error` gate with `reason: "nesting-too-deep"`.
 
 A target root file that is not valid UTF-8 text is not a parse error.
 cargo-fallow writes a warning to stderr, and the `parse-error` gate does not
@@ -125,13 +128,17 @@ In the other formats, it writes the error to stderr.
 
 - Each `document-<name>` definition describes one document. There is one for
   the report of each command (`check`, `deps`, `fix`, `visibility`, `files`,
-  `boundaries`, `size`, `complexity`, `dupes` and `mutants`). The others are
-  the inspect report of `mutants --inspect` (`mutants-inspect`), the baseline
-  file (`baseline`), the reports of `hooks install` and `hooks uninstall`
-  (`hooks`), `hooks status` (`hooks-status`), `agent install` and
-  `agent uninstall` (`agent`), `agent status` (`agent-status`), and the error document
-  (`error`).
-- Each report has `schema_version` 1. When a change removes a field or changes
+  `boundaries`, `size`, `complexity`, `dupes`, `api`, `mutants`, `explain` and
+  `init`). The others are the traces of `--trace` (`visibility-trace`,
+  `deps-trace` and `dupes-trace`), the inspect report of `mutants --inspect`
+  (`mutants-inspect`), the reports of `tests map` (`tests-map`) and
+  `tests select` (`tests-select`), the baseline file (`baseline`), the snapshot
+  of `check --save-snapshot` (`health-snapshot`), the reports of `hooks install`
+  and `hooks uninstall` (`hooks`), `hooks status` (`hooks-status`),
+  `agent install` and `agent uninstall` (`agent`), `agent status`
+  (`agent-status`), and the error document (`error`).
+- Each document has `schema_version` 1, except those of `init` and `explain`
+  and the error document. When a change removes a field or changes
   the type of a field, the maintainers increment the version of that report.
 - A test generates the schema and compares it with the file. When a report
   changes and the schema file does not, CI fails. To write the file again, run

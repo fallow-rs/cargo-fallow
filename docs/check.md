@@ -96,16 +96,17 @@ Rust functions are longer than JavaScript functions, so the `unit_size`
 weight is 0.2, not 0.5. [`docs/health-score.md`](health-score.md) has the
 corpus data for this weight.
 
-The code rounds each input to one decimal before it applies the weight. It
-rounds each penalty again after the weight. When a check did not run, it gives
-no penalty, and `penalties` has no key for that check. The `metrics` object
-has the inputs.
+The code rounds each input, except the duplication percentage, to one decimal
+before it applies the weight. It rounds each penalty again after the weight.
+When a check did not run, it gives no penalty, and `penalties` has no key for
+that check. The `metrics` object has the inputs.
 
 Some code does not count:
 
 - The function count of `size` leaves out the files in the `exclude` list of
   `size`. The function count of `complexity` leaves out the files in the
   `exclude` list of `complexity`.
+- An `unused-workspace-dependency` finding does not count for `unused_deps`.
 - The `pub` items of a crate in `exclude-crates` of `visibility`, and of a
   library whose items are an external API, do not count. Without
   `public-crates`, that is each library that a registry can publish.
@@ -131,7 +132,9 @@ measures, the least maintainable first. Each entry has `path`,
 `maintainability_index`, `complexity_density` (the cyclomatic complexity of
 all functions per line), `total_cyclomatic`, `total_cognitive`,
 `function_count` and `lines`. A run with the visibility check adds
-`dead_code_ratio`: the `dead-public` findings per `pub` item of the file.
+`dead_code_ratio`: the `dead-public` findings per `pub` item of the file. A run
+with `--changed-since`, `--package`, a baseline, or a `kinds` list without
+`dead-public` does not add it.
 
 ```text
 maintainability_index = 100 - density x 30 x min(lines / 50, 1) - dead_code_ratio x 20
@@ -144,17 +147,17 @@ term. The Rust formula leaves it out.
 first. The run reads `git log --numstat` for the `--since` window, without
 merge commits. A commit of 90 days ago counts half, so `weighted_commits`
 favors recent work. A file needs `--min-commits` commits and some complexity:
-a file with no branch is not a hotspot. The score is the
-weighted commits times the complexity density, each divided by the largest
-value of the ranked files, on a scale of 0 to 100. Each entry has `path`,
-`score`, `commits`, `weighted_commits`, `lines_added`, `lines_deleted`,
-`complexity_density` and `trend`. The trend compares the commits in the newer
-half of the `--since` window with the commits in the older half:
-`accelerating` over 1.5 times, `cooling` under 0.67 times, else `stable`. A
-month counts 30 days. A path can hold any character, because the run reads
-the git log with NUL separators.
-`hotspot_summary` has `since`, `min_commits`, `files_analyzed`,
-`files_excluded` and `shallow_clone`.
+a file with no function is not a hotspot. The score is the weighted commits
+times the complexity density, each divided by the largest value of the ranked
+files, on a scale of 0 to 100. Each entry has `path`, `score`, `commits`,
+`weighted_commits`, `lines_added`, `lines_deleted`, `complexity_density` and
+`trend`. The trend compares the commits in the newer half of the `--since`
+window with the commits in the older half: `accelerating` over 1.5 times,
+`cooling` under 0.67 times, else `stable`. When the older half has no commit,
+two or more commits in the newer half give `accelerating`, and one commit gives
+`stable`. A month counts 30 days. A path can hold any character, because the run
+reads the git log with NUL separators. `hotspot_summary` has `since`,
+`min_commits`, `files_analyzed`, `files_excluded` and `shallow_clone`.
 
 A shallow clone has a cut history, so the run gives a warning and no hotspot.
 In GitHub Actions, use `fetch-depth: 0`.

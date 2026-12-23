@@ -275,11 +275,12 @@ names `release.yml` and the environment `release`.
 ## The package
 
 `include` in `Cargo.toml` limits the package to the source under `src/`, the
-manifest, the lock file, `LICENSE`, `README.md` and `CHANGELOG.md`. Test
-fixtures, the fuzz crate, corpus data, the changelog fragments and repository
-tools are not in the package. `scripts/check-package.mjs` reads the output of
-`cargo package --list`. The script fails when it finds a file outside that
-list, a missing required file, or a file over 128 KiB.
+manifest, the lock file, `skills/cargo-fallow/SKILL.md`, `LICENSE`, `README.md`
+and `CHANGELOG.md`. Test fixtures, the fuzz crate, corpus data, the changelog
+fragments and repository tools are not in the package.
+`scripts/check-package.mjs` reads the output of `cargo package --list`. The
+script fails when it finds a file outside that list, a missing required file, or
+a file over 128 KiB.
 
 The `Package` CI job runs on each pull request:
 

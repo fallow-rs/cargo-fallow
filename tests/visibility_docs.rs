@@ -214,3 +214,25 @@ fn a_type_in_a_vis_macro_or_a_public_macro_call_gets_no_finding() {
     let (found, _) = findings(&dir, &[]);
     assert_eq!(found, set(&[]));
 }
+
+/// Only rustdoc compiles an item under `cfg(doctest)`, for the code blocks of
+/// its documentation. The removal of the item would remove those tests.
+#[test]
+fn an_item_that_exists_only_for_doc_tests_gets_no_finding() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        (
+            "mid/src/lib.rs",
+            "pub fn run() {}\n\
+             #[doc = include_str!(\"../README.md\")]\n#[cfg(doctest)]\npub struct ReadmeDoctests;\n\
+             #[cfg(all(doctest, feature = \"std\"))]\npub struct FeatureDoctests;\n\
+             #[cfg(any(doctest))]\npub mod guide;\n\
+             #[cfg(any(doctest, feature = \"std\"))]\npub struct Dead;\n",
+        ),
+        ("mid/src/guide.rs", "pub struct GuideDoctests;\n"),
+        ("mid/README.md", "# mid\n"),
+    ]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(found, set(&["dead-public Dead"]));
+    assert_eq!(undecided, set(&[]));
+}

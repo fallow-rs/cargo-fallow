@@ -25,10 +25,11 @@ use std::thread;
 use crate::files::{FileScans, Scan, scan_file, skips_the_parse};
 use crate::gates::parse_edition;
 use crate::graph::extract::{
-    Binding, CodeInclude, DocInclude, FileFacts, ItemFlags, ItemKind, Origin, RawRef, RefKind, Vis,
-    doc_refs_of_markdown, extract, extract_and,
+    Binding, CodeInclude, DocInclude, FileFacts, ItemFlags, ItemKind, Origin, RawItem, RawRef,
+    RefKind, Vis, doc_refs_of_markdown, extract, extract_and,
 };
-use crate::modules::{SkippedFile, TargetRoot, normalize, walk};
+use crate::macro_modules::folder_files;
+use crate::modules::{SkippedFile, TargetRoot, Visit, normalize, walk};
 use crate::parse::Edition;
 use crate::structure::source::{has_generated_marker, is_generated};
 use crate::workspace::{Link, LinkKind, Member, Target, Workspace};
@@ -502,11 +503,12 @@ fn parse_target(root: &Path, target: &Target, want_scan: bool) -> CrateFiles {
         // The `files` walk gives no parse to a file that it skips, so its scan
         // of such a file is empty.
         let skip = want_scan && skips_the_parse(&source, generated);
-        let (facts, scan) = extract_and(&source, visit.edition, |file| {
+        let (mut facts, scan) = extract_and(&source, visit.edition, |file| {
             (want_scan && !skip).then(|| scan_file(file, &visit.path))
         })
         .map_err(|outcome| format!("the parse failed: {outcome:?}"))?;
         let scan = if skip { Some(Scan::default()) } else { scan };
+        declare_folders(root, visit, &mut facts);
         let modules = facts.modules.clone();
         Ok((
             ParsedFile {
@@ -526,6 +528,20 @@ fn parse_target(root: &Path, target: &Target, want_scan: bool) -> CrateFiles {
         files: walked.files,
         skipped: walked.skipped,
         unreached: walked.unreached,
+    }
+}
+
+/// Adds a module for each file that an `automod::dir!` call of the file
+/// declares.
+fn declare_folders(root: &Path, visit: &Visit, facts: &mut FileFacts) {
+    for (template, folder) in std::mem::take(&mut facts.module_folders) {
+        for decl in folder_files(root, visit, &folder) {
+            facts.items.push(RawItem {
+                name: decl.name.clone(),
+                ..template.clone()
+            });
+            facts.modules.push(decl);
+        }
     }
 }
 
@@ -726,7 +742,15 @@ fn add_items(
             child.extend(raw.inline.iter().cloned());
             child.push(raw.name.clone());
             let child_id = module_id(graph, by_path, &child);
-            graph.modules[child_id].item = Some(id);
+            // A test build can declare the module a second time, with a mock
+            // file. The module is then not test code.
+            let mock = raw.test_only
+                && graph.modules[child_id]
+                    .item
+                    .is_some_and(|known| !graph.items[known].test_only);
+            if !mock {
+                graph.modules[child_id].item = Some(id);
+            }
             child_id
         });
         graph.items.push(Item {

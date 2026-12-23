@@ -169,3 +169,93 @@ fn a_doc_test_name_credit_and_a_normal_one_share_a_group() {
     let (found, _) = findings(&dir, &[]);
     assert_eq!(found, set(&[]));
 }
+
+/// A file behind `cfg_x! { mod name; }` holds uses and items as each other
+/// file does. The `mod` item in the macro tokens gets no finding, because the
+/// macro can need its keyword.
+#[test]
+fn a_module_that_a_macro_call_declares_gives_uses_and_findings() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::runtime::run(); }\n"),
+        (
+            "mid/src/lib.rs",
+            "mod util;\ncfg_rt! {\n    pub mod runtime;\n    pub mod idle;\n    pub(crate) mod local;\n}\n",
+        ),
+        (
+            "mid/src/util.rs",
+            "pub(crate) fn shared() {}\npub(crate) fn own() {}\npub(crate) fn call() { own(); }\n",
+        ),
+        (
+            "mid/src/runtime.rs",
+            "use crate::util;\npub fn run() { util::shared(); crate::util::call(); }\npub fn dead() {}\n",
+        ),
+        ("mid/src/idle.rs", ""),
+        ("mid/src/local.rs", ""),
+    ]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&[
+            "dead-public runtime::dead",
+            "unnecessary-restricted-visibility util::own",
+        ])
+    );
+    assert_eq!(undecided, set(&[]));
+}
+
+/// The tokens of a macro call can hold a type, so the graph has no item for it.
+/// A path through the name of that type still names the members of its `impl`
+/// block.
+#[test]
+fn a_path_through_a_type_in_macro_tokens_credits_its_members() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        (
+            "mid/src/lib.rs",
+            "mod flags;\nmod other;\nuse flags::{Flags, Flags as Renamed};\n\
+             pub fn run() { Flags::make(); Renamed::renamed(); String::new(); other::run(); }\n",
+        ),
+        (
+            "mid/src/flags.rs",
+            "bitflags::bitflags! { pub(crate) struct Flags: u8 { const A = 1; } }\n\
+             impl Flags {\n    pub(crate) fn make() { Self::own(); }\n    pub(crate) fn own() {}\n    \
+             pub(crate) fn renamed() {}\n    pub(crate) fn new() {}\n}\n",
+        ),
+        (
+            "mid/src/other.rs",
+            "struct Other;\nimpl Other { pub(crate) fn make() {} }\npub(crate) fn run() { Other::make(); }\n",
+        ),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&[
+            "unnecessary-restricted-visibility flags::Flags::new",
+            "unnecessary-restricted-visibility flags::Flags::own",
+            "unnecessary-restricted-visibility other::Other::make",
+        ])
+    );
+}
+
+/// A glob re-export gives only the items that its module can see. A path
+/// through it needs that visibility, also from code in the module of the item.
+#[test]
+fn a_path_through_a_glob_reexport_needs_the_item_visible_there() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        (
+            "mid/src/lib.rs",
+            "mod imp;\nmod unix { pub(super) use super::imp::*; }\npub fn run() { imp::go(); }\n",
+        ),
+        (
+            "mid/src/imp.rs",
+            "pub(crate) fn seen() {}\npub(crate) fn own() {}\n\
+             pub(crate) fn go() { crate::unix::seen(); own(); again(1); below::run(); }\n\
+             pub(crate) fn again(n: u8) { if n > 0 { crate::unix::again(n - 1); } }\n\
+             pub(crate) fn glob() {}\n\
+             mod below { use crate::unix::*; pub(super) fn run() { glob(); } }\n",
+        ),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(found, set(&["unnecessary-restricted-visibility imp::own"]));
+}

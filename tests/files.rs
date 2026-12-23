@@ -202,6 +202,41 @@ fn module_in_a_macro_call_and_a_cfg_attr_path_count() {
     assert_eq!(paths(&report), set(&["app/src/sys/stale.rs"]));
 }
 
+/// `automod::dir!` declares a module for each file of the folder, but for no
+/// file of a folder below it. A `path` attribute on an inline module moves the
+/// folder.
+#[test]
+fn each_file_of_an_automod_folder_counts() {
+    let dir = workspace(
+        "",
+        &[
+            (
+                "app/tests/suite/main.rs",
+                "automod::dir!(\"tests/suite\");\nmod nested { automod::dir!(pub(crate) \"tests/suite/nested\"); }\n\
+                 #[path = \"moved\"]\nmod other { automod::dir!(\"tests/suite/moved\"); }\n\
+                 mod outer { mod peer; cfg_x! { mod child; } }\n",
+            ),
+            ("app/tests/suite/plain.rs", "mod child;\n"),
+            ("app/tests/suite/plain/child.rs", ""),
+            ("app/tests/suite/plain/stale.rs", ""),
+            ("app/tests/suite/with-dash.rs", ""),
+            ("app/tests/suite/nested/deep.rs", ""),
+            ("app/tests/suite/moved/01-case.rs", ""),
+            ("app/tests/suite/outer/peer.rs", ""),
+            ("app/tests/suite/outer/child.rs", ""),
+            ("app/tests/suite/outer/stale.rs", ""),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        paths(&report),
+        set(&[
+            "app/tests/suite/outer/stale.rs",
+            "app/tests/suite/plain/stale.rs",
+        ])
+    );
+}
+
 #[test]
 fn path_attribute_in_an_inline_module_uses_the_inline_folder() {
     let dir = workspace(

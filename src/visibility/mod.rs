@@ -605,6 +605,8 @@ impl Surface {
             return false;
         }
         if entry.flags.macro_export
+            || entry.flags.in_macro
+            || only_doc_tests(graph, item)
             || self.macro_covered[item]
             || matches!(entry.kind, ItemKind::Impl | ItemKind::Macro)
         {
@@ -727,7 +729,9 @@ fn add_use(graph: &Graph, uses: &mut [Uses], credit: &Credit) {
         .is_some_and(|owner| graph.items[owner].flags.macro_export);
     if credit.krate != target.krate || credit.origin == Origin::Doc || from_macro_export {
         entry.cross_crate = true;
-    } else if credit.owner != Some(credit.item) {
+    } else if credit.owner != Some(credit.item) || credit.module != target.module {
+        // Code in the item can use it through a glob import of another module,
+        // and the item must be visible in that module.
         entry.from_modules.push(use_module(graph, credit));
     }
 }
@@ -973,6 +977,28 @@ fn restricted_kind(entry: &crate::graph::Item) -> bool {
         entry.kind,
         ItemKind::Use | ItemKind::Impl | ItemKind::Variant | ItemKind::Macro
     ) && !entry.flags.trait_impl
+        && !entry.flags.in_macro
+}
+
+/// True for an item that only a build with `cfg(doctest)` compiles, because of
+/// a condition on the item or on a module around it. rustdoc runs the code
+/// blocks of its documentation, and no code names the item.
+fn only_doc_tests(graph: &Graph, item: ItemId) -> bool {
+    let in_doc_tests = |item: ItemId| {
+        graph.items[item]
+            .cfg
+            .iter()
+            .any(|condition| crate::attrs::only_in_doc_tests(condition))
+    };
+    let mut around = Some(graph.items[item].module);
+    in_doc_tests(item)
+        || std::iter::from_fn(|| {
+            let module = &graph.modules[around?];
+            around = module.parent;
+            Some(module.item)
+        })
+        .flatten()
+        .any(in_doc_tests)
 }
 
 /// True when each use of the item is in the module of the item or below it.

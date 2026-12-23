@@ -12,7 +12,9 @@ use ra_ap_syntax::{
 };
 
 use crate::attrs::plain_name;
+use crate::macro_modules::{folders, token_declarations};
 use crate::modules::{ModuleDecl, normalize};
+use crate::parse::Edition;
 
 /// The macros that read a file at compile time.
 const INCLUDE_MACROS: [&str; 3] = ["include", "include_str", "include_bytes"];
@@ -26,6 +28,9 @@ const OUT_DIR: &str = "OUT_DIR";
 pub struct Scan {
     /// The module declarations, also the ones in a macro call.
     pub modules: Vec<ModuleDecl>,
+    /// The module folders of the `automod::dir!` calls, as declarations with
+    /// no name. Such a call declares each file of the folder.
+    pub module_folders: Vec<ModuleDecl>,
     /// The files that a literal include reads, relative to the workspace root.
     pub includes: Vec<String>,
     /// The files that a literal `include!` call compiles as code. Their
@@ -54,10 +59,11 @@ impl Scan {
 
 /// True when the scan of `text` can find nothing, also when the text does
 /// not parse: the text has no `mod` word, no call of an include macro, no
-/// `.rs` string literal and no escape that can hide one. The walk then needs
-/// no parse of the file.
+/// `.rs` string literal, no `automod` word and no escape that can hide one. The
+/// walk then needs no parse of the file.
 pub fn reaches_nothing(text: &str) -> bool {
     !has_word(text, "mod", |_| true)
+        && !has_word(text, "automod", |_| true)
         && !INCLUDE_MACROS
             .iter()
             .any(|name| has_word(text, name, |rest| skip_comments(rest).starts_with('!')))
@@ -198,8 +204,18 @@ fn collect_declarations(
     found: &mut Scan,
 ) {
     for item in items {
-        let ast::Item::Module(module) = item else {
-            continue;
+        let module = match item {
+            ast::Item::Module(module) => module,
+            ast::Item::MacroCall(call) => {
+                found.module_folders.extend(folders(&call, inline));
+                // The token scan reads the modules at the top level of the file.
+                if !inline.is_empty() {
+                    let nested = token_declarations(&call, inline, Edition::CURRENT);
+                    found.modules.extend(nested);
+                }
+                continue;
+            }
+            _ => continue,
         };
         let Some(name) = module.name() else {
             continue;

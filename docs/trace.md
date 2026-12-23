@@ -47,9 +47,10 @@ type is not known from the syntax). `--precise` mode checks only the
 candidates that have no use other than an `untyped` one. `holds` lists the
 reasons other than a use that the check does not report the item:
 `excluded-crate`, `published-crate`, `glob-reexport`,
-`module-with-reexports`, `macro-export`, `attribute-macro`, `allow-dead-code`,
-`external-symbol`, `trait-impl`, `trait-item`, `proc-macro`, `test-function`,
-`derive`, `main-function`, `generated-file` and `opaque-include`.
+`module-with-reexports`, `macro-export`, `attribute-macro`, `macro-module`,
+`doc-test-item`, `allow-dead-code`, `external-symbol`, `trait-impl`,
+`trait-item`, `proc-macro`, `test-function`, `derive`, `main-function`,
+`generated-file` and `opaque-include`.
 `published-crate` names a library whose exported items are an external API:
 a library that a registry can publish, or with `public-crates` a library
 that the list names.

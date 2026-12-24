@@ -142,6 +142,28 @@ pub fn install_script(
     force: bool,
     dry_run: bool,
 ) -> Result<Outcome, String> {
+    install_file(path, content, marker, force, dry_run, Mode::Executable)
+}
+
+/// Writes a generated file that is not a script, such as a skill.
+pub fn install_text(
+    path: &Path,
+    content: &str,
+    marker: &str,
+    force: bool,
+    dry_run: bool,
+) -> Result<Outcome, String> {
+    install_file(path, content, marker, force, dry_run, Mode::Keep)
+}
+
+fn install_file(
+    path: &Path,
+    content: &str,
+    marker: &str,
+    force: bool,
+    dry_run: bool,
+    mode: Mode,
+) -> Result<Outcome, String> {
     let state = script_state(path, marker).map_err(|err| read_error(path, &err))?;
     let outcome = match state {
         ScriptState::Missing => Outcome::Created,
@@ -161,7 +183,7 @@ pub fn install_script(
         fs::create_dir_all(parent).map_err(|err| write_error(parent, &err))?;
     }
     // A link at the path is replaced, not followed.
-    crate::fsio::write_owned(path, content.as_bytes(), Mode::Executable)
+    crate::fsio::write_owned(path, content.as_bytes(), mode)
         .map_err(|err| write_error(path, &err))?;
     Ok(outcome)
 }

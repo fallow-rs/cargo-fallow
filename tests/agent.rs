@@ -118,6 +118,7 @@ fn install_writes_each_part_once_and_status_shows_them() {
         assert_eq!(mode("AGENTS.md"), plain, "install changed the mode");
         assert_eq!(mode(".claude/settings.json"), plain);
         assert_eq!(mode(".claude/hooks/cargo-fallow-gate.sh"), 0o755);
+        assert_eq!(mode(".claude/skills/cargo-fallow/SKILL.md"), plain);
     }
 
     let again = json(root, &["agent", "install", "--format", "json"]);

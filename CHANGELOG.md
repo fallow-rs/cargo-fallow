@@ -11,6 +11,110 @@ it.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-24
+
+### Changed
+
+- `cargo fallow boundaries` stops with exit code 2 and the code
+  `CARGO_FALLOW_INVALID_CONFIG` when a rule names a package, a group member
+  or a module that the workspace does not have. Before, a wrong package name
+  gave a warning, and a wrong module path gave no message.
+
+### Fixed
+
+- `cargo fallow deps` and `cargo fallow fix` keep a `[workspace.dependencies]`
+  entry when a comment, a rule set to `"off"`, or `--package` hides an
+  inheriting member finding. Remove any old baseline entry or root suppression
+  comment that worked around this bug.
+
+- A module rule of `cargo fallow boundaries` reads the paths in the arguments
+  of a macro call, for example `format!("{}", crate::b::g())`.
+- A module rule does not report the path in a visibility, for example `pub(crate)`,
+  as a use. The name `r#type` in a rule or in the code is equal to `type`.
+- A source rule with `match = "text"` accepts a comment as a pattern, for
+  example `// TODO`.
+- More module rules for one package no longer make `boundaries` and `check` slower:
+  the rules share one read of the package.
+
+- `visibility` now counts an associated function or a method that macro tokens
+  name after a macro variable or a qualified type, such as `$t::build()`,
+  `<$t>::make()` and `<A as B>::NAME`. Such an item moves to `undecided`.
+- `visibility`, `deps` and `boundaries` now read a path with a turbofish in
+  macro tokens, such as `Gen::<u8>::fresh()` in `assert_eq!`, as the path
+  `Gen::fresh`. Before, `visibility` reported that the method can be private.
+
+- `cargo fallow check --format sarif` reports a failed `stale-baseline` gate
+  as a notification, the same as each single command.
+
+- `cargo fallow deps` gives the warning `feature-only-dependency` for a
+  dev-dependency that only a feature value such as `key/feature` names. Before,
+  `cargo fallow fix` removed the entry and the feature value.
+- `cargo fallow deps` counts each crate as used that the code of
+  `tonic-prost-build`, `tonic-build`, `prost-build`, `grpc-protobuf-build` or
+  `pbjson-build` names. Before, `cargo fallow fix` removed `prost`, for example.
+- `cargo fallow deps` keeps a `[dependencies]` entry that only a compile test
+  names, in a package with `trybuild`, `macrotest`, `ui_test` or
+  `compiletest_rs`. Before, `cargo fallow fix` removed the entry.
+- `cargo fallow deps` treats a call of a macro with an `include!`, for example
+  `tonic::include_proto!`, as an `include!` call. Before, `cargo fallow fix`
+  removed a dependency that only the generated code uses.
+- `cargo fallow deps` counts a crate as used when the output of a workspace
+  proc-macro names it, in each package that uses the macro. Before,
+  `cargo fallow fix` removed the entry.
+- `cargo fallow deps` counts a crate as used when an exported `macro_rules!`
+  macro of the workspace names it without `$crate`. Before, `cargo fallow fix`
+  removed the entry.
+
+- `cargo fallow dupes` reports copies that follow each other directly when the
+  next item starts with the same tokens, for example a third `for` loop. Before,
+  the report left out the group or its middle copy. A run can report new clone
+  groups, and existing groups can change fingerprint or go away. Save the
+  duplication baseline again so `--fail-on-stale-baseline` stays in sync.
+
+- `cargo fallow deps`, `cargo fallow visibility`, and `cargo fallow boundaries`
+  now read a module file that a macro of the workspace declares, as in
+  `macro_rules! modules { () => { mod imp; } }`. The name can also come from the
+  call, as in `mod $name;`.
+- The commands also read a module file that a function declares, as in
+  `fn f() { #[path = "imp.rs"] mod imp; }`.
+
+- `cargo fallow deps` and `cargo fallow check` leave `Cargo.lock` as it was
+  when the `feature-unification-drift` rule runs. Before, the `cargo tree`
+  runs of the rule created a lock file or changed a stale one.
+- Two runs at the same time in a workspace with no `Cargo.lock` no longer stop
+  with "cannot remove". Before, the commit gate then let a commit pass with no
+  check. Two overlapping runs can still leave a new lock file behind.
+
+- `cargo fallow visibility` and `cargo fallow boundaries` now follow the alias of
+  an `extern crate` item, as in `extern crate self as name;`, in each module of
+  the crate.
+- For `cargo fallow visibility`, a `use` in a function no longer hides a glob
+  import, a crate or an item of the module around it.
+- A tuple struct that macro tokens name, as in `vec![Id(1)]`, no longer gives a
+  finding for its fields. `cargo fallow visibility` puts them in `undecided`.
+- `cargo fallow boundaries` no longer reports an import through a module that a
+  macro makes.
+- An import that `cargo fallow visibility` cannot follow, such as
+  `use sys::Socket as SysSocket;` through a re-export in `cfg_if!`, now counts
+  as a use of `Socket`.
+
+- `cargo fallow mutants` no longer makes the mutant `{ Default::default() }`
+  for the `default` function of an `impl Default` block. That mutant called
+  itself, and the report counted the stack overflow as a kill. The mutation
+  score of a package with such a function can go down.
+- The mutant of `a as u32 >> b` is now `(a as u32) << b`. Before, the mutant
+  did not parse and got the status `compile_error`. The mutant now counts in
+  the mutation score, and it can survive.
+
+### Security
+
+- The human output of `cargo fallow files`, the `parse-error` file list and
+  each warning replace control characters and Unicode line separators with a
+  space. Before, a line break in a file name started a new line in the
+  output. GitHub Actions reads a line that starts with `::error` as a workflow
+  command. Other human sections and error messages still write paths as they
+  are.
+
 ## [0.7.1] - 2026-12-24
 
 ### Added

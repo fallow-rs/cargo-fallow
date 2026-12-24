@@ -25,8 +25,10 @@ use crate::mutation::wrapper;
 
 /// The exit code of nextest when tests ran and one failed.
 pub const NEXTEST_TESTS_FAILED: i32 = 100;
-/// The time limit of one `cargo metadata` call and of one listing.
-const LIST_LIMIT: Duration = Duration::from_secs(600);
+/// The time limit of one compile.
+pub const BUILD_LIMIT: Duration = Duration::from_hours(1);
+/// The time limit of one `cargo metadata` call.
+const METADATA_LIMIT: Duration = Duration::from_secs(600);
 
 /// How a test suite ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
@@ -355,6 +357,8 @@ pub struct ListFailure {
     reason: String,
     /// The stderr text of the step.
     pub stderr: String,
+    /// True when the step ended with an exit code, so the code is its result.
+    pub ended: bool,
 }
 
 impl ListFailure {
@@ -368,7 +372,11 @@ impl ListFailure {
             Exit::Code(Some(code)) => format!("`{step}` ended with exit code {code}"),
             Exit::Code(None) => format!("a signal stopped `{step}`"),
         };
-        Self { reason, stderr }
+        Self {
+            reason,
+            stderr,
+            ended: matches!(exit, Exit::Code(Some(_))),
+        }
     }
 }
 
@@ -395,7 +403,8 @@ pub fn prepare(tree: TestTree<'_>, label: &str) -> io::Result<Result<BuildMeta, 
     command.args(tree.cargo_flags);
     command.args(tree.select);
     let step = "cargo nextest list";
-    if let Err(failure) = list_step(command, step, &binaries, &err, LIST_LIMIT, tree.guard)? {
+    // This step builds each test binary, and the first one builds each dependency.
+    if let Err(failure) = list_step(command, step, &binaries, &err, BUILD_LIMIT, tree.guard)? {
         return Ok(Err(failure));
     }
     let meta = tree.logs.join(format!("{label}-metadata.json"));
@@ -409,7 +418,7 @@ pub fn prepare(tree: TestTree<'_>, label: &str) -> io::Result<Result<BuildMeta, 
     ]);
     command.args(tree.cargo_flags);
     let step = "cargo metadata";
-    if let Err(failure) = list_step(command, step, &meta, &err, LIST_LIMIT, tree.guard)? {
+    if let Err(failure) = list_step(command, step, &meta, &err, METADATA_LIMIT, tree.guard)? {
         return Ok(Err(failure));
     }
     Ok(Ok(BuildMeta {
@@ -961,7 +970,7 @@ mod tests {
     #[test]
     fn a_listing_step_that_the_guard_stops_names_the_guard() {
         let exit = Exit::Killed(KillReason::Blind);
-        let failure = ListFailure::new("cargo metadata", &exit, LIST_LIMIT, String::new());
+        let failure = ListFailure::new("cargo metadata", &exit, METADATA_LIMIT, String::new());
         assert_eq!(
             failure.to_string(),
             "the memory guard stopped `cargo metadata`: memory guard: it cannot read the memory data"

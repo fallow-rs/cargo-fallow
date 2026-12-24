@@ -44,16 +44,14 @@ use crate::mutation::selection::{Picked, Selector, write_order};
 use crate::mutation::status::{OVERLAP, Status, Tier, Verdict, merge_retry};
 use crate::mutation::target_cache::{BuildKind, TargetState};
 use crate::mutation::testrun::{
-    BuildMeta, KnownFailures, RunSpec, Suite, SuiteStatus, TestRun, TestTree, build_targets,
-    classify, compare, failures, filter_of_each, killers, known_failures, lost_passes, prepare,
-    run_doctests, run_nextest,
+    BUILD_LIMIT, BuildMeta, KnownFailures, RunSpec, Suite, SuiteStatus, TestRun, TestTree,
+    build_targets, classify, compare, failures, filter_of_each, killers, known_failures,
+    lost_passes, prepare, run_doctests, run_nextest,
 };
 use crate::mutation::workdir::WorkDirs;
 use crate::mutation::workers::run_workers;
 use crate::render;
 
-/// The time limit of one compile.
-const BUILD_LIMIT: Duration = Duration::from_hours(1);
 /// The time limit of one baseline suite.
 const BASELINE_LIMIT: Duration = Duration::from_mins(30);
 /// A mutant run can take this many times the baseline, because a machine under
@@ -483,9 +481,14 @@ impl Engine<'_> {
         let meta = prepare(tree, "clean")
             .map_err(|err| failure("run a build", &err))?
             .map_err(|failure| {
+                let prefix = if failure.ended {
+                    "the package does not build"
+                } else {
+                    "the build of the package did not end"
+                };
                 CliError::new(
                     ErrorCode::MutationFailed,
-                    format!("the package does not build: {}", detail(&failure)),
+                    format!("{prefix}: {}", detail(&failure)),
                 )
             })?;
         self.target_state.set_kind(BuildKind::Clean);

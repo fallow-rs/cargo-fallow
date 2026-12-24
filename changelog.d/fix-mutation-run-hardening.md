@@ -11,3 +11,6 @@
   after a change of the config in the Cargo home, of a `CARGO_BUILD_*`,
   `CARGO_PROFILE_*` or `CARGO_TARGET_*` variable, of `RUSTDOCFLAGS` or of
   `NEXTEST_PROFILE`. Before, it used the map and the results of the old setting.
+- The first build of `cargo fallow mutants` now has a time limit of 1 hour, as
+  each other build. Before, the command stopped after 10 minutes, and the error
+  said that the package does not build.

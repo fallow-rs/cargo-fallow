@@ -561,7 +561,8 @@ stops unless you pass `--no-memory-guard`.
 
 `--jobs` defaults to a quarter of the cores, with a minimum of 1 and a maximum of
 2. The time limit of each mutant run is 5 times the baseline of the tests that it
-runs, with a minimum of 20 seconds. `--timeout` sets another limit.
+runs, with a minimum of 20 seconds. `--timeout` sets another limit. Each build has
+a time limit of 1 hour.
 
 ## Test selection
 

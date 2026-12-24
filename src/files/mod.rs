@@ -41,7 +41,7 @@ use crate::gates::parse_edition;
 use crate::macro_modules::folder_files;
 use crate::modules::{TargetRoot, normalize, walk};
 use crate::parse::with_parsed;
-use crate::render::Progress;
+use crate::render::{Progress, printable};
 use crate::scope::Scope;
 use crate::section::{Section, to_value};
 use crate::structure::CommonArgs;
@@ -506,13 +506,14 @@ fn human(report: &Report<Summary, Finding>) -> String {
         text.push_str("No unused files\n");
     }
     for finding in &report.findings {
-        let _ = writeln!(text, "  {}: {}", finding.rule, finding.path);
+        let _ = writeln!(text, "  {}: {}", finding.rule, printable(&finding.path));
     }
     for skipped in &summary.skipped_packages {
         let _ = writeln!(
             text,
             "  skipped package {}: {}",
-            skipped.package, skipped.reason
+            printable(&skipped.package),
+            printable(&skipped.reason)
         );
     }
     text.push_str(&gates_text(&report.gate_outcomes));

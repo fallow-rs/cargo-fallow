@@ -90,10 +90,33 @@ pub fn write_stderr(text: &str) -> io::Result<()> {
     ignore_broken_pipe(writeln!(io::stderr().lock(), "{text}"))
 }
 
-/// Writes `warning: <message>` to stderr. `--quiet` does not hide it.
+/// The text with a space for each control character and for each Unicode
+/// line or paragraph separator. A name from the workspace, such as a file
+/// path, can hold a line break or a terminal escape sequence. Use this
+/// function for each such value in text for a person, so that the value
+/// cannot start a line.
+pub fn printable(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// Writes `warning: <message>` to stderr, on one line. `--quiet` does not
+/// hide it.
 pub fn warn(message: &str) {
     // A warning is optional. A failed write must not stop the run.
-    let _ = write_stderr(&format!("warning: {message}"));
+    let _ = write_stderr(&warning_line(message));
+}
+
+/// The line of a warning. A message can hold a path or an error text.
+fn warning_line(message: &str) -> String {
+    format!("warning: {}", printable(message))
 }
 
 fn ignore_broken_pipe(result: io::Result<()>) -> io::Result<()> {
@@ -153,5 +176,19 @@ impl Drop for Phase {
         let seconds = self.started.elapsed().as_secs_f64();
         self.progress
             .step(&format!("{}: {seconds:.1} s", self.message));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_control_character_becomes_a_space() {
+        assert_eq!(printable("a\nb\u{1b}[31m\u{2028}c\td"), "a b [31m c d");
+        assert_eq!(
+            warning_line("x\n::error title=t::y"),
+            "warning: x ::error title=t::y"
+        );
     }
 }

@@ -128,6 +128,17 @@ impl Output {
 
 /// Runs `cargo-fallow mutants`. With `fake`, only `cargo metadata` can run.
 fn mutants(dir: &Path, fake: Option<&FakeCargo>, flags: &[&str]) -> Output {
+    mutants_with(dir, fake, &[], flags)
+}
+
+/// Runs `cargo-fallow mutants` with extra environment variables. With `fake`, only
+/// `cargo metadata` can run.
+fn mutants_with(
+    dir: &Path,
+    fake: Option<&FakeCargo>,
+    env: &[(&str, &str)],
+    flags: &[&str],
+) -> Output {
     let _one_run = fake
         .is_none()
         .then(|| ONE_RUN.lock().unwrap_or_else(PoisonError::into_inner));
@@ -150,6 +161,7 @@ fn mutants(dir: &Path, fake: Option<&FakeCargo>, flags: &[&str]) -> Output {
             .env("PATH", std::env::join_paths(parts).expect("a valid PATH"))
             .env("CARGO", fake.program());
     }
+    command.envs(env.iter().copied());
     let output = command.output().expect("the binary runs");
     Output {
         code: output.status.code(),
@@ -576,4 +588,34 @@ fn list_excludes_the_named_mutant_and_rejects_a_bad_id() {
     assert_eq!(conflict.code, Some(2), "{}", conflict.stderr);
     assert_eq!(conflict.json()["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
     assert_eq!(fake.calls(), "", "list or argument check ran cargo");
+}
+
+/// The copy of the workspace holds each folder of it, so also a work folder.
+#[test]
+fn a_work_folder_in_the_workspace_is_refused() {
+    let dir = workspace();
+    let fake = FakeCargo::new();
+    let list = ["--list", "-p", "b", "--format", "json"];
+    let id = id_on_line(&mutants(dir.path(), Some(&fake), &list).json(), 3);
+    let inspect = ["--inspect", &id, "--no-build", "--format", "json"];
+    let work = dir.path().join("work");
+    let work_dir = ["--work-dir", work.to_str().expect("a UTF-8 path")];
+    for flags in [&list[..], &inspect[..]] {
+        let run = mutants(dir.path(), Some(&fake), &[flags, &work_dir].concat());
+        assert_eq!(run.code, Some(2), "{}", run.stderr);
+        assert_eq!(run.json()["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
+        assert!(!work.exists(), "the refused run made the folder");
+    }
+
+    // The temporary folder of the system gets the same check.
+    let root = dir.path().to_str().expect("a UTF-8 path");
+    let run = mutants_with(dir.path(), Some(&fake), &[("TMPDIR", root)], &list);
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    assert_eq!(run.json()["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
+
+    // The copy leaves out the target folder, so a folder below it is valid.
+    let below = dir.path().join("target/work");
+    let work_dir = ["--work-dir", below.to_str().expect("a UTF-8 path")];
+    let run = mutants(dir.path(), Some(&fake), &[&list[..], &work_dir].concat());
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
 }

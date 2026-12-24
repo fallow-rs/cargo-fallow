@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
@@ -175,31 +175,26 @@ fn workdir_failure(err: &io::Error) -> CliError {
     }
 }
 
-/// Resolves `path` as far as possible against the filesystem so overlap checks
-/// work even when the leaf directory does not exist yet.
+/// Resolves `path` as the system does, also for a folder that the run must still make.
+/// A `..` goes to the parent of the resolved folder. A missing folder holds no link, so
+/// a `..` after it removes only its name.
 fn normalize_path(path: &Path) -> PathBuf {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
-    };
-    let mut suffix = Vec::new();
-    let mut current = absolute.as_path();
-    while !current.exists() {
-        let Some(name) = current.file_name() else {
-            return absolute;
-        };
-        suffix.push(name.to_os_string());
-        let Some(parent) = current.parent() else {
-            return absolute;
-        };
-        current = parent;
-    }
-    let mut resolved = current
-        .canonicalize()
-        .unwrap_or_else(|_| current.to_path_buf());
-    for part in suffix.into_iter().rev() {
-        resolved.push(part);
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut resolved = PathBuf::new();
+    for part in absolute.components() {
+        match part {
+            Component::ParentDir => {
+                resolved.pop();
+            }
+            // On Windows, `C:` without a root is the current folder of the drive.
+            Component::Prefix(_) => resolved.push(part),
+            _ => {
+                resolved.push(part);
+                if let Ok(real) = resolved.canonicalize() {
+                    resolved = real;
+                }
+            }
+        }
     }
     resolved
 }
@@ -232,6 +227,41 @@ fn check_target_cache_target_overlap(
     Ok(())
 }
 
+/// Rejects a work folder inside the workspace, because the copy of the workspace then
+/// holds itself. The copy leaves out the target folder, so a path below it is valid.
+/// With no `--work-dir`, the temporary folder of the system gets the same check.
+fn check_work_folder(work_dir: Option<&Path>, root: &Path, target: &Path) -> Result<(), CliError> {
+    let temporary = std::env::temp_dir();
+    let (folder, name, help) = match work_dir {
+        Some(path) => (
+            path,
+            "work folder",
+            "Give a path outside the workspace or under its target folder.",
+        ),
+        None => (
+            temporary.as_path(),
+            "temporary folder",
+            "Set the temporary folder of the system, for example with `TMPDIR`, to a folder \
+             outside the workspace, or give such a path with `--work-dir`.",
+        ),
+    };
+    let path = normalize_path(folder);
+    let real_root = normalize_path(root);
+    let left_out = [real_root.join("target"), normalize_path(target)];
+    if !path.starts_with(&real_root) || left_out.iter().any(|out| path.starts_with(out)) {
+        return Ok(());
+    }
+    Err(CliError::new(
+        ErrorCode::InvalidArgument,
+        format!(
+            "the {name} `{}` is inside the workspace `{}`",
+            folder.display(),
+            root.display()
+        ),
+    )
+    .with_help(help))
+}
+
 /// Runs the command.
 pub fn run(options: &Options) -> Result<Report, CliError> {
     let start = Instant::now();
@@ -244,6 +274,11 @@ pub fn run(options: &Options) -> Result<Report, CliError> {
         .transpose()?;
     check_target_cache_target_overlap(
         options.target_cache.as_deref(),
+        workspace.target_dir.as_std_path(),
+    )?;
+    check_work_folder(
+        options.work_dir.as_deref(),
+        workspace.root.as_std_path(),
         workspace.target_dir.as_std_path(),
     )?;
     let dirs = WorkDirs::create(
@@ -514,6 +549,11 @@ pub fn inspect(options: &Options, id: &str) -> Result<InspectReport, CliError> {
     let (member, files, planned) = locate(&workspace, options.package.as_deref(), id)?;
     check_target_cache_target_overlap(
         options.target_cache.as_deref(),
+        workspace.target_dir.as_std_path(),
+    )?;
+    check_work_folder(
+        options.work_dir.as_deref(),
+        workspace.root.as_std_path(),
         workspace.target_dir.as_std_path(),
     )?;
     let dirs = WorkDirs::create(
@@ -899,5 +939,65 @@ mod tests {
         assert_eq!(safe_jobs(7), 1);
         assert_eq!(safe_jobs(8), 2);
         assert_eq!(safe_jobs(128), 2);
+    }
+
+    #[test]
+    fn a_work_folder_is_outside_the_workspace_or_under_the_target_folder() {
+        let Ok(base) = tempfile::tempdir() else {
+            panic!("a temporary directory");
+        };
+        let ws = base.path().join("ws");
+        let build = ws.join("build");
+        let Ok(()) = std::fs::create_dir_all(&build) else {
+            panic!("create ws/build");
+        };
+
+        for rel in [
+            "work",
+            "crates/a/work",
+            ".git/work",
+            ".",
+            "target/../work",
+            "missing/../work",
+        ] {
+            let path = ws.join(rel);
+            assert!(
+                check_work_folder(Some(&path), &ws, &build).is_err(),
+                "{rel}"
+            );
+        }
+
+        for rel in ["target/work", "build/work", "../work", "../ws-work"] {
+            let path = ws.join(rel);
+            assert!(check_work_folder(Some(&path), &ws, &build).is_ok(), "{rel}");
+        }
+
+        #[cfg(unix)]
+        {
+            let outside = base.path().join("outside");
+            let Ok(()) = std::fs::create_dir_all(&outside) else {
+                panic!("create outside");
+            };
+            let link = ws.join("link");
+            let Ok(()) = std::os::unix::fs::symlink(&outside, &link) else {
+                panic!("create symlink");
+            };
+            let path = ws.join("link/../work");
+            assert!(
+                check_work_folder(Some(&path), &ws, &build).is_ok(),
+                "link/../work"
+            );
+        }
+
+        let bad_cache = ws.join("missing/../build/cache");
+        assert!(
+            check_target_cache_target_overlap(Some(&bad_cache), &build).is_err(),
+            "missing/../build/cache"
+        );
+        let good_cache = ws.join("cache");
+        assert!(
+            check_target_cache_target_overlap(Some(&good_cache), &build).is_ok(),
+            "cache"
+        );
     }
 }

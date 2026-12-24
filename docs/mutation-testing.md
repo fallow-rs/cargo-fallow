@@ -20,6 +20,7 @@ cargo fallow mutants --package my-crate --list --format json
 | `--manifest-path <PATH>` | The `Cargo.toml` of the workspace or the package. |
 | `--package <NAME>` | The package to mutate. In a workspace with one package, you can omit this flag. |
 | `--target-cache <PATH>` | A dedicated Cargo target folder to reuse dependency builds across runs. See [Target cache](#target-cache). |
+| `--work-dir <PATH>` | A new folder for the copies and the build output. It stays after the run. Without this flag, the command uses the temporary folder of the system. Both must be outside the workspace or under its `target` folder. |
 | `--in-diff <REF>` | Run only the mutants on changed lines. See [Changed code](#changed-code). |
 | `--file <PATH>` | Mutate only the code in this file or folder. Give the path from the workspace root. You can repeat the flag. A value that matches no file is an error. |
 | `--exclude <ID>` | Run no mutant with this id, and give it the status `excluded`. You can repeat the flag. See [Exclude](#exclude). |

@@ -74,21 +74,50 @@ pub struct Journal {
     done: BTreeMap<String, Entry>,
 }
 
-/// The hash key of the journal for this source tree and these options.
+/// The hash key of the journal for this source tree and these options. The pattern
+/// names each option, so a new option does not compile until it has its place here: in
+/// the key when it can change a status, and else with `_`.
 pub fn key(tree_key: u64, options: &Options) -> u64 {
+    let Options {
+        test_workspace,
+        tier,
+        no_schema,
+        doctests,
+        retry,
+        selection,
+        timeout,
+        memory_limit_mib,
+        low_memory_percent,
+        kill_matrix,
+        // These options select what runs, where it runs or what the report shows.
+        manifest_path: _,
+        cargo_flags: _,
+        package: _,
+        work_dir: _,
+        target_cache: _,
+        jobs: _,
+        memory_guard: _,
+        time_budget: _,
+        max_mutants: _,
+        keep: _,
+        weight: _,
+        from_report: _,
+        cache: _,
+        no_run: _,
+        keep_work_dir: _,
+        files: _,
+        exclude: _,
+        in_diff: _,
+        fail_on_survivors: _,
+        inspect: _,
+        no_build: _,
+        list: _,
+        format: _,
+        quiet: _,
+    } = options;
     let setup = format!(
-        "{}|{}|{:?}|{}|{}|{}|{}|{:?}|{}|{}|{}",
-        tree_key,
-        options.test_workspace,
-        options.tier,
-        options.no_schema,
-        options.doctests,
-        options.retry,
-        options.selection,
-        options.timeout,
-        options.memory_limit_mib,
-        options.low_memory_percent,
-        options.kill_matrix,
+        "{tree_key}|{test_workspace}|{tier:?}|{no_schema}|{doctests}|{retry}|{selection}|\
+         {timeout:?}|{memory_limit_mib}|{low_memory_percent}|{kill_matrix}"
     );
     parts_hash(&[&setup])
 }

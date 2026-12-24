@@ -30,7 +30,6 @@ use serde::Serialize;
 use crate::cli::{CargoArgs, Format};
 use crate::error::{CliError, ErrorCode};
 use crate::gates::parse_edition;
-use crate::mutation::process::new_command;
 use crate::mutation::run::shell_word;
 use crate::parse::Edition;
 use crate::render;
@@ -400,30 +399,15 @@ fn path_flag(name: &str, path: Option<&Path>) -> String {
     })
 }
 
+/// Runs git in `root` without the variables that a hook sets.
 fn git(root: &Path, args: &[&str]) -> Result<String, CliError> {
-    let output = new_command("git")
-        .current_dir(root)
-        .args(args)
-        .output()
-        .map_err(|err| {
-            CliError::new(
-                ErrorCode::InvalidArgument,
-                format!("cannot start git: {err}"),
-            )
-        })?;
-    if !output.status.success() {
-        return Err(CliError::new(
+    let output = crate::diff::git(root, args).map_err(|detail| {
+        CliError::new(
             ErrorCode::InvalidArgument,
-            format!(
-                "`git {}` failed: {}",
-                args.join(" "),
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
-        ));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .trim_end()
-        .to_owned())
+            format!("`git {}` failed: {}", args.join(" "), detail.trim()),
+        )
+    })?;
+    Ok(String::from_utf8_lossy(&output).trim_end().to_owned())
 }
 
 /// The cached map of the commit closest to `HEAD` among the ancestors of `HEAD`.

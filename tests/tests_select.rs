@@ -378,3 +378,24 @@ fn the_run_line_has_the_features_of_the_map_and_the_paths_of_the_call() {
         )
     );
 }
+
+#[test]
+fn the_git_variables_of_a_hook_do_not_change_the_selection() {
+    let (dir, _) = repo();
+    let edited = LIB.replace("text.len()", "text.len() + 1");
+    write(dir.path(), "crates/core/src/lib.rs", &edited);
+    let direct = report(dir.path());
+    assert_eq!(direct["all"], false, "{direct}");
+    let output = Command::new(BIN)
+        .args(["fallow", "tests", "select", "--map", "map.json"])
+        .args(["--offline", "--format", "json"])
+        .current_dir(dir.path())
+        .env("GIT_DIR", "/nonexistent/.git")
+        .env("GIT_WORK_TREE", "/nonexistent")
+        .env("GIT_INDEX_FILE", "/nonexistent/index")
+        .output()
+        .expect("run cargo-fallow");
+    assert!(output.status.success(), "{output:?}");
+    let hook: Value = serde_json::from_slice(&output.stdout).expect("a JSON report");
+    assert_eq!(hook, direct);
+}

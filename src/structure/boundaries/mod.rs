@@ -27,7 +27,7 @@ use std::path::Path;
 use std::thread;
 
 use ra_ap_parser::LexedStr;
-use ra_ap_syntax::ast::{self, AstNode, HasName};
+use ra_ap_syntax::ast::{self, AstNode, HasAttrs, HasName};
 use ra_ap_syntax::{NodeOrToken, SyntaxKind, SyntaxNode, T};
 use serde::Serialize;
 
@@ -482,13 +482,18 @@ impl<'a> Names<'a> {
                         "group `{group}` names `{name}`; a group lists package names only"
                     )));
                 }
+                if !members.contains(name.as_str()) {
+                    no_match(&format!(
+                        "group `{group}` names `{name}`, which is not a workspace package"
+                    ))?;
+                }
             }
         }
         Ok(Self { members, groups })
     }
 
-    /// The package names that `values` names. An unknown package name gives a
-    /// warning, because a rule can name a package that a later change adds.
+    /// The package names that `values` names. An unknown package name fails
+    /// the table through [`no_match`].
     fn expand(&self, rule: &str, values: &[String]) -> Result<BTreeSet<String>, CliError> {
         let mut names = BTreeSet::new();
         for value in values {
@@ -503,9 +508,9 @@ impl<'a> Names<'a> {
                 names.extend(list.iter().cloned());
             } else {
                 if !self.members.contains(value.as_str()) {
-                    warn(&format!(
+                    no_match(&format!(
                         "rule `{rule}` names `{value}`, which is not a workspace package"
-                    ));
+                    ))?;
                 }
                 names.insert(value.clone());
             }
@@ -520,6 +525,13 @@ pub(super) fn invalid(message: &str) -> CliError {
         format!("`[workspace.metadata.fallow.boundaries]` is not valid: {message}"),
     )
     .with_help("Correct the table in the root Cargo.toml.")
+}
+
+/// The answer to a name of a rule that matches nothing in the workspace. Such
+/// a rule cannot report, so the table is not valid. This function is the one
+/// place of that decision. To give a warning, use `warn(message); Ok(())`.
+fn no_match(message: &str) -> Result<(), CliError> {
+    Err(invalid(message))
 }
 
 /// One dependency of a workspace package on a workspace package.
@@ -878,16 +890,33 @@ struct UsedPath {
     col: u32,
 }
 
+/// What the module rules read from one file.
+struct FileScan {
+    path: String,
+    used: Vec<UsedPath>,
+    modules: Vec<ModuleFacts>,
+}
+
+/// One module of a file with the names that its items declare.
+struct ModuleFacts {
+    /// The module, as `crate::a::b`.
+    path: Vec<String>,
+    /// The names of the items of the module, also of a `use` item.
+    names: BTreeSet<String>,
+    /// True when the module can have a name that the scan does not see.
+    open: bool,
+}
+
 fn module_rule(workspace: &Workspace, rule: &ModuleRule) -> Result<Vec<Finding>, CliError> {
     let Some(member) = workspace
         .members
         .iter()
         .find(|member| member.name == rule.package)
     else {
-        warn(&format!(
+        no_match(&format!(
             "rule `{}` names `{}`, which is not a workspace package",
             rule.rule, rule.package
-        ));
+        ))?;
         return Ok(Vec::new());
     };
     let paths = RulePaths {
@@ -896,27 +925,89 @@ fn module_rule(workspace: &Workspace, rule: &ModuleRule) -> Result<Vec<Finding>,
         allow: module_paths(&rule.rule, &rule.allow)?,
     };
     let root = workspace.root.as_std_path();
+    let walks: Vec<Walk<FileScan>> = member
+        .targets
+        .iter()
+        .map(|target| used_paths(root, target))
+        .collect();
+    if walks.iter().all(|walked| walked.skipped.is_empty()) {
+        validate_module_rule(rule, &paths, &walks)?;
+    }
     let mut found: BTreeMap<(String, u32, u32, String), Finding> = BTreeMap::new();
-    for target in &member.targets {
-        let walked = used_paths(root, target);
+    for walked in &walks {
         for skipped in &walked.skipped {
             warn(&format!(
                 "the rule `{}` does not judge `{}`: {}",
                 rule.rule, skipped.path, skipped.reason
             ));
         }
-        for (path, used) in walked.files {
-            for item in used {
-                let Some(denied) = paths.denied(&item) else {
+        for file in &walked.files {
+            for item in &file.used {
+                let Some(denied) = paths.denied(item) else {
                     continue;
                 };
-                let finding = module_finding(rule, &path, &item, denied);
-                let key = (path.clone(), item.line, item.col, finding.to.clone());
+                let finding = module_finding(rule, &file.path, item, denied);
+                let key = (file.path.clone(), item.line, item.col, finding.to.clone());
                 found.entry(key).or_insert(finding);
             }
         }
     }
     Ok(found.into_values().collect())
+}
+
+/// Checks that each `from`, `deny` and `allow` path of `rule` matches a module
+/// or item of the package.
+fn validate_module_rule(
+    rule: &ModuleRule,
+    paths: &RulePaths,
+    walks: &[Walk<FileScan>],
+) -> Result<(), CliError> {
+    let modules: Vec<&ModuleFacts> = walks
+        .iter()
+        .flat_map(|walked| walked.files.iter())
+        .flat_map(|file| file.modules.iter())
+        .collect();
+    for (raw, path) in rule.from.iter().zip(&paths.from) {
+        if !modules.iter().any(|facts| starts_with(&facts.path, path)) {
+            no_match(&format!(
+                "rule `{}` names `{raw}`, which the package `{}` does not have",
+                rule.rule, rule.package
+            ))?;
+        }
+    }
+    for (raw, path) in rule
+        .deny
+        .iter()
+        .zip(&paths.deny)
+        .chain(rule.allow.iter().zip(&paths.allow))
+    {
+        if !matches_module_or_item(&modules, path) {
+            no_match(&format!(
+                "rule `{}` names `{raw}`, which the package `{}` does not have",
+                rule.rule, rule.package
+            ))?;
+        }
+    }
+    Ok(())
+}
+
+/// True when `path` is a module in `modules`, or an item in its longest
+/// matching module prefix (or that module is `open`).
+fn matches_module_or_item(modules: &[&ModuleFacts], path: &[String]) -> bool {
+    let Some(prefix_len) = (1..=path.len())
+        .rev()
+        .find(|&len| modules.iter().any(|facts| facts.path == path[..len]))
+    else {
+        return false;
+    };
+    if prefix_len == path.len() {
+        return true;
+    }
+    let prefix = &path[..prefix_len];
+    let next = &path[prefix_len];
+    modules
+        .iter()
+        .any(|facts| facts.path == prefix && (facts.open || facts.names.contains(next)))
 }
 
 /// The module paths of one module rule.
@@ -951,7 +1042,7 @@ impl RulePaths {
 }
 
 /// The paths that the code of one target uses, for each file.
-fn used_paths(root: &Path, target: &workspace::Target) -> Walk<(String, Vec<UsedPath>)> {
+fn used_paths(root: &Path, target: &workspace::Target) -> Walk<FileScan> {
     let roots = [TargetRoot {
         path: target.src_path.clone(),
         edition: parse_edition(&target.edition),
@@ -968,14 +1059,26 @@ fn used_paths(root: &Path, target: &workspace::Target) -> Walk<(String, Vec<Used
                 used: Vec::new(),
                 decls: Vec::new(),
                 calls: Vec::new(),
+                modules: vec![ModuleFacts {
+                    path: base.clone(),
+                    names: BTreeSet::new(),
+                    open: false,
+                }],
             };
-            scan.items(file.syntax(), &base, &mut Vec::new());
+            scan.items(file.syntax(), &base, 0, &mut Vec::new());
             for (call, inline) in &scan.calls {
                 scan.decls.extend(macro_modules::declarations(
                     root, visit, call, inline, false,
                 ));
             }
-            ((visit.path.clone(), scan.used), scan.decls)
+            (
+                FileScan {
+                    path: visit.path.clone(),
+                    used: scan.used,
+                    modules: scan.modules,
+                },
+                scan.decls,
+            )
         })
         .map_err(crate::structure::source::parse_reason)
     })
@@ -1045,13 +1148,27 @@ struct PathScan<'a> {
     /// The macro calls in the place of an item, with the inline modules around
     /// each call.
     calls: Vec<(ast::MacroCall, Vec<String>)>,
+    modules: Vec<ModuleFacts>,
 }
 
 impl PathScan<'_> {
     /// Walks `node` in the module `module`. `inline` is the path of the inline
     /// modules since the file module.
-    fn items(&mut self, node: &SyntaxNode, module: &[String], inline: &mut Vec<String>) {
+    fn items(
+        &mut self,
+        node: &SyntaxNode,
+        module: &[String],
+        facts: usize,
+        inline: &mut Vec<String>,
+    ) {
+        let is_item_container = matches!(
+            node.kind(),
+            SyntaxKind::SOURCE_FILE | SyntaxKind::ITEM_LIST | SyntaxKind::EXTERN_ITEM_LIST
+        );
         for child in node.children() {
+            if is_item_container {
+                self.record_item(&child, facts);
+            }
             match child.kind() {
                 SyntaxKind::MODULE => self.module(&child, module, inline),
                 SyntaxKind::USE => {
@@ -1067,7 +1184,7 @@ impl PathScan<'_> {
                         let call = ast::MacroCall::cast(child.clone());
                         self.calls.extend(call.map(|call| (call, inline.clone())));
                     }
-                    self.items(&child, module, inline);
+                    self.items(&child, module, facts, inline);
                 }
                 // The path in `pub(in crate::a)` is a place, not a use.
                 SyntaxKind::VISIBILITY => {}
@@ -1076,7 +1193,58 @@ impl PathScan<'_> {
                 SyntaxKind::TOKEN_TREE if node.kind() == SyntaxKind::MACRO_CALL => {
                     self.token_paths(&child, module);
                 }
-                _ => self.items(&child, module, inline),
+                _ => self.items(&child, module, facts, inline),
+            }
+        }
+    }
+
+    fn record_item(&mut self, child: &SyntaxNode, facts: usize) {
+        match child.kind() {
+            SyntaxKind::MACRO_CALL | SyntaxKind::EXTERN_CRATE => {
+                if let Some(entry) = self.modules.get_mut(facts) {
+                    entry.open = true;
+                }
+            }
+            SyntaxKind::USE => {
+                let Some(entry) = self.modules.get_mut(facts) else {
+                    return;
+                };
+                for tree in child
+                    .descendants()
+                    .filter_map(ast::UseTree::cast)
+                    .filter(|tree| tree.use_tree_list().is_none())
+                {
+                    if tree.star_token().is_some() {
+                        entry.open = true;
+                    } else if let Some(rename) = tree.rename() {
+                        if let Some(name) = rename.name() {
+                            entry.names.insert(crate::attrs::plain_name(&name));
+                        }
+                    } else if let Some(last) =
+                        tree.path().and_then(|path| segments(&path).pop())
+                    {
+                        if last == "self" {
+                            entry.open = true;
+                        } else {
+                            entry.names.insert(last);
+                        }
+                    }
+                }
+            }
+            _ => {
+                if let Some(name) = child.children().find_map(ast::Name::cast) {
+                    let plain = crate::attrs::plain_name(&name);
+                    if let Some(entry) = self.modules.get_mut(facts) {
+                        entry.names.insert(plain.clone());
+                    }
+                    if child.kind() == SyntaxKind::MACRO_RULES && has_macro_export(child) {
+                        self.modules.push(ModuleFacts {
+                            path: vec!["crate".to_owned()],
+                            names: BTreeSet::from([plain]),
+                            open: false,
+                        });
+                    }
+                }
             }
         }
     }
@@ -1104,8 +1272,14 @@ impl PathScan<'_> {
         };
         let mut inner = module.to_vec();
         inner.push(name.clone());
+        let facts = self.modules.len();
+        self.modules.push(ModuleFacts {
+            path: inner.clone(),
+            names: BTreeSet::new(),
+            open: false,
+        });
         inline.push(name);
-        self.items(list.syntax(), &inner, inline);
+        self.items(list.syntax(), &inner, facts, inline);
         inline.pop();
     }
 
@@ -1175,6 +1349,17 @@ impl PathScan<'_> {
             col,
         });
     }
+}
+
+/// True when `node` has a `macro_export` attribute, also inside `cfg_attr`.
+fn has_macro_export(node: &SyntaxNode) -> bool {
+    ast::AnyHasAttrs::cast(node.clone()).is_some_and(|owner| {
+        owner.attrs().any(|attr| {
+            crate::attrs::applied_bodies(&attr)
+                .iter()
+                .any(|body| body == "macro_export" || body.starts_with("macro_export("))
+        })
+    })
 }
 
 /// The `crate::`, `self::` and `super::` paths in a token stream of a macro

@@ -119,8 +119,13 @@ impl S {
             used: Vec::new(),
             decls: Vec::new(),
             calls: Vec::new(),
+            modules: vec![ModuleFacts {
+                path: base.clone(),
+                names: BTreeSet::new(),
+                open: false,
+            }],
         };
-        scan.items(file.syntax(), &base, &mut Vec::new());
+        scan.items(file.syntax(), &base, 0, &mut Vec::new());
         scan.used
     })
     .expect("the snippet parses");

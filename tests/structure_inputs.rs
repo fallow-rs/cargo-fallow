@@ -162,3 +162,112 @@ fn a_visibility_is_no_use_and_a_raw_name_is_a_plain_name() {
         assert_eq!(findings[0]["to"], "crate::b::type", "{deny}: {report:#}");
     }
 }
+
+#[test]
+fn a_module_path_that_matches_nothing_is_a_config_error() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let root = dir.path();
+    let manifest = |from: &str, deny: &str| {
+        format!(
+            "[package]\nname = \"c6m\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[[workspace.metadata.fallow.boundaries.modules]]\nrule = \"a-does-not-use-b\"\npackage = \"c6m\"\nfrom = [\"{from}\"]\ndeny = [\"{deny}\"]\n"
+        )
+    };
+    write(
+        root,
+        "src/main.rs",
+        "mod a;\nmod b;\nmod sub;\nfn main() {\n    println!(\"{}\", a::f());\n}\n",
+    );
+    write(
+        root,
+        "src/a.rs",
+        "pub(crate) fn f() -> String {\n    crate::my_mac!();\n    format!(\"{}\", crate::b::g())\n}\n",
+    );
+    write(root, "src/b.rs", "pub(crate) fn g() -> u8 {\n    1\n}\n");
+    write(
+        root,
+        "src/sub.rs",
+        "#[macro_export]\nmacro_rules! my_mac {\n    () => {};\n}\n",
+    );
+
+    for (from, deny, bad) in [
+        ("crate::aa", "crate::b", "crate::aa"),
+        ("crate::a", "crate::bb", "crate::bb"),
+    ] {
+        write(root, "Cargo.toml", &manifest(from, deny));
+        let (code, report) = boundaries(&dir);
+        assert_eq!(code, 2, "{bad}: {report}");
+        assert_eq!(
+            report["code"], "CARGO_FALLOW_INVALID_CONFIG",
+            "{bad}: {report}"
+        );
+        let message = report["message"].as_str().unwrap_or_default();
+        assert!(message.contains(bad), "{bad}: {message}");
+    }
+
+    for deny in ["crate::b", "crate::b::g", "crate::my_mac"] {
+        write(root, "Cargo.toml", &manifest("crate::a", deny));
+        let (code, report) = boundaries(&dir);
+        assert_eq!(code, 0, "{deny}: {report}");
+        let findings = report["findings"].as_array().expect("findings array");
+        assert_eq!(findings.len(), 1, "{deny}: {report:#}");
+    }
+}
+
+#[test]
+fn a_package_name_that_matches_nothing_is_a_config_error() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let root = dir.path();
+    write(
+        root,
+        "crates/a/Cargo.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\nb = { path = \"../b\" }\n",
+    );
+    write(root, "crates/a/src/lib.rs", "pub fn f() -> u8 { b::g() }\n");
+    write(
+        root,
+        "crates/b/Cargo.toml",
+        "[package]\nname = \"b\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    );
+    write(root, "crates/b/src/lib.rs", "pub fn g() -> u8 { 1 }\n");
+
+    let cases = [
+        (
+            "[[workspace.metadata.fallow.boundaries.crates]]\nrule = \"a-not-bb\"\nfrom = [\"a\"]\ndeny = [\"bb\"]\n",
+            "bb",
+        ),
+        (
+            "[workspace.metadata.fallow.boundaries.groups]\nlow = [\"bb\"]\n",
+            "bb",
+        ),
+        (
+            "[[workspace.metadata.fallow.boundaries.modules]]\nrule = \"bad-pkg\"\npackage = \"nope\"\nfrom = [\"crate\"]\ndeny = [\"crate\"]\n",
+            "nope",
+        ),
+    ];
+    for (table, bad) in cases {
+        write(
+            root,
+            "Cargo.toml",
+            &format!("[workspace]\nmembers = [\"crates/a\", \"crates/b\"]\nresolver = \"3\"\n\n{table}"),
+        );
+        let (code, report) = boundaries(&dir);
+        assert_eq!(code, 2, "{bad}: {report}");
+        assert_eq!(
+            report["code"], "CARGO_FALLOW_INVALID_CONFIG",
+            "{bad}: {report}"
+        );
+        let message = report["message"].as_str().unwrap_or_default();
+        assert!(message.contains(bad), "{bad}: {message}");
+    }
+
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/a\", \"crates/b\"]\nresolver = \"3\"\n\n[[workspace.metadata.fallow.boundaries.crates]]\nrule = \"a-not-b\"\nfrom = [\"a\"]\ndeny = [\"b\"]\n",
+    );
+    let (code, report) = boundaries(&dir);
+    assert_eq!(code, 0, "{report}");
+    let findings = report["findings"].as_array().expect("findings array");
+    assert_eq!(findings.len(), 1, "{report:#}");
+    assert_eq!(findings[0]["kind"], "crate-dependency");
+}

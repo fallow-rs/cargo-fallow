@@ -38,6 +38,11 @@ profile folder, so one parallel run gives the data of each test. A spawned
 binary of the workspace writes its profile to the same folder, so the map also
 sees the code that an integration test runs in a child process.
 
+The `cargo-fallow` binary is the compiler wrapper of this build, and it adds
+the coverage flag. So `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS` and each
+`rustflags` key of a Cargo config file stay in force. A compiler wrapper from
+`RUSTC_WRAPPER` or from `build.rustc-wrapper` still starts the compiler.
+
 After each test, the runner keeps only the names of the functions that ran,
 and deletes the raw profiles. One `llvm-cov export` of each binary then gives
 the line range of each function.
@@ -176,3 +181,6 @@ both documents.
   count as a dependent.
 - A child process that ends before it writes its profile gives no lines and no
   warning.
+- From the Cargo config, the build reads `build.rustc-wrapper` and the runner
+  only in the `.cargo/config.toml` and `.cargo/config` files. It does not read
+  a file that an `include` key names.

@@ -30,6 +30,7 @@ use crate::affected::runner::{
 use crate::error::{CliError, ErrorCode};
 use crate::mutation::coverage::{Tools, find_tools, rustc_version};
 use crate::mutation::process::new_command;
+use crate::mutation::wrapper;
 
 /// The exit code of `cargo nextest run` when a test failed.
 const NEXTEST_TESTS_FAILED: i32 = 100;
@@ -182,13 +183,13 @@ impl Env {
             "CARGO_TARGET_{}_RUNNER",
             host.to_ascii_uppercase().replace(['-', '.'], "_")
         );
-        let mut rustflags = std::env::var("RUSTFLAGS").unwrap_or_default();
-        rustflags.push_str(" -C instrument-coverage");
         let dirs = input.dirs;
         let mut vars = vec![
             ("CARGO_TARGET_DIR".to_owned(), path_text(&dirs.target)),
-            ("RUSTFLAGS".to_owned(), rustflags.trim().to_owned()),
-            (runner_var.clone(), format!("{exe} tests profile-runner")),
+            (
+                runner_var.clone(),
+                format!("{exe} {}", wrapper::MAP_RUNNER_CALL.join(" ")),
+            ),
             (PROFILES_ENV.to_owned(), path_text(&dirs.profiles)),
             (PROFDATA_ENV.to_owned(), path_text(tools.profdata())),
             // Build scripts and proc macros write profiles too. They go to a
@@ -198,6 +199,13 @@ impl Env {
                 path_text(&dirs.profiles.join("build").join("%p-%m.profraw")),
             ),
         ];
+        // The coverage flag goes through the compiler wrapper, so each flag
+        // source of the user stays in force.
+        vars.extend(wrapper::coverage_vars(
+            &exe,
+            &configured_wrapper(input.root),
+            host,
+        ));
         let restore: BTreeMap<&str, Option<String>> = vars
             .iter()
             .map(|(key, _)| (key.as_str(), std::env::var(key).ok()))
@@ -254,11 +262,51 @@ fn configured_runner(
 fn config_files(root: &Path) -> impl Iterator<Item = PathBuf> {
     let home = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")));
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(|home| PathBuf::from(home).join(".cargo"))
+        });
     root.ancestors()
         .map(|dir| dir.join(".cargo"))
         .chain(home)
         .flat_map(|dir| [dir.join("config.toml"), dir.join("config")])
+}
+
+/// The compiler wrapper that cargo uses without the map build, or an empty
+/// text: `RUSTC_WRAPPER`, then `CARGO_BUILD_RUSTC_WRAPPER`, then
+/// `build.rustc-wrapper` of the nearest Cargo config file. The first variable
+/// that is set wins, also when it is empty: an empty value means no wrapper.
+fn configured_wrapper(root: &Path) -> String {
+    for var in ["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"] {
+        if let Ok(value) = std::env::var(var) {
+            return program(&value, root);
+        }
+    }
+    config_files(root)
+        .find_map(|file| wrapper_in_file(&file))
+        .unwrap_or_default()
+}
+
+/// The `build.rustc-wrapper` value of one Cargo config file. A relative path
+/// counts from the folder that holds `.cargo`.
+fn wrapper_in_file(file: &Path) -> Option<String> {
+    let doc = fs::read_to_string(file)
+        .ok()?
+        .parse::<toml_edit::DocumentMut>()
+        .ok()?;
+    let value = doc.get("build")?.as_table_like()?.get("rustc-wrapper")?;
+    Some(program(value.as_str()?, file.parent()?.parent()?))
+}
+
+/// A program of a Cargo config value. A name without a separator stays a name
+/// for the `PATH` search. A path counts from `base`.
+fn program(value: &str, base: &Path) -> String {
+    if value.contains(['/', '\\']) {
+        path_text(&base.join(value))
+    } else {
+        value.to_owned()
+    }
 }
 
 /// The runner of `target.<host>` in one Cargo config file.
@@ -801,6 +849,20 @@ mod tests {
         assert_eq!(found, Some(vec!["other".to_owned(), "a".to_owned()]));
         fs::write(&file, "[target.'cfg(unix)']\nrunner = \"wrap\"\n").expect("write the config");
         assert!(runner_in_file(&file, "VAR", "aarch64-apple-darwin").is_err());
+    }
+
+    #[test]
+    fn a_wrapper_of_a_cargo_config_keeps_a_name_and_resolves_a_path() {
+        let folder = tempfile::tempdir().expect("a temporary directory");
+        let file = folder.path().join(".cargo/config.toml");
+        fs::create_dir_all(folder.path().join(".cargo")).expect("create a folder");
+        fs::write(&file, "[build]\nrustc-wrapper = \"sccache\"\n").expect("write the config");
+        assert_eq!(wrapper_in_file(&file).as_deref(), Some("sccache"));
+        fs::write(&file, "[build]\nrustc-wrapper = \"tools/wrap\"\n").expect("write the config");
+        let path = path_text(&folder.path().join("tools/wrap"));
+        assert_eq!(wrapper_in_file(&file), Some(path));
+        fs::write(&file, "[build]\njobs = 2\n").expect("write the config");
+        assert_eq!(wrapper_in_file(&file), None);
     }
 
     #[test]

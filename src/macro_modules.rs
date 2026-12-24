@@ -1,12 +1,14 @@
 //! The module files that a macro call at the level of the items declares.
 //!
-//! The parser gives the input of a macro call as tokens. Two forms declare a
+//! The parser gives the input of a macro call as tokens. Three forms declare a
 //! module file, and rustc loads the file as for a plain `mod` item:
 //!
 //! - `mod name;` in the tokens, for example `cfg_unix! { pub mod signal; }`.
 //!   The macro can add a `cfg` that the syntax does not show.
 //! - `automod::dir!("tests/suite")`. The macro writes one `mod` item for each
 //!   `.rs` file of the folder.
+//! - `mod name;` or `mod $name;` in a macro definition. Only the graph reads
+//!   this form.
 
 use std::fs;
 use std::path::Path;
@@ -342,6 +344,55 @@ fn source_declarations(
             .collect()
     })
     .unwrap_or_default()
+}
+
+/// The module files that the macro definitions of a workspace can declare.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DefinedModules {
+    /// The `mod name;` declarations in the definitions. Their paths start at
+    /// the module of the macro call.
+    pub named: Vec<ModuleDecl>,
+    /// True when a definition has `mod $name;`. A name in the tokens of the
+    /// call is then the name of the module.
+    pub from_input: bool,
+}
+
+impl DefinedModules {
+    /// Adds the declarations in `tree`, the tokens of a macro definition.
+    pub fn read(&mut self, tree: &SyntaxNode, edition: Edition) {
+        let kinds: Vec<SyntaxKind> = tree
+            .descendants_with_tokens()
+            .filter_map(NodeOrToken::into_token)
+            .map(|token| token.kind())
+            .filter(|kind| !kind.is_trivia())
+            .collect();
+        // A keyword can be the name of a macro variable, as in `$mod`.
+        self.from_input |= kinds.windows(4).any(|part| {
+            matches!(
+                part,
+                [
+                    SyntaxKind::MOD_KW,
+                    SyntaxKind::DOLLAR,
+                    _,
+                    SyntaxKind::SEMICOLON
+                ]
+            )
+        });
+        if let Some(modules) = tree_modules(tree) {
+            self.named
+                .extend(source_declarations(&modules.source, &[], &[], edition));
+        }
+    }
+
+    /// Adds the declarations of `other` that are new.
+    pub fn merge(&mut self, other: &Self) {
+        self.from_input |= other.from_input;
+        for decl in &other.named {
+            if !self.named.contains(decl) {
+                self.named.push(decl.clone());
+            }
+        }
+    }
 }
 
 /// True for a module with `#[cfg(test)]` on it or `#![cfg(test)]` in it.

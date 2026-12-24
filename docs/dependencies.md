@@ -22,7 +22,10 @@ in a test build, such as `cfg_attr(test, path = "mock.rs")`, is test code.
 A `mod name;` in the tokens of a macro call that stands in the place of an
 item, such as `cfg_unix! { mod signal; }`, adds its file too. An
 `automod::dir!` call adds each file in the module folder of the call. The
-command does not read a `mod name;` in the body of a `macro_rules!` macro.
+command also reads a `mod name;` in the body of a macro that the workspace
+defines. It does not expand the macro. Each macro call in the place of an item
+can thus add that file, when the file exists. For `mod $name;`, each name in the
+tokens of the call can be the name of the module.
 
 A `path` value can be a raw string, and the command resolves its escapes like
 rustc. A `path` on an inline module sets the folder of the modules in it, so

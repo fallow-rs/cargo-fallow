@@ -30,7 +30,7 @@ use crate::graph::extract::{
     Binding, CodeInclude, DocInclude, DocPath, FileFacts, ItemFlags, ItemKind, Origin, RawItem,
     RawRef, RefKind, UNKNOWN_CFG, Vis, doc_refs_of_markdown, extract, extract_and,
 };
-use crate::macro_modules::folder_files;
+use crate::macro_modules::{DefinedModules, folder_files};
 use crate::modules::{
     ModuleDecl, SkippedFile, TargetRoot, Visit, child_dir, normalize, resolve_module, walk,
 };
@@ -265,8 +265,8 @@ pub struct Ref {
     /// True when a `cfg` that can be off in a build with all features and
     /// tests is on the code or on a module declaration of its file.
     pub under_cfg: bool,
-    /// The file of the code. For the code of an `include!` file, the file of
-    /// the call.
+    /// The file of the code. For the code of an included or macro-declared
+    /// file, the file of the call.
     pub file: FileId,
     /// The one-based line of the code, or zero when the place is not known.
     pub line: u32,
@@ -279,7 +279,8 @@ pub struct Ref {
     /// of a macro call in the place of an item, for example `krate::name!(..);`
     /// in a module.
     pub invocation: bool,
-    /// True for the code of an `include!` file and of the module files that it
+    /// True for the code of a file that the graph reads only for its
+    /// references: an `include!` file or a module file that a macro or a block
     /// declares. The graph does not have the imports of these files.
     pub included: bool,
 }
@@ -325,6 +326,8 @@ struct CrateFiles {
 struct ParsedFile {
     path: String,
     module_path: Vec<String>,
+    /// See [`crate::modules::Visit::is_mod_rs`].
+    is_mod_rs: bool,
     under_cfg: bool,
     cfg_off: bool,
     /// True when only a test build loads the file.
@@ -354,6 +357,12 @@ fn build_inner(workspace: &Workspace, production: &Production, scan: bool) -> (G
         .flat_map(|member| member.targets.iter().map(move |target| (member, target)))
         .collect();
     let parsed = parse_all(root, &targets, scan);
+    let mut defined = DefinedModules::default();
+    for files in &parsed {
+        for file in &files.files {
+            defined.merge(&file.facts.defined);
+        }
+    }
     let mut graph = Graph::default();
     let mut scans = FileScans::default();
     let libs = libraries(&targets, true);
@@ -414,6 +423,7 @@ fn build_inner(workspace: &Workspace, production: &Production, scan: bool) -> (G
             krate: id,
             edition,
             doctest: kind.is_library() && target.doctest,
+            defined: &defined,
         };
         add_files(&mut graph, &context, files);
     }
@@ -521,6 +531,7 @@ fn parse_target(root: &Path, target: &Target, want_scan: bool) -> CrateFiles {
             ParsedFile {
                 path: visit.path.clone(),
                 module_path: visit.module_path.clone(),
+                is_mod_rs: visit.is_mod_rs,
                 under_cfg: visit.under_cfg,
                 cfg_off: visit.cfg_off,
                 test_only: visit.test_only,
@@ -642,6 +653,7 @@ struct CrateContext<'a> {
     krate: CrateId,
     edition: Edition,
     doctest: bool,
+    defined: &'a DefinedModules,
 }
 
 fn add_files(graph: &mut Graph, context: &CrateContext<'_>, files: CrateFiles) {
@@ -676,6 +688,7 @@ fn add_file(
     }
     let ParsedFile {
         path,
+        is_mod_rs,
         cfg_off,
         test_only,
         mut facts,
@@ -687,7 +700,7 @@ fn add_file(
             .imports
             .push(import_of(raw, context.krate, module, &ids, file_id));
     }
-    let refs = file_refs(context, &path, facts);
+    let refs = file_refs(context, &path, is_mod_rs, facts);
     for raw in refs {
         if raw.origin == Origin::Doc && !context.doctest {
             continue;
@@ -803,14 +816,22 @@ fn item_macro_paths(base: &[String], facts: &FileFacts) -> Vec<Vec<String>> {
 }
 
 /// The references of one file, with the references of the files that it
-/// includes as code or as documentation.
-fn file_refs(context: &CrateContext<'_>, path: &str, facts: FileFacts) -> Vec<RawRef> {
+/// includes as code or as documentation, and the module files that macros or
+/// blocks declare.
+fn file_refs(
+    context: &CrateContext<'_>,
+    path: &str,
+    is_mod_rs: bool,
+    facts: FileFacts,
+) -> Vec<RawRef> {
+    let declared = declared_files(context, path, is_mod_rs, &facts);
     let mut refs = facts.refs;
     let mut budget = MAX_INCLUDED_FILES;
     let files = facts
         .code_includes
         .into_iter()
         .map(|include| include_file(path, include))
+        .chain(declared)
         .collect();
     refs.extend(included_code(
         context,
@@ -916,16 +937,18 @@ fn module_id(
     id
 }
 
-/// The maximum number of files that the graph reads for the `include!` calls
-/// of one file, with the module files that these files declare. An `include!` file over this budget keeps
-/// the `include` reference at the call.
+/// The maximum number of extra files that the graph reads for one file:
+/// `include!` files, macro-declared or block-declared module files, and the
+/// files that they declare. An `include!` file over this budget keeps the
+/// `include` reference at the call.
 const MAX_INCLUDED_FILES: u32 = 256;
 
 /// The maximum depth of nested `include!` files and their module files.
 const MAX_INCLUDE_DEPTH: usize = 8;
 
-/// A file that the compiler reads for an `include!` call or for a `mod name;`
-/// declaration in an `include!` file.
+/// A file that the graph reads only for its references: an `include!` file, a
+/// module file that an `include!` file declares, or a module file that a macro
+/// definition or a block declares.
 struct CodeFile {
     /// The path, relative to the workspace root, when the file can exist.
     path: Option<String>,
@@ -967,6 +990,93 @@ fn module_file(
         is_mod_rs,
         required: false,
     })
+}
+
+/// The module files that the code of one file declares and that the walk of the
+/// crate does not follow. The graph reads them only for their references.
+fn declared_files(
+    context: &CrateContext<'_>,
+    path: &str,
+    is_mod_rs: bool,
+    facts: &FileFacts,
+) -> Vec<CodeFile> {
+    macro_declarations(context.defined, facts)
+        .into_iter()
+        .filter_map(|(decl, place)| {
+            let site = RawRef {
+                inline: decl.module_path(),
+                test_only: place.test_only || decl.test_only,
+                under_cfg: place.under_cfg || decl.cfg_off,
+                ..place
+            };
+            module_file(context.root, path, is_mod_rs, &decl, site)
+        })
+        .collect()
+}
+
+/// The module declarations that the macro definitions of the workspace can make
+/// at the macro calls of one file, each with the reference at its place. The
+/// graph does not expand a macro, so each definition counts for each call at
+/// the level of the items. A module that the file declares stays out, because
+/// the walk of the crate follows it.
+fn macro_declarations(defined: &DefinedModules, facts: &FileFacts) -> Vec<(ModuleDecl, RawRef)> {
+    let walked: BTreeSet<Vec<String>> =
+        facts.modules.iter().map(ModuleDecl::module_path).collect();
+    let mut seen = BTreeSet::new();
+    let mut found = Vec::new();
+    // The first place of a module decides if its references are test code, so
+    // the places in test code come last.
+    for test_only in [false, true] {
+        let places = facts
+            .refs
+            .iter()
+            .filter(|raw| raw.owner.is_none() && raw.test_only == test_only);
+        for place in places {
+            for decl in declarations_at(defined, place) {
+                let module = decl.module_path();
+                if walked.contains(&module) || !seen.insert((module, decl.path_attr.clone())) {
+                    continue;
+                }
+                let mut place = place.clone();
+                place.cfg.push(UNKNOWN_CFG.to_owned());
+                found.push((decl, place));
+            }
+        }
+    }
+    found
+}
+
+/// The module declarations that `defined` can make at `place`.
+fn declarations_at(defined: &DefinedModules, place: &RawRef) -> Vec<ModuleDecl> {
+    let mut decls = match &place.kind {
+        RefKind::Macro(_) => defined.named.clone(),
+        RefKind::Path { segments, .. }
+            if defined.from_input
+                && matches!(place.origin, Origin::Macro | Origin::PublicMacro) =>
+        {
+            segments
+                .iter()
+                .map(|segment| ModuleDecl {
+                    name: unraw(segment.clone()),
+                    inline_path: Vec::new(),
+                    inline_folder: None,
+                    path_attr: None,
+                    under_cfg: true,
+                    cfg_off: true,
+                    test_only: false,
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    if !place.inline.is_empty() {
+        for decl in &mut decls {
+            let mut path = place.inline.clone();
+            path.extend(std::mem::take(&mut decl.inline_path));
+            decl.inline_path = path;
+        }
+    }
+    decls
 }
 
 /// `raw`, a reference in an included file, at the place of the call `site`.
@@ -1021,7 +1131,7 @@ fn included_code(
             }
             continue;
         };
-        let nested = nested_files(context.root, &path, file.is_mod_rs, &site, &facts);
+        let nested = nested_files(context, &path, file.is_mod_rs, &site, &facts);
         refs.extend(code_refs(context, &path, &site, facts));
         chain.push(path);
         refs.extend(included_code(context, chain, nested, budget));
@@ -1033,7 +1143,7 @@ fn included_code(
 /// The files that the code of an included file reads: its `include!` calls, its
 /// module declarations, also in macro calls. `site` is the place of the file.
 fn nested_files(
-    root: &Path,
+    context: &CrateContext<'_>,
     path: &str,
     is_mod_rs: bool,
     site: &RawRef,
@@ -1064,9 +1174,15 @@ fn nested_files(
             cfg,
             ..site.clone()
         };
-        module_file(root, path, is_mod_rs, decl, at_site(site, raw))
+        module_file(context.root, path, is_mod_rs, decl, at_site(site, raw))
     });
-    includes.chain(modules).collect()
+    let declared = declared_files(context, path, is_mod_rs, facts)
+        .into_iter()
+        .map(|file| CodeFile {
+            site: at_site(site, file.site),
+            ..file
+        });
+    includes.chain(modules).chain(declared).collect()
 }
 
 /// The references of the code and the documentation of one included file at

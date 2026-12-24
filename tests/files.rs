@@ -712,6 +712,35 @@ fn an_error_of_files_comes_after_an_error_of_boundaries_in_check() {
     assert!(message.contains("fallow.boundaries"), "{message}");
 }
 
+/// rustdoc compiles the code of a doc comment. It resolves an include from the
+/// file with the comment. Text about a file that does not exist reaches nothing.
+#[test]
+fn a_file_that_a_doc_test_includes_counts() {
+    let dir = workspace(
+        "",
+        &[
+            (
+                "app/src/lib.rs",
+                "mod sub;\n/// ```\n/// # include!(\"setup.rs\");\n/// ```\npub fn f() {}\n\
+                 /// ```\n/// include!(\"rules.rs\");\n/// ```\n#[macro_export]\nmacro_rules! m { () => {}; }\n\
+                 /// Before, the code was `include!(\"old/gone.rs\")`.\npub fn g() {}\n",
+            ),
+            (
+                "app/src/sub.rs",
+                "//! ```\n//! include!(\"inner.rs\");\n//! ```\n",
+            ),
+            ("app/src/setup.rs", "include!(\"more.rs\");\n"),
+            ("app/src/inner.rs", ""),
+            ("app/src/more.rs", ""),
+            ("app/src/rules.rs", ""),
+            ("app/src/old/input.rs", ""),
+            ("app/src/orphan.rs", ""),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&["app/src/orphan.rs"]), "{report}");
+}
+
 /// A package can compile a file of another package through a symbolic link.
 #[cfg(unix)]
 #[test]

@@ -33,6 +33,9 @@ pub struct Scan {
     pub module_folders: Vec<ModuleDecl>,
     /// The files that a literal include reads, relative to the workspace root.
     pub includes: Vec<String>,
+    /// The files that a literal include call in a doc comment reads. rustdoc
+    /// compiles the code of a doc comment.
+    pub doc_includes: Vec<String>,
     /// The files that a literal `include!` call compiles as code. Their
     /// modules and includes resolve from this file.
     pub code_includes: Vec<String>,
@@ -135,10 +138,18 @@ pub fn scan(file: &ast::SourceFile, path: &str) -> Scan {
         let WalkEvent::Enter(node) = event else {
             continue;
         };
+        if let Some(comment) = ast::DocComment::cast(node.clone()) {
+            doc_includes(comment.text_with_markers(), folder, &mut found);
+            continue;
+        }
         if !is_macro_like(&node) {
             continue;
         }
         walk.skip_subtree();
+        // The doc comments of a macro item are nodes in the skipped tree.
+        for comment in node.children().filter_map(ast::DocComment::cast) {
+            doc_includes(comment.text_with_markers(), folder, &mut found);
+        }
         read_definition(&node, &mut found);
         scan_tokens(&node, folder, &mut found);
     }
@@ -159,6 +170,25 @@ fn read_definition(node: &SyntaxNode, found: &mut Scan) {
     for tree in trees {
         found.defined.read(&tree, Edition::CURRENT);
     }
+}
+
+/// Records the literal include calls in one doc comment. The scan does not look
+/// for the start of a code block, so a call in other text counts too.
+fn doc_includes(comment: &str, folder: &Path, found: &mut Scan) {
+    for name in INCLUDE_MACROS {
+        for (at, _) in comment.match_indices(name) {
+            if let Some(value) = call_literal(&comment[at + name.len()..]) {
+                found.doc_includes.extend(normalize(&folder.join(value)));
+            }
+        }
+    }
+}
+
+/// The string literal of a macro call. `rest` starts after the macro name.
+fn call_literal(rest: &str) -> Option<&str> {
+    let rest = rest.strip_prefix('!')?.trim_start();
+    let rest = rest.strip_prefix(['(', '[', '{'])?.trim_start();
+    Some(rest.strip_prefix('"')?.split_once('"')?.0)
 }
 
 /// True when a function or a block of the file declares a `mod name;`.

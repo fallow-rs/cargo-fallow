@@ -323,6 +323,7 @@ fn reach(
             workspace_wide = workspace_wide.or(found.undecided);
         }
     }
+    files.extend(doc_files(root, &walked.files));
     // A macro can run in each crate of the workspace, so its reason skips
     // each package.
     if let Some(reason) = workspace_wide {
@@ -391,6 +392,27 @@ fn walk_modules(root: &Path, roots: &[TargetRoot], mut scans: FileScans) -> Walk
         }
         defined = all;
     }
+}
+
+/// The files that the doc tests include, and the files that these files include.
+/// A comment can also name a file that does not exist, and such a name must not
+/// make its folder a folder with a reached file.
+fn doc_files(root: &Path, walked: &[(String, Scan)]) -> BTreeSet<String> {
+    let named: BTreeSet<&String> = walked
+        .iter()
+        .flat_map(|(_, found)| &found.doc_includes)
+        .filter(|path| root.join(path).is_file())
+        .collect();
+    let mut files = BTreeSet::new();
+    for path in named {
+        files.insert(path.clone());
+        if is_rust_file(path)
+            && let Ok(inner) = scan_text(root, path, crate::parse::Edition::CURRENT)
+        {
+            files.extend(inner.includes);
+        }
+    }
+    files
 }
 
 /// The scan of one file from its text.

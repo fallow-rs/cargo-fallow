@@ -27,7 +27,8 @@ files. A file that the command gets to is a used file:
   also on an inline module, where the value is the folder of the modules in
   it,
 - the file behind a used symbolic link,
-- a literal `include!`, `include_str!` or `include_bytes!` call,
+- a literal `include!`, `include_str!` or `include_bytes!` call, also in the
+  code of a doc comment,
 - a Cargo target: a library, a binary, a test, a benchmark, an example or a
   build script.
 

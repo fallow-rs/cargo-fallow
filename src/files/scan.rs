@@ -6,13 +6,13 @@
 
 use std::path::Path;
 
-use ra_ap_syntax::ast::{self, HasModuleItem, HasName};
+use ra_ap_syntax::ast::{self, HasAttrs, HasModuleItem, HasName};
 use ra_ap_syntax::{
     AstNode, AstToken, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, WalkEvent,
 };
 
-use crate::attrs::plain_name;
-use crate::macro_modules::{folders, token_declarations};
+use crate::attrs::{applied_bodies, plain_name};
+use crate::macro_modules::{DefinedModules, folders, token_declarations};
 use crate::modules::{ModuleDecl, normalize};
 use crate::parse::Edition;
 
@@ -33,12 +33,21 @@ pub struct Scan {
     pub module_folders: Vec<ModuleDecl>,
     /// The files that a literal include reads, relative to the workspace root.
     pub includes: Vec<String>,
+    /// The files that a literal include call in a doc comment reads. rustdoc
+    /// compiles the code of a doc comment.
+    pub doc_includes: Vec<String>,
     /// The files that a literal `include!` call compiles as code. Their
     /// modules and includes resolve from this file.
     pub code_includes: Vec<String>,
     /// The `.rs` literals in macro tokens, relative to the workspace root. A
     /// macro can give such a literal to an include call.
     pub credited: Vec<String>,
+    /// The module files that the macro definitions of the file can declare.
+    /// Each macro call in the place of an item gives them a folder.
+    pub defined: DefinedModules,
+    /// The inline modules around each macro call in the place of an item. Two
+    /// calls in one module give one entry.
+    pub calls: Vec<Vec<String>>,
     /// The reason when the syntax cannot tell each file that the file reaches.
     pub undecided: Option<&'static str>,
     /// True when the reason can reach the files of other packages too: a macro
@@ -124,20 +133,110 @@ pub fn scan(file: &ast::SourceFile, path: &str) -> Scan {
     // parse, so the scan reads only
     // the tokens of these nodes. A file that a generator wrote can have
     // millions of other tokens.
+    let mut docs = String::new();
     let mut walk = file.syntax().preorder();
     while let Some(event) = walk.next() {
         let WalkEvent::Enter(node) = event else {
             continue;
         };
+        if let Some(comment) = ast::DocComment::cast(node.clone()) {
+            push_doc(&mut docs, comment.text_with_markers());
+            continue;
+        }
         if !is_macro_like(&node) {
             continue;
         }
         walk.skip_subtree();
+        // The doc comments of a macro item are nodes in the skipped tree.
+        for comment in node.children().filter_map(ast::DocComment::cast) {
+            push_doc(&mut docs, comment.text_with_markers());
+        }
+        read_definition(&node, &mut found);
+        let workspace_wide = found.workspace_wide;
         scan_tokens(&node, folder, &mut found);
+        // Only its own crate can call a macro with no `#[macro_export]`.
+        if ast::MacroRules::cast(node).is_some_and(|rules| !is_exported(&rules)) {
+            found.workspace_wide = workspace_wide;
+        }
+    }
+    if !docs.is_empty() {
+        doc_includes(&docs, folder, &mut found);
     }
     found.includes.sort();
     found.includes.dedup();
     found
+}
+
+/// True when another crate can call the macro.
+fn is_exported(rules: &ast::MacroRules) -> bool {
+    rules
+        .attrs()
+        .flat_map(|attr| applied_bodies(&attr))
+        .any(|body| body == "macro_export" || body.starts_with("macro_export("))
+}
+
+/// Records the module declarations in the tokens of a macro definition. The
+/// tokens of its attributes declare nothing.
+fn read_definition(node: &SyntaxNode, found: &mut Scan) {
+    if !matches!(node.kind(), SyntaxKind::MACRO_RULES | SyntaxKind::MACRO_DEF) {
+        return;
+    }
+    let trees = node
+        .children()
+        .filter(|child| child.kind() == SyntaxKind::TOKEN_TREE);
+    for tree in trees {
+        // Edition 2021 accepts both `r#` identifiers and pre-2024 identifiers
+        // such as `gen`, while edition 2024 keywords were already lexed out.
+        found.defined.read(&tree, Edition::Edition2021);
+    }
+}
+
+/// Appends the body of one doc comment to `docs` without its comment markers,
+/// so a multi-line include call across `///` lines stays contiguous.
+fn push_doc(docs: &mut String, text: &str) {
+    let body = text
+        .strip_prefix("///")
+        .or_else(|| text.strip_prefix("//!"))
+        .or_else(|| {
+            text.strip_prefix("/**")
+                .and_then(|rest| rest.strip_suffix("*/"))
+        })
+        .or_else(|| {
+            text.strip_prefix("/*!")
+                .and_then(|rest| rest.strip_suffix("*/"))
+        })
+        .unwrap_or(text)
+        .trim_start();
+    let body = body.strip_prefix("# ").unwrap_or(body);
+    docs.push_str(body);
+    docs.push('\n');
+}
+
+/// Records the literal include calls in doc comments. The scan does not look
+/// for the start of a code block, so a call in other text counts too.
+fn doc_includes(comment: &str, folder: &Path, found: &mut Scan) {
+    for name in INCLUDE_MACROS {
+        for (at, _) in comment.match_indices(name) {
+            if let Some(value) = call_literal(&comment[at + name.len()..]) {
+                found.doc_includes.extend(normalize(&folder.join(value)));
+            }
+        }
+    }
+}
+
+/// The string literal of a macro call, including raw strings. `rest` starts
+/// after the macro name.
+fn call_literal(rest: &str) -> Option<&str> {
+    let rest = rest.strip_prefix('!')?.trim_start();
+    let rest = rest.strip_prefix(['(', '[', '{'])?.trim_start();
+    if let Some(rest) = rest.strip_prefix('"') {
+        return Some(rest.split_once('"')?.0);
+    }
+    let rest = rest.strip_prefix('r')?;
+    let hashes = rest.bytes().take_while(|&byte| byte == b'#').count();
+    let rest = rest[hashes..].strip_prefix('"')?;
+    let end = format!("\"{}", "#".repeat(hashes));
+    Some(rest.split_once(&end)?.0)
 }
 
 /// True when a function or a block of the file declares a `mod name;`.
@@ -207,10 +306,13 @@ fn collect_declarations(
         let module = match item {
             ast::Item::Module(module) => module,
             ast::Item::MacroCall(call) => {
+                if !found.calls.contains(inline) {
+                    found.calls.push(inline.clone());
+                }
                 found.module_folders.extend(folders(&call, inline));
                 // The token scan reads the modules at the top level of the file.
                 if !inline.is_empty() {
-                    let nested = token_declarations(&call, inline, Edition::CURRENT);
+                    let nested = token_declarations(&call, inline, Edition::Edition2021);
                     found.modules.extend(nested);
                 }
                 continue;
@@ -403,6 +505,10 @@ fn include_call(name: &str, rest: &[SyntaxToken], folder: &Path, found: &mut Sca
         found.includes.extend(path);
         return;
     }
+    let text: String = arguments.iter().map(SyntaxToken::text).collect();
+    if text.contains(OUT_DIR) {
+        return;
+    }
     // A text include of macro input reads a literal of the call site, and
     // the scan counts each `.rs` literal in macro tokens. A code include of
     // macro input can also declare modules, so it stays undecided.
@@ -413,10 +519,6 @@ fn include_call(name: &str, rest: &[SyntaxToken], folder: &Path, found: &mut Sca
         if name == "include" {
             found.undecide_workspace("a macro gives its input to an `include!` call");
         }
-        return;
-    }
-    let text: String = arguments.iter().map(SyntaxToken::text).collect();
-    if text.contains(OUT_DIR) {
         return;
     }
     // A computed `include!` can read any source file. A computed text include
@@ -586,19 +688,29 @@ mod tests {
     #[test]
     fn dynamic_mod_forms_in_macro_tokens_stay_undecided() {
         let workspace_cases = [
-            "macro_rules! m { ($n:ident) => { mod $n; } }\n",
+            "#[macro_export]\nmacro_rules! m { ($n:ident) => { mod $n; } }\n",
             "fn f() { let _ = quote! { mod #name; }; }\n",
             "paste::paste! { mod [<a _b>]; }\n",
             "crabtime::output! { mod {{name}}; }\n",
             "m! { mod gen; }\n",
             "m! { mod a, b }\n",
-            "macro_rules! m { ($n:ident) => { mod $n { mod sub; } } }\n",
+            "#[macro_export]\nmacro_rules! m { ($n:ident) => { mod $n { mod sub; } } }\n",
             "fn f() { let _ = quote! { mod #name { mod sub; } }; }\n",
         ];
         for text in workspace_cases {
             let found = scan(&parse(text), "src/lib.rs");
             assert!(found.undecided.is_some(), "{text}");
             assert!(found.workspace_wide, "{text}");
+        }
+
+        let crate_cases = [
+            "macro_rules! m { ($n:ident) => { mod $n; } }\n",
+            "macro_rules! m { ($n:ident) => { mod $n { mod sub; } } }\n",
+        ];
+        for text in crate_cases {
+            let found = scan(&parse(text), "src/lib.rs");
+            assert!(found.undecided.is_some(), "{text}");
+            assert!(!found.workspace_wide, "{text}");
         }
 
         let inline = scan(

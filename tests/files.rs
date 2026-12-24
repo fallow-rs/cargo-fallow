@@ -449,6 +449,29 @@ fn included_file_with_modules_skips_the_package() {
     assert_eq!(report["summary"]["skipped_packages"][0]["package"], "app");
 }
 
+/// `gen` is a keyword only since edition 2024.
+#[test]
+fn an_included_file_has_the_edition_of_its_crate() {
+    let dir = workspace(
+        "",
+        &[
+            ("app/src/lib.rs", "include!(\"part.rs\");\n"),
+            (
+                "app/src/part.rs",
+                "pub fn f() -> u8 {\n    let gen = 1;\n    gen\n}\n",
+            ),
+            ("app/src/orphan.rs", ""),
+        ],
+    );
+    write(
+        dir.path(),
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&["app/src/orphan.rs"]), "{report}");
+}
+
 #[test]
 fn cfg_attr_path_that_each_build_uses_reports_the_default_file() {
     let dir = workspace(
@@ -539,6 +562,173 @@ fn macro_from_another_member_that_declares_a_module_skips_each_package() {
         .filter_map(|entry| entry["package"].as_str())
         .collect();
     assert_eq!(skipped, ["app", "macros"]);
+}
+
+/// Only an exported macro can run in another package. The folder of the build
+/// output has no source file, also when a macro gives a part of the path.
+#[test]
+fn a_private_macro_skips_only_its_own_package() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    write(
+        dir.path(),
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\", \"base\"]\nresolver = \"3\"\n",
+    );
+    for name in ["app", "base"] {
+        write(
+            dir.path(),
+            &format!("{name}/Cargo.toml"),
+            &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+        );
+        write(dir.path(), &format!("{name}/src/orphan.rs"), "");
+    }
+    write(
+        dir.path(),
+        "app/src/lib.rs",
+        "macro_rules! m { ($n:ident) => { mod $n; } }\nm!(foo);\n",
+    );
+    write(dir.path(), "app/src/foo.rs", "");
+    write(
+        dir.path(),
+        "base/src/lib.rs",
+        "#[macro_export]\nmacro_rules! output {\n    ($n:literal) => { include!(concat!(env!(\"OUT_DIR\"), \"/\", $n)); };\n}\n",
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&["base/src/orphan.rs"]), "{report}");
+    let skipped = &report["summary"]["skipped_packages"];
+    assert_eq!(skipped.as_array().map(Vec::len), Some(1), "{report}");
+    assert_eq!(skipped[0]["package"], "app");
+}
+
+/// rustc looks for the file of `mod imp;` in the module folder of the macro
+/// call, not in the folder of the macro definition.
+#[test]
+fn a_module_that_a_macro_of_another_file_declares_counts() {
+    let dir = workspace(
+        "",
+        &[
+            (
+                "app/src/lib.rs",
+                "#[macro_use]\nmod macros;\nmodules!();\nmod outer { modules!(); }\n",
+            ),
+            (
+                "app/src/macros.rs",
+                "macro_rules! modules {\n    () => { mod imp; };\n}\n",
+            ),
+            ("app/src/imp.rs", "mod deep;\n"),
+            ("app/src/imp/deep.rs", ""),
+            ("app/src/outer/imp.rs", ""),
+            ("app/src/orphan.rs", ""),
+            ("app/src/imp/orphan.rs", ""),
+            ("app/src/outer/orphan.rs", ""),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        paths(&report),
+        set(&[
+            "app/src/imp/orphan.rs",
+            "app/src/orphan.rs",
+            "app/src/outer/orphan.rs"
+        ]),
+        "{report}"
+    );
+}
+
+/// A `#[path]` inside a macro definition must neither loop nor hide the real
+/// child modules of an unrelated file.
+#[test]
+fn a_macro_path_attribute_does_not_loop_or_hide_other_modules() {
+    let dir = workspace(
+        "",
+        &[
+            (
+                "app/src/lib.rs",
+                "#[macro_use]\nmod x;\npub mod net;\npub mod unix;\nn!();\n",
+            ),
+            ("app/src/x.rs", "#[macro_use]\nmod defs;\n"),
+            (
+                "app/src/x/defs.rs",
+                "macro_rules! n { () => { #[path = \"x.rs\"] mod y; }; }\n",
+            ),
+            (
+                "app/src/net/mod.rs",
+                "macro_rules! m { () => { #[path = \"unix.rs\"] mod imp; }; }\n\
+                 m!();\n#[path = \"../unix/shared.rs\"]\nmod shared;\n",
+            ),
+            ("app/src/net/unix.rs", ""),
+            ("app/src/unix.rs", "mod signal;\n"),
+            ("app/src/unix/signal.rs", ""),
+            ("app/src/unix/shared.rs", ""),
+            ("app/src/orphan.rs", ""),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&["app/src/orphan.rs"]), "{report}");
+}
+
+/// A non-exported macro in a file shared across packages via `#[path]` skips
+/// every package that compiles that file.
+#[test]
+fn a_private_macro_in_a_shared_file_skips_each_package_that_compiles_it() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    write(
+        dir.path(),
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\", \"base\"]\nresolver = \"3\"\n",
+    );
+    for name in ["app", "base"] {
+        write(
+            dir.path(),
+            &format!("{name}/Cargo.toml"),
+            &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+        );
+    }
+    write(dir.path(), "base/src/lib.rs", "#[macro_use]\nmod macros;\n");
+    write(
+        dir.path(),
+        "base/src/macros.rs",
+        "macro_rules! m { ($n:ident) => { mod $n; } }\n",
+    );
+    write(
+        dir.path(),
+        "app/src/lib.rs",
+        "#[macro_use]\n#[path = \"../../base/src/macros.rs\"]\nmod macros;\nm!(foo);\n",
+    );
+    write(dir.path(), "app/src/foo.rs", "");
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&[]), "{report}");
+    let skipped: Vec<&str> = report["summary"]["skipped_packages"]
+        .as_array()
+        .expect("skipped_packages is an array")
+        .iter()
+        .filter_map(|entry| entry["package"].as_str())
+        .collect();
+    assert_eq!(skipped, ["app", "base"]);
+}
+
+/// A macro definition in an edition 2021 crate can declare `mod gen;`.
+#[test]
+fn a_macro_definition_in_edition_2021_declares_mod_gen() {
+    let dir = workspace(
+        "",
+        &[
+            ("app/src/lib.rs", "#[macro_use]\nmod macros;\nmodules!();\n"),
+            (
+                "app/src/macros.rs",
+                "macro_rules! modules { () => { mod gen; }; }\n",
+            ),
+            ("app/src/gen.rs", ""),
+            ("app/src/orphan.rs", ""),
+        ],
+    );
+    write(
+        dir.path(),
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&["app/src/orphan.rs"]), "{report}");
 }
 
 #[test]
@@ -675,4 +865,67 @@ fn an_error_of_files_comes_after_an_error_of_boundaries_in_check() {
     assert_eq!(code, 2, "{report}");
     let message = report["message"].as_str().unwrap_or_default();
     assert!(message.contains("fallow.boundaries"), "{message}");
+}
+
+/// rustdoc compiles the code of a doc comment. It resolves an include from the
+/// file with the comment. Text about a file that does not exist reaches nothing.
+#[test]
+fn a_file_that_a_doc_test_includes_counts() {
+    let dir = workspace(
+        "",
+        &[
+            (
+                "app/src/lib.rs",
+                "mod sub;\n/// ```\n/// # include!(\"setup.rs\");\n/// ```\npub fn f() {}\n\
+                 /// ```\n/// include!(\"rules.rs\");\n/// ```\n#[macro_export]\nmacro_rules! m { () => {}; }\n\
+                 /// ```\n/// include!(\n///     \"multi.rs\"\n/// );\n/// include!(r\"raw.rs\");\n/// ```\npub fn h() {}\n\
+                 /// Before, the code was `include!(\"old/gone.rs\")`.\npub fn g() {}\n",
+            ),
+            (
+                "app/src/sub.rs",
+                "//! ```\n//! include!(\"inner.rs\");\n//! ```\n",
+            ),
+            ("app/src/setup.rs", "include!(\"more.rs\");\n"),
+            ("app/src/more.rs", "include!(\"deep.rs\");\n"),
+            ("app/src/deep.rs", ""),
+            ("app/src/multi.rs", ""),
+            ("app/src/raw.rs", ""),
+            ("app/src/inner.rs", ""),
+            ("app/src/rules.rs", ""),
+            ("app/src/old/input.rs", ""),
+            ("app/src/orphan.rs", ""),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&["app/src/orphan.rs"]), "{report}");
+}
+
+/// A package can compile a file of another package through a symbolic link.
+#[cfg(unix)]
+#[test]
+fn a_file_that_a_used_link_points_to_counts() {
+    let dir = workspace(
+        "",
+        &[
+            ("app/src/lib.rs", "mod shared;\n"),
+            ("base/src/lib.rs", ""),
+            ("base/src/shared.rs", ""),
+            ("base/src/orphan.rs", ""),
+            (
+                "base/Cargo.toml",
+                "[package]\nname = \"base\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+            ),
+            (
+                "Cargo.toml",
+                "[workspace]\nmembers = [\"app\", \"base\"]\nresolver = \"3\"\n",
+            ),
+        ],
+    );
+    std::os::unix::fs::symlink(
+        "../../base/src/shared.rs",
+        dir.path().join("app/src/shared.rs"),
+    )
+    .expect("create a symlink");
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&["base/src/orphan.rs"]), "{report}");
 }

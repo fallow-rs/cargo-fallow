@@ -2,9 +2,10 @@
 //!
 //! The walk starts at each target root and follows the `mod` declarations,
 //! the `#[path]` attributes, the `path` values in `cfg_attr` attributes, the
-//! `mod name;` tokens in macro calls, the `automod::dir!` calls and the literal
-//! `include!`, `include_str!` and `include_bytes!` calls. A file that the walk
-//! does not reach is unused. These limits keep a guess from giving a finding:
+//! `mod name;` tokens in macro calls and in macro definitions, the
+//! `automod::dir!` calls and the literal `include!`, `include_str!` and
+//! `include_bytes!` calls. A file that the walk does not reach is unused. These
+//! limits keep a guess from giving a finding:
 //!
 //! - The check reads only the target folders of a package: `src`, `tests`,
 //!   `benches`, `examples` and the folder of each target root.
@@ -24,7 +25,7 @@ pub use scan::{Scan, scan as scan_file};
 
 /// The scan of each file that the module graph parsed, by the path and the
 /// edition of the parse.
-pub type FileScans = rustc_hash::FxHashMap<(String, crate::parse::Edition), Scan>;
+pub type FileScans = rustc_hash::FxHashMap<(String, Edition), Scan>;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -38,9 +39,9 @@ use crate::error::CliError;
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::RustGateName as Gate;
 use crate::gates::parse_edition;
-use crate::macro_modules::folder_files;
-use crate::modules::{TargetRoot, normalize, walk};
-use crate::parse::with_parsed;
+use crate::macro_modules::{DefinedModules, folder_files};
+use crate::modules::{SkippedFile, TargetRoot, Walk, normalize, walk};
+use crate::parse::{Edition, with_parsed};
 use crate::render::{Progress, printable};
 use crate::scope::Scope;
 use crate::section::{Section, to_value};
@@ -206,6 +207,11 @@ pub fn section(
             });
         }
     }
+    // Most runs have no finding, so only a run with one asks the file system.
+    if !findings.is_empty() {
+        let real = real_files(root, &reached.files);
+        findings.retain(|finding| !real.contains(&finding.path));
+    }
     let summary = Summary {
         packages: workspace.members.len(),
         files: candidates.len(),
@@ -279,38 +285,14 @@ struct Reached {
     skipped: BTreeMap<String, String>,
 }
 
-fn reach(
-    root: &Path,
-    workspace: &Workspace,
-    packages: &Packages<'_>,
-    mut scans: FileScans,
-) -> Reached {
-    let roots: Vec<TargetRoot> = workspace
-        .members
-        .iter()
-        .flat_map(|member| &member.targets)
-        .map(|target| TargetRoot {
-            path: target.src_path.clone(),
-            edition: parse_edition(&target.edition),
-            test_only: false,
-        })
-        .collect();
+fn reach(root: &Path, workspace: &Workspace, packages: &Packages<'_>, scans: FileScans) -> Reached {
+    let roots = member_roots(workspace.members.iter());
     let mut skipped = BTreeMap::new();
     let mut files: BTreeSet<String> = BTreeSet::new();
-    let walked = walk(root, &roots, |visit| {
-        // A scan from an earlier parse needs no read of the file.
-        let found = match scans.remove(&(visit.path.clone(), visit.edition)) {
-            Some(found) => found,
-            None => scan_text(root, &visit.path, visit.edition)?,
-        };
-        let mut modules = found.modules.clone();
-        for folder in &found.module_folders {
-            modules.extend(folder_files(root, visit, folder));
-        }
-        Ok(((visit.path.clone(), found), modules))
-    });
+    let mut undecided_files = BTreeMap::new();
+    let (walked, defined, mut scans) = walk_modules(root, &roots, scans);
     let mut workspace_wide = None;
-    for (path, found) in &walked.files {
+    for (path, edition, found) in &walked.files {
         files.insert(path.clone());
         files.extend(found.includes.iter().cloned());
         files.extend(found.credited.iter().cloned());
@@ -318,16 +300,26 @@ fn reach(
             found
                 .code_includes
                 .iter()
-                .find_map(|file| included_reach(root, file))
+                .find_map(|file| included_reach(root, file, *edition))
         });
-        if let (Some(reason), Some(package)) = (reason, packages.of(path)) {
-            skipped
-                .entry(package.to_owned())
-                .or_insert_with(|| reason.to_owned());
+        if let Some(reason) = reason {
+            record_undecided(path, reason, packages, &mut undecided_files, &mut skipped);
         }
         if found.workspace_wide {
             workspace_wide = workspace_wide.or(found.undecided);
         }
+    }
+    files.extend(doc_files(root, &walked.files));
+    for file in &walked.skipped {
+        files.insert(file.path.clone());
+        let reason = format!("`{}` does not parse", file.path);
+        record_undecided(
+            &file.path,
+            &reason,
+            packages,
+            &mut undecided_files,
+            &mut skipped,
+        );
     }
     // A macro can run in each crate of the workspace, so its reason skips
     // each package.
@@ -337,20 +329,191 @@ fn reach(
                 .entry(member.name.clone())
                 .or_insert_with(|| reason.to_owned());
         }
-    }
-    for file in &walked.skipped {
-        files.insert(file.path.clone());
-        if let Some(package) = packages.of(&file.path) {
-            skipped
-                .entry(package.to_owned())
-                .or_insert_with(|| format!("`{}` does not parse", file.path));
-        }
+    } else if !undecided_files.is_empty() && workspace.members.len() > 1 {
+        skip_shared_packages(
+            root,
+            workspace,
+            &mut skipped,
+            &undecided_files,
+            &defined,
+            &mut scans,
+        );
     }
     Reached { files, skipped }
 }
 
+/// Records an undecided file and skips the package whose folder holds it.
+fn record_undecided(
+    path: &str,
+    reason: &str,
+    packages: &Packages<'_>,
+    undecided: &mut BTreeMap<String, String>,
+    skipped: &mut BTreeMap<String, String>,
+) {
+    undecided
+        .entry(path.to_owned())
+        .or_insert_with(|| reason.to_owned());
+    if let Some(package) = packages.of(path) {
+        skipped
+            .entry(package.to_owned())
+            .or_insert_with(|| reason.to_owned());
+    }
+}
+
+/// The target roots of `members`.
+fn member_roots<'a>(members: impl Iterator<Item = &'a workspace::Member>) -> Vec<TargetRoot> {
+    members
+        .flat_map(|member| &member.targets)
+        .map(|target| TargetRoot {
+            path: target.src_path.clone(),
+            edition: parse_edition(&target.edition),
+            test_only: false,
+        })
+        .collect()
+}
+
+/// Skips any package that compiles an undecided file from another package, for
+/// example through `#[path = "../../other/src/macros.rs"]`.
+fn skip_shared_packages(
+    root: &Path,
+    workspace: &Workspace,
+    skipped: &mut BTreeMap<String, String>,
+    undecided: &BTreeMap<String, String>,
+    defined: &DefinedModules,
+    scans: &mut FileScans,
+) {
+    for member in &workspace.members {
+        if skipped.contains_key(&member.name) {
+            continue;
+        }
+        let roots = member_roots(std::iter::once(member));
+        let walked = walk_once(root, &roots, defined, scans);
+        let hit = walked
+            .files
+            .iter()
+            .map(|(path, _, _)| path)
+            .chain(walked.skipped.iter().map(|file| &file.path))
+            .find_map(|path| undecided.get(path));
+        if let Some(reason) = hit {
+            skipped.insert(member.name.clone(), reason.clone());
+        }
+    }
+}
+
+/// The real places of the reached files. A reached file can be a symbolic link,
+/// and the compiler then reads the file behind it.
+fn real_files(root: &Path, files: &BTreeSet<String>) -> BTreeSet<String> {
+    let Ok(base) = fs::canonicalize(root) else {
+        return BTreeSet::new();
+    };
+    files
+        .iter()
+        .filter_map(|path| fs::canonicalize(root.join(path)).ok())
+        .filter_map(|real| normalize(real.strip_prefix(&base).ok()?))
+        .collect()
+}
+
+/// Walks the module trees once with `defined` macro declarations.
+fn walk_once(
+    root: &Path,
+    roots: &[TargetRoot],
+    defined: &DefinedModules,
+    scans: &mut FileScans,
+) -> Walk<(String, Edition, Scan)> {
+    walk(root, roots, |visit| {
+        // A stored scan needs no read of the file.
+        let key = (visit.path.clone(), visit.edition);
+        let found = match scans.get(&key) {
+            Some(found) => found.clone(),
+            None => {
+                let found = scan_text(root, &visit.path, visit.edition)?;
+                scans.insert(key, found.clone());
+                found
+            }
+        };
+        // Put speculative macro declarations first because `walk` pops from
+        // the end, so real `mod` items visit files before a `#[path]` guess.
+        let mut modules = Vec::new();
+        for inline in &found.calls {
+            modules.extend(defined.at(inline));
+        }
+        modules.extend(found.modules.iter().cloned());
+        for folder in &found.module_folders {
+            modules.extend(folder_files(root, visit, folder));
+        }
+        Ok(((visit.path.clone(), visit.edition, found), modules))
+    })
+}
+
+/// Walks the module trees. The first walk finds the macro definitions. While a
+/// walk finds a new one, the next walk resolves each definition at each macro
+/// call. Both `defined` and the reached files only grow, so the loop ends and
+/// a speculative declaration never hides a file from an earlier walk.
+fn walk_modules(
+    root: &Path,
+    roots: &[TargetRoot],
+    mut scans: FileScans,
+) -> (Walk<(String, Edition, Scan)>, DefinedModules, FileScans) {
+    let mut defined = DefinedModules::default();
+    let mut all_files: BTreeMap<String, (String, Edition, Scan)> = BTreeMap::new();
+    let mut all_skipped: BTreeMap<String, SkippedFile> = BTreeMap::new();
+    loop {
+        let walked = walk_once(root, roots, &defined, &mut scans);
+        let before = defined.named.len();
+        for (path, edition, found) in walked.files {
+            defined.merge(&found.defined);
+            all_files
+                .entry(path.clone())
+                .or_insert((path, edition, found));
+        }
+        for file in walked.skipped {
+            all_skipped.entry(file.path.clone()).or_insert(file);
+        }
+        if defined.named.len() == before {
+            let result = Walk {
+                files: all_files.into_values().collect(),
+                skipped: all_skipped.into_values().collect(),
+                unreached: walked.unreached,
+            };
+            return (result, defined, scans);
+        }
+    }
+}
+
+/// The files that the doc tests include, and the files that these files include.
+/// A comment can also name a file that does not exist, and such a name must not
+/// make its folder a folder with a reached file.
+fn doc_files(root: &Path, walked: &[(String, Edition, Scan)]) -> BTreeSet<String> {
+    let mut queue: Vec<(String, Edition)> = walked
+        .iter()
+        .flat_map(|(_, edition, found)| {
+            found
+                .doc_includes
+                .iter()
+                .map(move |path| (path.clone(), *edition))
+        })
+        .filter(|(path, _)| root.join(path).is_file())
+        .collect();
+    let mut files = BTreeSet::new();
+    while let Some((path, edition)) = queue.pop() {
+        if !files.insert(path.clone()) {
+            continue;
+        }
+        if is_rust_file(&path)
+            && let Ok(inner) = scan_text(root, &path, edition)
+        {
+            for next in inner.includes.into_iter().chain(inner.doc_includes) {
+                if root.join(&next).is_file() {
+                    queue.push((next, edition));
+                }
+            }
+        }
+    }
+    files
+}
+
 /// The scan of one file from its text.
-fn scan_text(root: &Path, path: &str, edition: crate::parse::Edition) -> Result<Scan, String> {
+fn scan_text(root: &Path, path: &str, edition: Edition) -> Result<Scan, String> {
     let source = fs::read_to_string(root.join(path))
         .map_err(|err| format!("cannot read the file: {err}"))?;
     if skips_the_parse(
@@ -373,18 +536,18 @@ pub fn skips_the_parse(source: &str, generated: bool) -> bool {
 /// The reason when an included `.rs` file reaches more files: its modules and
 /// includes resolve from the including file, and the walk does not follow
 /// them.
-fn included_reach(root: &Path, path: &str) -> Option<&'static str> {
+fn included_reach(root: &Path, path: &str, edition: Edition) -> Option<&'static str> {
     if !is_rust_file(path) {
         return None;
     }
     let source = fs::read_to_string(root.join(path)).ok()?;
-    let edition = crate::parse::Edition::CURRENT;
     let found = with_parsed(&source, edition, |file, _| scan::scan(file, path));
     match found {
         Ok(found)
             if found.modules.is_empty()
                 && found.module_folders.is_empty()
-                && found.includes.is_empty() =>
+                && found.includes.is_empty()
+                && found.doc_includes.is_empty() =>
         {
             found.undecided
         }

@@ -17,13 +17,18 @@ files. A file that the command gets to is a used file:
 
 - a `mod name;` item, also in an inline module and in the tokens of a macro
   call such as `cfg_if!`,
+- a `mod name;` item in the body of a macro that the workspace defines. The
+  command does not expand the macro. Each macro call in the place of an item can
+  thus add the file, when the file exists,
 - an `automod::dir!` call, which declares a module for each file in the
   module folder of the call. The command knows the call only with the
   `automod::` path,
 - a `#[path = "..."]` attribute or a `path` value in a `cfg_attr` attribute,
   also on an inline module, where the value is the folder of the modules in
   it,
-- a literal `include!`, `include_str!` or `include_bytes!` call,
+- the file behind a used symbolic link,
+- a literal `include!`, `include_str!` or `include_bytes!` call, also in a doc
+  comment,
 - a Cargo target: a library, a binary, a test, a benchmark, an example or a
   build script.
 
@@ -67,9 +72,10 @@ file. The command does not report a file in these cases:
   - a module in a function body or a block,
   - a module form in a macro that the command cannot read,
   - a file that does not parse.
-- Some macros can run in each crate of the workspace. If a macro declares a
-  module with a name from its input, or gives its input to an `include!`
-  call, the command skips each package of the workspace.
+- An exported macro and a procedural macro can run in each crate of the workspace. If
+  such a macro declares a module with a name from its input, or gives its input to
+  an `include!` call, the command skips each package of the workspace. For a macro
+  with no `#[macro_export]`, it skips only the package of the macro.
 
 `summary.skipped_packages` names each skipped package and gives the reason.
 

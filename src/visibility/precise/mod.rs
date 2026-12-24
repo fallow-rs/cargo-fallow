@@ -560,12 +560,24 @@ pub fn merge(
                     analysis.undecided.push(candidate);
                     continue;
                 };
+                // The candidate knows only the uses with a type. The finding of
+                // the fast check also knows the uses by name, so its flag stays.
+                let test_only = kind != FindingKind::DeadPublic
+                    && (candidate.test_only
+                        || analysis
+                            .findings
+                            .iter()
+                            .any(|finding| same_family(finding) && finding.test_only));
                 analysis.findings.retain(|finding| !same_family(finding));
                 // A variant has no keyword, so a use in its own crate keeps it.
                 if kind == FindingKind::UnnecessaryPublic && is_variant(candidate.item) {
                     continue;
                 }
-                analysis.findings.push(Finding { kind, ..candidate });
+                analysis.findings.push(Finding {
+                    kind,
+                    test_only,
+                    ..candidate
+                });
             }
             Some(Decision::Keep { .. }) => {
                 analysis.findings.retain(|finding| !same_family(finding));
@@ -655,6 +667,14 @@ mod tests {
             findings: vec![
                 finding(FindingKind::UnnecessaryPublic, 1),
                 finding(FindingKind::UnnecessaryPublic, 2),
+                Finding {
+                    test_only: true,
+                    ..finding(FindingKind::UnnecessaryPublic, 6)
+                },
+                Finding {
+                    test_only: true,
+                    ..finding(FindingKind::UnnecessaryPublic, 7)
+                },
             ],
             undecided: vec![
                 finding(FindingKind::DeadPublic, 1),
@@ -662,6 +682,8 @@ mod tests {
                 finding(FindingKind::UnnecessaryRestricted, 3),
                 finding(FindingKind::DeadPublic, 4),
                 finding(FindingKind::DeadPublic, 5),
+                finding(FindingKind::DeadPublic, 6),
+                finding(FindingKind::DeadPublic, 7),
             ],
             cfg_used: Vec::new(),
             opaque: Vec::new(),
@@ -691,19 +713,37 @@ mod tests {
                     kind: "unnecessary-public".to_owned(),
                 },
             ),
+            (
+                5,
+                Decision::Report {
+                    kind: "unnecessary-public".to_owned(),
+                },
+            ),
+            (
+                6,
+                Decision::Report {
+                    kind: "dead-public".to_owned(),
+                },
+            ),
         ]
         .into_iter()
         .collect();
         // Item 5 is an enum variant: it has no keyword, so only `dead_public`
         // applies to it.
         merge(&mut analysis, &decisions, |item| item == 5);
-        assert_eq!(
-            analysis.findings,
-            vec![
-                finding(FindingKind::DeadPublic, 1),
-                finding(FindingKind::UnnecessaryRestricted, 3),
-            ]
-        );
+        // Item 6 keeps the flag of the finding that it replaces. Item 7 is dead:
+        // no code uses it, so the flag says nothing.
+        let mut expected = vec![
+            finding(FindingKind::DeadPublic, 1),
+            finding(FindingKind::UnnecessaryRestricted, 3),
+            Finding {
+                test_only: true,
+                ..finding(FindingKind::UnnecessaryPublic, 6)
+            },
+            finding(FindingKind::DeadPublic, 7),
+        ];
+        expected.sort();
+        assert_eq!(analysis.findings, expected);
         assert_eq!(
             analysis.undecided,
             vec![finding(FindingKind::DeadPublic, 4)]

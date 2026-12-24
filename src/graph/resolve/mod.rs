@@ -874,8 +874,8 @@ impl<'g> Resolver<'g> {
         for &caller in &expansion.callers {
             let root = self.graph.crates[caller].root_module;
             let (targets, class, trail) = self.resolve_path(caller, root, segments, global, false);
+            unresolved |= class != Class::Exact || trail.missed;
             if class != Class::Exact {
-                unresolved = true;
                 continue;
             }
             self.push_targets(&mut credits.direct, base, Class::Untyped, &targets, &trail);

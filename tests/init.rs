@@ -359,6 +359,13 @@ fn the_reported_baseline_is_the_configured_baseline() {
         "{written}"
     );
     assert!(dir.path().join("custom.json").is_file());
+    // A run names the file as the key does, not with an absolute path.
+    let report = json(dir.path(), &["files", "--quiet", "--format", "json"]);
+    assert_eq!(
+        report["baseline"]["path"].as_str(),
+        Some("custom.json"),
+        "{report}"
+    );
 }
 
 #[test]

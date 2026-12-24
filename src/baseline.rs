@@ -229,10 +229,15 @@ pub struct Loaded {
 }
 
 impl Loaded {
-    /// Reads a baseline file. A missing file, a file that is not JSON, or a
-    /// file of another shape is an error.
+    /// Reads a baseline file. The report names it with `path`.
     pub fn read(path: &Path) -> Result<Self, CliError> {
-        let display = path.display().to_string();
+        Self::read_as(path, path.display().to_string())
+    }
+
+    /// Reads the baseline file at `path`. The report and the errors name it
+    /// `display`. A missing file, a file that is not JSON, or a file of
+    /// another shape is an error.
+    pub fn read_as(path: &Path, display: String) -> Result<Self, CliError> {
         let text = fs::read_to_string(path).map_err(|err| {
             CliError::new(
                 ErrorCode::InvalidArgument,

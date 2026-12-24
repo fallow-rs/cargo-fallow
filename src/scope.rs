@@ -134,12 +134,19 @@ pub fn packages_line(packages: &Packages) -> String {
 /// The key of the baseline file in `[workspace.metadata.fallow]`.
 const BASELINE_KEY: &str = "baseline";
 
-/// The baseline file of the run: `--baseline`, else the `baseline` key of
-/// `[workspace.metadata.fallow]`, relative to the workspace root. A run with
-/// `--save-baseline` reads no baseline from the configuration.
-fn baseline_path(workspace: &Workspace, args: &ScopeArgs) -> Result<Option<PathBuf>, CliError> {
+/// The baseline file of the run and the text that names it in the output:
+/// `--baseline`, else the `baseline` key of `[workspace.metadata.fallow]`,
+/// relative to the workspace root. A run with `--save-baseline` reads no
+/// baseline from the configuration.
+fn baseline_path(
+    workspace: &Workspace,
+    args: &ScopeArgs,
+) -> Result<Option<(PathBuf, String)>, CliError> {
     if args.baseline.is_some() || args.save_baseline.is_some() {
-        return Ok(args.baseline.clone());
+        return Ok(args
+            .baseline
+            .as_ref()
+            .map(|path| (path.clone(), path.display().to_string())));
     }
     let Some(value) = workspace
         .metadata
@@ -166,7 +173,7 @@ fn baseline_path(workspace: &Workspace, args: &ScopeArgs) -> Result<Option<PathB
             "Run `cargo fallow check --save-baseline {path}`, or remove the `baseline` key."
         )));
     }
-    Ok(Some(full))
+    Ok(Some((full, path.to_owned())))
 }
 
 /// Checks that the `baseline` key is a path in the workspace root: relative,
@@ -292,7 +299,8 @@ impl Scope {
                         "Add `--baseline <PATH>`, or set `baseline` in `[workspace.metadata.fallow]`.",
                     ));
                 }
-                path.as_deref().map(Loaded::read).transpose()?
+                path.map(|(file, display)| Loaded::read_as(&file, display))
+                    .transpose()?
             },
             recorder: args.save_baseline.clone().map(Recorder::new),
             fail_on_stale: args.fail_on_stale_baseline,

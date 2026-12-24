@@ -418,3 +418,122 @@ fn package_leaves_out_the_skips_of_the_other_members() {
     assert_eq!(skipped(&[])[0]["package"], "app");
     assert!(skipped(&["--package", "alpha"]).is_null());
 }
+
+/// Runs `deps --format json --quiet` with extra arguments and returns the JSON report.
+fn deps_json(dir: &TempDir, args: &[&str]) -> Value {
+    let output = Command::cargo_bin("cargo-fallow")
+        .expect("the binary exists")
+        .current_dir(dir.path())
+        .args(["deps", "--format", "json", "--quiet"])
+        .args(args)
+        .output()
+        .expect("run the binary");
+    json(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn has_workspace_finding(report: &Value, dependency: &str) -> bool {
+    report["findings"]
+        .as_array()
+        .expect("findings is an array")
+        .iter()
+        .any(|finding| {
+            finding["rule"] == "unused-workspace-dependency" && finding["dependency"] == dependency
+        })
+}
+
+#[test]
+fn hidden_member_by_suppression_keeps_workspace_dependency() {
+    let dir = workspace(
+        "[workspace.dependencies]\nbeta = { path = \"libs/beta\" }\n",
+        "[dependencies]\nalpha = { path = \"../libs/alpha\" }\n# fallow-ignore-next-line unused-dependency\nbeta.workspace = true\n",
+        &[],
+    );
+    let report = deps_json(&dir, &[]);
+    assert!(!has_workspace_finding(&report, "beta"), "{report}");
+    let (code, stdout, stderr) = fix(
+        &dir,
+        &["--yes", "--only", "deps", "--format", "json", "--quiet"],
+        &[],
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(json(&stdout)["fixes"], Value::Array(Vec::new()), "{stdout}");
+    assert!(read(&dir, "Cargo.toml").contains("beta = "));
+}
+
+#[test]
+fn hidden_member_by_rule_off_keeps_workspace_dependency() {
+    let dir = workspace(
+        "[workspace.dependencies]\nbeta = { path = \"libs/beta\" }\n\n[workspace.metadata.fallow.rules]\nunused-dependency = \"off\"\n",
+        "[dependencies]\nalpha = { path = \"../libs/alpha\" }\nbeta.workspace = true\n",
+        &[],
+    );
+    let report = deps_json(&dir, &[]);
+    assert!(!has_workspace_finding(&report, "beta"), "{report}");
+    let (code, stdout, stderr) = fix(
+        &dir,
+        &["--yes", "--only", "deps", "--format", "json", "--quiet"],
+        &[],
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(json(&stdout)["fixes"], Value::Array(Vec::new()), "{stdout}");
+    assert!(read(&dir, "Cargo.toml").contains("beta = "));
+}
+
+#[test]
+fn hidden_member_by_package_filter_keeps_workspace_dependency() {
+    let dir = workspace(
+        "[package]\nname = \"root\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace.dependencies]\nbeta = { path = \"libs/beta\" }\n",
+        "[dependencies]\nalpha = { path = \"../libs/alpha\" }\nbeta.workspace = true\n",
+        &[("src/lib.rs", "")],
+    );
+    let report = deps_json(&dir, &["--package", "root"]);
+    assert!(!has_workspace_finding(&report, "beta"), "{report}");
+    let (code, stdout, stderr) = fix(
+        &dir,
+        &[
+            "--yes",
+            "--only",
+            "deps",
+            "--package",
+            "root",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+        &[],
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(json(&stdout)["fixes"], Value::Array(Vec::new()), "{stdout}");
+    assert!(read(&dir, "Cargo.toml").contains("beta = "));
+}
+
+#[test]
+fn unhidden_unused_member_still_reports_and_fixes_workspace_dependency() {
+    let dir = workspace(
+        "[workspace.dependencies]\nbeta = { path = \"libs/beta\" }\n",
+        "[dependencies]\nalpha = { path = \"../libs/alpha\" }\nbeta.workspace = true\n",
+        &[],
+    );
+    let report = deps_json(&dir, &[]);
+    assert!(has_workspace_finding(&report, "beta"), "{report}");
+    let (code, stdout, stderr) = fix(
+        &dir,
+        &["--yes", "--only", "deps", "--format", "json", "--quiet"],
+        &[],
+    );
+    assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
+    assert!(!read(&dir, "app/Cargo.toml").contains("beta"));
+    assert!(!read(&dir, "Cargo.toml").contains("beta = "));
+}
+
+#[test]
+fn package_filter_keeps_live_root_suppression_comment_from_going_stale() {
+    let dir = workspace(
+        "[package]\nname = \"root\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace.dependencies]\n# fallow-ignore-next-line unused-workspace-dependency\nbeta = { path = \"libs/beta\" }\n",
+        "[dependencies]\nalpha = { path = \"../libs/alpha\" }\nbeta.workspace = true\n",
+        &[("src/lib.rs", "")],
+    );
+    let report = deps_json(&dir, &["--package", "root"]);
+    assert_eq!(report["findings"], Value::Array(Vec::new()), "{report}");
+    assert_eq!(report["suppressed"], 1, "{report}");
+}

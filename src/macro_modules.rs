@@ -17,7 +17,7 @@ use ra_ap_syntax::{
 };
 
 use crate::attrs::{AttrClass, attributes_of, plain_name};
-use crate::modules::{ModuleDecl, Visit, enclosing_modules, module_folder};
+use crate::modules::{InlineModule, ModuleDecl, Visit, enclosing_modules, module_folder};
 use crate::parse::{Edition, with_parsed};
 
 /// The files that `automod::dir!` does not declare.
@@ -57,16 +57,20 @@ struct Inline {
 /// The `mod name;` declarations in the tokens of a macro call in the place of
 /// an item. `None` when the tokens have no such declaration.
 pub fn token_modules(call: &ast::MacroCall) -> Option<MacroModules> {
-    let tree = call.token_tree()?;
+    tree_modules(call.token_tree()?.syntax())
+}
+
+/// The `mod name;` declarations in a token tree. `None` when the tokens have
+/// no such declaration.
+fn tree_modules(tree: &SyntaxNode) -> Option<MacroModules> {
     let tokens: Vec<SyntaxToken> = tree
-        .syntax()
         .descendants_with_tokens()
         .filter_map(NodeOrToken::into_token)
         .filter(|token| !token.kind().is_trivia())
         .collect();
     let kind = |index: usize| tokens.get(index).map(SyntaxToken::kind);
-    let base = tree.syntax().text_range().start();
-    let all = tree.syntax().text().to_string();
+    let base = tree.text_range().start();
+    let all = tree.text().to_string();
     let text = |first: usize, last: usize| {
         let range = TextRange::new(
             tokens[first].text_range().start(),
@@ -293,7 +297,19 @@ pub fn token_declarations(
         return Vec::new();
     };
     let around = enclosing_modules(call.syntax());
-    with_parsed(&modules.source, edition, |file, _| {
+    source_declarations(&modules.source, &around, inline, edition)
+}
+
+/// The declarations of each `mod name;` in `source`, one for each file that it
+/// can load. `around` holds the inline modules around the call, and `inline`
+/// their names.
+fn source_declarations(
+    source: &str,
+    around: &[InlineModule],
+    inline: &[String],
+    edition: Edition,
+) -> Vec<ModuleDecl> {
+    with_parsed(source, edition, |file, _| {
         file.syntax()
             .descendants()
             .filter_map(ast::Module::cast)
@@ -321,7 +337,7 @@ pub fn token_declarations(
                     cfg_off: true,
                     test_only: chain.iter().any(is_test_module),
                 }
-                .for_module_in_call(&around, &module)
+                .for_module_in_call(around, &module)
             })
             .collect()
     })

@@ -408,14 +408,14 @@ fn build_inner(workspace: &Workspace, production: &Production, scan: bool) -> (G
         let package = Path::new(&member.manifest_path)
             .parent()
             .unwrap_or_else(|| Path::new(""));
-        add_files(
-            &mut graph,
+        let context = CrateContext {
             root,
             package,
-            id,
-            files,
-            kind.is_library() && target.doctest,
-        );
+            krate: id,
+            edition,
+            doctest: kind.is_library() && target.doctest,
+        };
+        add_files(&mut graph, &context, files);
     }
     (graph, scans)
 }
@@ -644,27 +644,13 @@ struct CrateContext<'a> {
     doctest: bool,
 }
 
-fn add_files(
-    graph: &mut Graph,
-    root: &Path,
-    package: &Path,
-    krate: CrateId,
-    files: CrateFiles,
-    doctest: bool,
-) {
+fn add_files(graph: &mut Graph, context: &CrateContext<'_>, files: CrateFiles) {
     graph.skipped.extend(files.skipped);
     graph.unreached += files.unreached;
-    let context = CrateContext {
-        root,
-        package,
-        krate,
-        edition: graph.crates[krate].edition,
-        doctest,
-    };
     let mut by_path: BTreeMap<Vec<String>, ModuleId> = BTreeMap::new();
-    by_path.insert(Vec::new(), graph.crates[krate].root_module);
+    by_path.insert(Vec::new(), graph.crates[context.krate].root_module);
     for file in files.files {
-        add_file(graph, &mut by_path, &context, file);
+        add_file(graph, &mut by_path, context, file);
     }
 }
 

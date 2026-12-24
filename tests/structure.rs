@@ -1769,6 +1769,16 @@ fn github_summary_has_the_gates_and_the_findings() {
         "{}",
         error.stdout
     );
+    // A usage error stops before a command runs. It has the same form.
+    let usage = fixture.run(&["size", "--no-such-flag", "--format", "github-annotations"]);
+    assert_eq!(usage.code, 2);
+    assert!(
+        usage
+            .stdout
+            .starts_with("::error title=cargo-fallow CARGO_FALLOW_INVALID_ARGUMENT::"),
+        "{}",
+        usage.stdout
+    );
     let summary = fixture.run(&[
         "size",
         "--base",

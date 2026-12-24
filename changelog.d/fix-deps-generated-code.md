@@ -9,3 +9,6 @@
 - `cargo fallow deps` keeps a `[dependencies]` entry that only a compile test
   names, in a package with `trybuild`, `macrotest`, `ui_test` or
   `compiletest_rs`. Before, `cargo fallow fix` removed the entry.
+- `cargo fallow deps` treats a call of a macro with an `include!`, for example
+  `tonic::include_proto!`, as an `include!` call. Before, `cargo fallow fix`
+  removed a dependency that only the generated code uses.

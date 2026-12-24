@@ -4,7 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+use rustc_hash::FxHashSet;
+
 use crate::graph::extract::{Origin, RefKind};
+use crate::graph::includes::include_macros;
 use crate::graph::resolve::Resolver;
 use crate::graph::{CrateId, CrateKind, Graph, ModuleId, Ref};
 use crate::modules::list_rust_files;
@@ -70,9 +73,10 @@ impl Context {
 pub struct PackageUsage {
     /// The first segment of each path and import, with the contexts that use it.
     pub names: BTreeMap<String, BTreeSet<Context>>,
-    /// The contexts with an `include!` call that the graph cannot read. Its code
-    /// can use the names in [`PackageUsage::generated`], or any name when the
-    /// package has no build script.
+    /// The contexts with an `include!` call that the graph cannot read, or a
+    /// call of a macro with an `include!`. Its code can use the names in
+    /// [`PackageUsage::generated`], or any name when the package has no build
+    /// script.
     pub included: BTreeSet<Context>,
     /// The names that the code of the build script can write: each `name::`
     /// in the text of its files, also in strings. `None` when the package has
@@ -158,7 +162,7 @@ pub struct Site {
     pub context: Context,
     /// How the code names the crate: `import`, `path`, `macro-tokens`,
     /// `attribute`, `doc-code`, or `include` for an `include!` call that the
-    /// graph cannot read.
+    /// graph cannot read or a call of a macro with an `include!`.
     pub via: &'static str,
     /// The crate name in the code.
     pub name: String,
@@ -166,8 +170,14 @@ pub struct Site {
 
 /// The places in the code of `package` whose first path segment is one of
 /// `names`. With `include` true, each `include!` call that the graph cannot
-/// read is a place too, because its code can name each crate.
+/// read and each call of a macro with an `include!` is a place too, because
+/// its code can name each crate.
 pub fn sites(graph: &Graph, package: &str, names: &[String], include: bool) -> Vec<Site> {
+    let includes = if include {
+        include_macros(graph)
+    } else {
+        FxHashSet::default()
+    };
     let path_of = |file: crate::graph::FileId| {
         usize::try_from(file)
             .ok()
@@ -207,7 +217,7 @@ pub fn sites(graph: &Graph, package: &str, names: &[String], include: bool) -> V
         let Some(context) = ref_context(graph, krate.kind, reference) else {
             continue;
         };
-        if let Some((name, via)) = ref_site(reference, include, &wanted) {
+        if let Some((name, via)) = ref_site(reference, &includes, &wanted) {
             found.push(Site {
                 file: path_of(reference.file),
                 line: (reference.line > 0).then_some(reference.line),
@@ -229,10 +239,10 @@ fn ref_context(graph: &Graph, kind: CrateKind, reference: &Ref) -> Option<Contex
 }
 
 /// The wanted crate name of a reference and the way the reference names it.
-/// With `include` true, an `include!` call is a site too.
+/// Each macro call whose name is in `includes` is a site too.
 fn ref_site(
     reference: &Ref,
-    include: bool,
+    includes: &FxHashSet<&str>,
     wanted: &impl Fn(&str) -> Option<String>,
 ) -> Option<(String, &'static str)> {
     if reference.origin == Origin::Pattern {
@@ -243,7 +253,7 @@ fn ref_site(
             let name = segments.first().and_then(|first| wanted(first))?;
             Some((name, via_of(reference.origin)))
         }
-        RefKind::Macro(name) if include && name == "include" => Some((name.clone(), "include")),
+        RefKind::Macro(name) if includes.contains(name.as_str()) => Some((name.clone(), "include")),
         _ => None,
     }
 }
@@ -265,6 +275,7 @@ fn add_ref(
     package: &str,
     reference: &Ref,
     context: Context,
+    includes: &FxHashSet<&str>,
 ) {
     if reference.origin == Origin::Pattern {
         return;
@@ -278,7 +289,7 @@ fn add_ref(
                 }
             }
         }
-        RefKind::Macro(name) if name == "include" => {
+        RefKind::Macro(name) if includes.contains(name.as_str()) => {
             usage
                 .entry(package.to_owned())
                 .or_default()
@@ -365,10 +376,11 @@ pub fn collect(graph: &Graph, root: &Path) -> BTreeMap<String, PackageUsage> {
             add(&mut usage, &krate.package, first, context);
         }
     }
+    let includes = include_macros(graph);
     for reference in &graph.refs {
         let krate = &graph.crates[reference.krate];
         if let Some(context) = ref_context(graph, krate.kind, reference) {
-            add_ref(&mut usage, &krate.package, reference, context);
+            add_ref(&mut usage, &krate.package, reference, context, &includes);
         }
     }
     add_single_invocations(graph, &mut usage);
@@ -636,17 +648,29 @@ mod tests {
         };
         let wanted = |name: &str| (name == "ext").then(|| name.to_owned());
         let pattern = make_ref(Origin::Pattern);
-        assert_eq!(ref_site(&pattern, false, &wanted), None);
+        assert_eq!(ref_site(&pattern, &FxHashSet::default(), &wanted), None);
         let mut usage = BTreeMap::new();
-        add_ref(&mut usage, "app", &pattern, Context::Lib);
+        add_ref(
+            &mut usage,
+            "app",
+            &pattern,
+            Context::Lib,
+            &FxHashSet::default(),
+        );
         assert!(usage.is_empty());
 
         let body = make_ref(Origin::Body);
         assert_eq!(
-            ref_site(&body, false, &wanted),
+            ref_site(&body, &FxHashSet::default(), &wanted),
             Some(("ext".to_owned(), "path"))
         );
-        add_ref(&mut usage, "app", &body, Context::Lib);
+        add_ref(
+            &mut usage,
+            "app",
+            &body,
+            Context::Lib,
+            &FxHashSet::default(),
+        );
         assert!(usage["app"].contexts("ext").contains(&Context::Lib));
     }
 }

@@ -657,6 +657,47 @@ fn generated_code_uses_the_runtime_crates_of_its_generator() {
     );
 }
 
+/// The code of the file is in the package with the call, also when a macro has
+/// the `include!`. A definition without a call includes no file.
+#[test]
+fn an_include_in_a_macro_counts_at_the_call() {
+    let library = "#[macro_export]\nmacro_rules! generated {\n    ($name:literal) => { \
+                   include!(concat!(env!(\"OUT_DIR\"), \"/\", $name)); };\n}\n";
+    let build = "fn main() { std::fs::write(\"part.rs\", \"fn f() { alpha::f(); }\").unwrap(); }\n";
+    let define = "macro_rules! code { ($file:literal) => { include!($file); }; }\n";
+    let local = format!("{define}code!(\"part.rs\");\n");
+    // The code, the build script and the dependencies with a finding.
+    let cases: [(&str, Option<&str>, &[&str]); 4] = [
+        (
+            "mod part { beta::generated!(\"part.rs\"); }\n",
+            Some(build),
+            &["gamma"],
+        ),
+        (
+            "tonic::include_proto!(\"part\");\n",
+            Some(build),
+            &["beta", "gamma"],
+        ),
+        (&local, None, &[]),
+        (define, None, &["alpha", "beta", "gamma"]),
+    ];
+    let deps = format!(
+        "[dependencies]\n{}",
+        ["alpha", "beta", "gamma"].map(path_dep).concat()
+    );
+    for (code, script, unused) in cases {
+        let mut files = vec![("app/src/lib.rs", code), ("libs/beta/src/lib.rs", library)];
+        files.extend(script.map(|text| ("app/build.rs", text)));
+        let dir = workspace(&deps, &files);
+        let (_, report) = run(&dir, &[]);
+        let row = |name: &&str| format!("unused-dependency app dependencies {name}");
+        let expected: BTreeSet<String> = unused.iter().map(row).collect();
+        assert_eq!(findings(&report), expected, "{code}");
+        let (_, trace) = run(&dir, &["--trace", "alpha"]);
+        assert_eq!(trace["is_used"], !unused.contains(&"alpha"), "{trace}");
+    }
+}
+
 #[test]
 fn ignore_lists_hide_findings_and_a_stale_entry_is_reported() {
     let deps = format!(

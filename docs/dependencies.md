@@ -104,7 +104,9 @@ command counts the dependency as used, or does not report it:
   names `grpc` and `protobuf`, and `pbjson-build` names `serde`. If the package
   has no build script, the
   command counts each dependency as used. A literal `include!` path that the
-  command cannot read or parse gets the same treatment.
+  command cannot read or parse gets the same treatment. A call of a macro with
+  an `include!` in its definition counts the same. The command knows the macros
+  of the workspace and `tonic::include_proto!`.
 - If a file of a package does not parse, the command does not check the
   dependencies of that package. The report lists the package in `skipped`.
 - The command does not report a dev-dependency that repeats a normal

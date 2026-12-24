@@ -63,7 +63,8 @@ of `used_by`) and `via`, which is one of these values:
 `import`, `path`, `macro-tokens`, `attribute`, `doc-code`, `doc-link`,
 `macro-crate` (the
 output of a macro crate such as `serde_derive` uses the dependency) or
-`include` (an `include!` call that cargo-fallow cannot read). The `used`
+`include` (an `include!` call that cargo-fallow cannot read, or a call of a
+macro with an `include!`). The `used`
 field of a declaration is `true` when the code of its package uses the
 dependency. `findings` lists the `deps` findings of the dependency, except
 `feature-unification-drift`. `skipped` lists the declaring packages that the

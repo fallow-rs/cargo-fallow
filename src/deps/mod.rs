@@ -9,10 +9,11 @@
 //! syntax does not show:
 //! - a dependency with a `links` key, which can link a native library or give
 //!   its build script facts to the build script of the package,
-//! - in a target with an `include!` call that the graph cannot read, each
-//!   `name::` in the text of the build script and the runtime crate of an
-//!   `X-build` build dependency, or each dependency when the package has no
-//!   build script. The graph reads the file of `include!("path")`,
+//! - in a target with an `include!` call that the graph cannot read, or a call
+//!   of a macro with an `include!`, each `name::` in the text of the build script
+//!   and the runtime crate of an `X-build` build dependency, or each dependency
+//!   when the package has no build script. The graph reads the file of
+//!   `include!("path")`,
 //! - each dependency of a package with a file that did not parse,
 //! - a dev-dependency that repeats a normal dependency,
 //! - each dev-dependency of a package with a compile-test harness, such as

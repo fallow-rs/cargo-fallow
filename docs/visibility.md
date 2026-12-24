@@ -116,6 +116,9 @@ expansion:
   documentation code block. A string in macro tokens or an attribute can be a
   format string, so its captured names count as uses too. This covers `{name}`
   and a width or a precision `name$`, as in `format!("{label:>width$}")`,
+- each item with the last name of a path or an import that the command cannot
+  follow, for example through a re-export in macro tokens. An alias stands for
+  the name before `as`,
 - each item that the output tokens of a proc-macro crate name. See
   [Proc-macro output](#proc-macro-output),
 - items of trait impls, `#[macro_export]` macros and proc-macro entry points,

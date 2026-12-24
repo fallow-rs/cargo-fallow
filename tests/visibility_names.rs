@@ -537,3 +537,43 @@ fn a_tuple_constructor_in_macro_tokens_uses_the_fields() {
         set(&["unnecessary-restricted-visibility a::Id::0"])
     );
 }
+
+/// The re-export of `sys` is in macro tokens, so no import of `lib.rs`
+/// resolves. The last name of an import still names an item, and an alias
+/// stands for that name.
+#[test]
+fn an_import_that_does_not_resolve_uses_the_real_name() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        (
+            "mid/src/lib.rs",
+            "mod sys;\nuse sys::Ext as _;\nuse sys::dir::*;\nuse sys::net as sys_net;\n\
+             use sys::{Fd as SysFd, Socket as SysSocket, connect as sys_connect, start as sys_start};\n\
+             pub fn run() {\n    SysSocket::open();\n    SysFd(1);\n    sys_connect();\n    \
+             sys_net::dial();\n    list();\n    1u8.read();\n    vec![sys_start()];\n}\n",
+        ),
+        (
+            "mid/src/sys.rs",
+            "mod unix;\nplatform! { pub(crate) use unix::*; }\n",
+        ),
+        (
+            "mid/src/sys/unix.rs",
+            "pub(crate) struct Socket;\nimpl Socket { pub(crate) fn open() {} }\n\
+             pub(crate) struct Fd(pub(crate) u8);\npub(crate) struct Idle(pub(crate) u8);\n\
+             pub(crate) fn connect() {}\npub(crate) fn start() {}\npub(crate) fn unused() {}\n\
+             pub(crate) mod net { pub(crate) fn dial() {} }\n\
+             pub(crate) mod dir { pub(crate) fn list() {} }\n\
+             pub(crate) trait Ext { fn read(&self) {} }\nimpl Ext for u8 {}\n",
+        ),
+    ]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&[
+            "unnecessary-restricted-visibility sys::unix::Idle",
+            "unnecessary-restricted-visibility sys::unix::Idle::0",
+            "unnecessary-restricted-visibility sys::unix::unused",
+        ])
+    );
+    assert_eq!(undecided, set(&[]));
+}

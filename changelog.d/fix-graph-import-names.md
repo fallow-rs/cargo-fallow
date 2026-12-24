@@ -8,3 +8,6 @@
   finding for its fields. `cargo fallow visibility` puts them in `undecided`.
 - `cargo fallow boundaries` no longer reports an import through a module that a
   macro makes.
+- An import that `cargo fallow visibility` cannot follow, such as
+  `use sys::Socket as SysSocket;` through a re-export in `cfg_if!`, now counts
+  as a use of `Socket`.

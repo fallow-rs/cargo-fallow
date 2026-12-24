@@ -439,6 +439,9 @@ impl<'g> Resolver<'g> {
                     false,
                 );
                 self.push_targets(&mut credits.direct, base, class, &targets, &trail);
+                if class != Class::Exact {
+                    self.credit_import_name(&mut credits, base, &import.path);
+                }
                 continue;
             }
             let targets = self.import_targets(index);
@@ -450,6 +453,10 @@ impl<'g> Resolver<'g> {
                 false,
             );
             self.push_targets(&mut credits.direct, base, class, &targets, &trail);
+            let own = import.item.map(Target::Item);
+            if targets.iter().all(|target| Some(*target) == own) {
+                self.credit_import_name(&mut credits, base, &import.path);
+            }
         }
         for (index, reference) in self.graph.refs.iter().enumerate() {
             let base = Credit {
@@ -468,6 +475,14 @@ impl<'g> Resolver<'g> {
             self.credit_ref(&mut credits, base, &reference.kind);
         }
         credits
+    }
+
+    /// The credit of an import that does not resolve: each item with the last
+    /// name of its path can be the one.
+    fn credit_import_name(&self, credits: &mut Credits, base: Credit, path: &[String]) {
+        if let Some(last) = path.last() {
+            self.credit_names(credits, base, last, Class::Fallback, NameFilter::NotMember);
+        }
     }
 
     /// The items and the modules that a named import resolves to, without the
@@ -739,8 +754,9 @@ impl<'g> Resolver<'g> {
         }
     }
 
-    /// Credits each item called `name`. The name can be a constructor, so the tuple
-    /// fields of each item get credit too.
+    /// Credits each item called `name`, or with a name behind the alias `name`.
+    /// The name can be a constructor, so the tuple fields of each item get credit
+    /// too.
     fn credit_constructors(
         &self,
         credits: &mut Credits,
@@ -749,9 +765,11 @@ impl<'g> Resolver<'g> {
         class: Class,
         filter: NameFilter,
     ) {
-        self.credit_names(credits, base, name, class, filter);
-        if base.origin != Origin::Signature {
-            self.credit_names(credits, base, name, class, NameFilter::TupleField);
+        for real in self.real_names(name) {
+            self.credit_names(credits, base, real, class, filter);
+            if base.origin != Origin::Signature {
+                self.credit_names(credits, base, real, class, NameFilter::TupleField);
+            }
         }
     }
 
@@ -1105,11 +1123,15 @@ impl<'g> Resolver<'g> {
         let Some((second, after)) = rest.split_first() else {
             return (Vec::new(), Class::Fallback, rest);
         };
-        let types = self.types_named(krate, first, doc);
+        let names = self.real_names(first);
+        let types: Vec<Target> = names
+            .iter()
+            .flat_map(|name| self.types_named(krate, name, doc))
+            .collect();
         if !types.is_empty() {
             return (types, Class::Fallback, rest);
         }
-        let members = self.members_of_hidden_type(krate, &self.real_names(first), second, doc);
+        let members = self.members_of_hidden_type(krate, &names, second, doc);
         if !members.is_empty() {
             return (members, Class::Exact, after);
         }

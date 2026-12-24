@@ -658,3 +658,45 @@ fn a_struct_base_in_a_doc_example_uses_each_field() {
     let (found, _) = findings(&dir, &[]);
     assert_eq!(found, set(&["unnecessary-public Point::y"]));
 }
+
+/// A name under a `cfg` is not in each build, so it hides a glob import only under
+/// the same `cfg`. The two files of `imp` are never in one build. `sys::plain` and
+/// `sys::same` are hidden in each build.
+#[test]
+fn a_name_under_a_cfg_hides_no_glob_import_and_no_crate() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        (
+            "mid/src/lib.rs",
+            "mod sys {\n    pub(crate) mod net { pub(crate) fn dial() {} }\n    \
+             pub(crate) mod port { pub(crate) fn open() {} }\n    pub(crate) fn has() {}\n    \
+             pub(crate) fn ready() {}\n    pub(crate) fn same() {}\n    pub(crate) fn plain() {}\n}\n\
+             mod other { pub(crate) mod port { pub(crate) fn open() {} } }\n\
+             mod shim { pub(crate) mod base { pub(crate) fn go() {} } }\n\
+             #[cfg(windows)]\nuse sys::*;\n#[cfg(not(windows))]\nmod net { pub(crate) fn dial() {} }\n\
+             #[cfg(not(windows))]\nuse other::port;\n#[cfg(not(windows))]\nfn has() {}\n\
+             #[cfg(windows)]\nfn same() {}\nfn plain() {}\n#[cfg(windows)]\nuse shim::base;\n\
+             #[cfg(windows)]\n#[path = \"windows.rs\"]\nmod imp;\n\
+             #[cfg(not(windows))]\n#[path = \"unix.rs\"]\nmod imp;\n\
+             pub fn run() { net::dial(); port::open(); has(); same(); plain(); base::go(); imp::start(); }\n",
+        ),
+        (
+            "mid/src/windows.rs",
+            "use crate::sys::*;\npub(crate) fn start() { ready(); }\n",
+        ),
+        (
+            "mid/src/unix.rs",
+            "fn ready() {}\npub(crate) fn start() { ready(); }\n",
+        ),
+        ("base/src/lib.rs", "pub fn go() {}\npub fn idle() {}\n"),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&[
+            "dead-public idle",
+            "unnecessary-restricted-visibility sys::plain",
+            "unnecessary-restricted-visibility sys::same",
+        ])
+    );
+}

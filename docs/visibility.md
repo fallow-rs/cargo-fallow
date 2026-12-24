@@ -159,7 +159,9 @@ a warning:
   fragment. The output of the macro can hold a `pub` item that names the
   type.
 
-The command ignores `cfg` conditions. It reads the code of each branch.
+The command ignores `cfg` conditions. It reads the code of each branch. When a
+name means one item in one build and another item in another build, each of the
+two counts as used.
 
 ### Proc-macro output
 

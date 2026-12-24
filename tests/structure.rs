@@ -1309,6 +1309,85 @@ fn a_narrowing_flag_or_a_save_does_not_judge_or_enforce_the_baseline() {
 }
 
 #[test]
+fn check_sarif_reports_the_stale_baseline_gate() {
+    let fixture = Fixture::new();
+    let path = fixture.root().join("baseline.json");
+    let path = path.to_str().expect("UTF-8 path");
+    let (_, _) = fixture.json(&["complexity", "--save-baseline", path]);
+
+    // A passing baseline emits no `stale-baseline` notification.
+    let pass_sarif = fixture.run(&[
+        "check",
+        "--only",
+        "complexity",
+        "--baseline",
+        path,
+        "--fail-on-stale-baseline",
+        "--format",
+        "sarif",
+    ]);
+    assert_eq!(pass_sarif.code, 0, "{}", pass_sarif.stdout);
+    let pass_log: Value = serde_json::from_str(&pass_sarif.stdout).expect("valid SARIF JSON");
+    assert!(
+        pass_log["runs"][0]["invocations"][0]["toolExecutionNotifications"].is_null(),
+        "{pass_log:#}"
+    );
+
+    fixture.write("crates/core/src/lib.rs", "pub fn small() {}\n");
+
+    let enforced = fixture.run(&[
+        "check",
+        "--only",
+        "complexity",
+        "--baseline",
+        path,
+        "--fail-on-stale-baseline",
+        "--format",
+        "sarif",
+    ]);
+    assert_eq!(enforced.code, 1, "{}", enforced.stdout);
+    let enforced_log: Value = serde_json::from_str(&enforced.stdout).expect("valid SARIF JSON");
+    let enforced_notes = enforced_log["runs"][0]["invocations"][0]["toolExecutionNotifications"]
+        .as_array()
+        .expect("check SARIF includes toolExecutionNotifications");
+    let stale_enforced: Vec<&Value> = enforced_notes
+        .iter()
+        .filter(|note| note["descriptor"]["id"] == "stale-baseline")
+        .collect();
+    assert_eq!(stale_enforced.len(), 1, "{enforced_log:#}");
+    assert_eq!(stale_enforced[0]["level"], "error");
+    assert_eq!(
+        stale_enforced[0]["message"]["text"],
+        "The `stale-baseline` gate failed (enforced)."
+    );
+
+    let warn = fixture.run(&[
+        "check",
+        "--only",
+        "complexity",
+        "--baseline",
+        path,
+        "--format",
+        "sarif",
+    ]);
+    assert_eq!(warn.code, 0, "{}", warn.stdout);
+    let warn_log: Value = serde_json::from_str(&warn.stdout).expect("valid SARIF JSON");
+    let warn_notes = warn_log["runs"][0]["invocations"][0]["toolExecutionNotifications"]
+        .as_array()
+        .expect("check SARIF includes toolExecutionNotifications");
+    let stale_warn: Vec<&Value> = warn_notes
+        .iter()
+        .filter(|note| note["descriptor"]["id"] == "stale-baseline")
+        .collect();
+    assert_eq!(stale_warn.len(), 1, "{warn_log:#}");
+    assert_eq!(stale_warn[0]["level"], "warning");
+    assert_eq!(
+        stale_warn[0]["message"]["text"],
+        "The `stale-baseline` gate failed (not enforced)."
+    );
+}
+
+#[test]
 fn package_keeps_only_the_findings_of_the_named_members() {
     let fixture = Fixture::new();
     let (code, report) = fixture.json(&["boundaries", "-p", "process", "--fail-on-issues"]);

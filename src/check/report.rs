@@ -457,7 +457,7 @@ impl CheckReport {
     }
 
     /// One SARIF log with one run: the results, the rules and the gate
-    /// notifications of the SARIF log of each check.
+    /// notifications of each check and of the run.
     pub fn sarif(&self) -> Value {
         let mut log = render::empty_sarif();
         let mut rules: Vec<Value> = Vec::new();
@@ -479,6 +479,13 @@ impl CheckReport {
                     .cloned(),
             );
             successful &= invocation["executionSuccessful"] != Value::Bool(false);
+        }
+        if let Some(note) = self
+            .gate_outcomes
+            .get(&RustGateName::StaleBaseline)
+            .and_then(|gate| render::gate_notification(RustGateName::StaleBaseline, gate))
+        {
+            notes.push(note);
         }
         let run = &mut log["runs"][0];
         run["tool"]["driver"]["rules"] = Value::Array(rules);

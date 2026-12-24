@@ -962,7 +962,11 @@ fn rule_of(
                 .any(|context| context.is_test() || context.is_production());
             // A dev-dependency that repeats a normal one often turns on more
             // features for the tests.
-            (!used && !also_normal).then_some((Rule::UnusedDevDependency, Vec::new()))
+            if used || also_normal {
+                None
+            } else {
+                unused(Rule::UnusedDevDependency)
+            }
         }
         Section::Build => {
             if contexts.contains(&Context::Build) {

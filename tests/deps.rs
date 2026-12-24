@@ -77,6 +77,16 @@ fn path_dep(name: &str) -> String {
     format!("{name} = {{ path = \"../libs/{name}\" }}\n")
 }
 
+/// Writes the path crate `name`. `tables` is the text after its `[package]`
+/// table.
+fn add_lib(dir: &TempDir, name: &str, tables: &str, code: &str) {
+    let manifest = format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n{tables}"
+    );
+    write(dir.path(), &format!("libs/{name}/Cargo.toml"), &manifest);
+    write(dir.path(), &format!("libs/{name}/src/lib.rs"), code);
+}
+
 /// Runs `deps --format json` and returns the exit code and the report.
 fn run(dir: &TempDir, extra: &[&str]) -> (i32, Value) {
     let output = Command::cargo_bin("cargo-fallow")
@@ -501,6 +511,26 @@ fn optional_and_feature_only_dependencies_are_warnings() {
     assert!(
         results.iter().all(|result| result["level"] == "warning"),
         "{log:#}"
+    );
+}
+
+/// Without the entry, the feature value `alpha/std` is an error.
+#[test]
+fn a_dev_dependency_that_a_feature_configures_is_a_warning() {
+    let deps = format!(
+        "[features]\nfast-tests = [\"alpha/std\"]\n\n[dev-dependencies]\n{}{}",
+        path_dep("alpha"),
+        path_dep("beta")
+    );
+    let dir = workspace(&deps, &[]);
+    add_lib(&dir, "alpha", "[features]\nstd = []\n", "");
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        findings(&report),
+        set(&[
+            "feature-only-dependency app dev-dependencies alpha",
+            "unused-dev-dependency app dev-dependencies beta",
+        ])
     );
 }
 

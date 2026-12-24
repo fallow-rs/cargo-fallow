@@ -209,6 +209,11 @@ OUT="$(printf '%s' '{"kind":"x","total_issues":1,"gate_outcomes":{}}' > "$WORK/p
     --argjson sarif '[{"runs":[{"results":[{"ruleId":"r","message":{"text":"m"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"a|b.rs"},"region":{"startLine":3}}}]}]}]}]' \
     -f "$JQ_DIR/summary.jq" "$WORK/pipe.json")"
 assert_contains "$OUT" "| \`a\\|b.rs:3\` |" "a pipe in a path is escaped"
+jq -n '[{runs:[{results:[{ruleId:"r",message:{text:"No target compiles `src/x.rs`. ![a](b) <b>x</b> a_b"},locations:[{physicalLocation:{artifactLocation:{uri:"src/a`](b) <i>.rs"},region:{startLine:3}}}]}]}]}]' > "$WORK/markup.json"
+OUT="$(jq -r --arg command x --arg exit_code 0 --arg max 5 --arg prefix "" \
+  --argjson sarif "$(cat "$WORK/markup.json")" -f "$JQ_DIR/summary.jq" "$WORK/pipe.json")"
+assert_contains "$OUT" "| \`src/a'](b) <i>.rs:3\` | \`r\` |" "a backtick in a path cannot end the code span"
+assert_contains "$OUT" "| No target compiles \`src/x.rs\`. !\\[a\\](b) &lt;b&gt;x&lt;/b&gt; a\\_b |" "markup in a message is escaped, and a code span stays"
 
 # --- gates.jq ----------------------------------------------------------------
 

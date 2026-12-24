@@ -23,6 +23,18 @@ def mutants_line:
 # a quote. An empty or a null value gives an empty cell.
 def code: (. // "" | tostring) as $text | if $text == "" then "" else "`\($text | gsub("`"; "'") | cell)`" end;
 
+# The text of a message in a table cell. The tool writes a name between two
+# backticks. When the backticks form such pairs, only the text outside them is
+# escaped. Else each backtick becomes a quote, and all the text is escaped.
+def plain:
+  gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;") | gsub("(?<c>[\\\\*_~#\\[\\]])"; "\\\(.c)");
+def prose:
+  tostring
+  | (split("`")) as $parts
+  | if contains("``") or ($parts | length) % 2 == 0 then gsub("`"; "'") | plain
+    else [$parts | to_entries[] | if .key % 2 == 1 then .value else (.value | plain) end] | join("`") end
+  | cell;
+
 def api_rows:
   [.findings[]? | select(.change != "added" and .change != "crate-added")] as $rows
   | ($rows[0:20]) as $shown
@@ -49,16 +61,16 @@ def findings($results):
       "| --- | --- | --- |",
       ($shown[]
         | (.locations[0].physicalLocation // {}) as $where
-        | "| `\("\($prefix)\($where.artifactLocation.uri // "")\(if $where.region.startLine then ":\($where.region.startLine)" else "" end)" | cell)` | `\(.ruleId // "" | cell)` | \(.message.text // "" | cell) |")
+        | "| \("\($prefix)\($where.artifactLocation.uri // "")\(if $where.region.startLine then ":\($where.region.startLine)" else "" end)" | code) | \(.ruleId | code) | \(.message.text // "" | prose) |")
     end;
 
 if .error == true then
   "### cargo fallow \($command)",
   "",
-  "The run failed with exit code \($exit_code): \(.message | cell)",
+  "The run failed with exit code \($exit_code): \(.message | prose)",
   "",
   "- Code: `\(.code // "" | cell)`",
-  (if .help then "- Help: \(.help | cell)" else empty end)
+  (if .help then "- Help: \(.help | prose)" else empty end)
 else
   "### cargo fallow \(.kind // $command)",
   "",

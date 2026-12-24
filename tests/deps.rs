@@ -1289,7 +1289,7 @@ fn a_module_that_a_macro_call_declares_is_part_of_the_graph() {
 /// module, or shows that the call gives it.
 #[test]
 fn a_module_that_a_macro_definition_declares_is_part_of_the_graph() {
-    let deps: String = ["alpha", "beta", "gamma", "theta", "delta"]
+    let deps: String = ["alpha", "beta", "gamma", "theta", "iota", "kappa", "delta"]
         .map(path_dep)
         .concat();
     let dir = workspace(
@@ -1297,12 +1297,17 @@ fn a_module_that_a_macro_definition_declares_is_part_of_the_graph() {
         &[
             (
                 "app/src/lib.rs",
-                "#[macro_use]\nmod macros;\nplatform!();\nmodels!(user, order);\n",
+                "#[macro_use]\nmod macros;\nplatform!(\"zz\");\nmodels!(user, order);\nhelpers!();\n",
             ),
             (
                 "app/src/macros.rs",
-                "macro_rules! platform {\n    () => {\n        \
-                 #[cfg_attr(windows, path = \"sys/windows.rs\")]\n        mod sys;\n    };\n}\n\
+                "macro_rules! platform {\n    ($f:literal) => {\n        \
+                 #[cfg(not(feature = $f))]\n        \
+                 #[cfg_attr(windows, path = \"sys/windows.rs\")]\n        mod sys;\n        \
+                 #[cfg(windows)] #[path = \"win\"] mod plat { pub mod imp; }\n        \
+                 #[cfg(unix)] #[path = \"nix\"] mod plat { pub mod imp; }\n    };\n}\n\
+                 macro_rules! test_helpers {\n    () => { #[cfg(test)] mod helpers; };\n}\n\
+                 macro_rules! helpers {\n    () => { mod helpers; };\n}\n\
                  macro_rules! models {\n    ($($mod:ident),*) => { $(mod $mod;)* };\n}\n",
             ),
             ("app/src/sys.rs", "pub fn f() { alpha::f(); }\n"),
@@ -1310,6 +1315,8 @@ fn a_module_that_a_macro_definition_declares_is_part_of_the_graph() {
             ("app/src/user.rs", "pub fn f() { gamma::f(); }\n"),
             ("app/src/order.rs", "mod line;\n"),
             ("app/src/order/line.rs", "pub fn f() { theta::f(); }\n"),
+            ("app/src/nix/imp.rs", "pub fn f() { iota::f(); }\n"),
+            ("app/src/helpers.rs", "pub fn f() { kappa::f(); }\n"),
             ("app/src/orphan.rs", "pub fn f() { delta::f(); }\n"),
         ],
     );

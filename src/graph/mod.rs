@@ -1009,7 +1009,10 @@ fn declared_files(
     macro_declarations(context.defined, facts)
         .into_iter()
         .chain(facts.block_modules.iter().cloned())
-        .filter_map(|(decl, place)| {
+        .filter_map(|(decl, mut place)| {
+            if decl.cfg_off && !place.cfg.iter().any(|cond| cond == UNKNOWN_CFG) {
+                place.cfg.push(UNKNOWN_CFG.to_owned());
+            }
             let site = RawRef {
                 inline: decl.module_path(),
                 test_only: place.test_only || decl.test_only,
@@ -1030,23 +1033,35 @@ fn macro_declarations(defined: &DefinedModules, facts: &FileFacts) -> Vec<(Modul
     let walked: BTreeSet<Vec<String>> = facts.modules.iter().map(ModuleDecl::module_path).collect();
     let mut seen = BTreeSet::new();
     let mut found = Vec::new();
+    let all: Vec<(ModuleDecl, &RawRef)> = facts
+        .refs
+        .iter()
+        .filter(|raw| raw.owner.is_none())
+        .flat_map(|place| {
+            declarations_at(defined, place)
+                .into_iter()
+                .map(move |decl| (decl, place))
+        })
+        .collect();
     // The first place of a module decides if its references are test code, so
-    // the places in test code come last.
+    // the places and declarations in test code come last.
     for test_only in [false, true] {
-        let places = facts
-            .refs
-            .iter()
-            .filter(|raw| raw.owner.is_none() && raw.test_only == test_only);
-        for place in places {
-            for decl in declarations_at(defined, place) {
-                let module = decl.module_path();
-                if walked.contains(&module) || !seen.insert((module, decl.path_attr.clone())) {
-                    continue;
-                }
-                let mut place = place.clone();
-                place.cfg.push(UNKNOWN_CFG.to_owned());
-                found.push((decl, place));
+        for (decl, place) in &all {
+            if (place.test_only || decl.test_only) != test_only {
+                continue;
             }
+            let module = decl.module_path();
+            let folder = decl
+                .inline_folder
+                .as_ref()
+                .map(|folder| (folder.from_file_folder, folder.path.clone()));
+            let key = (module.clone(), folder, decl.path_attr.clone());
+            if walked.contains(&module) || !seen.insert(key) {
+                continue;
+            }
+            let mut place = (*place).clone();
+            place.cfg.push(UNKNOWN_CFG.to_owned());
+            found.push((decl.clone(), place));
         }
     }
     found

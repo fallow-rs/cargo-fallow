@@ -29,7 +29,8 @@ use std::path::PathBuf;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::graph::credits::{Credits, Site};
-use crate::graph::extract::{Binding, ItemFlags, ItemKind, Origin, RefKind, Vis};
+use crate::graph::extract::{Binding, ItemFlags, ItemKind, Origin, Vis};
+use crate::graph::gaps::GapKind;
 use crate::graph::resolve::{Class, Credit, Resolver};
 use crate::graph::{CrateKind, Graph, Import, ItemId, ModuleId};
 
@@ -310,10 +311,10 @@ enum Reach {
 /// that the build script text names as `name::`, as in the `deps` check.
 fn opaque_crates(graph: &Graph, options: &Options) -> FxHashMap<usize, Reach> {
     let including: FxHashSet<usize> = graph
-        .refs
+        .gaps
         .iter()
-        .filter(|reference| matches!(&reference.kind, RefKind::Macro(name) if name == "include"))
-        .map(|reference| reference.krate)
+        .filter(|gap| gap.kind == GapKind::OpaqueInclude)
+        .map(|gap| gap.krate)
         .collect();
     let mut open = FxHashMap::default();
     if including.is_empty() {

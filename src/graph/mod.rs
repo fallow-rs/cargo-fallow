@@ -14,6 +14,7 @@ pub mod credits;
 pub mod doc_links;
 pub mod expansion;
 pub mod extract;
+pub mod gaps;
 pub mod includes;
 mod item_attrs;
 pub mod resolve;
@@ -31,6 +32,7 @@ use crate::graph::extract::{
     Binding, CodeInclude, DocInclude, DocPath, FileFacts, ItemFlags, ItemKind, Origin, RawItem,
     RawRef, RefKind, UNKNOWN_CFG, Vis, doc_refs_of_markdown, extract, extract_and,
 };
+use crate::graph::gaps::{Gap, GapKind, add_include_gaps};
 use crate::macro_modules::{DefinedModules, folder_files};
 use crate::modules::{
     ModuleDecl, SkippedFile, TargetRoot, Visit, child_dir, normalize, resolve_module, walk,
@@ -324,8 +326,8 @@ pub struct Graph {
     pub paths: Vec<String>,
     /// The number of parsed files, counted once for each crate.
     pub files: u32,
-    /// The files that a declaration reached but that did not parse.
-    pub skipped: Vec<SkippedFile>,
+    /// The code that the graph does not have.
+    pub gaps: Vec<Gap>,
     /// The `.rs` files under the root folders that no declaration reached.
     pub unreached: u32,
     /// The parsed files with a generator header or an `@generated` comment in
@@ -442,6 +444,7 @@ fn build_inner(workspace: &Workspace, production: &Production, scan: bool) -> (G
         };
         add_files(&mut graph, &context, files);
     }
+    add_include_gaps(&mut graph);
     (graph, scans)
 }
 
@@ -683,7 +686,12 @@ struct CrateContext<'a> {
 }
 
 fn add_files(graph: &mut Graph, context: &CrateContext<'_>, files: CrateFiles) {
-    graph.skipped.extend(files.skipped);
+    graph.gaps.extend(
+        files
+            .skipped
+            .into_iter()
+            .map(|file| Gap::unread(context.krate, file)),
+    );
     graph.unreached += files.unreached;
     let mut by_path: BTreeMap<Vec<String>, ModuleId> = BTreeMap::new();
     by_path.insert(Vec::new(), graph.crates[context.krate].root_module);
@@ -1356,6 +1364,14 @@ impl Graph {
         chain.reverse();
         parts.extend(chain);
         parts.join("::")
+    }
+
+    /// The files that a declaration reached and that the graph cannot read or
+    /// parse.
+    pub fn unread_files(&self) -> impl Iterator<Item = &Gap> {
+        self.gaps
+            .iter()
+            .filter(|gap| gap.kind == GapKind::UnreadFile)
     }
 }
 

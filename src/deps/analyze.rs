@@ -550,7 +550,7 @@ fn package_name(finding: &Finding) -> &str {
 /// graph does not see the code of such a file, so each rule stays silent.
 fn skipped_packages(workspace: &Workspace, graph: &Graph) -> BTreeMap<String, String> {
     let mut skipped = BTreeMap::new();
-    for file in &graph.skipped {
+    for file in graph.unread_files() {
         let owner = workspace
             .members
             .iter()

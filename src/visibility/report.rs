@@ -287,8 +287,7 @@ impl VisibilityReport {
                 items: graph.items.len(),
                 files: graph.files,
                 skipped_files: graph
-                    .skipped
-                    .iter()
+                    .unread_files()
                     .map(|file| SkippedRow {
                         path: file.path.clone(),
                         reason: file.reason.clone(),

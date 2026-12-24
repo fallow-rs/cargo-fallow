@@ -7,8 +7,11 @@
 //!    repeat crosses a file end.
 //! 2. A suffix array and an LCP array give each repeat of at least
 //!    `min-tokens` tokens. All places of one repeat form one raw group.
-//! 3. In one file, a place that overlaps the place before it is dropped. A
-//!    group needs two places.
+//! 3. In one file, a place can start inside the place before it. The tokens
+//!    between the two starts are then one copy, and the next copy follows
+//!    directly. A copy of at least `min-tokens` tokens gives its own group. In
+//!    the longer group, the place that overlaps is dropped. A group needs two
+//!    places.
 //! 4. From the longest group down, a group whose token ranges a kept group
 //!    already covers is dropped.
 //! 5. A group under `min-lines` lines is dropped. With `skip-local`, a group
@@ -665,12 +668,15 @@ pub fn detect(
     let (text, alphabet, starts) = sequence(files, limits.run_cap);
     clock.check()?;
     let raw = raw_groups(
-        &text,
-        alphabet,
-        &starts,
+        Joined {
+            text: &text,
+            alphabet,
+            starts: &starts,
+        },
         settings.min_tokens.max(1),
         limits,
         &clock,
+        &|group| passes_line_rules(files, group, settings),
     )?;
     let kept = drop_token_subsets(raw, files.len());
     clock.check()?;
@@ -707,48 +713,78 @@ pub fn detect(
     })
 }
 
+/// The joined token stream of all files and its file offsets.
+#[derive(Clone, Copy)]
+struct Joined<'a> {
+    text: &'a [u32],
+    alphabet: usize,
+    starts: &'a [usize],
+}
+
 /// Each repeat of at least `min_tokens` tokens with two places that do not
 /// overlap, the longest first.
 fn raw_groups(
-    text: &[u32],
-    alphabet: usize,
-    starts: &[usize],
+    joined: Joined<'_>,
     min_tokens: u32,
     limits: &Limits,
     clock: &Clock,
+    keeps_copy: &dyn Fn(&Raw) -> bool,
 ) -> Result<Vec<Raw>, TimedOut> {
+    let Joined {
+        text,
+        alphabet,
+        starts,
+    } = joined;
     let order = suffix::suffix_array(text, alphabet);
     clock.check()?;
     let lcp = suffix::lcp_array(text, &order);
-    let file_of = |position: usize| starts.partition_point(|&start| start <= position) - 1;
     let found = suffix::intervals(text, &order, &lcp, min_tokens);
     clock.check()?;
+    let smallest = min_tokens as usize;
+    let most_places = limits.max_places.max(2);
     let mut raw: Vec<Raw> = Vec::new();
-    for interval in found {
-        if raw.len().is_multiple_of(1024) {
+    // The places of each copy in a run of copies, by the tokens of the copy.
+    // Each repeat of the run gives the same copy, with other places when the
+    // place limit cuts it.
+    let mut copies: BTreeMap<&[u32], Vec<Spot>> = BTreeMap::new();
+    let mut replaced: Vec<(&[u32], Raw)> = Vec::new();
+    for (index, interval) in found.iter().enumerate() {
+        if index.is_multiple_of(1024) {
             clock.check()?;
         }
         let length = interval.length as usize;
-        let last = interval
-            .last
-            .min(interval.first + limits.max_places.max(2) - 1);
-        let mut places: Vec<Spot> = order[interval.first..=last]
-            .iter()
-            .map(|&position| {
-                let position = position as usize;
-                let file = file_of(position);
-                Spot {
-                    file,
-                    start: position - starts[file],
-                }
-            })
-            .collect();
-        places.sort_by_key(|place| (place.file, place.start));
+        let last = interval.last.min(interval.first + most_places - 1);
+        let mut places = sorted_places(&order[interval.first..=last], starts);
+        let repeat = &text[order[interval.first] as usize..][..length];
+        let one_copy = overlap_distance(&places, length).filter(|&distance| distance >= smallest);
+        if let Some(distance) = one_copy {
+            copies
+                .entry(&repeat[..distance])
+                .or_default()
+                .extend(&places);
+        }
+        // The copy of a longer repeat already has these tokens. This check comes
+        // second, because such a copy can hold a shorter copy.
+        if let Some(known) = copies.get_mut(repeat) {
+            known.append(&mut places);
+            continue;
+        }
         drop_overlaps(&mut places, length);
-        if places.len() >= 2 {
-            raw.push(Raw { length, places });
+        if places.len() < 2 {
+            continue;
+        }
+        let group = Raw { length, places };
+        // Without the first copy, less than the minimum is left. Keep the
+        // longer group only if the copy group fails the line rules.
+        if let Some(distance) = one_copy
+            && length - distance < smallest
+        {
+            replaced.push((&repeat[..distance], group));
+        } else {
+            raw.push(group);
         }
     }
+    finish_copies(copies, replaced, most_places, keeps_copy, &mut raw);
     raw.sort_by(|a, b| {
         b.length
             .cmp(&a.length)
@@ -756,6 +792,97 @@ fn raw_groups(
             .then_with(|| a.places[0].start.cmp(&b.places[0].start))
     });
     Ok(raw)
+}
+
+/// Adds each copy group that passes the line rules, and restores any longer
+/// group whose copy group was dropped by those rules.
+fn finish_copies(
+    copies: BTreeMap<&[u32], Vec<Spot>>,
+    replaced: Vec<(&[u32], Raw)>,
+    most_places: usize,
+    keeps_copy: &dyn Fn(&Raw) -> bool,
+    raw: &mut Vec<Raw>,
+) {
+    let mut kept: BTreeSet<&[u32]> = BTreeSet::new();
+    for (copy, places) in copies {
+        let group = copy_group(copy.len(), places, most_places);
+        if keeps_copy(&group) {
+            kept.insert(copy);
+            raw.push(group);
+        }
+    }
+    for (copy, group) in replaced {
+        if !kept.contains(copy) {
+            raw.push(group);
+        }
+    }
+}
+
+/// Whether a raw group satisfies the line-count and `skip_local` rules of
+/// `line_group`.
+fn passes_line_rules(files: &[&File], group: &Raw, settings: &Duplication) -> bool {
+    let lines = group
+        .places
+        .iter()
+        .map(|place| {
+            let tokens = &files[place.file].tokens;
+            tokens[place.start + group.length - 1].end_line - tokens[place.start].line + 1
+        })
+        .max()
+        .unwrap_or(0);
+    if lines < settings.min_lines {
+        return false;
+    }
+    if settings.skip_local {
+        let first = parent(&files[group.places[0].file].path);
+        if group
+            .places
+            .iter()
+            .all(|place| parent(&files[place.file].path) == first)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// The places of `suffixes`, sorted by file and start. `starts` holds the start
+/// of each file in the joined sequence.
+fn sorted_places(suffixes: &[u32], starts: &[usize]) -> Vec<Spot> {
+    let mut places: Vec<Spot> = suffixes
+        .iter()
+        .map(|&position| {
+            let position = position as usize;
+            let file = starts.partition_point(|&start| start <= position) - 1;
+            Spot {
+                file,
+                start: position - starts[file],
+            }
+        })
+        .collect();
+    places.sort_by_key(|place| (place.file, place.start));
+    places
+}
+
+/// The smallest distance between two places of one file, when it is smaller
+/// than `length`. That distance is the length of one repeating unit in a run
+/// of copies. `places` must be sorted.
+fn overlap_distance(places: &[Spot], length: usize) -> Option<usize> {
+    places
+        .windows(2)
+        .filter(|pair| pair[0].file == pair[1].file)
+        .map(|pair| pair[1].start - pair[0].start)
+        .min()
+        .filter(|&distance| distance < length)
+}
+
+/// The group of one copy of `length` tokens at `places`. Two repeats can give the
+/// same place.
+fn copy_group(length: usize, mut places: Vec<Spot>, most_places: usize) -> Raw {
+    places.sort_by_key(|place| (place.file, place.start));
+    drop_overlaps(&mut places, length);
+    places.truncate(most_places);
+    Raw { length, places }
 }
 
 /// Drops each group whose token ranges the kept groups already cover.

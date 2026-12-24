@@ -66,6 +66,13 @@ pub struct ModuleDecl {
 const MAX_INLINE_FOLDERS: usize = 64;
 
 impl ModuleDecl {
+    /// The path of the module from the module of the declaring file.
+    pub fn module_path(&self) -> Vec<String> {
+        let mut path = self.inline_path.clone();
+        path.push(self.name.clone());
+        path
+    }
+
     /// One declaration for each file that the `mod name;` item `module` can
     /// load. The `path` attributes of the enclosing inline modules and of
     /// `module` give the candidates. The `cfg` and test flags of each
@@ -320,7 +327,7 @@ fn child_module_path(parent: &[String], module: &ModuleDecl) -> Vec<String> {
 
 /// The folder of the modules that a file declares: the folder of the file for
 /// a root or a `mod.rs` file, else a subfolder with the file stem.
-fn child_dir(path: &str, is_mod_rs: bool) -> PathBuf {
+pub fn child_dir(path: &str, is_mod_rs: bool) -> PathBuf {
     let path = Path::new(path);
     let parent = path.parent().unwrap_or_else(|| Path::new(""));
     match (is_mod_rs, path.file_stem()) {
@@ -372,7 +379,7 @@ fn path_value(path: &Path, slashes: bool) -> PathBuf {
 /// rustc on other hosts reads it as part of a name. The walk tries the value as
 /// it is, then with `/` for each `\`. A crate for Windows then has the same
 /// files on each host.
-fn resolve_module(
+pub fn resolve_module(
     workspace: &Path,
     declaring_file: &str,
     dir: &Path,

@@ -122,7 +122,10 @@ expansion:
 - items under an attribute macro, for example the fields of a
   `#[napi(object)]` struct,
 - items under `allow(dead_code)` or `expect(dead_code)`, also when the
-  attribute is on an enclosing item, module or file,
+  attribute is on an enclosing item, module or file. An attribute inside
+  `cfg_attr(..)` counts the same as a plain one,
+- each trait that is in scope at a use of a name that the trait declares,
+  because a glob import can bring the trait into scope,
 - each `mod` item in the tokens of a macro call, because the macro can need
   its keyword. The items in the file of that module can get a finding,
 - `pub` items that only a build with `cfg(doctest)` compiles, because rustdoc

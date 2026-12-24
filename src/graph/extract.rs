@@ -8,7 +8,10 @@
 use ra_ap_syntax::ast::{self, HasAttrs, HasName, HasVisibility, VisibilityKind};
 use ra_ap_syntax::{AstNode, AstToken, SyntaxKind, SyntaxNode, TextSize, WalkEvent};
 
-use crate::attrs::{AttrClass, attr_body, attributes_of, plain_name, start_after_comments};
+use crate::attrs::{
+    AttrClass, applied_bodies, attr_body, attributes_of, plain_name, start_after_comments,
+};
+use crate::graph::item_attrs::{UnknownAttrs, allows_dead, is_builtin_attribute, read_attribute};
 use crate::graph::tokens::{
     OUTPUT_MACROS, TokenPath, paths_in_code, paths_in_tree, rust_code_blocks_at,
 };
@@ -119,6 +122,12 @@ pub struct ItemFlags {
     /// A derive that is not in the standard library is on the item. Only such
     /// a derive can declare helper attributes, for example `#[serde(..)]`.
     pub helper_derive: bool,
+    /// The same as `helper_derive`, for a derive inside `cfg_attr`. A build can
+    /// leave it out.
+    pub cfg_helper_derive: bool,
+    /// The item is a struct with named fields in braces. It has no
+    /// constructor in the value namespace.
+    pub record: bool,
     /// The item is in an `impl Trait for Type` block.
     pub trait_impl: bool,
     /// The item is in a `trait` block.
@@ -339,6 +348,10 @@ pub struct RawRef {
     /// A one-name call in the place of an item, for example `name!(..);`,
     /// marks its [`RefKind::Macro`] reference.
     pub invocation: bool,
+    /// True for the code of a file that the graph reads only for its
+    /// references: an `include!` file or a module file of a macro call. The
+    /// graph has no imports of such a file.
+    pub included: bool,
 }
 
 /// The facts of one file.
@@ -356,8 +369,8 @@ pub struct FileFacts {
     /// module folder of an `automod::dir!` call. The call declares such an item
     /// for each file of the folder.
     pub module_folders: Vec<(RawItem, ModuleDecl)>,
-    /// The files that `#[doc = include_str!(..)]` reads, relative to this file.
-    pub doc_includes: Vec<String>,
+    /// The files that `#[doc = include_str!(..)]` reads, for their code blocks.
+    pub doc_includes: Vec<DocPath>,
     /// True when an inner attribute of the file allows the `dead_code` lint.
     pub allow_dead: bool,
     /// The `include!("path")` calls with one string literal.
@@ -367,15 +380,23 @@ pub struct FileFacts {
     pub doc_link_includes: Vec<DocInclude>,
 }
 
+/// The path of a documentation file in an `include_str!` call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocPath {
+    /// The path in the string literals.
+    pub path: String,
+    /// True when the path is relative to the folder of the package, through
+    /// `env!("CARGO_MANIFEST_DIR")`. Else it is relative to the file with the
+    /// attribute.
+    pub from_package: bool,
+}
+
 /// A documentation file that an item includes. Its intra-doc links resolve
 /// from the module of the item.
 #[derive(Debug, Clone)]
 pub struct DocInclude {
-    /// The path in the string literal, relative to the file of the item.
-    pub path: String,
-    /// True when the path is relative to the folder of the package, through
-    /// `env!("CARGO_MANIFEST_DIR")`.
-    pub from_package: bool,
+    /// The path of the file.
+    pub path: DocPath,
     /// The reference of each link, without its path.
     pub site: RawRef,
 }
@@ -451,6 +472,7 @@ fn doc_ref(path: TokenPath, line: u32) -> Vec<RawRef> {
             cfg: Vec::new(),
             output: false,
             invocation: false,
+            included: false,
         })
         .collect()
 }
@@ -658,6 +680,7 @@ impl<'a> Walker<'a> {
             cfg: self.conditions(),
             output: false,
             invocation: false,
+            included: false,
         };
         let self_path = self.doc_self_path(node);
         let mut refs = Vec::new();
@@ -677,7 +700,7 @@ impl<'a> Walker<'a> {
             }
         }
         let mut includes = Vec::new();
-        for (path, line, from_package) in docs.includes {
+        for (path, line) in docs.includes {
             for scope in &scopes {
                 let kind = RefKind::Path {
                     segments: Vec::new(),
@@ -685,7 +708,6 @@ impl<'a> Walker<'a> {
                 };
                 includes.push(DocInclude {
                     path: path.clone(),
-                    from_package,
                     site: site(scope, line, kind),
                 });
             }
@@ -923,26 +945,22 @@ impl<'a> Walker<'a> {
     }
 
     fn flags_of(&self, node: &SyntaxNode) -> ItemFlags {
-        let mut flags = ItemFlags::default();
-        let mut unknown_attr = false;
-        if let Some(owner) = ast::AnyHasAttrs::cast(node.clone()) {
-            for attr in owner.attrs() {
-                let body = attr_body(&attr);
-                let name = body.split(['(', '=']).next().unwrap_or(&body);
-                let last = name.rsplit("::").next().unwrap_or(name);
-                flags.test_fn |= crate::attrs::is_test_attribute(&body);
-                flags.external |= matches!(last, "no_mangle" | "export_name" | "used")
-                    || body.starts_with("unsafe(no_mangle")
-                    || body.starts_with("unsafe(export_name");
-                flags.allow_dead |= allows_dead(&body);
-                flags.macro_export |= last == "macro_export";
-                flags.derive |= last == "derive";
-                flags.helper_derive |= last == "derive" && derive_has_helpers(&body);
-                flags.proc_macro |= matches!(
-                    last,
-                    "proc_macro" | "proc_macro_derive" | "proc_macro_attribute"
-                );
-                unknown_attr |= !is_builtin_attribute(name);
+        let mut flags = ItemFlags {
+            record: ast::Struct::cast(node.clone()).is_some_and(|item| {
+                matches!(item.field_list(), Some(ast::FieldList::RecordFieldList(_)))
+            }),
+            ..ItemFlags::default()
+        };
+        let mut unknown = UnknownAttrs::default();
+        for attr in ast::AnyHasAttrs::cast(node.clone())
+            .into_iter()
+            .flat_map(|owner| owner.attrs())
+        {
+            let own = attr_body(&attr);
+            flags.test_fn |= crate::attrs::is_test_attribute(&own);
+            let conditional = own.starts_with("cfg_attr(");
+            for body in applied_bodies(&attr) {
+                read_attribute(&body, conditional, &mut flags, &mut unknown);
             }
         }
         // A derive helper such as `#[serde(..)]` needs a derive on the item or
@@ -956,14 +974,10 @@ impl<'a> Walker<'a> {
                 | SyntaxKind::TUPLE_FIELD
                 | SyntaxKind::VARIANT
         );
-        // A derive of the standard library declares no helper, so an unknown
-        // attribute next to it is an attribute macro, for example
-        // `#[napi(object)]` with `#[derive(Default)]`.
-        let parent_helpers = self
+        let parent = self
             .owner()
-            .is_some_and(|parent| self.facts.items[parent].flags.helper_derive);
-        flags.attr_macro =
-            unknown_attr && !(can_have_helpers && (flags.helper_derive || parent_helpers));
+            .map_or_default(|parent| self.facts.items[parent].flags);
+        flags.attr_macro = unknown.has_macro(can_have_helpers, &flags, &parent);
         if let Some(list) = ast::Module::cast(node.clone()).and_then(|module| module.item_list()) {
             flags.allow_dead |= inner_allows_dead(list.syntax());
         }
@@ -1184,6 +1198,7 @@ impl<'a> Walker<'a> {
             cfg: self.conditions(),
             output: false,
             invocation: false,
+            included: false,
         });
     }
 
@@ -1539,15 +1554,7 @@ impl<'a> Walker<'a> {
             return;
         };
         if is_doc && let ast::Expr::MacroExpr(call) = &expr {
-            let include = call.macro_call().and_then(|call| {
-                let name = call.path()?.segment()?.name_ref()?;
-                (name.text() == "include_str").then_some(call.token_tree()?)
-            });
-            if let Some(tree) = include {
-                self.facts
-                    .doc_includes
-                    .extend(string_literals(tree.syntax()));
-            }
+            self.facts.doc_includes.extend(doc_include(call));
             return;
         }
         self.token_refs(expr.syntax(), Origin::Attr, false);
@@ -1642,49 +1649,14 @@ fn cfg_can_be_off(owner: &ast::AnyHasAttrs) -> bool {
 /// the struct: struct update syntax reads them all.
 pub const ALL_FIELDS: &str = "..";
 
-/// The derives of the standard library. None of them declares a helper
-/// attribute, except `#[default]`, which is a built-in attribute here.
-const STD_DERIVES: [&str; 9] = [
-    "Debug",
-    "Clone",
-    "Copy",
-    "PartialEq",
-    "Eq",
-    "PartialOrd",
-    "Ord",
-    "Hash",
-    "Default",
-];
-
-/// True when the body of a `derive` attribute names a derive outside the
-/// standard library.
-fn derive_has_helpers(body: &str) -> bool {
-    let Some(list) = body
-        .split_once('(')
-        .and_then(|(_, rest)| rest.strip_suffix(')'))
-    else {
-        return true;
-    };
-    list.split(',')
-        .map(|name| name.rsplit("::").next().unwrap_or(name))
-        .filter(|name| !name.is_empty())
-        .any(|name| !STD_DERIVES.contains(&name))
-}
-
-/// True when the attribute body allows or expects the `dead_code` lint.
-fn allows_dead(body: &str) -> bool {
-    let name = body.split(['(', '=']).next().unwrap_or(body);
-    let last = name.rsplit("::").next().unwrap_or(name);
-    (last == "allow" || last == "expect") && (body.contains("dead_code") || body.contains("unused"))
-}
-
 /// True when an inner attribute that is a direct child of `node` allows the
 /// `dead_code` lint: `#![allow(dead_code)]` at the top of a file or a module.
 fn inner_allows_dead(node: &SyntaxNode) -> bool {
     node.children()
         .filter_map(ast::Attr::cast)
         .filter(|attr| attr.excl_token().is_some())
-        .any(|attr| allows_dead(&attr_body(&attr)))
+        .flat_map(|attr| applied_bodies(&attr))
+        .any(|body| allows_dead(&body))
 }
 
 /// True when the body of an attribute on `extern crate` can be `macro_use`.
@@ -1693,59 +1665,6 @@ fn loads_macros(body: &str) -> bool {
     body == "macro_use"
         || body.starts_with("macro_use(")
         || (body.starts_with("cfg_attr(") && body.contains("macro_use"))
-}
-
-/// True for an attribute that the compiler or a tool defines, not a macro.
-fn is_builtin_attribute(path: &str) -> bool {
-    const BUILTIN: [&str; 45] = [
-        "cfg",
-        "default",
-        "cfg_attr",
-        "derive",
-        "doc",
-        "allow",
-        "warn",
-        "deny",
-        "forbid",
-        "expect",
-        "inline",
-        "cold",
-        "must_use",
-        "deprecated",
-        "path",
-        "test",
-        "bench",
-        "ignore",
-        "should_panic",
-        "repr",
-        "non_exhaustive",
-        "macro_export",
-        "macro_use",
-        "automatically_derived",
-        "track_caller",
-        "no_mangle",
-        "export_name",
-        "link_section",
-        "link",
-        "link_name",
-        "used",
-        "unsafe",
-        "target_feature",
-        "proc_macro",
-        "proc_macro_derive",
-        "proc_macro_attribute",
-        "global_allocator",
-        "panic_handler",
-        "diagnostic",
-        "no_implicit_prelude",
-        "naked",
-        "collapse_debuginfo",
-        "instruction_set",
-        "debugger_visualizer",
-        "no_link",
-    ];
-    let first = path.split("::").next().unwrap_or(path);
-    BUILTIN.contains(&first) || matches!(first, "rustfmt" | "clippy" | "rustdoc")
 }
 
 /// The value of a token tree with one string literal and no other token,
@@ -1785,9 +1704,8 @@ fn string_literals(node: &SyntaxNode) -> Vec<String> {
 struct DocText {
     text: String,
     lines: Vec<u32>,
-    /// The path, the line and true when the path is relative to the folder
-    /// of the package.
-    includes: Vec<(String, u32, bool)>,
+    /// The path and the line of each file.
+    includes: Vec<(DocPath, u32)>,
 }
 
 impl DocText {
@@ -1812,7 +1730,8 @@ fn doc_meta(meta: ast::Meta, line: u32, docs: &mut DocText) {
                 return;
             };
             if let ast::Expr::MacroExpr(call) = &expr {
-                doc_include(call, line, docs);
+                docs.includes
+                    .extend(doc_include(call).map(|path| (path, line)));
                 return;
             }
             for text in string_literals(expr.syntax()) {
@@ -1831,29 +1750,29 @@ fn doc_meta(meta: ast::Meta, line: u32, docs: &mut DocText) {
     }
 }
 
-/// Adds the file of a `doc = include_str!(..)` attribute. The literals of a
+/// The file of a `doc = include_str!(..)` attribute. The literals of a
 /// `concat!` form one path, and `env!("CARGO_MANIFEST_DIR")` makes the path
 /// relative to the folder of the package.
-fn doc_include(call: &ast::MacroExpr, line: u32, docs: &mut DocText) {
-    let include = call.macro_call().and_then(|call| {
-        let name = call.path()?.segment()?.name_ref()?;
-        (name.text() == "include_str").then_some(call.token_tree()?)
-    });
-    let Some(tree) = include else {
-        return;
-    };
-    let manifest = tree
-        .syntax()
-        .text()
-        .to_string()
-        .contains("CARGO_MANIFEST_DIR");
-    let path: String = string_literals(tree.syntax())
-        .into_iter()
-        .filter(|part| part != "CARGO_MANIFEST_DIR")
-        .collect();
-    if !path.is_empty() {
-        docs.includes.push((path, line, manifest));
+fn doc_include(call: &ast::MacroExpr) -> Option<DocPath> {
+    let call = call.macro_call()?;
+    let name = call.path()?.segment()?.name_ref()?;
+    if name.text() != "include_str" {
+        return None;
     }
+    let tree = call.token_tree()?;
+    // A comment can have the name of the variable, so only an `env` token and
+    // a literal count.
+    let calls_env = tree
+        .syntax()
+        .descendants_with_tokens()
+        .any(|part| part.kind() == SyntaxKind::IDENT && part.to_string() == "env");
+    let literals = string_literals(tree.syntax());
+    let from_package = calls_env && literals.iter().any(|part| part == "CARGO_MANIFEST_DIR");
+    let path: String = literals
+        .into_iter()
+        .filter(|part| !(from_package && part == "CARGO_MANIFEST_DIR"))
+        .collect();
+    (!path.is_empty()).then_some(DocPath { path, from_package })
 }
 
 /// True when macro tokens can write a `pub` item: they hold the `pub`

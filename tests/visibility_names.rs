@@ -170,6 +170,185 @@ fn a_doc_test_name_credit_and_a_normal_one_share_a_group() {
     assert_eq!(found, set(&[]));
 }
 
+/// A module and a function can share a name, because they are in different
+/// namespaces. The declared module does not hide the function that a glob
+/// import supplies. A name in the same namespace does hide it.
+#[test]
+fn a_glob_import_supplies_a_name_from_another_namespace() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        (
+            "mid/src/lib.rs",
+            "mod parse;\nuse parse::*;\nfn shadowed() {}\npub fn run() { parse(); shadowed(); }\n",
+        ),
+        (
+            "mid/src/parse.rs",
+            "pub(crate) fn parse() { shadowed() }\npub(crate) fn shadowed() {}\n",
+        ),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&["unnecessary-restricted-visibility parse::shadowed"])
+    );
+}
+
+/// A method call needs the trait in scope, and a glob import can be the only
+/// code that brings the trait there. A trait with the same method name that is
+/// not in scope gets no credit from the call.
+#[test]
+fn a_method_call_uses_the_trait_that_a_glob_import_supplies() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        (
+            "mid/src/lib.rs",
+            "mod ext;\nmod other;\nmod user;\npub fn run() { user::go(); other::go(); }\n",
+        ),
+        (
+            "mid/src/ext.rs",
+            "pub(crate) trait Called { fn twice(&self) -> u8; }\nimpl Called for u8 { fn twice(&self) -> u8 { *self } }\n\
+             pub(crate) trait InMacro { fn thrice(&self) -> u8; }\nimpl InMacro for u8 { fn thrice(&self) -> u8 { *self } }\n\
+             pub(crate) trait Path { fn make() -> u8; }\nimpl Path for u8 { fn make() -> u8 { 1 } }\n",
+        ),
+        (
+            "mid/src/other.rs",
+            "pub(crate) trait Local { fn twice(&self) -> u8; }\nimpl Local for u16 { fn twice(&self) -> u8 { 1 } }\n\
+             pub(crate) fn go() { 1u16.twice(); }\n",
+        ),
+        (
+            "mid/src/user.rs",
+            "use crate::ext::*;\npub(crate) fn go() { 1u8.twice(); assert_eq!(1u8.thrice(), 1); u8::make(); }\n",
+        ),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&["unnecessary-restricted-visibility other::Local"])
+    );
+}
+
+/// A build can apply each attribute inside `cfg_attr`, so the attribute holds
+/// the item the same as a plain one.
+#[test]
+fn an_attribute_inside_cfg_attr_holds_the_item() {
+    let found = |exported: &str, bound: &str, allowed: &str, derived: &str| {
+        let lib = format!(
+            "#[{exported}]\npub extern \"C\" fn exported() {{}}\n#[{bound}]\npub fn bound() {{}}\n\
+             #[{allowed}]\npub fn allowed() {{}}\n#[{derived}]\nstruct Derived {{ pub(crate) field: u8 }}\n\
+             #[cfg_attr(test, inline)]\npub fn dead() {{}}\npub fn run() {{ let _: Derived; }}\n"
+        );
+        let dir = workspace(&[
+            ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+            ("mid/src/lib.rs", &lib),
+        ]);
+        findings(&dir, &[])
+    };
+    let plain = found(
+        "unsafe(no_mangle)",
+        "wasm_bindgen",
+        "allow(dead_code)",
+        "derive(Debug)",
+    );
+    let conditional = found(
+        "cfg_attr(not(test), unsafe(no_mangle))",
+        "cfg_attr(feature = \"wasm\", wasm_bindgen)",
+        "cfg_attr(unix, cfg_attr(not(test), allow(dead_code)))",
+        "cfg_attr(feature = \"debug\", derive(Debug))",
+    );
+    assert_eq!(conditional, plain);
+    assert!(plain.0.contains("dead-public dead"), "{plain:?}");
+    assert!(!plain.0.contains("dead-public exported"), "{plain:?}");
+}
+
+/// The findings of a binary with this `main.rs` and one more file.
+fn findings_of(main: &str, path: &str, text: &str) -> BTreeSet<String> {
+    let dir = workspace(&[("app/src/main.rs", main), (path, text)]);
+    findings(&dir, &[]).0
+}
+
+/// Two glob imports lead to one module. The first way hides the function, the
+/// second one supplies it.
+#[test]
+fn a_name_that_one_glob_import_hides_comes_from_another_one() {
+    let main = "mod a { use crate::b::*; fn run() {} }\n\
+                mod b { pub(crate) fn run() {} pub(crate) fn local() {} fn k() { local() } }\n\
+                mod c { pub(crate) use crate::b::*; }\nmod other { mod run {} }\n\
+                use a::*;\nuse c::*;\nfn main() { run(); }\n";
+    assert_eq!(
+        findings_of(main, "app/src/unused.rs", ""),
+        set(&["unnecessary-restricted-visibility b::local"])
+    );
+}
+
+/// A struct with named fields has no constructor function, so it does not hide
+/// a function with its name. A unit struct has one.
+#[test]
+fn a_record_struct_does_not_hide_a_function() {
+    let main = "mod funcs { pub(crate) fn Parse() {} pub(crate) fn Unit() {} }\nuse funcs::*;\n\
+                struct Parse {}\nstruct Unit;\nfn main() { Parse(); let _ = Unit; }\n";
+    assert_eq!(
+        findings_of(main, "app/src/unused.rs", ""),
+        set(&["unnecessary-restricted-visibility funcs::Unit"])
+    );
+}
+
+/// The graph has no imports of an `include!` file, so a method call there can
+/// use each trait with the method. A path through a
+/// module of the workspace names no trait member.
+#[test]
+fn a_trait_gets_credit_only_from_code_that_can_use_it() {
+    let ext = "pub(crate) trait Ext { fn read(&self) {} }\nimpl Ext for u8 {}\n\
+               pub(crate) fn go() { 1u8.read(); }\n";
+    let modules =
+        "mod user { include!(\"user.rs\"); }\nuse ext::go;\nfn main() { go(); user::go(); }\n";
+    let in_file = format!("mod ext {{ {ext} }}\n{modules}");
+    assert_eq!(
+        findings_of(
+            &in_file,
+            "app/src/user.rs",
+            "use crate::ext::*;\npub fn go() { 1u8.read(); }\n"
+        ),
+        set(&[])
+    );
+    let in_path = format!(
+        "mod ext {{ {ext} }}\nmod io {{ pub(crate) fn read() {{}} }}\nuse ext::*;\nfn main() {{ io::read(); go(); }}\n"
+    );
+    assert_eq!(
+        findings_of(&in_path, "app/src/unused.rs", ""),
+        set(&["unnecessary-restricted-visibility ext::Ext"])
+    );
+}
+
+/// A glob re-export gives only the traits and the functions that its module can
+/// see. A module with the name of the function does not end the chain, so the
+/// function must be visible in `middle`.
+#[test]
+fn a_chain_of_glob_imports_needs_the_trait_and_the_function_visible() {
+    let main = "mod ext {\n    pub(crate) trait Ext { fn read(&self) {} }\n    impl Ext for u8 {}\n    \
+                pub(crate) trait Own { fn own(&self) {} }\n    impl Own for u8 {}\n    \
+                pub(crate) fn parse() { 1u8.own(); }\n    \
+                mod prelude { pub(super) use crate::middle::*; mod parse {} }\n    \
+                pub(crate) mod below {\n        use super::prelude::*;\n        \
+                pub(crate) fn go() { 1u8.read(); parse(); }\n    }\n}\n\
+                mod middle { pub(crate) use crate::ext::*; }\n\
+                fn main() { ext::below::go(); }\n";
+    assert_eq!(
+        findings_of(main, "app/src/unused.rs", ""),
+        set(&["unnecessary-restricted-visibility ext::Own"])
+    );
+}
+
+/// A build without the feature has the attribute but not the derive, so the
+/// attribute is a macro and no derive helper.
+#[test]
+fn a_conditional_derive_does_not_explain_a_plain_attribute() {
+    let lib = "#[expose]\n#[cfg_attr(feature = \"serde\", derive(Thing))]\npub struct Kept;\n\
+               #[cfg_attr(feature = \"serde\", derive(Thing), helper)]\npub struct Dead;\n\
+               #[derive(Thing)]\n#[tool::expose]\npub struct WithPath;\n";
+    let dir = workspace(&[("mid/src/lib.rs", lib)]);
+    assert_eq!(findings(&dir, &[]).0, set(&["dead-public Dead"]));
+}
+
 /// A file behind `cfg_x! { mod name; }` holds uses and items as each other
 /// file does. The `mod` item in the macro tokens gets no finding, because the
 /// macro can need its keyword.

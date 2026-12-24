@@ -2,7 +2,8 @@
 //!
 //! `cargo metadata` gives the dependencies, but not their lines and not the
 //! `[workspace.dependencies]` table. This scanner reads only the table headers
-//! and the keys of the dependency tables. It does not parse the values.
+//! and the keys of the dependency tables. Of a value it reads only
+//! `workspace = true`.
 
 /// The section of a dependency table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -70,15 +71,10 @@ enum Table {
 pub fn entries(text: &str) -> Vec<Entry> {
     let mut found: Vec<Entry> = Vec::new();
     let mut table = Table::Other;
-    let mut depth = 0_i32;
-    for (index, raw) in text.lines().enumerate() {
+    let mut lines = text.lines().enumerate();
+    while let Some((index, raw)) = lines.next() {
         let line = u32::try_from(index + 1).unwrap_or(u32::MAX);
-        let code = strip_comment(raw);
-        let trimmed = code.trim();
-        if depth > 0 {
-            depth += bracket_balance(trimmed);
-            continue;
-        }
+        let trimmed = strip_comment(raw).trim();
         if trimmed.is_empty() {
             continue;
         }
@@ -89,8 +85,18 @@ pub fn entries(text: &str) -> Vec<Entry> {
         let Some((key, value)) = trimmed.split_once('=') else {
             continue;
         };
-        depth = bracket_balance(value);
-        record_key(&table, key, value.trim(), &mut found, line);
+        // A value with an open bracket continues on the next lines.
+        let mut value = value.trim().to_owned();
+        let mut depth = bracket_balance(&value);
+        while depth > 0
+            && let Some((_, raw)) = lines.next()
+        {
+            let more = strip_comment(raw).trim();
+            depth += bracket_balance(more);
+            value.push('\n');
+            value.push_str(more);
+        }
+        record_key(&table, key, &value, &mut found, line);
     }
     found
 }
@@ -114,7 +120,7 @@ fn header_table(header: &str, found: &mut Vec<Entry>, line: u32) -> Table {
     }
 }
 
-/// Records one `key = value` line of the current table.
+/// Records one `key = value` pair of the current table.
 fn record_key(table: &Table, key: &str, value: &str, found: &mut Vec<Entry>, line: u32) {
     let parts = split_dotted(key);
     match table {
@@ -138,11 +144,16 @@ fn record_key(table: &Table, key: &str, value: &str, found: &mut Vec<Entry>, lin
     }
 }
 
-/// True when an inline table has `workspace = true`.
+/// True when a value is an inline table with `workspace = true`.
 fn inline_inherits(value: &str) -> bool {
-    let compact: String = value.chars().filter(|ch| !ch.is_whitespace()).collect();
-    compact.starts_with('{')
-        && (compact.contains("{workspace=true") || compact.contains(",workspace=true"))
+    value.starts_with('{')
+        && value.parse::<toml_edit::Value>().is_ok_and(|table| {
+            table
+                .as_inline_table()
+                .and_then(|table| table.get("workspace"))
+                .and_then(toml_edit::Value::as_bool)
+                == Some(true)
+        })
 }
 
 fn push(
@@ -347,6 +358,26 @@ mod tests {
                 ("d".to_owned(), true),
                 ("e".to_owned(), true),
                 ("f".to_owned(), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn inheritance_after_a_multi_line_value_is_found() {
+        let text = "[dependencies]\na = { features = [\n    \"x\", # workspace = true\n], workspace = true }\n\
+                    b = { version = \"1\", features = [\n    \"workspace = true\",\n] }\n\
+                    c = { \"\\u0077orkspace\" = true }\nd = { path = \"a,'workspace'=true\" }\n";
+        let inherits: Vec<(String, u32, bool)> = entries(text)
+            .into_iter()
+            .map(|entry| (entry.key, entry.line, entry.inherits))
+            .collect();
+        assert_eq!(
+            inherits,
+            [
+                ("a".to_owned(), 2, true),
+                ("b".to_owned(), 5, false),
+                ("c".to_owned(), 8, true),
+                ("d".to_owned(), 9, false),
             ]
         );
     }

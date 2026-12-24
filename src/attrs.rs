@@ -65,6 +65,31 @@ pub fn attr_body(attr: &ast::Attr) -> String {
         .to_owned()
 }
 
+/// The body of each attribute that `attr` can apply, in the form of
+/// [`attr_body`]: the attributes inside `cfg_attr(..)`, because one `cfg`
+/// branch can apply them, or else the attribute itself.
+pub fn applied_bodies(attr: &ast::Attr) -> Vec<String> {
+    match attr.meta() {
+        Some(meta @ ast::Meta::CfgAttrMeta(_)) => {
+            let mut bodies = Vec::new();
+            push_applied(&meta, &mut bodies);
+            bodies
+        }
+        _ => vec![attr_body(attr)],
+    }
+}
+
+fn push_applied(meta: &ast::Meta, bodies: &mut Vec<String>) {
+    match meta {
+        ast::Meta::CfgAttrMeta(list) => {
+            for inner in list.metas() {
+                push_applied(&inner, bodies);
+            }
+        }
+        _ => bodies.push(compact(meta.syntax())),
+    }
+}
+
 pub fn classify(body: &str) -> AttrClass {
     if let Some(condition) = body.strip_prefix("cfg(") {
         let condition = condition.strip_suffix(')').unwrap_or(condition);

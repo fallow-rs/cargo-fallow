@@ -4489,13 +4489,6 @@
           "line": 92,
           "verdict": "baseline"
         },
-        "0438e3beaac9b51b": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/commit.rs",
-          "line": 507,
-          "verdict": "baseline"
-        },
         "05c648c8bf8009c2": {
           "check": "visibility",
           "rule": "unnecessary-public",
@@ -4545,25 +4538,11 @@
           "line": 402,
           "verdict": "baseline"
         },
-        "13b15e86cfb756d5": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/changelog.rs",
-          "line": 503,
-          "verdict": "baseline"
-        },
         "144c60cb99cf7d07": {
           "check": "visibility",
           "rule": "unnecessary-public",
           "path": "git-cliff/src/args.rs",
           "line": 235,
-          "verdict": "baseline"
-        },
-        "14f1de3066c95c01": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/remote/azure_devops.rs",
-          "line": 227,
           "verdict": "baseline"
         },
         "156e5884057f495a": {
@@ -4620,13 +4599,6 @@
           "rule": "unnecessary-public",
           "path": "git-cliff/src/args.rs",
           "line": 268,
-          "verdict": "baseline"
-        },
-        "247aaa021fe0e408": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/remote/gitea.rs",
-          "line": 150,
           "verdict": "baseline"
         },
         "25f79411ed0aa08d": {
@@ -4690,13 +4662,6 @@
           "rule": "unnecessary-public",
           "path": "git-cliff-core/src/remote/azure_devops.rs",
           "line": 147,
-          "verdict": "baseline"
-        },
-        "318ffcc692298e8e": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/commit.rs",
-          "line": 290,
           "verdict": "baseline"
         },
         "37383a9bd5428cf0": {
@@ -4797,25 +4762,11 @@
           "line": 376,
           "verdict": "baseline"
         },
-        "4e8d605a17ebc218": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/remote/github.rs",
-          "line": 166,
-          "verdict": "baseline"
-        },
         "4fc697e98d93a384": {
           "check": "visibility",
           "rule": "unnecessary-public",
           "path": "git-cliff-core/src/remote/bitbucket.rs",
           "line": 86,
-          "verdict": "baseline"
-        },
-        "53d4be4642d972f8": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/remote/github.rs",
-          "line": 176,
           "verdict": "baseline"
         },
         "550dde8a12fbf408": {
@@ -4921,13 +4872,6 @@
           "rule": "unnecessary-public",
           "path": "git-cliff-core/src/remote/gitlab.rs",
           "line": 54,
-          "verdict": "baseline"
-        },
-        "6e78f51a7f8a1601": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/remote/azure_devops.rs",
-          "line": 237,
           "verdict": "baseline"
         },
         "6f3b0fe0b98bd954": {
@@ -5084,13 +5028,6 @@
           "line": 68,
           "verdict": "baseline"
         },
-        "8bb53338c6047486": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/remote/bitbucket.rs",
-          "line": 184,
-          "verdict": "baseline"
-        },
         "8bd784ed76436555": {
           "check": "visibility",
           "rule": "unnecessary-public",
@@ -5131,13 +5068,6 @@
           "rule": "unnecessary-public",
           "path": "git-cliff-core/src/config.rs",
           "line": 329,
-          "verdict": "baseline"
-        },
-        "8e2a74e8cfe4a5dd": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/commit.rs",
-          "line": 23,
           "verdict": "baseline"
         },
         "93bb009a029d23ef": {
@@ -5201,13 +5131,6 @@
           "rule": "unnecessary-public",
           "path": "git-cliff-core/src/commit.rs",
           "line": 142,
-          "verdict": "baseline"
-        },
-        "9c5e760876c373c6": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/commit.rs",
-          "line": 131,
           "verdict": "baseline"
         },
         "9c65f097432e2a02": {
@@ -5336,13 +5259,6 @@
           "line": 37,
           "verdict": "baseline"
         },
-        "b30ba84b102700b9": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/release.rs",
-          "line": 101,
-          "verdict": "baseline"
-        },
         "b34b98bd0a48b34f": {
           "check": "visibility",
           "rule": "unnecessary-public",
@@ -5376,20 +5292,6 @@
           "rule": "unnecessary-public",
           "path": "git-cliff-core/src/process.rs",
           "line": 15,
-          "verdict": "baseline"
-        },
-        "bc1ddd02164f54d8": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/remote/gitlab.rs",
-          "line": 242,
-          "verdict": "baseline"
-        },
-        "bdebfe5f926c7ab8": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/remote/gitlab.rs",
-          "line": 258,
           "verdict": "baseline"
         },
         "bedd3c4ca7f765b2": {
@@ -5427,13 +5329,6 @@
           "line": 102,
           "verdict": "baseline"
         },
-        "c62ea4578dbd0c6b": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/remote/gitlab.rs",
-          "line": 232,
-          "verdict": "baseline"
-        },
         "c96778040346f5b2": {
           "check": "visibility",
           "rule": "unnecessary-public",
@@ -5460,13 +5355,6 @@
           "rule": "dead-public",
           "path": "git-cliff/src/lib.rs",
           "line": 175,
-          "verdict": "baseline"
-        },
-        "cc3c646353a6aaca": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/remote/bitbucket.rs",
-          "line": 194,
           "verdict": "baseline"
         },
         "ccab6f85c7092265": {
@@ -5628,13 +5516,6 @@
           "rule": "unnecessary-public",
           "path": "git-cliff/src/args.rs",
           "line": 158,
-          "verdict": "baseline"
-        },
-        "f382762fdcc06308": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "git-cliff-core/src/remote/gitea.rs",
-          "line": 160,
           "verdict": "baseline"
         },
         "f46e8e5353900d6b": {

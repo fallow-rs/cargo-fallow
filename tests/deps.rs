@@ -802,6 +802,88 @@ fn local_include_of_a_missing_file_gives_credit_to_each_dependency() {
     assert_eq!(findings(&report), set(&[]));
 }
 
+/// rustdoc tests the code blocks of a README that the library includes through
+/// the folder of the package.
+#[test]
+fn readme_doctest_through_the_package_folder_gives_credit() {
+    let deps = format!(
+        "[dev-dependencies]\n{}{}",
+        path_dep("alpha"),
+        path_dep("beta")
+    );
+    let dir = workspace(
+        &deps,
+        &[
+            (
+                "app/src/lib.rs",
+                "#![doc = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/README.md\"))]\n",
+            ),
+            ("app/README.md", "# App\n\n```\nalpha::f();\n```\n"),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        findings(&report),
+        set(&["unused-dev-dependency app dev-dependencies beta"])
+    );
+}
+
+/// rustc loads the module files that an `include!` file declares, also in the
+/// tokens of a macro call. A test file and a production file can have one
+/// module name.
+#[test]
+fn a_module_file_that_an_included_file_declares_gives_credit() {
+    let deps: String = ["alpha", "beta", "gamma", "delta"].map(path_dep).concat();
+    let dir = workspace(
+        &format!("[dependencies]\n{deps}"),
+        &[
+            ("app/src/lib.rs", "include!(\"inc.rs\");\n"),
+            (
+                "app/src/inc.rs",
+                "#[cfg(test)]\n#[path = \"t.rs\"]\nmod imp;\n#[cfg(not(test))]\n#[path = \"p.rs\"]\nmod imp;\n\
+                 items! { mod child; }\n",
+            ),
+            ("app/src/p.rs", "pub fn g() { alpha::f(); }\n"),
+            ("app/src/t.rs", "pub fn g() { beta::f(); }\n"),
+            ("app/src/child.rs", "pub fn g() { gamma::f(); }\n"),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        findings(&report),
+        set(&[
+            "misplaced-dependency app dependencies beta",
+            "unused-dependency app dependencies delta",
+        ])
+    );
+}
+
+/// Only an `env!` call moves the folder of the path, not a comment with the
+/// name of the variable.
+#[test]
+fn a_comment_does_not_change_the_folder_of_a_readme() {
+    let deps = format!(
+        "[dev-dependencies]\n{}{}",
+        path_dep("alpha"),
+        path_dep("beta")
+    );
+    let dir = workspace(
+        &deps,
+        &[
+            (
+                "app/src/lib.rs",
+                "#![doc = include_str!(/* CARGO_MANIFEST_DIR */ \"../README.md\")]\n",
+            ),
+            ("app/README.md", "```\nalpha::f();\n```\n"),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        findings(&report),
+        set(&["unused-dev-dependency app dev-dependencies beta"])
+    );
+}
+
 /// A lock file that names no package. Cargo rewrites it when it resolves.
 const STALE_LOCK: &str = "# stale\nversion = 4\n";
 

@@ -18,7 +18,7 @@ use crate::graph::tokens::{
 };
 use crate::graph::use_tree::{flatten_use, leaf_name_offset};
 use crate::macro_modules::{
-    DefinedModules, automod_visibility, folders, token_declarations, token_modules,
+    DefinedModules, automod_visibility, folders, token_declarations, token_modules, token_uses,
 };
 use crate::modules::ModuleDecl;
 use crate::parse::{Edition, ParseOutcome, with_parsed};
@@ -228,6 +228,7 @@ pub struct RawUse {
     /// The index of the item of a named `pub` re-export.
     pub item: Option<usize>,
     /// The one-based line of the first attribute or keyword of the `use` item.
+    /// In macro tokens, it is the line where the call starts.
     pub line: u32,
     /// The `cfg` conditions on the `use` item and on each enclosing node of
     /// the file.
@@ -1476,6 +1477,7 @@ impl<'a> Walker<'a> {
         };
         if is_item_position(node) && !self.in_local_scope() && self.owner().is_none() {
             self.call_modules(&call);
+            self.call_uses(&call);
         }
         let quoted = self.macro_name_refs(node, &call);
         if let Some(tree) = call.token_tree() {
@@ -1516,6 +1518,31 @@ impl<'a> Walker<'a> {
             }
             self.facts.modules.extend(decls);
         }
+    }
+
+    /// Adds the imports in the tokens of a macro call in the place of an item.
+    /// Such an import is no item, because the macro can need its keyword.
+    fn call_uses(&mut self, call: &ast::MacroCall) {
+        let Some(source) = token_uses(call) else {
+            return;
+        };
+        let facts = extract(&source, self.edition).unwrap_or_default();
+        // The macro can add a `cfg` that the syntax does not show.
+        let mut conditions = self.conditions();
+        conditions.push(UNKNOWN_CFG.to_owned());
+        let uses: Vec<RawUse> = facts
+            .uses
+            .into_iter()
+            .map(|import| RawUse {
+                inline: [self.inline(), import.inline].concat(),
+                item: None,
+                line: self.line_at(self.cursor),
+                cfg: [conditions.clone(), import.cfg].concat(),
+                scope: ImportScope::Macro,
+                ..import
+            })
+            .collect();
+        self.facts.uses.extend(uses);
     }
 
     /// The items of the modules in `source`, in the context of the macro call

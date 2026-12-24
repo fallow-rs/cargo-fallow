@@ -231,6 +231,9 @@ pub enum ImportScope {
     /// An item of a block: only in that block. The graph keeps it in the module
     /// around the block.
     Block,
+    /// A `use` item in the tokens of a macro call: in the module of the call.
+    /// The macro can leave it out, so `cfg` has the unknown condition.
+    Macro,
 }
 
 /// One import.
@@ -253,6 +256,7 @@ pub struct Import {
     /// The file of the `use` item.
     pub file: FileId,
     /// The one-based line of the first attribute or keyword of the `use` item.
+    /// In macro tokens, it is the line where the call starts.
     pub line: u32,
     /// The `cfg` conditions on the `use` item and on each enclosing node of
     /// its file.

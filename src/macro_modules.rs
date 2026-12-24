@@ -1,4 +1,5 @@
-//! The module files that a macro call at the level of the items declares.
+//! The module files and imports that a macro call at the level of the items
+//! declares.
 //!
 //! The parser gives the input of a macro call as tokens. Three forms declare a
 //! module file, and rustc loads the file as for a plain `mod` item:
@@ -9,13 +10,17 @@
 //!   `.rs` file of the folder.
 //! - `mod name;` or `mod $name;` in a macro definition. Only the graph reads
 //!   this form.
+//!
+//! A `use` item in the tokens of a macro call at the level of the items is also
+//! read, with the inline modules around it.
 
 use std::fs;
+use std::iter::successors;
 use std::path::Path;
 
 use ra_ap_syntax::ast::{self, HasName};
 use ra_ap_syntax::{
-    AstNode, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, TextRange, TextSize,
+    AstNode, NodeOrToken, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, TextRange, TextSize,
 };
 
 use crate::attrs::{AttrClass, attributes_of, plain_name};
@@ -37,11 +42,19 @@ pub struct MacroModules {
 }
 
 impl MacroModules {
-    /// Adds the source of one `mod` item, or the head of an inline module.
+    /// Adds the source of one item, or the head of an inline module.
     fn push(&mut self, source: &str, name: TextSize) {
         self.source.push_str(source);
         self.source.push('\n');
         self.names.push(name);
+    }
+
+    /// Adds the head of each open inline module that the source does not have yet.
+    fn push_heads(&mut self, open: &mut [Option<Inline>]) {
+        for inline in open.iter_mut().flatten().filter(|inline| !inline.written) {
+            self.push(&inline.head, inline.name);
+            inline.written = true;
+        }
     }
 }
 
@@ -51,20 +64,27 @@ struct Inline {
     /// name, the opening brace and the inner attributes.
     head: String,
     name: TextSize,
-    /// True when the source of the declarations holds the head. An inline
-    /// module with no `mod name;` in it stays out of that source.
+    /// True when the source of the items holds the head. An inline module with
+    /// no matching item in it stays out of that source.
     written: bool,
 }
 
 /// The `mod name;` declarations in the tokens of a macro call in the place of
 /// an item. `None` when the tokens have no such declaration.
 pub fn token_modules(call: &ast::MacroCall) -> Option<MacroModules> {
-    tree_modules(call.token_tree()?.syntax())
+    tree_items(call.token_tree()?.syntax(), SyntaxKind::MOD_KW)
 }
 
-/// The `mod name;` declarations in a token tree. `None` when the tokens have
-/// no such declaration.
-fn tree_modules(tree: &SyntaxNode) -> Option<MacroModules> {
+/// The `use` items in the tokens of a macro call, as Rust source, with the
+/// inline modules around them. `None` when the tokens have no such item.
+pub fn token_uses(call: &ast::MacroCall) -> Option<String> {
+    let found = tree_items(call.token_tree()?.syntax(), SyntaxKind::USE_KW)?;
+    Some(found.source)
+}
+
+/// The `mod name;` or `use` items in a token tree, selected by `keyword`.
+/// `None` when the tokens have no matching item.
+fn tree_items(tree: &SyntaxNode, keyword: SyntaxKind) -> Option<MacroModules> {
     let tokens: Vec<SyntaxToken> = tree
         .descendants_with_tokens()
         .filter_map(NodeOrToken::into_token)
@@ -108,22 +128,65 @@ fn tree_modules(tree: &SyntaxNode) -> Option<MacroModules> {
                     written: false,
                 });
             }
-            (Some(SyntaxKind::MOD_KW), Some(SyntaxKind::IDENT), Some(SyntaxKind::SEMICOLON)) => {
-                for inline in open.iter_mut().flatten().filter(|inline| !inline.written) {
-                    found.push(&inline.head, inline.name);
-                    inline.written = true;
+            _ => {
+                if let Some(last) = item_end(&tokens, index, keyword) {
+                    found.push_heads(&mut open);
+                    let own = item_source(&tokens, &all, base, index, last);
+                    found.push(&own, tokens[index + 1].text_range().start());
                 }
-                let own = item_source(&tokens, &all, base, index, index + 2);
-                found.push(&own, tokens[index + 1].text_range().start());
             }
-            _ => {}
         }
     }
     (!found.names.is_empty()).then_some(found)
 }
 
-/// The source of an item whose `mod` keyword is at `index` and whose head ends
-/// at `last`, skipping outer attributes that contain a macro variable `$`.
+/// The index of the last token of the item whose keyword is at `index`. `None`
+/// when the token is not `keyword`, or starts no `mod name;` and no `use` item.
+fn item_end(tokens: &[SyntaxToken], index: usize, keyword: SyntaxKind) -> Option<usize> {
+    let kind = |index: usize| tokens.get(index).map(SyntaxToken::kind);
+    let ends = |at: usize| kind(at) == Some(SyntaxKind::SEMICOLON);
+    match (kind(index)?, kind(index + 1)?) {
+        (found, _) if found != keyword => None,
+        (SyntaxKind::MOD_KW, SyntaxKind::IDENT) => ends(index + 2).then_some(index + 2),
+        // `use<'a>` in a bound is no import.
+        (SyntaxKind::USE_KW, next)
+            if next != SyntaxKind::L_ANGLE && in_place_of_item(&tokens[index]) =>
+        {
+            (index..tokens.len()).find(|&at| ends(at))
+        }
+        _ => None,
+    }
+}
+
+/// True when each group around `token` holds items, up to the macro call. The body
+/// of a function holds none, so its `use` is no item of the module.
+fn in_place_of_item(token: &SyntaxToken) -> bool {
+    token
+        .parent_ancestors()
+        .take_while(|group| group.kind() == SyntaxKind::TOKEN_TREE)
+        .all(|group| holds_items(&group))
+}
+
+/// True for the tokens of a macro call, for an inline module, and for a branch such
+/// as `if #[cfg(unix)] { .. }`, `else { .. }` and `unix => { .. }`.
+fn holds_items(group: &SyntaxNode) -> bool {
+    let mut before = successors(
+        group.prev_sibling_or_token(),
+        SyntaxElement::prev_sibling_or_token,
+    )
+    .map(|element| element.kind())
+    .filter(|kind| !kind.is_trivia());
+    matches!(
+        (before.next(), before.next()),
+        (Some(SyntaxKind::BANG | SyntaxKind::ELSE_KW), _)
+            | (Some(SyntaxKind::IDENT), Some(SyntaxKind::MOD_KW))
+            | (Some(SyntaxKind::TOKEN_TREE), Some(SyntaxKind::POUND))
+            | (Some(SyntaxKind::R_ANGLE), Some(SyntaxKind::EQ))
+    )
+}
+
+/// The source of an item whose keyword is at `index` and whose tokens end at
+/// `last`, skipping outer attributes that contain a macro variable `$`.
 fn item_source(
     tokens: &[SyntaxToken],
     all: &str,
@@ -189,8 +252,8 @@ fn inner_attributes(tokens: &[SyntaxToken], brace: usize) -> Vec<(usize, usize)>
     attrs
 }
 
-/// The index of the visibility keyword before `mod` at `index`, or `index`
-/// when there is none.
+/// The index of the visibility keyword before the item keyword at `index`, or
+/// `index` when there is none.
 fn vis_start(tokens: &[SyntaxToken], index: usize) -> usize {
     let before = |at: usize| at.checked_sub(1).map(|at| (at, tokens[at].kind()));
     match before(index) {
@@ -432,7 +495,7 @@ impl DefinedModules {
                 ]
             )
         });
-        if let Some(modules) = tree_modules(tree) {
+        if let Some(modules) = tree_items(tree, SyntaxKind::MOD_KW) {
             self.named
                 .extend(source_declarations(&modules.source, &[], &[], edition));
         }
@@ -462,12 +525,13 @@ fn is_test_module(module: &ast::Module) -> bool {
 mod tests {
     use super::*;
 
-    /// The modules and the declarations of the first macro call of `text`.
-    fn modules(text: &str) -> (MacroModules, Vec<ModuleDecl>) {
+    /// The modules, the declarations and the uses of the first macro call of
+    /// `text`.
+    fn modules(text: &str) -> (MacroModules, Vec<ModuleDecl>, Option<String>) {
         let found = with_parsed(text, Edition::CURRENT, |file, _| {
             let call = file.syntax().descendants().find_map(ast::MacroCall::cast)?;
             let decls = token_declarations(&call, &[], Edition::CURRENT);
-            Some((token_modules(&call)?, decls))
+            Some((token_modules(&call)?, decls, token_uses(&call)))
         });
         match found {
             Ok(Some(found)) => found,
@@ -478,9 +542,9 @@ mod tests {
     #[test]
     fn a_module_in_macro_tokens_keeps_its_attributes_and_its_inline_modules() {
         let text = "cfg_x! {\n#[cfg(test)] #[path = \"m.rs\"] pub(in crate::a) mod r#type;\n\
-                    fn f() { g(); }\npub mod outer { #![cfg(test)] use b::c; mod inner; mod empty {} \
+                    fn f() { use d::e; g(); }\npub mod outer { #![cfg(test)] use b::c; mod inner; mod empty {} \
                     mod next; }\nmod last; }";
-        let (found, decls) = modules(text);
+        let (found, decls, uses) = modules(text);
         assert_eq!(
             found
                 .source
@@ -489,6 +553,13 @@ mod tests {
                 .join(" "),
             "#[cfg(test)] #[path = \"m.rs\"] pub(in crate::a) mod r#type; \
              pub mod outer { #![cfg(test)] mod inner; mod next; } mod last;"
+        );
+        assert_eq!(
+            uses.expect("uses")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+            "pub mod outer { #![cfg(test)] use b::c; }"
         );
         let names: Vec<&str> = found
             .names

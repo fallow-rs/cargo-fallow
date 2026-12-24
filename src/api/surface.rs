@@ -19,7 +19,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::api::headers::{self, Fact, Facts};
 use crate::graph::extract::{Binding, ItemKind, Vis};
 use crate::graph::resolve::Resolver;
-use crate::graph::{self, Graph, ItemId, ModuleId};
+use crate::graph::{self, Graph, ImportScope, ItemId, ModuleId};
 use crate::workspace::Workspace;
 
 /// The deepest module chain of a walk. A deeper chain is a cycle of
@@ -248,7 +248,9 @@ impl<'g> Walker<'g> {
     fn import(&self, index: usize, prefix: &str, depth: usize, walk: &mut Walk<'_>) {
         let import = &self.graph.imports[index];
         let file = &self.graph.paths[import.file as usize];
-        if import.vis != Vis::Public || self.hidden_line(file, import.line) {
+        // The graph has no `#[doc(hidden)]` of an import in macro tokens.
+        let in_macro = import.scope == ImportScope::Macro;
+        if import.vis != Vis::Public || in_macro || self.hidden_line(file, import.line) {
             return;
         }
         match &import.binding {

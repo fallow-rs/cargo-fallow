@@ -369,6 +369,35 @@ fn a_local_binding_that_shadows_a_glob_name_gives_no_finding() {
     );
 }
 
+/// An import in macro tokens has the line of the call. A path through the name
+/// that it binds leads to a denied item.
+#[test]
+fn an_item_rule_follows_an_import_in_macro_tokens() {
+    let lib = "cfg_if! {\n    if #[cfg(unix)] {\n        use engine::dead_code::{self, analyze};\n    }\n}\n\
+               pub fn f() { analyze(); }\npub fn g(_: dead_code::T) {}\n";
+    let (_, report) = cli_findings(RULES, lib);
+    let rows: Vec<(u64, &str)> = findings(&report, "item-path")
+        .iter()
+        .map(|row| {
+            (
+                row["line"].as_u64().unwrap_or_default(),
+                row["origin"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(rows, [(1, "macro"), (7, "code")], "{report:#}");
+}
+
+/// A `use` in a function of the macro tokens gives no name to the module.
+#[test]
+fn a_use_in_a_function_in_macro_tokens_gives_no_name_to_the_module() {
+    let lib = "mod api {\n    cfg_if! {\n        if #[cfg(unix)] {\n            \
+               pub fn init() { use engine::dead_code::*; let _ = T; }\n            \
+               pub fn analyze() {}\n        }\n    }\n}\npub fn f() { api::analyze(); }\n";
+    let (lines, report) = cli_findings(RULES, lib);
+    assert!(lines.is_empty(), "{report:#}");
+}
+
 /// A glob import in a block gives no name to the module around it. The item rules
 /// must not use the wide resolver, which mixes the two.
 #[test]
@@ -422,7 +451,9 @@ fn a_glob_reexport_in_a_private_module_is_no_public_reexport() {
     let demo = Demo::new(rules);
     fs::write(
         demo.dir.path().join("api/src/lib.rs"),
-        "mod private {\n    pub use types::*;\n}\npub mod open {\n    pub use types::extract::*;\n}\n",
+        "mod private {\n    pub use types::*;\n}\npub mod open {\n    pub use types::extract::*;\n}\n\
+         cfg_if! {\n    if #[cfg(unix)] { pub use types::*; }\n}\n\
+         cfg_if! {\n    if #[cfg(unix)] { mod inner { pub use types::*; } }\n}\n",
     )
     .expect("write lib.rs");
     let (_, report) = demo.json(&["boundaries"]);
@@ -430,7 +461,7 @@ fn a_glob_reexport_in_a_private_module_is_no_public_reexport() {
         .iter()
         .filter_map(|finding| finding["line"].as_u64())
         .collect();
-    assert_eq!(lines, [5], "{report:#}");
+    assert_eq!(lines, [5, 7], "{report:#}");
 }
 
 /// A cfg rule and a crate with a path that the Miri build does not compile.

@@ -51,7 +51,8 @@ The map goes to `target/fallow/tests/<workspace key>/map-<commit>.json`. The key
 is a hash of the workspace root, so two workspaces can share a target folder.
 `--out` writes a copy, for example to share it as a CI artifact. `--features`,
 `--all-features` and `--no-default-features` go to each cargo call of the
-build. The map records these flags. Two map builds of one workspace cannot run at the same time.
+build. The map records these flags. Two map builds of one workspace cannot run
+at the same time.
 
 The build runs each test one time, with no retry. A test runner from the
 environment or from `target.<host>.runner` in a Cargo config file still starts

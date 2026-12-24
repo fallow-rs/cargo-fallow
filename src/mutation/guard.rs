@@ -1467,7 +1467,12 @@ mod tests {
         let guard = Guard::disabled();
         guard.shared.lock().stopped.insert(pid);
         signal("-STOP", &[pid]);
-        let before = state_of(pid);
+        let start = Instant::now();
+        let mut before = state_of(pid);
+        while !before.starts_with('T') && start.elapsed() < Duration::from_secs(2) {
+            thread::sleep(Duration::from_millis(5));
+            before = state_of(pid);
+        }
         drop(guard);
         let after = state_of(pid);
         let _ = child.kill();

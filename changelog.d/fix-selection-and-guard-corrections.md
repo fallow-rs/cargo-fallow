@@ -10,9 +10,9 @@
   space in its path. Before, it listed no mutant for such a file.
 - The `run:` line of `cargo fallow tests select` repeats `--map` and
   `--manifest-path`. Before, the printed command stopped or read another map.
-- `cargo fallow tests` ignores the git variables that a hook sets, such as
-  `GIT_DIR` and `GIT_INDEX_FILE`. Before, `tests select` in a hook of a linked
-  worktree could select each test.
+- The git calls of `cargo fallow tests` ignore the git variables that a hook
+  sets, such as `GIT_DIR` and `GIT_INDEX_FILE`. Before, `tests select` in a hook
+  of a linked worktree could select each test.
 - The memory guard of `cargo fallow mutants` no longer leaves a process stopped
   when the resume comes at the same time as the stop, or when the run ends
   directly after the stop.

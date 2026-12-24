@@ -117,7 +117,7 @@ impl MapArgs {
         let mut flags: Vec<String> = self
             .features
             .iter()
-            .flat_map(|value| ["--features".to_owned(), value.clone()])
+            .flat_map(|value| ["--features".to_owned(), normalize_features(value)])
             .collect();
         if self.all_features {
             flags.push("--all-features".to_owned());
@@ -127,6 +127,12 @@ impl MapArgs {
         }
         flags
     }
+}
+
+/// Collapses whitespace (including newlines and tabs) in a `--features` list
+/// into single spaces so the stored map matches what `tests select` accepts.
+fn normalize_features(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The flags of `tests select`.
@@ -739,5 +745,12 @@ mod tests {
         assert_eq!(files[2].old_path, None);
         assert_eq!(files[3].path, "src/c.rs");
         assert_eq!(files[3].status, Status::Other);
+    }
+
+    #[test]
+    fn feature_lists_collapse_multiline_whitespace() {
+        assert_eq!(normalize_features("a\nb\tc"), "a b c");
+        assert_eq!(normalize_features("  a,\n  b  "), "a, b");
+        assert_eq!(normalize_features(""), "");
     }
 }

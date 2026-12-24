@@ -21,7 +21,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::graph::credits::{Credits, NameFilter, Scope, Site};
 use crate::graph::expansion::{Expansion, expansions};
-use crate::graph::extract::{ALL_FIELDS, Binding, ItemKind, Origin, RefKind};
+use crate::graph::extract::{ALL_FIELDS, Binding, ItemKind, Origin, RefKind, UNKNOWN_CFG};
 use crate::graph::{CrateId, Extern, Graph, ImportScope, Item, ItemId, ModuleId};
 use crate::parse::Edition;
 
@@ -49,7 +49,7 @@ enum Target {
 /// [`Graph::imports`].
 #[derive(Debug, Clone, Copy)]
 enum Explicit {
-    Item,
+    Item(ItemId),
     Import(usize),
 }
 
@@ -1622,19 +1622,43 @@ impl<'g> Resolver<'g> {
         let items = self.declared[module].get(name).into_iter().flatten();
         let imports = self.named.get(&(module, name)).into_iter().flatten();
         items
-            .map(|&item| (Explicit::Item, vec![Target::Item(item)]))
+            .map(|&item| (Explicit::Item(item), vec![Target::Item(item)]))
             .chain(imports.map(|&index| (Explicit::Import(index), self.import_targets(index))))
             .collect()
     }
 
     /// True when an explicit name hides the names of the glob import `glob` of its
-    /// module. In a wide lookup, a name in a block does not, and nothing hides a
-    /// glob import in a block.
+    /// module. In a wide lookup, the name must be in scope in each build and in each
+    /// block that has the glob import.
     fn hides(&self, explicit: Explicit, glob: usize) -> bool {
         let in_block = |index: usize| self.graph.imports[index].scope == ImportScope::Block;
         let block =
             in_block(glob) || matches!(explicit, Explicit::Import(index) if in_block(index));
-        !(self.wide && block)
+        !self.wide || (!block && self.in_each_build(explicit, glob))
+    }
+
+    /// True when each build with the glob import `glob` has the explicit name too:
+    /// both are in one file, and each condition of the name is also on the import.
+    /// A module with two files has one of them in each build.
+    fn in_each_build(&self, explicit: Explicit, glob: usize) -> bool {
+        let Graph {
+            items,
+            imports,
+            paths,
+            ..
+        } = self.graph;
+        let glob = &imports[glob];
+        let (file, cfg) = match explicit {
+            Explicit::Item(item) => (&items[item].file, &items[item].cfg),
+            Explicit::Import(index) => {
+                let import = &imports[index];
+                (&paths[import.file as usize], &import.cfg)
+            }
+        };
+        *file == paths[glob.file as usize]
+            && cfg
+                .iter()
+                .all(|condition| condition != UNKNOWN_CFG && glob.cfg.contains(condition))
     }
 
     /// The explicit names of `module`, and the names of each glob import that they

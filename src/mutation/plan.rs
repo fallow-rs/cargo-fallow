@@ -189,7 +189,7 @@ fn row(file: &CrateFile, input: &RowInput<'_>) -> MutantRow {
         line,
         column,
         original: short_text(&file.original[input.range.clone()]),
-        replacement: input.replacement.to_owned(),
+        replacement: short_text(input.replacement),
         status: Status::Pending,
         reason: None,
         killed_by: None,
@@ -298,5 +298,31 @@ mod tests {
         let short = short_text(&long);
         assert!(short.len() <= ORIGINAL_LIMIT);
         assert!(short.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn a_multiline_replacement_collapses_in_the_row_but_stays_exact_in_text() {
+        let source = "fn f(x: u64) -> u32 {\n    x\n        as u32\n        >> 3\n}\n";
+        let Ok(found) = find_rewrites(source, crate::parse::Edition::Edition2021, "src/lib.rs")
+        else {
+            panic!("the source parses");
+        };
+        let file = CrateFile {
+            path: "src/lib.rs".to_owned(),
+            original: source.to_owned(),
+            edition: crate::parse::Edition::Edition2021,
+            found: crate::mutation::sites::FileSites::default(),
+            under_cfg: false,
+            is_root: true,
+        };
+        let planned = rebuild_mutants(&[file], &[found]);
+        let Some(shift) = planned
+            .iter()
+            .find(|item| item.row.operator == "arithmetic-operator")
+        else {
+            panic!("the shift is planned");
+        };
+        assert_eq!(shift.text, "(x\n        as u32) <<");
+        assert_eq!(shift.row.replacement, "(x as u32) <<");
     }
 }

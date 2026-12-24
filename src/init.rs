@@ -264,7 +264,8 @@ impl Merged {
             return Ok(false);
         }
         let manifest = root.join("Cargo.toml");
-        fs::write(&manifest, new).map_err(|err| failed(&manifest, &err))?;
+        crate::fsio::write_atomic(&manifest, new.as_bytes())
+            .map_err(|err| failed(&manifest, &err))?;
         Ok(true)
     }
 }

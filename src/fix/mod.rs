@@ -10,7 +10,8 @@
 //! again. With a visibility edit or a guarded dependency edit, it also runs
 //! `cargo check --workspace --all-targets`, before and after the edits. When
 //! a step after the edits fails, the command writes back the old bytes of
-//! each file and exits 2.
+//! each file and exits 2. A file that another process changed during the run
+//! stays as it is. After a failure, the error names it.
 
 pub mod check;
 pub mod deps;
@@ -471,8 +472,8 @@ fn apply_all(
                     deps_left,
                 });
             }
-            // A file that keeps the edited bytes would be the old bytes of
-            // the next round, so the run stops.
+            // A file with other bytes gives wrong old bytes to the next round. A
+            // failed write names no edit to leave out. So the run stops.
             Err(Failed::Stuck(error)) => {
                 lock.restore();
                 return Err(error);
@@ -967,7 +968,8 @@ fn formatted_files(
 }
 
 /// Formats each written file that `rustfmt` formatted before the edits. A
-/// failure keeps the edited text.
+/// failure keeps the edited text. A file that another process changed after
+/// the edits stays as it is.
 fn format_files(
     workspace: &Workspace,
     planned: &[Planned],
@@ -981,6 +983,7 @@ fn format_files(
         let folder = path.parent().unwrap_or(root);
         if let Some(out) = workspace::rustfmt(new, edition, folder)
             && out != *new
+            && has_bytes(path, new.as_bytes())
         {
             let _ = replace(path, out.as_bytes());
         }
@@ -1046,49 +1049,121 @@ fn edited(
 
 /// A failed write or check.
 enum Failed {
-    /// Each file got its old bytes again.
+    /// The check failed, and each file got its old bytes again. A next round can
+    /// start.
     Restored(CliError),
-    /// At least one file keeps the edited bytes.
+    /// The run must stop: a write failed, or a file did not get its old bytes
+    /// again.
     Stuck(CliError),
 }
 
+/// True when the file has exactly these bytes.
+fn has_bytes(path: &Path, bytes: &[u8]) -> bool {
+    fs::read(path).is_ok_and(|now| now == bytes)
+}
+
+/// True when both paths lead to one file, also through a symbolic link.
+fn same_file(one: &Path, other: &Path) -> bool {
+    one == other
+        || fs::canonicalize(one)
+            .ok()
+            .zip(fs::canonicalize(other).ok())
+            .is_some_and(|(one, other)| one == other)
+}
+
+/// True when the file has a text that this run wrote to it, also through another
+/// link to the same file.
+fn has_written_text(path: &Path, written: &[&Planned]) -> bool {
+    fs::read(path).is_ok_and(|now| {
+        written
+            .iter()
+            .any(|(other, _, new)| now == new.as_bytes() && same_file(path, other))
+    })
+}
+
+/// Writes back the old bytes of each file with a text of this run. Any other text
+/// is the work of another process, so that file stays as it is. `partial` is a link
+/// whose failed write can leave a part of the new text in its target. Returns the
+/// help that names each file without its old bytes.
+fn write_back(written: &[&Planned], partial: Option<&Path>) -> Option<String> {
+    let mut stuck = Vec::new();
+    let mut changed = Vec::new();
+    for (path, old, _) in written {
+        if has_bytes(path, old) {
+            continue;
+        }
+        if partial.is_some_and(|partial| same_file(path, partial))
+            || has_written_text(path, written)
+        {
+            if replace(path, old).is_err() {
+                stuck.push(path.display().to_string());
+            }
+        } else {
+            changed.push(path.display().to_string());
+        }
+    }
+    let mut help = Vec::new();
+    if !stuck.is_empty() {
+        help.push(format!(
+            "The command cannot write back the old bytes of {}. Undo the edits of these files by \
+             hand.",
+            stuck.join(", ")
+        ));
+    }
+    if !changed.is_empty() {
+        help.push(format!(
+            "Another process changed these files after the edits, so the command did not write \
+             them back: {}. Undo the edits of the command in these files by hand.",
+            changed.join(", ")
+        ));
+    }
+    (!help.is_empty()).then(|| help.join(" "))
+}
+
 /// Writes the files and runs `check`. On a failure, writes back the old bytes
-/// of each file.
+/// of each file that still has the new text.
 fn write_and_check(
     planned: &[Planned],
     check: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), Failed> {
-    let mut written: Vec<(&Path, &[u8])> = Vec::new();
+    let mut written: Vec<&Planned> = Vec::new();
+    let mut partial = None;
     let mut outcome = Ok(());
-    for (path, old, new) in planned {
+    for file in planned {
+        let (path, old, new) = file;
+        if !has_bytes(path, old) && !has_written_text(path, &written) {
+            outcome = Err(format!(
+                "another process changed `{}` before the edit",
+                path.display()
+            ));
+            break;
+        }
         // The list holds the file before the write, so a failed write is
         // restored too.
-        written.push((path, old));
+        written.push(file);
         if let Err(err) = replace(path, new.as_bytes()) {
             outcome = Err(format!("cannot write `{}`: {err}", path.display()));
+            // A write through a link changes the target in place, so a failed
+            // one can leave a part of the new text.
+            let is_link = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink());
+            partial = is_link.then_some(path.as_path());
             break;
         }
     }
-    if outcome.is_ok() {
+    let wrote_all = outcome.is_ok();
+    if wrote_all {
         outcome = check();
     }
     let Err(message) = outcome else {
         return Ok(());
     };
     let error = failed(&message);
-    let kept: Vec<String> = written
-        .into_iter()
-        .filter(|(path, old)| replace(path, old).is_err())
-        .map(|(path, _)| path.display().to_string())
-        .collect();
-    if kept.is_empty() {
-        return Err(Failed::Restored(error.with_help(RESTORED_HELP)));
-    }
-    Err(Failed::Stuck(error.with_help(format!(
-        "The command cannot write back the old bytes of {}. Undo the edits of these files by \
-         hand.",
-        kept.join(", ")
-    ))))
+    Err(match write_back(&written, partial) {
+        // Only the check can name the edits that a next round leaves out.
+        None if wrote_all => Failed::Restored(error.with_help(RESTORED_HELP)),
+        None => Failed::Stuck(error.with_help(RESTORED_HELP)),
+        Some(help) => Failed::Stuck(error.with_help(help)),
+    })
 }
 
 /// The help of a failed run after each file got its old bytes again.
@@ -1378,5 +1453,73 @@ mod tests {
             assert!(options.selects(FixCheck::Deps), "{valid:?}");
             assert!(options.selects(FixCheck::Visibility), "{valid:?}");
         }
+    }
+
+    #[test]
+    fn a_file_that_another_process_changed_stays_as_it_is() {
+        let dir = tempfile::tempdir().unwrap_or_else(|err| panic!("{err}"));
+        let (a, b) = (dir.path().join("a.rs"), dir.path().join("b.rs"));
+        let write = |path: &Path, text: &str| {
+            fs::write(path, text).unwrap_or_else(|err| panic!("{err}"));
+        };
+        let read = |path: &Path| fs::read_to_string(path).unwrap_or_default();
+        let planned = [(&a, "new a\n"), (&b, "new b\n")].map(|(path, new)| {
+            write(path, "old\n");
+            (path.clone(), b"old\n".to_vec(), new.to_owned())
+        });
+
+        // Without a second writer, each file gets its old bytes again.
+        let outcome = write_and_check(&planned, || Err("no".to_owned()));
+        assert!(matches!(outcome, Err(Failed::Restored(_))));
+        assert_eq!([read(&a), read(&b)], ["old\n", "old\n"]);
+
+        let outcome = write_and_check(&planned, || {
+            write(&a, "new a\nmine\n");
+            Err("no".to_owned())
+        });
+        let Err(Failed::Stuck(error)) = outcome else {
+            panic!("the run goes on after a changed file");
+        };
+        let help = error.help.unwrap_or_default();
+        assert!(help.contains("a.rs") && !help.contains("b.rs"), "{help}");
+        assert_eq!([read(&a), read(&b)], ["new a\nmine\n", "old\n"]);
+
+        // The new text of `a` in `b` is the work of another process too.
+        write(&a, "old\n");
+        let outcome = write_and_check(&planned, || {
+            write(&b, "new a\n");
+            Err("no".to_owned())
+        });
+        assert!(matches!(outcome, Err(Failed::Stuck(_))));
+        assert_eq!([read(&a), read(&b)], ["old\n", "new a\n"]);
+
+        // A file that changed before its edit gets no edit, and the run stops.
+        write(&b, "mine\n");
+        let outcome = write_and_check(&planned, || Ok(()));
+        assert!(matches!(outcome, Err(Failed::Stuck(_))));
+        assert_eq!([read(&a), read(&b)], ["old\n", "mine\n"]);
+    }
+
+    /// Two members can each link to one file. The text of the first write is then
+    /// not the work of another process.
+    #[cfg(unix)]
+    #[test]
+    fn two_links_to_one_file_get_the_old_bytes_again() {
+        let dir = tempfile::tempdir().unwrap_or_else(|err| panic!("{err}"));
+        let target = dir.path().join("shared.rs");
+        fs::write(&target, "old\n").unwrap_or_else(|err| panic!("{err}"));
+        let planned = ["a.rs", "b.rs"].map(|name| {
+            let link = dir.path().join(name);
+            std::os::unix::fs::symlink(&target, &link).unwrap_or_else(|err| panic!("{err}"));
+            (link, b"old\n".to_vec(), format!("new {name}\n"))
+        });
+        let mut checked = String::new();
+        let outcome = write_and_check(&planned, || {
+            checked = fs::read_to_string(&target).unwrap_or_default();
+            Err("no".to_owned())
+        });
+        assert!(matches!(outcome, Err(Failed::Restored(_))));
+        assert_eq!(checked, "new b.rs\n");
+        assert_eq!(fs::read_to_string(&target).ok().as_deref(), Some("old\n"));
     }
 }

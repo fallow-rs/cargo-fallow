@@ -163,8 +163,8 @@ fn total_lines(copies: &[Region]) -> u64 {
 }
 
 /// True when `found` has more copies than `saved`, for two groups with the
-/// same fingerprint. Copies that share a line are one region, so a line break
-/// changes the number of regions. The tokens show if a copy is new.
+/// same fingerprint. Uses token counts when saved, so an older baseline
+/// whose adjacent copies were joined on one line still compares by tokens.
 fn has_more_copies(saved: &[Region], found: &[Region]) -> bool {
     let one_copy = found.iter().filter_map(|copy| copy.tokens).min();
     match (total_tokens(saved), total_tokens(found), one_copy) {

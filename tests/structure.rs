@@ -870,7 +870,7 @@ fn an_untracked_file_puts_the_manifest_findings_of_its_package_in_scope() {
 
 #[test]
 fn changed_since_keeps_a_clone_group_with_one_changed_copy_and_skips_the_threshold() {
-    // A second clone group in two files that do not change.
+    // Another clone group in two files that do not change.
     let fixture = Fixture::new();
     let copy = "\npub fn tally(values: &[u32]) -> u32 {\n    let mut total = 0;\n    for value in values {\n        if *value > 3 {\n            total += value * 2;\n        } else {\n            total += value + 7;\n        }\n    }\n    total\n}\n";
     for path in ["crates/app/src/render.rs", "crates/app/src/engine.rs"] {
@@ -910,7 +910,7 @@ fn changed_since_keeps_a_clone_group_with_one_changed_copy_and_skips_the_thresho
         report["gate_outcomes"]["duplication-threshold"].is_null(),
         "{report:#}"
     );
-    assert_eq!(full["summary"]["stats"]["clone_groups"], 2, "{full:#}");
+    assert_eq!(full["summary"]["stats"]["clone_groups"], 3, "{full:#}");
     assert_eq!(groups.len(), 1, "{report:#}");
     assert_eq!(report["summary"]["stats"]["clone_groups"], groups.len());
     let families = report["summary"]["clone_families"]
@@ -1983,4 +1983,36 @@ fn the_error_severity_gate_counts_only_the_errors_of_deps() {
         Some(deps as f64),
         "{errors:?}"
     );
+}
+
+#[test]
+fn dupes_rejects_non_finite_and_negative_threshold_values() {
+    let fixture = Fixture::new();
+    for args in [
+        &["dupes", "--threshold", "NaN"][..],
+        &["dupes", "--threshold", "inf"],
+        &["dupes", "--threshold=-inf"],
+        &["dupes", "--threshold=-1"],
+    ] {
+        let (code, report) = fixture.json(args);
+        assert_eq!(code, 2, "{args:?}: {report:#}");
+        assert_eq!(
+            report["code"], "CARGO_FALLOW_INVALID_ARGUMENT",
+            "{args:?}: {report:#}"
+        );
+    }
+
+    let manifest = fs::read_to_string(fixture.manifest()).expect("read the manifest");
+    fixture.write(
+        "Cargo.toml",
+        &format!("{manifest}\n[workspace.metadata.fallow.dupes]\nthreshold = -1\n"),
+    );
+    for args in [&["dupes"][..], &["check", "--only", "dupes"]] {
+        let (code, report) = fixture.json(args);
+        assert_eq!(code, 2, "{args:?}: {report:#}");
+        assert_eq!(
+            report["code"], "CARGO_FALLOW_INVALID_CONFIG",
+            "{args:?}: {report:#}"
+        );
+    }
 }

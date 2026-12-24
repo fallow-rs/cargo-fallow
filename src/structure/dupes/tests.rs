@@ -299,3 +299,104 @@ fn columns_on_a_long_line_cost_no_rescan_of_the_line() {
     let index = LineIndex::new(wide);
     assert_eq!(index.position(ra_ap_syntax::TextSize::from(4)), (1, 4));
 }
+
+#[test]
+fn adjacent_identical_functions_before_another_pub_fn_form_one_group() {
+    let pub_body = |name: &str| format!("pub {}", body(name, 2));
+    let two_source = format!(
+        "{}\n{}\npub fn tail(x: u32) -> u32 {{\n    x + 1\n}}\n",
+        pub_body("first"),
+        pub_body("second")
+    );
+    // Semantic mode blinds function names, so the repeat overlaps in tokens
+    // and is handled separately from boundary-line joining.
+    for mode in [Mode::Strict, Mode::Mild, Mode::Weak] {
+        let settings = Duplication {
+            mode,
+            ..Duplication::default()
+        };
+        let found = run(&[file("x.rs", &two_source, mode)], &settings);
+        assert_eq!(found.groups.len(), 1, "mode {mode:?}: {:?}", found.groups);
+        assert_eq!(
+            found.groups[0].instances.len(),
+            2,
+            "mode {mode:?}: {:?}",
+            found.groups
+        );
+    }
+
+    let three_source = format!(
+        "{}\n{}\n{}\npub fn tail(x: u32) -> u32 {{\n    x + 1\n}}\n",
+        pub_body("first"),
+        pub_body("second"),
+        pub_body("third")
+    );
+    let settings = Duplication::default();
+    let found = run(&[file("x.rs", &three_source, settings.mode)], &settings);
+    assert_eq!(found.groups.len(), 1, "{:?}", found.groups);
+    assert_eq!(found.groups[0].instances.len(), 3, "{:?}", found.groups);
+}
+
+#[test]
+fn adjacent_else_if_branches_form_one_group() {
+    let branch = "\
+        let mut total = 0;
+        for item in items {
+            if *item > limit {
+                total += item * 2;
+            } else {
+                total -= 1;
+            }
+        }
+        total += limit * 3 - items.len() as u32;";
+    let source = format!(
+        "pub fn chain(items: &[u32], limit: u32, kind: u8) -> u32 {{\n    if kind == 1 {{\n{branch}\n    }} else if kind == 2 {{\n{branch}\n    }} else if kind == 3 {{\n        limit\n    }} else {{\n        0\n    }}\n}}\n"
+    );
+    let settings = Duplication {
+        min_tokens: 30,
+        ..Duplication::default()
+    };
+    let found = run(&[file("x.rs", &source, settings.mode)], &settings);
+    assert_eq!(found.groups.len(), 1, "{:?}", found.groups);
+    assert_eq!(found.groups[0].instances.len(), 2, "{:?}", found.groups);
+}
+
+#[test]
+fn two_instances_starting_on_one_line_keep_distinct_finding_ids() {
+    let group = CloneGroup {
+        fingerprint: "dup:01234567".to_owned(),
+        instances: vec![
+            Instance {
+                file: "src/lib.rs".to_owned(),
+                start_line: 10,
+                end_line: 10,
+                start_col: 1,
+                end_col: 20,
+            },
+            Instance {
+                file: "src/lib.rs".to_owned(),
+                start_line: 10,
+                end_line: 15,
+                start_col: 22,
+                end_col: 2,
+            },
+        ],
+        token_count: 30,
+        line_count: 6,
+        actions: Vec::new(),
+    };
+    let summary = Summary {
+        mode: "mild",
+        min_tokens: 30,
+        min_lines: 5,
+        production: false,
+        stats: Stats::default(),
+        generated_files: 0,
+        clone_families: Vec::new(),
+        skipped_files: Vec::new(),
+    };
+    let report = Report::new("dupes", summary, vec![group]);
+    let findings = shared_findings(&report);
+    assert_eq!(findings.len(), 2);
+    assert_ne!(findings[0].id, findings[1].id);
+}

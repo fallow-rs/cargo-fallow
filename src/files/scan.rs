@@ -254,14 +254,67 @@ fn in_macro_tokens(token: &SyntaxToken) -> bool {
     inside
 }
 
+/// The syntactic form that follows a `mod` keyword in macro tokens.
+enum ModForm<'a> {
+    /// `mod name;`
+    File(&'a str),
+    /// `mod name { ... }`, `mod $name { ... }`, or `mod #name { ... }`, with
+    /// the slice starting at `{` and whether a nested file declaration affects
+    /// the whole workspace.
+    Inline {
+        body: &'a [SyntaxToken],
+        workspace_wide: bool,
+    },
+    /// A `mod` form that can declare a module file with a generated name.
+    Dynamic,
+    /// A bare `mod` token or a `macro_rules!` matcher (`mod $name:ident`).
+    NotDecl,
+}
+
+/// Classifies the tokens after a `mod` keyword in macro tokens.
+fn classify_mod(rest: &[SyntaxToken]) -> ModForm<'_> {
+    let kinds = [
+        rest.first().map(SyntaxToken::kind),
+        rest.get(1).map(SyntaxToken::kind),
+        rest.get(2).map(SyntaxToken::kind),
+    ];
+    match kinds {
+        [Some(SyntaxKind::IDENT), Some(SyntaxKind::SEMICOLON), _] => ModForm::File(rest[0].text()),
+        [Some(SyntaxKind::IDENT), Some(SyntaxKind::L_CURLY), _] => ModForm::Inline {
+            body: &rest[1..],
+            workspace_wide: false,
+        },
+        [
+            Some(SyntaxKind::DOLLAR | SyntaxKind::POUND),
+            Some(SyntaxKind::IDENT),
+            Some(SyntaxKind::L_CURLY),
+        ] => ModForm::Inline {
+            body: &rest[2..],
+            workspace_wide: true,
+        },
+        [
+            Some(SyntaxKind::DOLLAR),
+            Some(SyntaxKind::IDENT),
+            Some(SyntaxKind::COLON),
+        ] => ModForm::NotDecl,
+        [Some(kind), Some(SyntaxKind::SEMICOLON), _] if kind.is_keyword(Edition::CURRENT) => {
+            ModForm::Dynamic
+        }
+        [Some(SyntaxKind::L_CURLY), Some(SyntaxKind::L_CURLY), _]
+        | [
+            Some(SyntaxKind::IDENT | SyntaxKind::DOLLAR | SyntaxKind::POUND | SyntaxKind::L_BRACK),
+            ..,
+        ] => ModForm::Dynamic,
+        _ => ModForm::NotDecl,
+    }
+}
+
 /// Reads `mod name;`, the other module forms and `path = "..."` in macro
 /// tokens. A form that the scan cannot follow makes the file undecided.
 fn macro_tokens(token: &SyntaxToken, rest: &[SyntaxToken], found: &mut Scan) {
-    let kinds: Vec<SyntaxKind> = rest.iter().take(3).map(SyntaxToken::kind).collect();
     if token.kind() == SyntaxKind::MOD_KW {
-        match kinds.as_slice() {
-            [SyntaxKind::IDENT, SyntaxKind::SEMICOLON, ..] => {
-                let name = rest[0].text();
+        match classify_mod(rest) {
+            ModForm::File(name) => {
                 found.modules.push(ModuleDecl {
                     name: name.strip_prefix("r#").unwrap_or(name).to_owned(),
                     inline_path: Vec::new(),
@@ -272,17 +325,22 @@ fn macro_tokens(token: &SyntaxToken, rest: &[SyntaxToken], found: &mut Scan) {
                     test_only: false,
                 });
             }
-            [SyntaxKind::IDENT, SyntaxKind::L_CURLY, ..] => nested_file_modules(&rest[1..], found),
-            [SyntaxKind::DOLLAR, SyntaxKind::IDENT, SyntaxKind::L_CURLY] => {
-                nested_file_modules(&rest[2..], found);
+            ModForm::Inline {
+                body,
+                workspace_wide,
+            } => nested_file_modules(body, workspace_wide, found),
+            ModForm::Dynamic => {
+                found.undecide_workspace("a macro declares a module with a name from its input");
             }
-            _ => found.undecide_workspace("a macro declares a module with a name from its input"),
+            ModForm::NotDecl => {}
         }
         return;
     }
     if token.text() == "path"
-        && let [SyntaxKind::EQ, SyntaxKind::STRING, ..] = kinds.as_slice()
-        && let Some(value) = string_value(&rest[1])
+        && let [eq, value, ..] = rest
+        && eq.kind() == SyntaxKind::EQ
+        && value.kind() == SyntaxKind::STRING
+        && let Some(value) = string_value(value)
         && is_rust_path(&value)
     {
         let name = Path::new(&value)
@@ -302,16 +360,22 @@ fn macro_tokens(token: &SyntaxToken, rest: &[SyntaxToken], found: &mut Scan) {
 
 /// Makes the file undecided when the inline module body that starts at the
 /// brace declares a module file: the scan does not know the inline folder.
-fn nested_file_modules(tokens: &[SyntaxToken], found: &mut Scan) {
+fn nested_file_modules(tokens: &[SyntaxToken], workspace_wide: bool, found: &mut Scan) {
     let body = group(tokens);
     let declares_file = body.iter().enumerate().any(|(index, token)| {
         token.kind() == SyntaxKind::MOD_KW
-            && body.get(index + 2..).is_some_and(|after| {
-                after.first().map(SyntaxToken::kind) != Some(SyntaxKind::L_CURLY)
-            })
+            && matches!(
+                classify_mod(&body[index + 1..]),
+                ModForm::File(_) | ModForm::Dynamic
+            )
     });
     if declares_file {
-        found.undecide("a macro declares a module file in an inline module");
+        let reason = "a macro declares a module file in an inline module";
+        if workspace_wide {
+            found.undecide_workspace(reason);
+        } else {
+            found.undecide(reason);
+        }
     }
 }
 
@@ -500,5 +564,48 @@ mod tests {
     fn a_name_in_a_string_or_a_comment_is_not_a_declaration() {
         let file = parse("// mod a;\nconst S: &str = \"mod b;\";\n");
         assert!(scan(&file, "src/lib.rs").modules.is_empty());
+    }
+
+    #[test]
+    fn bare_mod_token_and_matcher_in_macro_tokens_do_not_undecide() {
+        let cases = [
+            "fn f() { let _ = T![mod]; }\n",
+            "macro_rules! m { ([mod] => $e:expr) => { $e }; }\n",
+            "const S: &str = stringify!(mod);\n",
+            "macro_rules! m { (mod $name:ident) => {}; }\n",
+            "fn f() { let _ = quote! { mod #name { fn inner() {} } }; }\n",
+            "cfg_if! { if #[cfg(unix)] { mod inner { fn f() { let _ = T![mod]; } } } }\n",
+        ];
+        for text in cases {
+            let found = scan(&parse(text), "src/lib.rs");
+            assert_eq!(found.undecided, None, "{text}");
+            assert!(!found.workspace_wide, "{text}");
+        }
+    }
+
+    #[test]
+    fn dynamic_mod_forms_in_macro_tokens_stay_undecided() {
+        let workspace_cases = [
+            "macro_rules! m { ($n:ident) => { mod $n; } }\n",
+            "fn f() { let _ = quote! { mod #name; }; }\n",
+            "paste::paste! { mod [<a _b>]; }\n",
+            "crabtime::output! { mod {{name}}; }\n",
+            "m! { mod gen; }\n",
+            "m! { mod a, b }\n",
+            "macro_rules! m { ($n:ident) => { mod $n { mod sub; } } }\n",
+            "fn f() { let _ = quote! { mod #name { mod sub; } }; }\n",
+        ];
+        for text in workspace_cases {
+            let found = scan(&parse(text), "src/lib.rs");
+            assert!(found.undecided.is_some(), "{text}");
+            assert!(found.workspace_wide, "{text}");
+        }
+
+        let inline = scan(
+            &parse("cfg_if! { if #[cfg(unix)] { mod inner { mod sub; } } }\n"),
+            "src/lib.rs",
+        );
+        assert!(inline.undecided.is_some());
+        assert!(!inline.workspace_wide);
     }
 }

@@ -523,7 +523,7 @@ fn inspect_command(options: &Options, package: &str) -> String {
 }
 
 /// One word for a POSIX shell.
-fn shell_word(text: &str) -> String {
+pub fn shell_word(text: &str) -> String {
     let plain = !text.is_empty()
         && text
             .bytes()

@@ -356,3 +356,25 @@ fn no_cached_map_is_an_error_with_a_code() {
     let error: Value = serde_json::from_slice(&output.stdout).expect("a JSON error");
     assert_eq!(error["code"], "CARGO_FALLOW_NO_TEST_MAP");
 }
+
+#[test]
+fn the_run_line_has_the_features_of_the_map_and_the_paths_of_the_call() {
+    let (dir, _) = repo();
+    let root = dir.path();
+    assert_eq!(report(root)["feature_flags"], json!([]));
+    let map = fs::read_to_string(root.join("map.json")).expect("read the map");
+    let mut map: Value = serde_json::from_str(&map).expect("a map");
+    let flags = json!(["--features", "a b"]);
+    map["feature_flags"] = flags.clone();
+    write(root, "map.json", &map.to_string());
+    assert_eq!(report(root)["feature_flags"], flags);
+    let human = select(root, &["--manifest-path", "Cargo.toml"]);
+    assert_eq!(
+        String::from_utf8_lossy(&human.stdout).lines().next_back(),
+        Some(
+            "run: cargo nextest run --workspace --manifest-path Cargo.toml --features 'a b' \
+             -E \"$(cargo fallow tests select --manifest-path Cargo.toml --map map.json \
+             --print-filter)\""
+        )
+    );
+}

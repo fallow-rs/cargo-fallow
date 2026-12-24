@@ -1,4 +1,12 @@
+### Added
+
+- `cargo fallow tests map` records its feature flags in the map. `tests select`
+  gives them in `feature_flags` of the JSON output and in the `run:` line. A map
+  of an older version still loads.
+
 ### Fixed
 
 - `cargo fallow mutants --in-diff` finds the changed lines of a file with a
   space in its path. Before, it listed no mutant for such a file.
+- The `run:` line of `cargo fallow tests select` repeats `--map` and
+  `--manifest-path`. Before, the printed command stopped or read another map.

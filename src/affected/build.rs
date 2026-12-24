@@ -132,6 +132,7 @@ pub fn build(input: &BuildInput<'_>) -> Result<Built, CliError> {
     let functions = export(input.root, &tools, dirs, &suites)?;
     let records = read_records(&dirs.profiles);
     let mut map = join(input.commit, rustc, &suites, &functions, records);
+    map.feature_flags = input.feature_flags.to_vec();
     add_missing(&mut map, &suites);
     let path = cached_path(&dirs.maps, input.commit);
     map.write(&path)

@@ -5819,6 +5819,13 @@
           "type": "string",
           "description": "The commit of the map. The diff starts from this commit."
         },
+        "feature_flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The feature flags of the map build, as cargo arguments. Give the same\nflags to `cargo nextest run`. The list is empty for the default features\nand for a map of an older version."
+        },
         "all": {
           "type": "boolean",
           "description": "True when the change selects every test."
@@ -5860,6 +5867,7 @@
         "kind",
         "version",
         "commit",
+        "feature_flags",
         "all",
         "packages",
         "tests",

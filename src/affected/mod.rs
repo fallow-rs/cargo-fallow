@@ -31,6 +31,7 @@ use crate::cli::{CargoArgs, Format};
 use crate::error::{CliError, ErrorCode};
 use crate::gates::parse_edition;
 use crate::mutation::process::new_command;
+use crate::mutation::run::shell_word;
 use crate::parse::Edition;
 use crate::render;
 use crate::workspace::{LinkKind, Workspace};
@@ -189,6 +190,10 @@ pub struct SelectReport {
     pub version: &'static str,
     /// The commit of the map. The diff starts from this commit.
     pub commit: String,
+    /// The feature flags of the map build, as cargo arguments. Give the same
+    /// flags to `cargo nextest run`. The list is empty for the default features
+    /// and for a map of an older version.
+    pub feature_flags: Vec<String>,
     /// True when the change selects every test.
     pub all: bool,
     /// The packages whose tests all run.
@@ -322,6 +327,7 @@ fn run_select(args: &SelectArgs) -> Result<(), CliError> {
         kind: "tests-select",
         version: env!("CARGO_PKG_VERSION"),
         commit: map.commit,
+        feature_flags: map.feature_flags,
         all: selection.all,
         packages: selection.packages.iter().cloned().collect(),
         tests: selection.tests.iter().cloned().collect(),
@@ -332,12 +338,12 @@ fn run_select(args: &SelectArgs) -> Result<(), CliError> {
     let text = match args.format {
         Format::Json => serde_json::to_string_pretty(&report)
             .map_err(|err| CliError::output(&std::io::Error::other(err)))?,
-        _ => human_select(&report),
+        _ => human_select(args, &report),
     };
     render::write_report(&text).map_err(|err| CliError::output(&err))
 }
 
-fn human_select(report: &SelectReport) -> String {
+fn human_select(args: &SelectArgs, report: &SelectReport) -> String {
     let short = report.commit.get(..12).unwrap_or(&report.commit);
     let mut text = format!("cargo fallow tests select: changes since {short}\n");
     for file in &report.files {
@@ -367,10 +373,31 @@ fn human_select(report: &SelectReport) -> String {
             report.unmapped
         );
     }
-    text.push_str(
-        "run: cargo nextest run --workspace -E \"$(cargo fallow tests select --print-filter)\"",
+    text.push_str(&run_line(args, &report.feature_flags));
+    text
+}
+
+/// The command that runs the selected tests. It repeats the paths of this call, so
+/// its `tests select` reads the same map.
+fn run_line(args: &SelectArgs, feature_flags: &[String]) -> String {
+    let manifest = path_flag("--manifest-path", args.manifest_path.as_deref());
+    let map = path_flag("--map", args.map.as_deref());
+    let mut text = format!("run: cargo nextest run --workspace{manifest}");
+    for flag in feature_flags {
+        let _ = write!(text, " {}", shell_word(flag));
+    }
+    let _ = write!(
+        text,
+        " -E \"$(cargo fallow tests select{manifest}{map} --print-filter)\""
     );
     text
+}
+
+/// A flag with its path as words for a shell, and a space before them.
+fn path_flag(name: &str, path: Option<&Path>) -> String {
+    path.map_or_else(String::new, |path| {
+        format!(" {name} {}", shell_word(&path.to_string_lossy()))
+    })
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String, CliError> {

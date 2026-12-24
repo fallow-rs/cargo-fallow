@@ -21,8 +21,10 @@ pub struct TokenPath {
     pub segments: Vec<String>,
     /// True when the chain starts with `::`.
     pub global: bool,
-    /// True for a single name that can be a field or a method: after `.`,
-    /// or before `:`, `,` or `}` as in a struct expression.
+    /// True for a single name that can be a field or a method. The name is
+    /// after `.`, or before `:`, `,` or `}` as in a struct expression. It can
+    /// also be after `::` when the tokens do not name the head of the path,
+    /// as in `<$t>::name`.
     pub member: bool,
     /// For a field name in a struct expression `Path { field: .. }`, the path
     /// of the struct.
@@ -37,7 +39,8 @@ pub struct TokenPath {
     /// `fn`, `struct`, `enum`, `trait`, `type`, `const`, `static` or `mod`, a
     /// parameter, a field declaration or a variant declaration.
     pub defined: bool,
-    /// True for a member name before `(`: a method call `.name(..)`.
+    /// True for a member name before `(`: a method call `.name(..)` or a
+    /// call `<$t>::name(..)`.
     pub call: bool,
     /// True for a single name in a `::{..}` group, as in `use a::{b, c}`.
     /// The name is no field and no method.
@@ -74,6 +77,7 @@ enum Piece<'a> {
     Bang,
     Semi,
     Star,
+    Minus,
     Lt,
     Gt,
     Keyword(Keyword),
@@ -154,6 +158,7 @@ fn punctuation(kind: SyntaxKind) -> Piece<'static> {
         T![!] => Piece::Bang,
         T![;] => Piece::Semi,
         T![*] => Piece::Star,
+        T![-] => Piece::Minus,
         T![<] => Piece::Lt,
         T![>] => Piece::Gt,
         T![.] => Piece::Dot,
@@ -174,12 +179,13 @@ fn chains(pieces: &[Piece<'_>]) -> Vec<TokenPath> {
     let quoted = quoted_pieces(pieces);
     let defined = defined_pieces(pieces);
     let grouped = grouped_pieces(pieces);
+    let mut joined = vec![false; pieces.len()];
     let mut paths = Vec::new();
     let mut index = 0;
     while index < pieces.len() {
-        index = match chain_start(pieces, index) {
+        index = match chain_start(pieces, index).filter(|_| !joined[index]) {
             Some(first) => {
-                let next = push_chain(pieces, index, first, &mut records, &mut paths);
+                let next = push_chain(pieces, index, first, &mut records, &mut joined, &mut paths);
                 if let Some(path) = paths.last_mut() {
                     path.quoted = quoted[index];
                     path.defined = defined[index] && path.segments.len() == 1;
@@ -434,18 +440,35 @@ fn single_colon_after(pieces: &[Piece<'_>], index: usize) -> bool {
     pieces.get(index + 1) == Some(&Piece::Colon) && pieces.get(index + 2) != Some(&Piece::Colon)
 }
 
+/// True when the name at `index` follows `::` and the tokens do not name the
+/// head of that path: a macro variable, as in `$t::name`, or a `>`, as in
+/// `<$t>::name` and `<A as B>::name`. The name can then be an associated
+/// function or a method of each type.
+fn head_without_name(pieces: &[Piece<'_>], index: usize) -> bool {
+    if index < 3 || pieces[index - 1] != Piece::Colon || pieces[index - 2] != Piece::Colon {
+        return false;
+    }
+    match pieces[index - 3] {
+        Piece::Gt => true,
+        Piece::Ident(_) => index >= 4 && pieces[index - 4] == Piece::Dollar,
+        _ => false,
+    }
+}
+
 /// Adds the chain that starts with `first` at `index` to `paths`, and returns
-/// the index of the piece after the chain. A struct expression after the
-/// chain records its field names in `records`.
+/// the index where the scan goes on. A struct expression after the chain
+/// records its field names in `records`.
 fn push_chain(
     pieces: &[Piece<'_>],
     index: usize,
     first: &str,
     records: &mut FxHashMap<usize, Vec<String>>,
+    joined: &mut [bool],
     paths: &mut Vec<TokenPath>,
 ) -> usize {
-    let (segments, next) = chain_segments(pieces, index, first);
-    let member = chain_member(pieces, index, next, segments.len());
+    let (segments, next, resume) = chain_segments(pieces, index, first, joined);
+    let unnamed = segments.len() == 1 && head_without_name(pieces, index);
+    let member = unnamed || chain_member(pieces, index, next, segments.len());
     if pieces.get(next) == Some(&Piece::OpenBrace) && starts_upper(&segments) {
         for field in record_fields(pieces, next) {
             records.insert(field, segments.clone());
@@ -461,12 +484,11 @@ fn push_chain(
         quoted: false,
         defined: false,
         call: member
-            && index > 0
-            && pieces[index - 1] == Piece::Dot
+            && (unnamed || (index > 0 && pieces[index - 1] == Piece::Dot))
             && pieces.get(next) == Some(&Piece::OpenParen),
         grouped: false,
     });
-    next
+    resume
 }
 
 /// The first name of a chain at `index`: a name that does not follow `$`,
@@ -488,18 +510,70 @@ fn chain_global(pieces: &[Piece<'_>], index: usize) -> bool {
         && !matches!(pieces.get(index.wrapping_sub(3)), Some(Piece::Ident(_)))
 }
 
-/// The segments of the chain that starts with `first` at `index`, and the
-/// index of the piece after the chain.
-fn chain_segments(pieces: &[Piece<'_>], index: usize, first: &str) -> (Vec<String>, usize) {
+/// The most pieces of one turbofish that the scan reads. A longer turbofish
+/// ends the chain.
+const MAX_TURBOFISH: usize = 64;
+
+/// The index of the piece after the turbofish `::<..>` that starts at
+/// `start`, or `None` when no turbofish starts there. The scan counts each
+/// `<` and each `>`, ignoring the `>` of `->` so a function pointer return
+/// type does not end the turbofish early.
+fn turbofish_end(pieces: &[Piece<'_>], start: usize) -> Option<usize> {
+    let open = start + 2;
+    let starts = pieces.get(start) == Some(&Piece::Colon)
+        && pieces.get(start + 1) == Some(&Piece::Colon)
+        && pieces.get(open) == Some(&Piece::Lt);
+    if !starts {
+        return None;
+    }
+    let mut depth = 0_u32;
+    for (index, piece) in pieces.iter().enumerate().skip(open).take(MAX_TURBOFISH) {
+        match piece {
+            Piece::Lt => depth += 1,
+            Piece::Gt if index > open && pieces[index - 1] == Piece::Minus => {}
+            Piece::Gt if depth == 1 => return Some(index + 1),
+            Piece::Gt => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The segments of the chain that starts with `first` at `index`, the index
+/// of the piece after the chain, and the index where the scan goes on.
+///
+/// A turbofish between two names is no part of the chain: `a::<T>::b` gives
+/// `a::b`. The scan then goes on at the turbofish, because the names in it
+/// are paths too. `joined` marks each name of the chain after the turbofish,
+/// so the scan does not start a second chain there.
+fn chain_segments(
+    pieces: &[Piece<'_>],
+    index: usize,
+    first: &str,
+    joined: &mut [bool],
+) -> (Vec<String>, usize, usize) {
     let mut segments = vec![first.to_owned()];
     let mut next = index + 1;
-    while let (Some(Piece::Colon), Some(Piece::Colon), Some(Piece::Ident(name))) =
-        (pieces.get(next), pieces.get(next + 1), pieces.get(next + 2))
-    {
+    let mut resume = None;
+    loop {
+        let after = turbofish_end(pieces, next).unwrap_or(next);
+        let (Some(Piece::Colon), Some(Piece::Colon), Some(Piece::Ident(name))) = (
+            pieces.get(after),
+            pieces.get(after + 1),
+            pieces.get(after + 2),
+        ) else {
+            break;
+        };
+        if after != next {
+            resume.get_or_insert(next);
+        }
+        if resume.is_some() {
+            joined[after + 2] = true;
+        }
         segments.push((*name).to_owned());
-        next += 3;
+        next = after + 3;
     }
-    (segments, next)
+    (segments, next, resume.unwrap_or(next))
 }
 
 /// True when a chain of one name can be a field or a method: it follows
@@ -941,6 +1015,59 @@ mod tests {
         let expected: Vec<(String, bool, bool)> = expected
             .iter()
             .map(|&(name, call, grouped)| (name.to_owned(), call, grouped))
+            .collect();
+        assert_eq!(marks, expected);
+    }
+
+    #[test]
+    fn a_turbofish_does_not_end_a_chain() {
+        let paths = paths_in_code(
+            "Gen::<u8>::fresh(); a::b::<Vec<Inner>>::c::d; \
+             Option::<fn() -> ::dep::Thing>::None; x.collect::<Vec<_>>(); pick::<T>()",
+            Edition::Edition2021,
+        );
+        assert_eq!(
+            names(&paths),
+            [
+                "Gen::fresh",
+                "u8",
+                "a::b::c::d",
+                "Vec",
+                "Inner",
+                "Option::None",
+                "::dep::Thing",
+                "x",
+                "collect",
+                "Vec",
+                "pick",
+                "T"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_name_after_a_head_without_a_name_is_a_member() {
+        let paths = paths_in_code(
+            "<$t>::make(); $t::build(); <A as B>::LIMIT; a::plain(); $t::<u8>::open()",
+            Edition::Edition2021,
+        );
+        let marks: Vec<(String, bool, bool)> = paths
+            .iter()
+            .map(|path| (path.segments.join("::"), path.member, path.call))
+            .collect();
+        let expected = [
+            ("make", true, true),
+            ("build", true, true),
+            ("A", false, false),
+            ("B", false, false),
+            ("LIMIT", true, false),
+            ("a::plain", false, false),
+            ("u8", false, false),
+            ("open", true, true),
+        ];
+        let expected: Vec<(String, bool, bool)> = expected
+            .iter()
+            .map(|&(name, member, call)| (name.to_owned(), member, call))
             .collect();
         assert_eq!(marks, expected);
     }

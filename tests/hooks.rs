@@ -504,6 +504,57 @@ fn a_hook_manager_gets_a_step_and_no_file() {
     assert!(!dir.path().join(".git/hooks/pre-commit").exists());
 }
 
+#[test]
+fn the_manager_command_checks_a_workspace_below_the_git_top_level() {
+    let (dir, workspace) = nested_repo();
+    let top = dir.path().join("repo");
+    write(&top, "hk.pkl", "");
+    let manifest = workspace.join("Cargo.toml");
+    let output = cargo_fallow(
+        &top,
+        &[
+            "hooks",
+            "install",
+            "--target",
+            "git",
+            "--format",
+            "json",
+            "--manifest-path",
+            manifest.to_str().expect("UTF-8"),
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let command = report["manager_step"]["command"]
+        .as_str()
+        .expect("manager command");
+    add_unused_dependency(&workspace);
+    let bin_dir = Path::new(BIN).parent().expect("the binary folder");
+    let path = format!(
+        "{}:{}",
+        bin_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let run = Command::new("sh")
+        .args(["-c", command])
+        .current_dir(&top)
+        .env("PATH", &path)
+        .output()
+        .expect("run manager command");
+    assert_eq!(run.status.code(), Some(1), "{run:?}");
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("deps/unused-dependency"),
+        "{run:?}"
+    );
+    for name in ["PWNED", "PWNED2"] {
+        assert!(!top.join(name).exists(), "the folder name ran as code");
+        assert!(
+            !dir.path().join(name).exists(),
+            "the folder name ran as code"
+        );
+    }
+}
+
 /// A git repository whose workspace is in a subfolder. The folder name holds
 /// shell code, which the generated scripts must not run.
 fn nested_repo() -> (tempfile::TempDir, PathBuf) {

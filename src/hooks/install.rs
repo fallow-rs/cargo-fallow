@@ -48,8 +48,24 @@ const HOOK_MANAGERS: [(&str, &str); 6] = [
 ];
 
 /// The command that a hook manager runs. It blocks only on exit code 1, so
-/// an error of the tool does not block the commit.
-const MANAGER_COMMAND: &str = "sh -c 'RUSTUP_AUTO_INSTALL=0 cargo-fallow hooks gate-runtime pre-commit; s=$?; [ \"$s\" -ne 1 ] || exit 1'";
+/// an error of the tool does not block the commit. A hook manager runs at
+/// the git top level. When the workspace is below it, no `Cargo.toml` is
+/// above that folder, so the command gives `manifest` to the runtime.
+fn manager_command(manifest: &str) -> String {
+    let variable = if manifest.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "{}={} ",
+            super::runtime::MANIFEST_VARIABLE,
+            shell_word(manifest)
+        )
+    };
+    let script = format!(
+        "{variable}RUSTUP_AUTO_INSTALL=0 cargo-fallow hooks gate-runtime pre-commit; s=$?; [ \"$s\" -ne 1 ] || exit 1"
+    );
+    format!("sh -c {}", shell_quote(&script))
+}
 
 /// The report of `hooks install` and `hooks uninstall`.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -99,7 +115,7 @@ pub struct ManagerStep {
     /// The manager: `hk`, `lefthook`, `pre-commit` or `husky`.
     pub manager: &'static str,
     /// The command for the pre-commit step of the manager.
-    pub command: &'static str,
+    pub command: String,
 }
 
 /// The install root and the manifest to record in the scripts.
@@ -155,6 +171,20 @@ pub fn display(root: &Path, path: &Path) -> String {
 /// the workspace, which can hold `$`, a backquote or a quote.
 fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// A shell word: `text` as it is when each character is safe unquoted,
+/// else single-quoted.
+fn shell_word(text: &str) -> String {
+    if !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'/' | b'-'))
+    {
+        text.to_owned()
+    } else {
+        shell_quote(text)
+    }
 }
 
 /// The agent gate script for a root.
@@ -237,7 +267,7 @@ pub fn install(args: &InstallArgs) -> Result<u8, CliError> {
             report.files = install_gate(&root, &harnesses, args.force, args.dry_run)?;
         }
         Target::Git => {
-            if let Some(path) = report.git_hook(&root.root)? {
+            if let Some(path) = report.git_hook(&root)? {
                 let outcome = files::install_script(
                     &path,
                     &git_hook_script(&root.manifest),
@@ -264,7 +294,7 @@ pub fn uninstall(args: &InstallArgs) -> Result<u8, CliError> {
             report.files = remove_gate(&root.root, &harnesses, args.force, args.dry_run)?;
         }
         Target::Git => {
-            if let Some(path) = report.git_hook(&root.root)? {
+            if let Some(path) = report.git_hook(&root)? {
                 let outcome = files::remove_script(&path, MARKER, args.force, args.dry_run)
                     .map_err(file_error)?;
                 report.push(&root.root, &path, outcome);
@@ -335,14 +365,11 @@ fn refuse_agent_flag(args: &InstallArgs) -> Result<(), CliError> {
 
 /// The hook manager that owns the git hooks of the root, if any. Husky keeps
 /// its hooks in `.husky/`, so the hook goes there and no step is needed.
-fn manager(root: &Path) -> Option<ManagerStep> {
+fn manager(root: &Path) -> Option<&'static str> {
     HOOK_MANAGERS
         .iter()
         .find(|(file, _)| root.join(file).exists())
-        .map(|&(_, manager)| ManagerStep {
-            manager,
-            command: MANAGER_COMMAND,
-        })
+        .map(|&(_, manager)| manager)
 }
 
 /// The path of the pre-commit hook: `.husky/pre-commit` with husky, else the
@@ -389,12 +416,15 @@ impl HooksReport {
 
     /// The path of the git hook, or `None` when a hook manager owns the git
     /// hooks. The report then holds the step for the manager.
-    fn git_hook(&mut self, root: &Path) -> Result<Option<PathBuf>, CliError> {
-        if let Some(step) = manager(root) {
-            self.manager_step = Some(step);
+    fn git_hook(&mut self, root: &Root) -> Result<Option<PathBuf>, CliError> {
+        if let Some(manager) = manager(&root.root) {
+            self.manager_step = Some(ManagerStep {
+                manager,
+                command: manager_command(&root.manifest),
+            });
             return Ok(None);
         }
-        git_hook_path(root).map(Some)
+        git_hook_path(&root.root).map(Some)
     }
 
     fn push(&mut self, root: &Path, path: &Path, outcome: Outcome) {
@@ -565,5 +595,19 @@ mod tests {
             );
             assert!(!script.contains("@@"), "{script}");
         }
+    }
+
+    #[test]
+    fn the_manager_command_names_a_manifest_below_the_root() {
+        assert_eq!(
+            manager_command(""),
+            "sh -c 'RUSTUP_AUTO_INSTALL=0 cargo-fallow hooks gate-runtime pre-commit; s=$?; [ \"$s\" -ne 1 ] || exit 1'"
+        );
+        assert!(manager_command("rust/Cargo.toml").starts_with(
+            "sh -c 'CARGO_FALLOW_GATE_MANIFEST=rust/Cargo.toml RUSTUP_AUTO_INSTALL=0 "
+        ));
+        assert!(manager_command("a b/Cargo.toml").starts_with(
+            "sh -c 'CARGO_FALLOW_GATE_MANIFEST='\\''a b/Cargo.toml'\\'' RUSTUP_AUTO_INSTALL=0 "
+        ));
     }
 }

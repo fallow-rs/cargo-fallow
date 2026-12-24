@@ -12,7 +12,7 @@ use ra_ap_syntax::{
 };
 
 use crate::attrs::plain_name;
-use crate::macro_modules::{folders, token_declarations};
+use crate::macro_modules::{DefinedModules, folders, token_declarations};
 use crate::modules::{ModuleDecl, normalize};
 use crate::parse::Edition;
 
@@ -39,6 +39,12 @@ pub struct Scan {
     /// The `.rs` literals in macro tokens, relative to the workspace root. A
     /// macro can give such a literal to an include call.
     pub credited: Vec<String>,
+    /// The module files that the macro definitions of the file can declare.
+    /// Each macro call in the place of an item gives them a folder.
+    pub defined: DefinedModules,
+    /// The inline modules around each macro call in the place of an item. Two
+    /// calls in one module give one entry.
+    pub calls: Vec<Vec<String>>,
     /// The reason when the syntax cannot tell each file that the file reaches.
     pub undecided: Option<&'static str>,
     /// True when the reason can reach the files of other packages too: a macro
@@ -133,11 +139,26 @@ pub fn scan(file: &ast::SourceFile, path: &str) -> Scan {
             continue;
         }
         walk.skip_subtree();
+        read_definition(&node, &mut found);
         scan_tokens(&node, folder, &mut found);
     }
     found.includes.sort();
     found.includes.dedup();
     found
+}
+
+/// Records the module declarations in the tokens of a macro definition. The
+/// tokens of its attributes declare nothing.
+fn read_definition(node: &SyntaxNode, found: &mut Scan) {
+    if !matches!(node.kind(), SyntaxKind::MACRO_RULES | SyntaxKind::MACRO_DEF) {
+        return;
+    }
+    let trees = node
+        .children()
+        .filter(|child| child.kind() == SyntaxKind::TOKEN_TREE);
+    for tree in trees {
+        found.defined.read(&tree, Edition::CURRENT);
+    }
 }
 
 /// True when a function or a block of the file declares a `mod name;`.
@@ -207,6 +228,9 @@ fn collect_declarations(
         let module = match item {
             ast::Item::Module(module) => module,
             ast::Item::MacroCall(call) => {
+                if !found.calls.contains(inline) {
+                    found.calls.push(inline.clone());
+                }
                 found.module_folders.extend(folders(&call, inline));
                 // The token scan reads the modules at the top level of the file.
                 if !inline.is_empty() {

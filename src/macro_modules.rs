@@ -526,6 +526,18 @@ impl DefinedModules {
             }
         }
     }
+
+    /// The declarations of `named` for a macro call in the inline modules
+    /// `inline` of its file.
+    pub fn at(&self, inline: &[String]) -> Vec<ModuleDecl> {
+        self.named
+            .iter()
+            .map(|decl| ModuleDecl {
+                inline_path: inline.iter().chain(&decl.inline_path).cloned().collect(),
+                ..decl.clone()
+            })
+            .collect()
+    }
 }
 
 /// True for a module with `#[cfg(test)]` on it or `#![cfg(test)]` in it.

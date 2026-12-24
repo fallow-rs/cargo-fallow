@@ -541,6 +541,41 @@ fn macro_from_another_member_that_declares_a_module_skips_each_package() {
     assert_eq!(skipped, ["app", "macros"]);
 }
 
+/// rustc looks for the file of `mod imp;` in the module folder of the macro
+/// call, not in the folder of the macro definition.
+#[test]
+fn a_module_that_a_macro_of_another_file_declares_counts() {
+    let dir = workspace(
+        "",
+        &[
+            (
+                "app/src/lib.rs",
+                "#[macro_use]\nmod macros;\nmodules!();\nmod outer { modules!(); }\n",
+            ),
+            (
+                "app/src/macros.rs",
+                "macro_rules! modules {\n    () => { mod imp; };\n}\n",
+            ),
+            ("app/src/imp.rs", "mod deep;\n"),
+            ("app/src/imp/deep.rs", ""),
+            ("app/src/outer/imp.rs", ""),
+            ("app/src/orphan.rs", ""),
+            ("app/src/imp/orphan.rs", ""),
+            ("app/src/outer/orphan.rs", ""),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        paths(&report),
+        set(&[
+            "app/src/imp/orphan.rs",
+            "app/src/orphan.rs",
+            "app/src/outer/orphan.rs"
+        ]),
+        "{report}"
+    );
+}
+
 #[test]
 fn macro_module_forms_that_the_scan_cannot_follow_give_credit() {
     // Each case: the code, and the files that stay unused.

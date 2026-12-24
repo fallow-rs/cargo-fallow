@@ -2,7 +2,7 @@
 //!
 //! The walk starts at each target root and follows the `mod` declarations,
 //! the `#[path]` attributes, the `path` values in `cfg_attr` attributes, the
-//! `mod name;` tokens in macro calls, the `automod::dir!` calls and the literal
+//! `mod name;` tokens in macro calls and in macro definitions, the `automod::dir!` calls and the literal
 //! `include!`, `include_str!` and `include_bytes!` calls. A file that the walk
 //! does not reach is unused. These limits keep a guess from giving a finding:
 //!
@@ -38,8 +38,8 @@ use crate::error::CliError;
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::RustGateName as Gate;
 use crate::gates::parse_edition;
-use crate::macro_modules::folder_files;
-use crate::modules::{TargetRoot, normalize, walk};
+use crate::macro_modules::{DefinedModules, folder_files};
+use crate::modules::{TargetRoot, Walk, normalize, walk};
 use crate::parse::with_parsed;
 use crate::render::{Progress, printable};
 use crate::scope::Scope;
@@ -283,7 +283,7 @@ fn reach(
     root: &Path,
     workspace: &Workspace,
     packages: &Packages<'_>,
-    mut scans: FileScans,
+    scans: FileScans,
 ) -> Reached {
     let roots: Vec<TargetRoot> = workspace
         .members
@@ -297,18 +297,7 @@ fn reach(
         .collect();
     let mut skipped = BTreeMap::new();
     let mut files: BTreeSet<String> = BTreeSet::new();
-    let walked = walk(root, &roots, |visit| {
-        // A scan from an earlier parse needs no read of the file.
-        let found = match scans.remove(&(visit.path.clone(), visit.edition)) {
-            Some(found) => found,
-            None => scan_text(root, &visit.path, visit.edition)?,
-        };
-        let mut modules = found.modules.clone();
-        for folder in &found.module_folders {
-            modules.extend(folder_files(root, visit, folder));
-        }
-        Ok(((visit.path.clone(), found), modules))
-    });
+    let walked = walk_modules(root, &roots, scans);
     let mut workspace_wide = None;
     for (path, found) in &walked.files {
         files.insert(path.clone());
@@ -347,6 +336,43 @@ fn reach(
         }
     }
     Reached { files, skipped }
+}
+
+/// Walks the module trees. The first walk finds the macro definitions. While a
+/// walk finds a new one, the next walk resolves each definition at each macro
+/// call. The number of definitions only grows, so the loop ends.
+fn walk_modules(root: &Path, roots: &[TargetRoot], mut scans: FileScans) -> Walk<(String, Scan)> {
+    let mut defined = DefinedModules::default();
+    loop {
+        let walked = walk(root, roots, |visit| {
+            // A stored scan needs no read of the file.
+            let key = (visit.path.clone(), visit.edition);
+            let found = match scans.get(&key) {
+                Some(found) => found.clone(),
+                None => {
+                    let found = scan_text(root, &visit.path, visit.edition)?;
+                    scans.insert(key, found.clone());
+                    found
+                }
+            };
+            let mut modules = found.modules.clone();
+            for folder in &found.module_folders {
+                modules.extend(folder_files(root, visit, folder));
+            }
+            for inline in &found.calls {
+                modules.extend(defined.at(inline));
+            }
+            Ok(((visit.path.clone(), found), modules))
+        });
+        let mut all = DefinedModules::default();
+        for (_, found) in &walked.files {
+            all.merge(&found.defined);
+        }
+        if all.named.len() == defined.named.len() {
+            return walked;
+        }
+        defined = all;
+    }
 }
 
 /// The scan of one file from its text.

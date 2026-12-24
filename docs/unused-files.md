@@ -17,6 +17,9 @@ files. A file that the command gets to is a used file:
 
 - a `mod name;` item, also in an inline module and in the tokens of a macro
   call such as `cfg_if!`,
+- a `mod name;` item in the body of a macro that the workspace defines. The
+  command does not expand the macro. Each macro call in the place of an item can
+  thus add the file, when the file exists,
 - an `automod::dir!` call, which declares a module for each file in the
   module folder of the call. The command knows the call only with the
   `automod::` path,

@@ -24,14 +24,16 @@ pub mod precise;
 pub mod report;
 pub mod trace;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::graph::credits::{Credits, Site};
-use crate::graph::extract::{Binding, ItemFlags, ItemKind, Origin, RefKind, Vis};
+use crate::graph::extract::{Binding, ItemFlags, ItemKind, Origin, Vis};
+use crate::graph::gaps::{Gap, GapKind};
 use crate::graph::resolve::{Class, Credit, Resolver};
-use crate::graph::{CrateKind, Graph, Import, ItemId, ModuleId};
+use crate::graph::{CrateId, CrateKind, Graph, Import, ItemId, ModuleId};
 
 /// The options of the check.
 #[derive(Debug, Clone, Default)]
@@ -115,10 +117,9 @@ pub struct Analysis {
     /// or in a consumer workspace. rust-analyzer does not see such code, so
     /// `--precise` mode does not decide these items. Sorted.
     pub cfg_used: Vec<ItemId>,
-    /// The undecided candidates that code the graph cannot read can use: the
-    /// output of an `include!` with a path that is not a literal, for example
-    /// a file in `OUT_DIR`. rust-analyzer does not search those files either,
-    /// so `--precise` mode does not decide these candidates. Sorted.
+    /// The undecided candidates that code in a gap of the graph can use.
+    /// rust-analyzer does not decide these candidates in `--precise` mode.
+    /// Sorted.
     pub opaque: Vec<Finding>,
 }
 
@@ -266,7 +267,7 @@ pub fn analyze(graph: &Graph, options: &Options) -> Analysis {
         cfg_used,
         opaque: Vec::new(),
     };
-    hold_opaque(graph, options, &mut analysis);
+    hold_opaque(graph, options, &credits, &mut analysis);
     // A crate of a consumer workspace is not part of the workspace, so it
     // gets no finding.
     let own = |finding: &Finding| !graph.crates[graph.items[finding.item].krate].consumer;
@@ -294,73 +295,250 @@ pub fn skip_generated(graph: &Graph, analysis: &mut Analysis) {
     analysis.opaque.retain(keep);
 }
 
-/// How far code that the graph cannot read reaches into a crate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How far code that the graph does not have reaches into a crate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Reach {
+    /// The code can have a value of the crate, so it can use each `pub`
+    /// member: a field, a method or a variant.
+    Members,
     /// The code can name each `pub` item of the crate.
     Public,
     /// The code is in the crate, so it can name each item.
     All,
 }
 
-/// The crates that code from an `include!` with a path that the graph cannot
-/// read can name. The code is in the crate of the call, so that crate is open
-/// for each kind. The code can name the `pub` items of each dependency. When
-/// the package has a build script, the generated code can name only the crates
-/// that the build script text names as `name::`, as in the `deps` check.
-fn opaque_crates(graph: &Graph, options: &Options) -> FxHashMap<usize, Reach> {
-    let including: FxHashSet<usize> = graph
-        .refs
-        .iter()
-        .filter(|reference| matches!(&reference.kind, RefKind::Macro(name) if name == "include"))
-        .map(|reference| reference.krate)
-        .collect();
+impl Reach {
+    /// True when the code can make `finding` wrong.
+    fn holds(self, graph: &Graph, finding: &Finding) -> bool {
+        let restricted = finding.kind == FindingKind::UnnecessaryRestricted;
+        match self {
+            Self::All => true,
+            Self::Public => !restricted,
+            Self::Members => !restricted && graph.items[finding.item].parent.is_some(),
+        }
+    }
+}
+
+/// The crates that the code of a gap can name, with the reach of that code.
+///
+/// An unread file and a direct `include!` call open their own crate for each
+/// kind. A macro call opens its own crate only when its module has other code,
+/// the build script writes a crate-local path or the package has no build
+/// script. The code can name the `pub` items of each dependency. When the
+/// package has a build script, the code of an `include!` or macro call can name
+/// only the crates that the build script text names as `name::`, as in the
+/// `deps` check. Other code can also have a value of an indirect dependency.
+fn opaque_crates(graph: &Graph, options: &Options) -> FxHashMap<CrateId, Reach> {
     let mut open = FxHashMap::default();
-    if including.is_empty() {
+    if graph.gaps.is_empty() {
         return open;
     }
     let generated = crate::deps::usage::build_script_names(graph, &options.root);
-    for krate in including {
-        open.insert(krate, Reach::All);
-        let entry = &graph.crates[krate];
-        let names = generated.get(&entry.package);
+    let build_gaps: FxHashSet<&str> = graph
+        .gaps
+        .iter()
+        .filter(|gap| graph.crates[gap.krate].kind == CrateKind::Build)
+        .map(|gap| graph.crates[gap.krate].package.as_str())
+        .collect();
+    let shared = named_modules(graph);
+    for gap in &graph.gaps {
+        let entry = &graph.crates[gap.krate];
+        let names = match gap.kind {
+            GapKind::UnreadFile => None,
+            GapKind::OpaqueInclude | GapKind::MacroInclude => (!build_gaps
+                .contains(entry.package.as_str()))
+            .then(|| generated.get(&entry.package))
+            .flatten(),
+        };
+        if !apart(gap, names, &shared) {
+            raise(&mut open, gap.krate, Reach::All);
+        }
         for dependency in &entry.externs {
-            let Some(target) = dependency.target else {
-                continue;
-            };
-            if names.is_none_or(|names| names.contains(&dependency.name)) {
-                open.entry(target).or_insert(Reach::Public);
+            if let Some(target) = dependency.target
+                && names.is_none_or(|names| names.contains(&dependency.name))
+            {
+                raise(&mut open, target, Reach::Public);
             }
+        }
+        if names.is_none() {
+            open_members(graph, gap.krate, &mut open);
         }
     }
     open
 }
 
+/// The modules with an item other than a module declaration, an import, or a
+/// child module that has one. Included code in such a module can use those
+/// names without a crate-local path.
+fn named_modules(graph: &Graph) -> FxHashSet<ModuleId> {
+    let mut named: FxHashSet<ModuleId> = graph
+        .items
+        .iter()
+        .filter(|item| item.kind != ItemKind::Module)
+        .map(|item| item.module)
+        .chain(graph.imports.iter().map(|import| import.module))
+        .collect();
+    let mut waiting: Vec<ModuleId> = named.iter().copied().collect();
+    while let Some(module) = waiting.pop() {
+        if let Some(parent) = graph.modules[module].parent
+            && named.insert(parent)
+        {
+            waiting.push(parent);
+        }
+    }
+    named
+}
+
+/// True when the code behind a macro cannot name an item of its own crate. The
+/// code is alone in its module, and the build script writes no path of the
+/// crate. A direct `include!` call always opens its own crate.
+fn apart(gap: &Gap, names: Option<&BTreeSet<String>>, shared: &FxHashSet<ModuleId>) -> bool {
+    gap.kind == GapKind::MacroInclude
+        && gap.module.is_some_and(|module| !shared.contains(&module))
+        && names.is_some_and(|names| {
+            !["crate", "super", "self"]
+                .iter()
+                .any(|name| names.contains(*name))
+        })
+}
+
+/// The `mod` items that hold some of the macro calls of their crate, but not
+/// all. The code of another call can name such a module, because a generator
+/// can write a `super::` path from one of its files to another.
+fn generated_modules(graph: &Graph) -> FxHashSet<ItemId> {
+    let mut total: FxHashMap<CrateId, usize> = FxHashMap::default();
+    let mut calls: FxHashMap<ItemId, usize> = FxHashMap::default();
+    for gap in graph
+        .gaps
+        .iter()
+        .filter(|gap| gap.kind == GapKind::MacroInclude)
+    {
+        *total.entry(gap.krate).or_default() += 1;
+        let mut next = gap.module;
+        while let Some(module) = next.map(|id| &graph.modules[id]) {
+            if let Some(item) = module.item {
+                *calls.entry(item).or_default() += 1;
+            }
+            next = module.parent;
+        }
+    }
+    calls.retain(|item, count| *count < total[&graph.items[*item].krate]);
+    calls.into_keys().collect()
+}
+
+/// Records `reach` for `krate`, or keeps the known reach when it is wider.
+fn raise(open: &mut FxHashMap<CrateId, Reach>, krate: CrateId, reach: Reach) {
+    let known = open.entry(krate).or_insert(reach);
+    *known = reach.max(*known);
+}
+
+/// Opens the members of each crate that `krate` depends on, also through
+/// another crate. Code can use a member of a value without the crate name.
+/// Dev-dependencies of a dependency are skipped because `krate` cannot build
+/// against them.
+fn open_members(graph: &Graph, krate: CrateId, open: &mut FxHashMap<CrateId, Reach>) {
+    let mut seen = FxHashSet::default();
+    let mut waiting = vec![krate];
+    while let Some(next) = waiting.pop() {
+        for dependency in &graph.crates[next].externs {
+            if next != krate && dependency.dev {
+                continue;
+            }
+            if let Some(target) = dependency.target
+                && seen.insert(target)
+            {
+                raise(open, target, Reach::Members);
+                waiting.push(target);
+            }
+        }
+    }
+}
+
+/// The items that the signatures of `held` items name, also through other
+/// signatures. Narrowing such a type triggers `private_interfaces`.
+fn signature_targets(credits: &Credits, held: &[Finding]) -> FxHashSet<ItemId> {
+    let mut by_owner: FxHashMap<ItemId, Vec<ItemId>> = FxHashMap::default();
+    for credit in &credits.direct {
+        if credit.origin == Origin::Signature
+            && let Some(owner) = credit.owner
+        {
+            by_owner.entry(owner).or_default().push(credit.item);
+        }
+    }
+    for site in &credits.sites {
+        if site.credit.origin == Origin::Signature
+            && let Some(owner) = site.credit.owner
+        {
+            by_owner
+                .entry(owner)
+                .or_default()
+                .extend_from_slice(credits.targets(site));
+        }
+    }
+    let mut targets = FxHashSet::default();
+    let mut waiting: Vec<ItemId> = held.iter().map(|finding| finding.item).collect();
+    while let Some(owner) = waiting.pop() {
+        for &target in by_owner.get(&owner).into_iter().flatten() {
+            if targets.insert(target) {
+                waiting.push(target);
+            }
+        }
+    }
+    targets
+}
+
+/// Drops findings on shared files whose sibling instance was held, and appends
+/// them to `held`.
+fn hold_shared_files(graph: &Graph, kept: &mut Vec<Finding>, held: &mut Vec<Finding>) {
+    let before = kept.clone();
+    keep_shared_files(graph, kept);
+    let remaining: FxHashSet<Finding> = kept.iter().copied().collect();
+    held.extend(
+        before
+            .into_iter()
+            .filter(|finding| !remaining.contains(finding)),
+    );
+}
+
 /// Moves each finding that code the graph cannot read can make wrong to the
 /// undecided list, and records those candidates in [`Analysis::opaque`].
-fn hold_opaque(graph: &Graph, options: &Options, analysis: &mut Analysis) {
+fn hold_opaque(graph: &Graph, options: &Options, credits: &Credits, analysis: &mut Analysis) {
     let open = opaque_crates(graph, options);
-    if open.is_empty() {
+    let modules = generated_modules(graph);
+    if open.is_empty() && modules.is_empty() {
         return;
     }
-    let is_opaque = |finding: &Finding| match open.get(&graph.items[finding.item].krate) {
-        Some(Reach::All) => true,
-        Some(Reach::Public) => finding.kind != FindingKind::UnnecessaryRestricted,
-        None => false,
+    let is_opaque = |finding: &Finding| {
+        let named =
+            finding.kind != FindingKind::UnnecessaryPublic && modules.contains(&finding.item);
+        named
+            || open
+                .get(&graph.items[finding.item].krate)
+                .is_some_and(|reach| reach.holds(graph, finding))
     };
-    let (held, kept): (Vec<Finding>, Vec<Finding>) = analysis
+    let (mut held, mut kept): (Vec<Finding>, Vec<Finding>) = analysis
         .findings
         .drain(..)
         .partition(|finding| is_opaque(finding));
+    if !held.is_empty() {
+        let required = signature_targets(credits, &held);
+        let (sig_held, remaining): (Vec<Finding>, Vec<Finding>) = kept
+            .into_iter()
+            .partition(|finding| required.contains(&finding.item));
+        held.extend(sig_held);
+        kept = remaining;
+        hold_shared_files(graph, &mut kept, &mut held);
+    }
     analysis.findings = kept;
-    analysis.undecided.extend(held);
+    analysis.undecided.extend(held.iter().copied());
     analysis.undecided.sort();
     analysis.undecided.dedup();
+    let held_set: FxHashSet<Finding> = held.into_iter().collect();
     analysis.opaque = analysis
         .undecided
         .iter()
         .copied()
-        .filter(|finding| is_opaque(finding))
+        .filter(|finding| is_opaque(finding) || held_set.contains(finding))
         .collect();
 }
 

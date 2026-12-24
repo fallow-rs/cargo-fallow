@@ -61,8 +61,9 @@ pub struct TracedItem {
     pub is_used: bool,
     /// The finding kinds of the item in the fast mode.
     pub findings: Vec<&'static str>,
-    /// The finding kinds that only an untyped credit stops. `--precise` mode
-    /// decides them.
+    /// The finding kinds that only an untyped credit or a gap of the graph
+    /// stops. `--precise` mode does not decide a kind when `holds` has
+    /// `graph-gap`.
     pub undecided: Vec<&'static str>,
     /// The facts other than a use that keep the item or its visibility, for
     /// example `glob-reexport` or `trait-impl`.
@@ -359,7 +360,7 @@ fn holds_of(
         ),
         (
             opaque.iter().any(|finding| finding.item == item),
-            "opaque-include",
+            "graph-gap",
         ),
     ];
     facts
@@ -382,6 +383,9 @@ fn reason(
         None => {}
     }
     if let Some(kind) = undecided.first() {
+        if holds.contains(&"graph-gap") {
+            return format!("undecided {kind}: code that the graph does not have can use the item");
+        }
         return format!(
             "undecided {kind}: only an untyped credit keeps the item. Run `--precise` to decide it"
         );

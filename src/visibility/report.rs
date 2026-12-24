@@ -58,7 +58,8 @@ pub struct VisibilityReport {
     pub findings: Vec<FindingRow>,
     /// The candidates that only an untyped credit keeps: a method call, a field
     /// access, or a name in macro tokens or in an attribute. They are not
-    /// findings. `--precise` mode decides them.
+    /// findings. `--precise` mode decides them. It also has the candidates that
+    /// code in a gap of the graph can use, see `graph.gaps`.
     pub undecided: Vec<FindingRow>,
 }
 
@@ -74,6 +75,9 @@ pub struct Summary {
     pub unnecessary_restricted_visibility: usize,
     /// The undecided candidates.
     pub undecided: usize,
+    /// The undecided candidates that code in a gap can use. `--precise` mode
+    /// does not decide them.
+    pub held: usize,
 }
 
 /// The size of the graph.
@@ -90,8 +94,31 @@ pub struct GraphSummary {
     /// The files that a declaration reached but that did not parse. Their
     /// items and uses are not in the graph.
     pub skipped_files: Vec<SkippedRow>,
+    /// The code that the graph does not have.
+    pub gaps: Vec<GapRow>,
     /// The `.rs` files under the root folders that no declaration reached.
     pub unreached_files: u32,
+}
+
+/// Code of one crate that the graph does not have.
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+pub struct GapRow {
+    /// `unread-file`: a file that cannot be read or parsed. `opaque-include`:
+    /// an `include!` call whose file is not known or cannot be read.
+    /// `macro-include`: a call of a macro that adds the code of a file.
+    #[schemars(extend("enum" = ["unread-file", "opaque-include", "macro-include"]))]
+    pub kind: &'static str,
+    /// The package.
+    pub package: String,
+    /// The crate name.
+    #[serde(rename = "crate")]
+    pub krate: String,
+    /// The unread file or the file of the call.
+    pub path: String,
+    /// The line of the call. `None` for an unread file.
+    pub line: Option<u32>,
+    /// The reason.
+    pub reason: String,
 }
 
 /// One crate of the graph.
@@ -254,6 +281,7 @@ impl VisibilityReport {
         let undecided = rows(&analysis.undecided, false);
         let mut summary = Summary {
             undecided: undecided.len(),
+            held: analysis.opaque.len(),
             ..Summary::default()
         };
         for finding in &analysis.findings {
@@ -287,11 +315,22 @@ impl VisibilityReport {
                 items: graph.items.len(),
                 files: graph.files,
                 skipped_files: graph
-                    .skipped
-                    .iter()
+                    .unread_files()
                     .map(|file| SkippedRow {
                         path: file.path.clone(),
                         reason: file.reason.clone(),
+                    })
+                    .collect(),
+                gaps: graph
+                    .gaps
+                    .iter()
+                    .map(|gap| GapRow {
+                        kind: gap.kind.label(),
+                        package: graph.crates[gap.krate].package.clone(),
+                        krate: graph.crates[gap.krate].name.clone(),
+                        path: gap.path.clone(),
+                        line: gap.line,
+                        reason: gap.reason.clone(),
                     })
                     .collect(),
                 unreached_files: graph.unreached,
@@ -346,7 +385,8 @@ impl VisibilityReport {
             s.unnecessary_public,
             s.unnecessary_restricted_visibility
         );
-        if s.undecided > 0 {
+        let untyped = s.undecided - s.held;
+        if untyped > 0 {
             let hint = if self.precise.is_none() {
                 " Run with `--precise` to decide them."
             } else {
@@ -354,8 +394,15 @@ impl VisibilityReport {
             };
             let _ = writeln!(
                 text,
-                "{} candidates stay undecided, so they are not findings.{hint}",
-                s.undecided
+                "{untyped} candidates stay undecided, so they are not findings.{hint}"
+            );
+        }
+        if s.held > 0 {
+            let _ = writeln!(
+                text,
+                "{} candidates stay undecided, because code that the graph does not have can use \
+                 them. The JSON report lists that code in `graph.gaps`.",
+                s.held
             );
         }
         if let Some(precise) = &self.precise {

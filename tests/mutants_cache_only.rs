@@ -637,6 +637,21 @@ fn a_work_folder_in_the_workspace_is_refused() {
     assert_eq!(run.code, Some(2), "{}", run.stderr);
     assert_eq!(run.json()["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
 
+    // An empty TMPDIR resolves to the current folder.
+    let output = Command::cargo_bin("cargo-fallow")
+        .expect("the binary exists")
+        .current_dir(dir.path())
+        .env("MBX_DISABLE", "1")
+        .env("TMPDIR", "")
+        .env("CARGO", fake.program())
+        .args(["mutants", "--quiet", "--jobs", "2"])
+        .args(list)
+        .output()
+        .expect("the binary runs");
+    assert_eq!(output.status.code(), Some(2));
+    let json: Value = serde_json::from_slice(&output.stdout).expect("JSON error");
+    assert_eq!(json["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
+
     // The copy leaves out the target folder, so a folder below it is valid.
     let below = dir.path().join("target/work");
     let work_dir = ["--work-dir", below.to_str().expect("a UTF-8 path")];

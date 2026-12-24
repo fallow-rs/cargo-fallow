@@ -231,7 +231,10 @@ fn check_target_cache_target_overlap(
 /// holds itself. The copy leaves out the target folder, so a path below it is valid.
 /// With no `--work-dir`, the temporary folder of the system gets the same check.
 fn check_work_folder(work_dir: Option<&Path>, root: &Path, target: &Path) -> Result<(), CliError> {
-    let temporary = std::env::temp_dir();
+    let temporary = match std::env::temp_dir() {
+        path if path.as_os_str().is_empty() => PathBuf::from("."),
+        path => path,
+    };
     let (folder, name, help) = match work_dir {
         Some(path) => (
             path,
@@ -247,8 +250,11 @@ fn check_work_folder(work_dir: Option<&Path>, root: &Path, target: &Path) -> Res
     };
     let path = normalize_path(folder);
     let real_root = normalize_path(root);
-    let left_out = [real_root.join("target"), normalize_path(target)];
-    if !path.starts_with(&real_root) || left_out.iter().any(|out| path.starts_with(out)) {
+    let real_target = normalize_path(target);
+    let target_inside = real_target != real_root && real_target.starts_with(&real_root);
+    let in_default_target = path.starts_with(real_root.join("target"));
+    let in_custom_target = target_inside && path.starts_with(&real_target);
+    if !path.starts_with(&real_root) || in_default_target || in_custom_target {
         return Ok(());
     }
     Err(CliError::new(
@@ -998,6 +1004,18 @@ mod tests {
         assert!(
             check_target_cache_target_overlap(Some(&good_cache), &build).is_ok(),
             "cache"
+        );
+
+        // A target folder that equals or contains the workspace does not exempt paths
+        // inside the workspace, because copy_tree only skips entries below the root.
+        let work = ws.join("work");
+        assert!(
+            check_work_folder(Some(&work), &ws, &ws).is_err(),
+            "target equals workspace"
+        );
+        assert!(
+            check_work_folder(Some(&work), &ws, base.path()).is_err(),
+            "target contains workspace"
         );
     }
 }

@@ -527,11 +527,11 @@ mod tests {
 
     /// The modules, the declarations and the uses of the first macro call of
     /// `text`.
-    fn modules(text: &str) -> (MacroModules, Vec<ModuleDecl>, Option<String>) {
+    fn modules(text: &str) -> (MacroModules, Vec<ModuleDecl>, String) {
         let found = with_parsed(text, Edition::CURRENT, |file, _| {
             let call = file.syntax().descendants().find_map(ast::MacroCall::cast)?;
             let decls = token_declarations(&call, &[], Edition::CURRENT);
-            Some((token_modules(&call)?, decls, token_uses(&call)))
+            Some((token_modules(&call)?, decls, token_uses(&call)?))
         });
         match found {
             Ok(Some(found)) => found,
@@ -555,10 +555,7 @@ mod tests {
              pub mod outer { #![cfg(test)] mod inner; mod next; } mod last;"
         );
         assert_eq!(
-            uses.expect("uses")
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" "),
+            uses.split_whitespace().collect::<Vec<_>>().join(" "),
             "pub mod outer { #![cfg(test)] use b::c; }"
         );
         let names: Vec<&str> = found

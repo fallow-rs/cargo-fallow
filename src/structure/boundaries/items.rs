@@ -566,9 +566,10 @@ impl Context<'_> {
             let entry = &self.graph.modules[id];
             // The graph has no item for a module in macro tokens, and it does not know
             // the visibility of that module.
-            let public = entry.item.map_or(entry.parent.is_none(), |item| {
-                self.graph.items[item].vis == Vis::Public
-            });
+            let public = entry.item.map_or_else(
+                || entry.parent.is_none(),
+                |item| self.graph.items[item].vis == Vis::Public,
+            );
             if !public {
                 return false;
             }

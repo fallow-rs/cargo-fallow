@@ -971,6 +971,22 @@ fn an_unread_file_skips_the_package_that_declares_it() {
     }
 }
 
+/// A module file of an `include!` file is part of the package too.
+#[test]
+fn an_unread_module_of_an_included_file_skips_the_package() {
+    let dir = workspace(
+        &format!("[dependencies]\n{}", path_dep("alpha")),
+        &[
+            ("app/src/lib.rs", "include!(\"part/list.rs\");\n"),
+            ("app/src/part/list.rs", "mod deep;\n"),
+            ("app/src/part/deep.rs", &"(".repeat(20_000)),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(findings(&report), set(&[]));
+    assert_eq!(report["skipped"][0]["package"], "app");
+}
+
 #[test]
 fn human_and_sarif_forms_name_the_finding() {
     let dir = workspace(&format!("[dependencies]\n{}", path_dep("alpha")), &[]);

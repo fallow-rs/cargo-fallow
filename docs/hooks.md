@@ -41,7 +41,10 @@ For each shell command of the agent, the gate does these steps:
 
 1. It skips each command that is not a `git commit` or a `git push`. A
    command without the words `git` and `commit` or `push` does not start
-   `cargo-fallow`, unless it has a `\u` escape or a `$` after `git`. An
+   `cargo-fallow`, unless it has a `\u` escape or a `$` after `git`. The
+   script looks for these words only after the `command` key of the payload,
+   so the name of the session folder does not count. A description after the
+   command counts. An
    expansion after a common built-in subcommand such as `diff`, `log`, `show`
    or `status` is an argument, so `git diff "$BASE"` is not a write. An
    expansion still starts the check in the subcommand position (`git $SUB`),
@@ -87,6 +90,12 @@ The gate keeps the commit open, with one line on stderr, in these cases:
 
 The gate needs bash. On Windows, use Git Bash or WSL.
 
+The script needs LF line ends. With CRLF line ends, bash can stop with a syntax
+error, and the harness then blocks each shell command. When git writes CRLF
+files in a checkout (`core.autocrlf=true`), add `*.sh text eol=lf` to
+`.gitattributes`. Then run `cargo fallow hooks install --target agent` again: it
+writes the script with LF line ends.
+
 On a workspace of about 1800 `.rs` files, a release build took 34 seconds for
 the first check of a commit (the base commit and the work tree), and 17
 seconds for a retry with the cache. The Claude Code handler has a timeout of
@@ -111,7 +120,8 @@ dirty.
 
 Each generated script holds a checksum. `hooks install` replaces a script
 whose checksum matches. A script that someone edited stays: `install` exits 2,
-and `uninstall` keeps it. Give `--force` to replace or remove it.
+and `uninstall` keeps it. Give `--force` to replace or remove it. CRLF line
+ends are not an edit.
 
 ## The git pre-commit hook
 

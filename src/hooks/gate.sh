@@ -40,20 +40,36 @@ gate_skip() {
 
 # The hook runs on each shell command. A command that holds no `git` word with
 # a later `commit`, `push` or expansion cannot be a git write, so the gate
-# stops here. A command without `g`, `i` and `t` starts no process. Else `tr`
-# drops the quote and escape characters, so `g''it commit` still goes on. A
-# pattern substitution of bash 3.2 takes minutes on a large payload, so the
-# gate does not use one. A JSON `\u` escape can hide a word, so such a payload
-# always goes on.
+# stops here. The payload also holds the session folder, and a folder name such
+# as `github` holds `git`. So the gate reads only the text after the first
+# `"command"` key. The key of the shell command is never before that one, so
+# the text holds the complete command in each order of the fields. The cut is
+# slow for a key far into a large payload. When the first 4096 characters hold
+# no key, the gate reads the complete payload.
+#
+# A text without `g`, `i` and `t` starts no process. Else `tr` drops the quote
+# and escape characters, so `g''it commit` still goes on. A pattern
+# substitution of bash 3.2 takes minutes on a large payload, so the gate does
+# not use one. A JSON `\u` escape can hide a word, so such a payload always
+# goes on.
+KEY='"command"'
+TEXT="$INPUT"
+case "${INPUT:0:4096}" in
+  *"$KEY"*) TEXT="${INPUT#*"$KEY"}" ;;
+esac
 case "$INPUT" in
   *'\u'*) ;;
-  *g*i*t*)
-    case "$(printf '%s' "$INPUT" | tr -d "'\"\\\\")" in
-      *git*commit* | *git*push* | *git*'$'*) ;;
+  *)
+    case "$TEXT" in
+      *g*i*t*)
+        case "$(printf '%s' "$TEXT" | tr -d "'\"\\\\")" in
+          *git*commit* | *git*push* | *git*'$'*) ;;
+          *) gate_skip ;;
+        esac
+        ;;
       *) gate_skip ;;
     esac
     ;;
-  *) gate_skip ;;
 esac
 
 BIN="${CARGO_FALLOW_GATE_BIN:-}"

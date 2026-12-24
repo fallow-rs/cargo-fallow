@@ -112,6 +112,12 @@ cargo fallow fix --yes --only visibility   # only the visibility edits
   (`compiler_error`, `compiler_warning`, `load_error`, `build_fails_before`
   or `all_features_fail_before`) and the message in `diagnostic`. When the check fails and no message names a file of an edit,
   the command exits 2 with the compiler errors.
+- When another process changes an edited file during the check, for example an
+  editor that saves it, the command leaves that file as it is. After a failed
+  check, it writes back the other files, names the changed file in `help` and
+  exits 2. Undo the edits of the command in that file by hand. After a check
+  that passes, the command does not format a changed file. When a file changes
+  before its edit, the command stops with no edit in that file.
 - `cargo check` builds for one platform. It does not build code under a `cfg`
   for another platform, and it does not build doc tests. An edit can break
   such code. After `fix`, run the tests on each platform, or use `--dry-run`

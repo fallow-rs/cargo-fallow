@@ -206,6 +206,11 @@ pub fn section(
             });
         }
     }
+    // Most runs have no finding, so only a run with one asks the file system.
+    if !findings.is_empty() {
+        let real = real_files(root, &reached.files);
+        findings.retain(|finding| !real.contains(&finding.path));
+    }
     let summary = Summary {
         packages: workspace.members.len(),
         files: candidates.len(),
@@ -336,6 +341,19 @@ fn reach(
         }
     }
     Reached { files, skipped }
+}
+
+/// The real places of the reached files. A reached file can be a symbolic link,
+/// and the compiler then reads the file behind it.
+fn real_files(root: &Path, files: &BTreeSet<String>) -> BTreeSet<String> {
+    let Ok(base) = fs::canonicalize(root) else {
+        return BTreeSet::new();
+    };
+    files
+        .iter()
+        .filter_map(|path| fs::canonicalize(root.join(path)).ok())
+        .filter_map(|real| normalize(real.strip_prefix(&base).ok()?))
+        .collect()
 }
 
 /// Walks the module trees. The first walk finds the macro definitions. While a

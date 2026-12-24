@@ -26,6 +26,7 @@ files. A file that the command gets to is a used file:
 - a `#[path = "..."]` attribute or a `path` value in a `cfg_attr` attribute,
   also on an inline module, where the value is the folder of the modules in
   it,
+- the file behind a used symbolic link,
 - a literal `include!`, `include_str!` or `include_bytes!` call,
 - a Cargo target: a library, a binary, a test, a benchmark, an example or a
   build script.

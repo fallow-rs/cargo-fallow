@@ -711,3 +711,33 @@ fn an_error_of_files_comes_after_an_error_of_boundaries_in_check() {
     let message = report["message"].as_str().unwrap_or_default();
     assert!(message.contains("fallow.boundaries"), "{message}");
 }
+
+/// A package can compile a file of another package through a symbolic link.
+#[cfg(unix)]
+#[test]
+fn a_file_that_a_used_link_points_to_counts() {
+    let dir = workspace(
+        "",
+        &[
+            ("app/src/lib.rs", "mod shared;\n"),
+            ("base/src/lib.rs", ""),
+            ("base/src/shared.rs", ""),
+            ("base/src/orphan.rs", ""),
+            (
+                "base/Cargo.toml",
+                "[package]\nname = \"base\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+            ),
+            (
+                "Cargo.toml",
+                "[workspace]\nmembers = [\"app\", \"base\"]\nresolver = \"3\"\n",
+            ),
+        ],
+    );
+    std::os::unix::fs::symlink(
+        "../../base/src/shared.rs",
+        dir.path().join("app/src/shared.rs"),
+    )
+    .expect("create a symlink");
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&["base/src/orphan.rs"]), "{report}");
+}

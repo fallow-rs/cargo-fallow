@@ -133,13 +133,14 @@ pub fn scan(file: &ast::SourceFile, path: &str) -> Scan {
     // parse, so the scan reads only
     // the tokens of these nodes. A file that a generator wrote can have
     // millions of other tokens.
+    let mut docs = String::new();
     let mut walk = file.syntax().preorder();
     while let Some(event) = walk.next() {
         let WalkEvent::Enter(node) = event else {
             continue;
         };
         if let Some(comment) = ast::DocComment::cast(node.clone()) {
-            doc_includes(comment.text_with_markers(), folder, &mut found);
+            push_doc(&mut docs, comment.text_with_markers());
             continue;
         }
         if !is_macro_like(&node) {
@@ -148,7 +149,7 @@ pub fn scan(file: &ast::SourceFile, path: &str) -> Scan {
         walk.skip_subtree();
         // The doc comments of a macro item are nodes in the skipped tree.
         for comment in node.children().filter_map(ast::DocComment::cast) {
-            doc_includes(comment.text_with_markers(), folder, &mut found);
+            push_doc(&mut docs, comment.text_with_markers());
         }
         read_definition(&node, &mut found);
         let workspace_wide = found.workspace_wide;
@@ -157,6 +158,9 @@ pub fn scan(file: &ast::SourceFile, path: &str) -> Scan {
         if ast::MacroRules::cast(node).is_some_and(|rules| !is_exported(&rules)) {
             found.workspace_wide = workspace_wide;
         }
+    }
+    if !docs.is_empty() {
+        doc_includes(&docs, folder, &mut found);
     }
     found.includes.sort();
     found.includes.dedup();
@@ -181,11 +185,34 @@ fn read_definition(node: &SyntaxNode, found: &mut Scan) {
         .children()
         .filter(|child| child.kind() == SyntaxKind::TOKEN_TREE);
     for tree in trees {
-        found.defined.read(&tree, Edition::CURRENT);
+        // Edition 2021 accepts both `r#` identifiers and pre-2024 identifiers
+        // such as `gen`, while edition 2024 keywords were already lexed out.
+        found.defined.read(&tree, Edition::Edition2021);
     }
 }
 
-/// Records the literal include calls in one doc comment. The scan does not look
+/// Appends the body of one doc comment to `docs` without its comment markers,
+/// so a multi-line include call across `///` lines stays contiguous.
+fn push_doc(docs: &mut String, text: &str) {
+    let body = text
+        .strip_prefix("///")
+        .or_else(|| text.strip_prefix("//!"))
+        .or_else(|| {
+            text.strip_prefix("/**")
+                .and_then(|rest| rest.strip_suffix("*/"))
+        })
+        .or_else(|| {
+            text.strip_prefix("/*!")
+                .and_then(|rest| rest.strip_suffix("*/"))
+        })
+        .unwrap_or(text)
+        .trim_start();
+    let body = body.strip_prefix("# ").unwrap_or(body);
+    docs.push_str(body);
+    docs.push('\n');
+}
+
+/// Records the literal include calls in doc comments. The scan does not look
 /// for the start of a code block, so a call in other text counts too.
 fn doc_includes(comment: &str, folder: &Path, found: &mut Scan) {
     for name in INCLUDE_MACROS {
@@ -197,11 +224,19 @@ fn doc_includes(comment: &str, folder: &Path, found: &mut Scan) {
     }
 }
 
-/// The string literal of a macro call. `rest` starts after the macro name.
+/// The string literal of a macro call, including raw strings. `rest` starts
+/// after the macro name.
 fn call_literal(rest: &str) -> Option<&str> {
     let rest = rest.strip_prefix('!')?.trim_start();
     let rest = rest.strip_prefix(['(', '[', '{'])?.trim_start();
-    Some(rest.strip_prefix('"')?.split_once('"')?.0)
+    if let Some(rest) = rest.strip_prefix('"') {
+        return Some(rest.split_once('"')?.0);
+    }
+    let rest = rest.strip_prefix('r')?;
+    let hashes = rest.bytes().take_while(|&byte| byte == b'#').count();
+    let rest = rest[hashes..].strip_prefix('"')?;
+    let end = format!("\"{}", "#".repeat(hashes));
+    Some(rest.split_once(&end)?.0)
 }
 
 /// True when a function or a block of the file declares a `mod name;`.
@@ -277,7 +312,7 @@ fn collect_declarations(
                 found.module_folders.extend(folders(&call, inline));
                 // The token scan reads the modules at the top level of the file.
                 if !inline.is_empty() {
-                    let nested = token_declarations(&call, inline, Edition::CURRENT);
+                    let nested = token_declarations(&call, inline, Edition::Edition2021);
                     found.modules.extend(nested);
                 }
                 continue;

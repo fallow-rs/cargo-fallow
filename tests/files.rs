@@ -635,6 +635,102 @@ fn a_module_that_a_macro_of_another_file_declares_counts() {
     );
 }
 
+/// A `#[path]` inside a macro definition must neither loop nor hide the real
+/// child modules of an unrelated file.
+#[test]
+fn a_macro_path_attribute_does_not_loop_or_hide_other_modules() {
+    let dir = workspace(
+        "",
+        &[
+            (
+                "app/src/lib.rs",
+                "#[macro_use]\nmod x;\npub mod net;\npub mod unix;\nn!();\n",
+            ),
+            ("app/src/x.rs", "#[macro_use]\nmod defs;\n"),
+            (
+                "app/src/x/defs.rs",
+                "macro_rules! n { () => { #[path = \"x.rs\"] mod y; }; }\n",
+            ),
+            (
+                "app/src/net/mod.rs",
+                "macro_rules! m { () => { #[path = \"unix.rs\"] mod imp; }; }\n\
+                 m!();\n#[path = \"../unix/shared.rs\"]\nmod shared;\n",
+            ),
+            ("app/src/net/unix.rs", ""),
+            ("app/src/unix.rs", "mod signal;\n"),
+            ("app/src/unix/signal.rs", ""),
+            ("app/src/unix/shared.rs", ""),
+            ("app/src/orphan.rs", ""),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&["app/src/orphan.rs"]), "{report}");
+}
+
+/// A non-exported macro in a file shared across packages via `#[path]` skips
+/// every package that compiles that file.
+#[test]
+fn a_private_macro_in_a_shared_file_skips_each_package_that_compiles_it() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    write(
+        dir.path(),
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\", \"base\"]\nresolver = \"3\"\n",
+    );
+    for name in ["app", "base"] {
+        write(
+            dir.path(),
+            &format!("{name}/Cargo.toml"),
+            &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+        );
+    }
+    write(dir.path(), "base/src/lib.rs", "#[macro_use]\nmod macros;\n");
+    write(
+        dir.path(),
+        "base/src/macros.rs",
+        "macro_rules! m { ($n:ident) => { mod $n; } }\n",
+    );
+    write(
+        dir.path(),
+        "app/src/lib.rs",
+        "#[macro_use]\n#[path = \"../../base/src/macros.rs\"]\nmod macros;\nm!(foo);\n",
+    );
+    write(dir.path(), "app/src/foo.rs", "");
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&[]), "{report}");
+    let skipped: Vec<&str> = report["summary"]["skipped_packages"]
+        .as_array()
+        .expect("skipped_packages is an array")
+        .iter()
+        .filter_map(|entry| entry["package"].as_str())
+        .collect();
+    assert_eq!(skipped, ["app", "base"]);
+}
+
+/// A macro definition in an edition 2021 crate can declare `mod gen;`.
+#[test]
+fn a_macro_definition_in_edition_2021_declares_mod_gen() {
+    let dir = workspace(
+        "",
+        &[
+            ("app/src/lib.rs", "#[macro_use]\nmod macros;\nmodules!();\n"),
+            (
+                "app/src/macros.rs",
+                "macro_rules! modules { () => { mod gen; }; }\n",
+            ),
+            ("app/src/gen.rs", ""),
+            ("app/src/orphan.rs", ""),
+        ],
+    );
+    write(
+        dir.path(),
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&["app/src/orphan.rs"]), "{report}");
+}
+
 #[test]
 fn macro_module_forms_that_the_scan_cannot_follow_give_credit() {
     // Each case: the code, and the files that stay unused.
@@ -782,6 +878,7 @@ fn a_file_that_a_doc_test_includes_counts() {
                 "app/src/lib.rs",
                 "mod sub;\n/// ```\n/// # include!(\"setup.rs\");\n/// ```\npub fn f() {}\n\
                  /// ```\n/// include!(\"rules.rs\");\n/// ```\n#[macro_export]\nmacro_rules! m { () => {}; }\n\
+                 /// ```\n/// include!(\n///     \"multi.rs\"\n/// );\n/// include!(r\"raw.rs\");\n/// ```\npub fn h() {}\n\
                  /// Before, the code was `include!(\"old/gone.rs\")`.\npub fn g() {}\n",
             ),
             (
@@ -789,8 +886,11 @@ fn a_file_that_a_doc_test_includes_counts() {
                 "//! ```\n//! include!(\"inner.rs\");\n//! ```\n",
             ),
             ("app/src/setup.rs", "include!(\"more.rs\");\n"),
+            ("app/src/more.rs", "include!(\"deep.rs\");\n"),
+            ("app/src/deep.rs", ""),
+            ("app/src/multi.rs", ""),
+            ("app/src/raw.rs", ""),
             ("app/src/inner.rs", ""),
-            ("app/src/more.rs", ""),
             ("app/src/rules.rs", ""),
             ("app/src/old/input.rs", ""),
             ("app/src/orphan.rs", ""),

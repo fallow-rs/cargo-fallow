@@ -22,7 +22,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::graph::credits::{Credits, NameFilter, Scope, Site};
 use crate::graph::expansion::{Expansion, expansions};
 use crate::graph::extract::{ALL_FIELDS, Binding, ItemKind, Origin, RefKind};
-use crate::graph::{CrateId, Extern, Graph, Item, ItemId, ModuleId};
+use crate::graph::{CrateId, Extern, Graph, ImportScope, Item, ItemId, ModuleId};
 use crate::parse::Edition;
 
 /// The names that resolve outside the workspace when no item has them.
@@ -1316,10 +1316,27 @@ impl<'g> Resolver<'g> {
                 })
             })
             .collect();
+        if found.is_empty() && !doc {
+            found = self.crate_aliases(krate, name);
+        }
         if found.is_empty() && OUTSIDE_ROOTS.contains(&name) {
             found.push(Target::Outside);
         }
         found
+    }
+
+    /// The targets of an `extern crate name as alias;` item in the root module
+    /// of the crate. A documentation test is another crate, so it cannot use
+    /// the alias.
+    fn crate_aliases(&self, krate: CrateId, alias: &str) -> Vec<Target> {
+        let root = self.graph.crates[krate].root_module;
+        self.named
+            .get(&(root, alias))
+            .into_iter()
+            .flatten()
+            .filter(|&&index| self.graph.imports[index].scope == ImportScope::Crate)
+            .flat_map(|&index| self.import_targets(index))
+            .collect()
     }
 
     fn module_of(&self, target: Target) -> Option<ModuleId> {

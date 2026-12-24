@@ -438,3 +438,28 @@ fn a_path_through_a_glob_reexport_needs_the_item_visible_there() {
     let (found, _) = findings(&dir, &[]);
     assert_eq!(found, set(&["unnecessary-restricted-visibility imp::own"]));
 }
+
+/// An `extern crate` item in the root module gives its alias to each module of
+/// the crate.
+#[test]
+fn an_alias_of_a_crate_is_in_scope_in_each_module() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        ("base/src/lib.rs", "pub fn go() {}\npub fn idle() {}\n"),
+        (
+            "mid/src/lib.rs",
+            "extern crate base as bb;\nextern crate self as me;\n\
+             mod inner { pub(crate) fn helper() {} pub(crate) fn again() {} pub(crate) fn unused() {} }\n\
+             mod user { pub(crate) fn call() { bb::go(); me::inner::helper(); ::me::inner::again(); } }\n\
+             pub fn run() { user::call(); }\n",
+        ),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&[
+            "dead-public idle",
+            "unnecessary-restricted-visibility inner::unused",
+        ])
+    );
+}

@@ -262,7 +262,7 @@ fn install_parts(args: &InstallArgs, dry_run: bool) -> Result<AgentReport, CliEr
         for &harness in &harnesses {
             let relative = skill_path(harness);
             let path = settings::safe_path(&root.root, &relative).map_err(file_error)?;
-            let outcome = files::install_script(&path, &text, SKILL_MARKER, args.force, dry_run)
+            let outcome = files::install_text(&path, &text, SKILL_MARKER, args.force, dry_run)
                 .map_err(file_error)?;
             report.push(&root.root, &relative, outcome);
         }

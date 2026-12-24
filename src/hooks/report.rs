@@ -11,6 +11,7 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use crate::check::report::CheckReport;
+use crate::fsio::Mode;
 use crate::section::pretty;
 
 /// The variable that moves the report. A relative path is relative to the
@@ -90,9 +91,7 @@ fn write_no_follow(root: &Path, relative: &Path, text: &str) -> io::Result<PathB
     if !relative.is_absolute() {
         refuse_links(root, relative)?;
     }
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    file.write_all(text.as_bytes())?;
-    file.persist(&path).map_err(|err| err.error)?;
+    crate::fsio::write_owned(&path, text.as_bytes(), Mode::Keep)?;
     Ok(path)
 }
 

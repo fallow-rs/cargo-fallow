@@ -18,13 +18,13 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::baseline::Loaded;
 use crate::check;
 use crate::diff::git;
+use crate::fsio::Mode;
 use crate::report::TOOL_VERSION;
 
 /// The folder of the cache in the git folder.
@@ -90,9 +90,7 @@ fn absolute(root: &Path, path: &str) -> PathBuf {
 /// [`KEPT_CACHES`].
 fn keep(dir: &Path, cache: &Path, text: &str) -> std::io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
-    let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    file.write_all(text.as_bytes())?;
-    file.persist(cache).map_err(|err| err.error)?;
+    crate::fsio::write_owned(cache, text.as_bytes(), Mode::Keep)?;
     let mut caches: Vec<(std::time::SystemTime, PathBuf)> = fs::read_dir(dir)?
         .flatten()
         .map(|entry| entry.path())

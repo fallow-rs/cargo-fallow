@@ -13,6 +13,8 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use crate::fsio::Mode;
+
 /// The prefix of the checksum line of a script.
 const CHECKSUM_PREFIX: &str = "# Checksum: ";
 
@@ -159,11 +161,8 @@ pub fn install_script(
         fs::create_dir_all(parent).map_err(|err| write_error(parent, &err))?;
     }
     // A link at the path is replaced, not followed.
-    if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        fs::remove_file(path).map_err(|err| write_error(path, &err))?;
-    }
-    fs::write(path, content).map_err(|err| write_error(path, &err))?;
-    set_executable(path).map_err(|err| write_error(path, &err))?;
+    crate::fsio::write_owned(path, content.as_bytes(), Mode::Executable)
+        .map_err(|err| write_error(path, &err))?;
     Ok(outcome)
 }
 
@@ -195,21 +194,6 @@ pub fn read_error(path: &Path, err: &io::Error) -> String {
 /// The message of a failed write.
 pub fn write_error(path: &Path, err: &io::Error) -> String {
     format!("cannot write {}: {err}", path.display())
-}
-
-#[cfg(unix)]
-fn set_executable(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-}
-
-#[cfg(not(unix))]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "the Unix form of the function can fail"
-)]
-const fn set_executable(_path: &Path) -> io::Result<()> {
-    Ok(())
 }
 
 #[cfg(test)]

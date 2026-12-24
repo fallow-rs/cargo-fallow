@@ -6,10 +6,12 @@
 //! fallow gate (`fallow-gate.sh`) and this gate never remove each other.
 
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
+
+use crate::fsio::Mode;
 
 use super::files::{Outcome, read_error, write_error};
 
@@ -159,14 +161,8 @@ fn write_object(path: &Path, map: &Map<String, Value>) -> Result<(), String> {
     let mut text = serde_json::to_string_pretty(map).map_err(|err| err.to_string())?;
     text.push('\n');
     // The rename replaces a link that appears after the check of the path.
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut file =
-        tempfile::NamedTempFile::new_in(parent).map_err(|err| write_error(path, &err))?;
-    file.write_all(text.as_bytes())
-        .map_err(|err| write_error(path, &err))?;
-    file.persist(path)
-        .map(drop)
-        .map_err(|err| write_error(path, &err.error))
+    crate::fsio::write_owned(path, text.as_bytes(), Mode::Keep)
+        .map_err(|err| write_error(path, &err))
 }
 
 /// The `PreToolUse` entries of a configuration, without the cargo-fallow

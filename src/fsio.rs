@@ -9,6 +9,25 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::Path;
 
+/// The mode of a file of the tool after the write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// The mode of the old file. A new file gets the mode of a plain create.
+    Keep,
+    /// An executable script: `0o755` on Unix.
+    Executable,
+}
+
+/// What the write does with a symbolic link at the path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Link {
+    /// The bytes go through the link, so the link stays.
+    Follow,
+    /// The rename goes over the link, so the link goes and its target does
+    /// not change.
+    Replace,
+}
+
 /// Replaces a file of the user with `bytes`: a manifest, a baseline, a
 /// snapshot. The folder of `path` must exist.
 ///
@@ -17,22 +36,38 @@ use std::path::Path;
 /// regular, such as `/dev/stdout`, also gets a plain write, because a rename
 /// would put a regular file in its place.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace(path, bytes, Link::Follow, Mode::Keep)
+}
+
+/// Replaces a file that the tool owns with `bytes`: a generated script, a
+/// hook configuration, the gate report. The folder of `path` must exist.
+///
+/// A symbolic link at the path goes, and its target does not change.
+pub fn write_owned(path: &Path, bytes: &[u8], mode: Mode) -> io::Result<()> {
+    replace(path, bytes, Link::Replace, mode)
+}
+
+fn replace(path: &Path, bytes: &[u8], link: Link, mode: Mode) -> io::Result<()> {
     let old = fs::symlink_metadata(path).ok();
-    if in_place(old.as_ref()) {
+    if in_place(old.as_ref(), link) {
         return fs::write(path, bytes);
     }
-    let mut file = temporary(path, old.is_none())?;
+    // The mode of a link is not the mode of a file.
+    let old = old.filter(fs::Metadata::is_file);
+    let mut file = temporary(path, mode == Mode::Keep && old.is_none())?;
     file.write_all(bytes)?;
-    if let Some(old) = old {
-        file.as_file().set_permissions(old.permissions())?;
+    match (mode, old) {
+        (Mode::Executable, _) => set_executable(file.as_file())?,
+        (Mode::Keep, Some(old)) => file.as_file().set_permissions(old.permissions())?,
+        (Mode::Keep, None) => {}
     }
     file.persist(path).map(drop).map_err(|err| err.error)
 }
 
 /// True when the write must go to the file in place. Only a regular file or
 /// a missing path gets the rename.
-fn in_place(old: Option<&fs::Metadata>) -> bool {
-    old.is_some_and(|old| !old.is_file())
+fn in_place(old: Option<&fs::Metadata>, link: Link) -> bool {
+    link == Link::Follow && old.is_some_and(|old| !old.is_file())
 }
 
 /// A new temporary file in the folder of `path`. Only the owner can read it,
@@ -52,7 +87,32 @@ fn temporary(path: &Path, plain_mode: bool) -> io::Result<tempfile::NamedTempFil
     }
     #[cfg(not(unix))]
     let _ = plain_mode;
-    builder.tempfile_in(folder)
+    builder.tempfile_in(folder).map_err(strip_temp_path)
+}
+
+/// Drops the temporary path that `tempfile` attaches to an error, so caller
+/// messages stay deterministic and never print a random absolute path.
+fn strip_temp_path(err: io::Error) -> io::Error {
+    let text = err.to_string();
+    match text.split_once(" at path ") {
+        Some((message, _)) => io::Error::new(err.kind(), message.to_owned()),
+        None => err,
+    }
+}
+
+#[cfg(unix)]
+fn set_executable(file: &fs::File) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    file.set_permissions(fs::Permissions::from_mode(0o755))
+}
+
+#[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the Unix form of the function can fail"
+)]
+const fn set_executable(_file: &fs::File) -> io::Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]
@@ -73,6 +133,11 @@ mod tests {
 
         let count = fs::read_dir(dir.path()).expect("read dir").count();
         assert_eq!(count, 1);
+
+        let missing = dir.path().join("no-such-dir").join("target.txt");
+        let err = write_atomic(&missing, b"x").expect_err("missing folder");
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert!(!err.to_string().contains(".cargo-fallow-"), "{err}");
     }
 
     #[cfg(unix)]
@@ -141,9 +206,41 @@ mod tests {
         let link_meta = fs::symlink_metadata(&link).expect("link meta");
         let regular_meta = fs::symlink_metadata(&regular).expect("regular meta");
 
-        assert!(in_place(Some(&dev_null)));
-        assert!(in_place(Some(&link_meta)));
-        assert!(!in_place(Some(&regular_meta)));
-        assert!(!in_place(None));
+        assert!(in_place(Some(&dev_null), Link::Follow));
+        assert!(in_place(Some(&link_meta), Link::Follow));
+        assert!(!in_place(Some(&regular_meta), Link::Follow));
+        assert!(!in_place(None, Link::Follow));
+        assert!(!in_place(Some(&link_meta), Link::Replace));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_owned_file_takes_the_place_of_a_link() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("target.txt");
+        let link = dir.path().join("link.txt");
+        fs::write(&target, b"keep").expect("seed");
+        symlink(&target, &link).expect("symlink");
+
+        write_owned(&link, b"owned", Mode::Keep).expect("replace link");
+        let link_meta = fs::symlink_metadata(&link).expect("link meta");
+        assert!(link_meta.is_file());
+        assert_eq!(fs::read(&link).expect("read owned"), b"owned");
+        assert_eq!(fs::read(&target).expect("read target"), b"keep");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_owned_script_gets_the_mode_755() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = dir.path().join("gate.sh");
+
+        write_owned(&script, b"#!/bin/sh\n", Mode::Executable).expect("write script");
+        let mode = fs::metadata(&script).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755);
     }
 }

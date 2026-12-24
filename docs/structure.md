@@ -150,6 +150,12 @@ reads, one time, and a `require` pattern must not be empty. Else the table is
 not valid. A file that the source walk does not reach, and
 the bench and example targets, count as production code.
 
+When copies follow each other directly, each copy is one instance of the clone
+group. When the last copy shares fewer than `min-tokens` tokens with the next
+item, those trailing tokens are not part of the group for any instance. As in
+other token-based matches, shared tokens at the end of a preceding item can
+shift where each instance starts.
+
 With `production = true`, or with `cargo fallow dupes --production`, the
 clone search leaves out test code. Test code is a test target, a file below
 a test module declaration, and an item with a test attribute, for example

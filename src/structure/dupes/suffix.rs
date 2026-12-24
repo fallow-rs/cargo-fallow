@@ -121,7 +121,8 @@ pub struct Interval {
 
 /// Each LCP interval with a length of at least `min_length`. An interval whose
 /// suffixes all follow the same value is left out: the interval one value
-/// earlier holds the same repeat with one more value.
+/// earlier holds the same repeat with one more value. A repeat comes before
+/// each shorter repeat that it starts with.
 pub fn intervals(text: &[u32], order: &[u32], lcp: &[u32], min_length: u32) -> Vec<Interval> {
     let n = order.len();
     let changes = left_changes(text, order);

@@ -1095,21 +1095,9 @@ fn write_and_check(
 const RESTORED_HELP: &str = "The command wrote back the old bytes of each file. Run \
                              `cargo fallow fix --dry-run` to see the edits.";
 
-/// Writes the bytes to a new file next to `path`, then renames it over
-/// `path`. A stop between the two steps leaves the old file.
+/// Replaces `path` with `bytes` through a temporary file and a rename.
 fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    // A rename replaces a symlink with a plain file, so a symlink gets a
-    // plain write through the link.
-    if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
-        return fs::write(path, bytes);
-    }
-    let folder = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(folder)?;
-    std::io::Write::write_all(&mut file, bytes)?;
-    if let Ok(metadata) = fs::metadata(path) {
-        file.as_file().set_permissions(metadata.permissions())?;
-    }
-    file.persist(path).map(|_| ()).map_err(|err| err.error)
+    crate::fsio::write_atomic(path, bytes)
 }
 
 fn failed(message: &str) -> CliError {

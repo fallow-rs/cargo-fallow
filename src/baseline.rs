@@ -446,7 +446,7 @@ impl Recorder {
         let mut text = serde_json::to_string_pretty(&file)
             .map_err(|err| CliError::output(&std::io::Error::other(err)))?;
         text.push('\n');
-        fs::write(&self.path, text).map_err(|err| {
+        crate::fsio::write_atomic(&self.path, text.as_bytes()).map_err(|err| {
             CliError::new(
                 ErrorCode::OutputFailed,
                 format!("cannot write the baseline `{}`: {err}", self.path.display()),

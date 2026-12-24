@@ -23,6 +23,7 @@ mod explain;
 mod files;
 mod finding;
 mod fix;
+mod fsio;
 mod gates;
 mod graph;
 mod health;

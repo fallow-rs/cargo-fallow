@@ -13,6 +13,8 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use crate::fsio::Mode;
+
 /// The prefix of the checksum line of a script.
 const CHECKSUM_PREFIX: &str = "# Checksum: ";
 
@@ -140,6 +142,28 @@ pub fn install_script(
     force: bool,
     dry_run: bool,
 ) -> Result<Outcome, String> {
+    install_file(path, content, marker, force, dry_run, Mode::Executable)
+}
+
+/// Writes a generated file that is not a script, such as a skill.
+pub fn install_text(
+    path: &Path,
+    content: &str,
+    marker: &str,
+    force: bool,
+    dry_run: bool,
+) -> Result<Outcome, String> {
+    install_file(path, content, marker, force, dry_run, Mode::Keep)
+}
+
+fn install_file(
+    path: &Path,
+    content: &str,
+    marker: &str,
+    force: bool,
+    dry_run: bool,
+    mode: Mode,
+) -> Result<Outcome, String> {
     let state = script_state(path, marker).map_err(|err| read_error(path, &err))?;
     let outcome = match state {
         ScriptState::Missing => Outcome::Created,
@@ -159,11 +183,8 @@ pub fn install_script(
         fs::create_dir_all(parent).map_err(|err| write_error(parent, &err))?;
     }
     // A link at the path is replaced, not followed.
-    if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        fs::remove_file(path).map_err(|err| write_error(path, &err))?;
-    }
-    fs::write(path, content).map_err(|err| write_error(path, &err))?;
-    set_executable(path).map_err(|err| write_error(path, &err))?;
+    crate::fsio::write_owned(path, content.as_bytes(), mode)
+        .map_err(|err| write_error(path, &err))?;
     Ok(outcome)
 }
 
@@ -195,21 +216,6 @@ pub fn read_error(path: &Path, err: &io::Error) -> String {
 /// The message of a failed write.
 pub fn write_error(path: &Path, err: &io::Error) -> String {
     format!("cannot write {}: {err}", path.display())
-}
-
-#[cfg(unix)]
-fn set_executable(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-}
-
-#[cfg(not(unix))]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "the Unix form of the function can fail"
-)]
-const fn set_executable(_path: &Path) -> io::Result<()> {
-    Ok(())
 }
 
 #[cfg(test)]

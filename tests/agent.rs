@@ -106,6 +106,20 @@ fn install_writes_each_part_once_and_status_shows_them() {
     let skill =
         fs::read_to_string(root.join(".claude/skills/cargo-fallow/SKILL.md")).expect("read");
     assert!(skill.starts_with("---\nname: cargo-fallow\n"), "{skill}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |path: &str| {
+            let meta = fs::metadata(root.join(path)).expect("metadata");
+            meta.permissions().mode() & 0o777
+        };
+        // `repo` made `Cargo.toml` and `AGENTS.md` with a plain create.
+        let plain = mode("Cargo.toml");
+        assert_eq!(mode("AGENTS.md"), plain, "install changed the mode");
+        assert_eq!(mode(".claude/settings.json"), plain);
+        assert_eq!(mode(".claude/hooks/cargo-fallow-gate.sh"), 0o755);
+        assert_eq!(mode(".claude/skills/cargo-fallow/SKILL.md"), plain);
+    }
 
     let again = json(root, &["agent", "install", "--format", "json"]);
     assert!(

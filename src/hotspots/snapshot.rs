@@ -202,7 +202,7 @@ pub fn save(root: &Path, given: &str, now: u64, snapshot: &Snapshot) -> Result<P
         {
             fs::create_dir_all(parent).map_err(|err| failed(&path, &err))?;
         }
-        fs::write(&path, &text).map_err(|err| failed(&path, &err))?;
+        crate::fsio::write_atomic(&path, text.as_bytes()).map_err(|err| failed(&path, &err))?;
         return Ok(path);
     }
     let folder = root.join(FOLDER);

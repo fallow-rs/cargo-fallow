@@ -402,6 +402,34 @@ fn human_and_sarif_forms_name_the_file() {
     );
 }
 
+/// A file name can hold a line break. The human text keeps the finding on
+/// one line, so the name cannot start a line, for example a workflow command.
+#[cfg(unix)]
+#[test]
+fn a_line_break_in_a_file_name_does_not_start_a_line() {
+    let name = "app/src/a\n::error title=injected::forged.rs";
+    let dir = workspace("", &[(name, "")]);
+    let output = Command::cargo_bin("cargo-fallow")
+        .expect("the binary exists")
+        .current_dir(dir.path())
+        .args(["files", "--quiet"])
+        .output()
+        .expect("run the binary");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        text.contains("  unused-file: app/src/a ::error title=injected::forged.rs\n"),
+        "{text}"
+    );
+    assert!(
+        text.lines()
+            .all(|line| !line.trim_start().starts_with("::")),
+        "{text}"
+    );
+    // The JSON report keeps the real path.
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&[name]));
+}
+
 #[test]
 fn included_file_with_modules_skips_the_package() {
     let dir = workspace(

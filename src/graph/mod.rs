@@ -1002,6 +1002,7 @@ fn declared_files(
 ) -> Vec<CodeFile> {
     macro_declarations(context.defined, facts)
         .into_iter()
+        .chain(facts.block_modules.iter().cloned())
         .filter_map(|(decl, place)| {
             let site = RawRef {
                 inline: decl.module_path(),
@@ -1020,8 +1021,7 @@ fn declared_files(
 /// the level of the items. A module that the file declares stays out, because
 /// the walk of the crate follows it.
 fn macro_declarations(defined: &DefinedModules, facts: &FileFacts) -> Vec<(ModuleDecl, RawRef)> {
-    let walked: BTreeSet<Vec<String>> =
-        facts.modules.iter().map(ModuleDecl::module_path).collect();
+    let walked: BTreeSet<Vec<String>> = facts.modules.iter().map(ModuleDecl::module_path).collect();
     let mut seen = BTreeSet::new();
     let mut found = Vec::new();
     // The first place of a module decides if its references are test code, so

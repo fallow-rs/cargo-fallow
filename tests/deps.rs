@@ -1322,6 +1322,28 @@ fn a_module_that_a_macro_definition_declares_is_part_of_the_graph() {
 }
 
 #[test]
+fn a_module_file_that_a_function_declares_is_part_of_the_graph() {
+    let deps: String = ["alpha", "beta"].map(path_dep).concat();
+    let dir = workspace(
+        &format!("[dependencies]\n{deps}"),
+        &[
+            (
+                "app/src/lib.rs",
+                "pub fn run() {\n    #[path = \"sys/lazy.rs\"]\n    mod lazy;\n    lazy::f();\n}\n",
+            ),
+            ("app/src/sys/lazy.rs", "pub fn f() { alpha::f(); }\n"),
+            ("app/src/sys/orphan.rs", "pub fn f() { beta::f(); }\n"),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        findings(&report),
+        set(&["unused-dependency app dependencies beta"]),
+        "{report}"
+    );
+}
+
+#[test]
 fn the_default_file_of_a_module_with_cfg_attr_paths_is_part_of_the_graph() {
     let deps = format!("[dependencies]\n{}{}", path_dep("alpha"), path_dep("beta"));
     let dir = workspace(

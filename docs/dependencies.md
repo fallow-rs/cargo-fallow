@@ -25,7 +25,8 @@ item, such as `cfg_unix! { mod signal; }`, adds its file too. An
 command also reads a `mod name;` in the body of a macro that the workspace
 defines. It does not expand the macro. Each macro call in the place of an item
 can thus add that file, when the file exists. For `mod $name;`, each name in the
-tokens of the call can be the name of the module.
+tokens of the call can be the name of the module. A module in a function, such
+as `#[path = "imp.rs"] mod imp;`, adds its file too.
 
 A `path` value can be a raw string, and the command resolves its escapes like
 rustc. A `path` on an inline module sets the folder of the modules in it, so

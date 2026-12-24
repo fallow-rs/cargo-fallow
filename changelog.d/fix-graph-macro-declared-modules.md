@@ -5,3 +5,5 @@
   `macro_rules! modules { () => { mod imp; } }`. The name can also come from the
   call, as in `mod $name;`. The commands no longer report a dependency or an
   item that only such a file uses.
+- The commands also read a module file that a function declares, as in
+  `fn f() { #[path = "imp.rs"] mod imp; }`.

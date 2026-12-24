@@ -18,6 +18,7 @@ pub mod includes;
 mod item_attrs;
 pub mod resolve;
 pub mod tokens;
+mod use_tree;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

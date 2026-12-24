@@ -162,9 +162,11 @@ impl LockGuard {
             Some(bytes) => {
                 fs::write(&self.path, bytes).map_err(|err| lock_error("restore", &self.path, &err))
             }
-            None => {
-                fs::remove_file(&self.path).map_err(|err| lock_error("remove", &self.path, &err))
-            }
+            None => match fs::remove_file(&self.path) {
+                // Another run can remove the new lock file first.
+                Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+                removed => removed.map_err(|err| lock_error("remove", &self.path, &err)),
+            },
         }
     }
 }
@@ -451,7 +453,9 @@ pub fn cargo_check(
 
 /// Runs `cargo tree` with the scope arguments, for example `--workspace`, and
 /// the arguments of the `feature-unification-drift` rule. Returns the output,
-/// or the first error line of cargo.
+/// or the first error line of cargo. `cargo tree` resolves the dependencies,
+/// so it can write `Cargo.lock`. The lock file stays as it was before the
+/// call.
 pub fn cargo_tree(
     manifest_path: Option<&Path>,
     root: &Path,
@@ -475,9 +479,10 @@ pub fn cargo_tree(
     if let Some(path) = manifest_path {
         command.arg("--manifest-path").arg(path);
     }
-    let output = command
-        .output()
-        .map_err(|err| format!("cannot run `cargo tree`: {err}"))?;
+    let lock = LockGuard::new(root.join(LOCK_FILE)).map_err(|err| err.message)?;
+    let output = command.output();
+    lock.restore().map_err(|err| err.message)?;
+    let output = output.map_err(|err| format!("cannot run `cargo tree`: {err}"))?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }

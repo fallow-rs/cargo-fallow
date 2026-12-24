@@ -20,7 +20,7 @@ pub fn gates_block(gates: &BTreeMap<RustGateName, GateOutcome>) -> String {
             continue;
         }
         for file in &outcome.files {
-            let _ = write!(text, "\n    {}", file.path);
+            let _ = write!(text, "\n    {}", super::printable(&file.path));
             if file.reason == Some(GateFileReason::NestingTooDeep) {
                 text.push_str(" (nests too deep to parse)");
             }
@@ -72,6 +72,25 @@ mod tests {
         let text = gates_block(&gates);
         assert!(
             text.ends_with("\n    a.rs\n    b.rs (nests too deep to parse)"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_line_break_in_a_path_does_not_start_a_line() {
+        let files = vec![GateFile {
+            path: "src/l\n::error title=x::lib.rs".to_owned(),
+            error_count: 1,
+            panicked: false,
+            reason: None,
+        }];
+        let gates = BTreeMap::from([(
+            RustGateName::ParseError,
+            GateOutcome::with_files(GateStatus::Fail, true, files),
+        )]);
+        let text = gates_block(&gates);
+        assert!(
+            text.ends_with("\n    src/l ::error title=x::lib.rs"),
             "{text}"
         );
     }

@@ -541,6 +541,42 @@ fn macro_from_another_member_that_declares_a_module_skips_each_package() {
     assert_eq!(skipped, ["app", "macros"]);
 }
 
+/// Only an exported macro can run in another package. The folder of the build
+/// output has no source file, also when a macro gives a part of the path.
+#[test]
+fn a_private_macro_skips_only_its_own_package() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    write(
+        dir.path(),
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\", \"base\"]\nresolver = \"3\"\n",
+    );
+    for name in ["app", "base"] {
+        write(
+            dir.path(),
+            &format!("{name}/Cargo.toml"),
+            &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+        );
+        write(dir.path(), &format!("{name}/src/orphan.rs"), "");
+    }
+    write(
+        dir.path(),
+        "app/src/lib.rs",
+        "macro_rules! m { ($n:ident) => { mod $n; } }\nm!(foo);\n",
+    );
+    write(dir.path(), "app/src/foo.rs", "");
+    write(
+        dir.path(),
+        "base/src/lib.rs",
+        "#[macro_export]\nmacro_rules! output {\n    ($n:literal) => { include!(concat!(env!(\"OUT_DIR\"), \"/\", $n)); };\n}\n",
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&["base/src/orphan.rs"]), "{report}");
+    let skipped = &report["summary"]["skipped_packages"];
+    assert_eq!(skipped.as_array().map(Vec::len), Some(1), "{report}");
+    assert_eq!(skipped[0]["package"], "app");
+}
+
 /// rustc looks for the file of `mod imp;` in the module folder of the macro
 /// call, not in the folder of the macro definition.
 #[test]

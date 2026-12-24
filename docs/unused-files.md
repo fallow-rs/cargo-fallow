@@ -72,9 +72,10 @@ file. The command does not report a file in these cases:
   - a module in a function body or a block,
   - a module form in a macro that the command cannot read,
   - a file that does not parse.
-- Some macros can run in each crate of the workspace. If a macro declares a
-  module with a name from its input, or gives its input to an `include!`
-  call, the command skips each package of the workspace.
+- An exported macro and a procedural macro can run in each crate of the workspace. If
+  such a macro declares a module with a name from its input, or gives its input to
+  an `include!` call, the command skips each package of the workspace. For a macro
+  with no `#[macro_export]`, it skips only the package of the macro.
 
 `summary.skipped_packages` names each skipped package and gives the reason.
 

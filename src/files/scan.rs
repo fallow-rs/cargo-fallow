@@ -6,12 +6,12 @@
 
 use std::path::Path;
 
-use ra_ap_syntax::ast::{self, HasModuleItem, HasName};
+use ra_ap_syntax::ast::{self, HasAttrs, HasModuleItem, HasName};
 use ra_ap_syntax::{
     AstNode, AstToken, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, WalkEvent,
 };
 
-use crate::attrs::plain_name;
+use crate::attrs::{applied_bodies, plain_name};
 use crate::macro_modules::{DefinedModules, folders, token_declarations};
 use crate::modules::{ModuleDecl, normalize};
 use crate::parse::Edition;
@@ -151,11 +151,24 @@ pub fn scan(file: &ast::SourceFile, path: &str) -> Scan {
             doc_includes(comment.text_with_markers(), folder, &mut found);
         }
         read_definition(&node, &mut found);
+        let workspace_wide = found.workspace_wide;
         scan_tokens(&node, folder, &mut found);
+        // Only its own crate can call a macro with no `#[macro_export]`.
+        if ast::MacroRules::cast(node).is_some_and(|rules| !is_exported(&rules)) {
+            found.workspace_wide = workspace_wide;
+        }
     }
     found.includes.sort();
     found.includes.dedup();
     found
+}
+
+/// True when another crate can call the macro.
+fn is_exported(rules: &ast::MacroRules) -> bool {
+    rules
+        .attrs()
+        .flat_map(|attr| applied_bodies(&attr))
+        .any(|body| body == "macro_export" || body.starts_with("macro_export("))
 }
 
 /// Records the module declarations in the tokens of a macro definition. The
@@ -457,6 +470,10 @@ fn include_call(name: &str, rest: &[SyntaxToken], folder: &Path, found: &mut Sca
         found.includes.extend(path);
         return;
     }
+    let text: String = arguments.iter().map(SyntaxToken::text).collect();
+    if text.contains(OUT_DIR) {
+        return;
+    }
     // A text include of macro input reads a literal of the call site, and
     // the scan counts each `.rs` literal in macro tokens. A code include of
     // macro input can also declare modules, so it stays undecided.
@@ -467,10 +484,6 @@ fn include_call(name: &str, rest: &[SyntaxToken], folder: &Path, found: &mut Sca
         if name == "include" {
             found.undecide_workspace("a macro gives its input to an `include!` call");
         }
-        return;
-    }
-    let text: String = arguments.iter().map(SyntaxToken::text).collect();
-    if text.contains(OUT_DIR) {
         return;
     }
     // A computed `include!` can read any source file. A computed text include
@@ -640,19 +653,29 @@ mod tests {
     #[test]
     fn dynamic_mod_forms_in_macro_tokens_stay_undecided() {
         let workspace_cases = [
-            "macro_rules! m { ($n:ident) => { mod $n; } }\n",
+            "#[macro_export]\nmacro_rules! m { ($n:ident) => { mod $n; } }\n",
             "fn f() { let _ = quote! { mod #name; }; }\n",
             "paste::paste! { mod [<a _b>]; }\n",
             "crabtime::output! { mod {{name}}; }\n",
             "m! { mod gen; }\n",
             "m! { mod a, b }\n",
-            "macro_rules! m { ($n:ident) => { mod $n { mod sub; } } }\n",
+            "#[macro_export]\nmacro_rules! m { ($n:ident) => { mod $n { mod sub; } } }\n",
             "fn f() { let _ = quote! { mod #name { mod sub; } }; }\n",
         ];
         for text in workspace_cases {
             let found = scan(&parse(text), "src/lib.rs");
             assert!(found.undecided.is_some(), "{text}");
             assert!(found.workspace_wide, "{text}");
+        }
+
+        let crate_cases = [
+            "macro_rules! m { ($n:ident) => { mod $n; } }\n",
+            "macro_rules! m { ($n:ident) => { mod $n { mod sub; } } }\n",
+        ];
+        for text in crate_cases {
+            let found = scan(&parse(text), "src/lib.rs");
+            assert!(found.undecided.is_some(), "{text}");
+            assert!(!found.workspace_wide, "{text}");
         }
 
         let inline = scan(

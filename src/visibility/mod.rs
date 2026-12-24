@@ -267,7 +267,7 @@ pub fn analyze(graph: &Graph, options: &Options) -> Analysis {
         cfg_used,
         opaque: Vec::new(),
     };
-    hold_opaque(graph, options, &mut analysis);
+    hold_opaque(graph, options, &credits, &mut analysis);
     // A crate of a consumer workspace is not part of the workspace, so it
     // gets no finding.
     let own = |finding: &Finding| !graph.crates[graph.items[finding.item].krate].consumer;
@@ -334,12 +334,21 @@ fn opaque_crates(graph: &Graph, options: &Options) -> FxHashMap<CrateId, Reach> 
         return open;
     }
     let generated = crate::deps::usage::build_script_names(graph, &options.root);
+    let build_gaps: FxHashSet<&str> = graph
+        .gaps
+        .iter()
+        .filter(|gap| graph.crates[gap.krate].kind == CrateKind::Build)
+        .map(|gap| graph.crates[gap.krate].package.as_str())
+        .collect();
     let shared = named_modules(graph);
     for gap in &graph.gaps {
         let entry = &graph.crates[gap.krate];
         let names = match gap.kind {
             GapKind::UnreadFile => None,
-            GapKind::OpaqueInclude | GapKind::MacroInclude => generated.get(&entry.package),
+            GapKind::OpaqueInclude | GapKind::MacroInclude => (!build_gaps
+                .contains(entry.package.as_str()))
+            .then(|| generated.get(&entry.package))
+            .flatten(),
         };
         if !apart(gap, names, &shared) {
             raise(&mut open, gap.krate, Reach::All);
@@ -358,12 +367,26 @@ fn opaque_crates(graph: &Graph, options: &Options) -> FxHashMap<CrateId, Reach> 
     open
 }
 
-/// The modules with an item or an import. Included code in such a module can
-/// use these names without a path.
+/// The modules with an item other than a module declaration, an import, or a
+/// child module that has one. Included code in such a module can use those
+/// names without a crate-local path.
 fn named_modules(graph: &Graph) -> FxHashSet<ModuleId> {
-    let items = graph.items.iter().map(|item| item.module);
-    let imports = graph.imports.iter().map(|import| import.module);
-    items.chain(imports).collect()
+    let mut named: FxHashSet<ModuleId> = graph
+        .items
+        .iter()
+        .filter(|item| item.kind != ItemKind::Module)
+        .map(|item| item.module)
+        .chain(graph.imports.iter().map(|import| import.module))
+        .collect();
+    let mut waiting: Vec<ModuleId> = named.iter().copied().collect();
+    while let Some(module) = waiting.pop() {
+        if let Some(parent) = graph.modules[module].parent
+            && named.insert(parent)
+        {
+            waiting.push(parent);
+        }
+    }
+    named
 }
 
 /// True when the code behind a macro cannot name an item of its own crate. The
@@ -411,16 +434,19 @@ fn raise(open: &mut FxHashMap<CrateId, Reach>, krate: CrateId, reach: Reach) {
 
 /// Opens the members of each crate that `krate` depends on, also through
 /// another crate. Code can use a member of a value without the crate name.
+/// Dev-dependencies of a dependency are skipped because `krate` cannot build
+/// against them.
 fn open_members(graph: &Graph, krate: CrateId, open: &mut FxHashMap<CrateId, Reach>) {
     let mut seen = FxHashSet::default();
     let mut waiting = vec![krate];
     while let Some(next) = waiting.pop() {
-        for target in graph.crates[next]
-            .externs
-            .iter()
-            .filter_map(|name| name.target)
-        {
-            if seen.insert(target) {
+        for dependency in &graph.crates[next].externs {
+            if next != krate && dependency.dev {
+                continue;
+            }
+            if let Some(target) = dependency.target
+                && seen.insert(target)
+            {
                 raise(open, target, Reach::Members);
                 waiting.push(target);
             }
@@ -428,9 +454,55 @@ fn open_members(graph: &Graph, krate: CrateId, open: &mut FxHashMap<CrateId, Rea
     }
 }
 
+/// The items that the signatures of `held` items name, also through other
+/// signatures. Narrowing such a type triggers `private_interfaces`.
+fn signature_targets(credits: &Credits, held: &[Finding]) -> FxHashSet<ItemId> {
+    let mut by_owner: FxHashMap<ItemId, Vec<ItemId>> = FxHashMap::default();
+    for credit in &credits.direct {
+        if credit.origin == Origin::Signature
+            && let Some(owner) = credit.owner
+        {
+            by_owner.entry(owner).or_default().push(credit.item);
+        }
+    }
+    for site in &credits.sites {
+        if site.credit.origin == Origin::Signature
+            && let Some(owner) = site.credit.owner
+        {
+            by_owner
+                .entry(owner)
+                .or_default()
+                .extend_from_slice(credits.targets(site));
+        }
+    }
+    let mut targets = FxHashSet::default();
+    let mut waiting: Vec<ItemId> = held.iter().map(|finding| finding.item).collect();
+    while let Some(owner) = waiting.pop() {
+        for &target in by_owner.get(&owner).into_iter().flatten() {
+            if targets.insert(target) {
+                waiting.push(target);
+            }
+        }
+    }
+    targets
+}
+
+/// Drops findings on shared files whose sibling instance was held, and appends
+/// them to `held`.
+fn hold_shared_files(graph: &Graph, kept: &mut Vec<Finding>, held: &mut Vec<Finding>) {
+    let before = kept.clone();
+    keep_shared_files(graph, kept);
+    let remaining: FxHashSet<Finding> = kept.iter().copied().collect();
+    held.extend(
+        before
+            .into_iter()
+            .filter(|finding| !remaining.contains(finding)),
+    );
+}
+
 /// Moves each finding that code the graph cannot read can make wrong to the
 /// undecided list, and records those candidates in [`Analysis::opaque`].
-fn hold_opaque(graph: &Graph, options: &Options, analysis: &mut Analysis) {
+fn hold_opaque(graph: &Graph, options: &Options, credits: &Credits, analysis: &mut Analysis) {
     let open = opaque_crates(graph, options);
     let modules = generated_modules(graph);
     if open.is_empty() && modules.is_empty() {
@@ -444,19 +516,29 @@ fn hold_opaque(graph: &Graph, options: &Options, analysis: &mut Analysis) {
                 .get(&graph.items[finding.item].krate)
                 .is_some_and(|reach| reach.holds(graph, finding))
     };
-    let (held, kept): (Vec<Finding>, Vec<Finding>) = analysis
+    let (mut held, mut kept): (Vec<Finding>, Vec<Finding>) = analysis
         .findings
         .drain(..)
         .partition(|finding| is_opaque(finding));
+    if !held.is_empty() {
+        let required = signature_targets(credits, &held);
+        let (sig_held, remaining): (Vec<Finding>, Vec<Finding>) = kept
+            .into_iter()
+            .partition(|finding| required.contains(&finding.item));
+        held.extend(sig_held);
+        kept = remaining;
+        hold_shared_files(graph, &mut kept, &mut held);
+    }
     analysis.findings = kept;
-    analysis.undecided.extend(held);
+    analysis.undecided.extend(held.iter().copied());
     analysis.undecided.sort();
     analysis.undecided.dedup();
+    let held_set: FxHashSet<Finding> = held.into_iter().collect();
     analysis.opaque = analysis
         .undecided
         .iter()
         .copied()
-        .filter(|finding| is_opaque(finding))
+        .filter(|finding| is_opaque(finding) || held_set.contains(finding))
         .collect();
 }
 

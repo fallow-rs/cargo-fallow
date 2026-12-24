@@ -1354,6 +1354,7 @@ fn a_macro_that_includes_generated_code_holds_what_the_code_names() {
         files.push((
             "app/src/main.rs",
             "mod part {\n    tonic::include_proto!(\"g\");\n}\nmod google {\n    \
+             tonic::include_proto!(\"google\");\n    \
              pub(crate) mod rpc {\n        tonic::include_proto!(\"google.rpc\");\n    }\n}\n\
              mod inner {\n    pub(super) fn helper() {}\n    \
              pub(super) fn call() { helper(); }\n}\n\
@@ -1363,6 +1364,81 @@ fn a_macro_that_includes_generated_code_holds_what_the_code_names() {
         assert_eq!(found, set(&["dead-public unrelated", free]), "{script}");
         assert_eq!(undecided, set(&[held, module]), "{script}");
     }
+}
+
+/// When one target of a shared file has a gap, no target reports a finding on
+/// that file.
+#[test]
+fn a_shared_file_stays_undecided_when_one_target_has_a_gap() {
+    let deep = "(".repeat(20_000);
+    let dir = workspace(&[
+        ("app/src/lib.rs", "mod api;\n"),
+        ("app/src/main.rs", "mod api;\nmod deep;\nfn main() {}\n"),
+        ("app/src/api.rs", "pub(crate) fn helper() {}\n"),
+        ("app/src/deep.rs", &deep),
+    ]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(found, set(&[]));
+    assert_eq!(
+        undecided,
+        set(&["unnecessary-restricted-visibility api::helper"])
+    );
+}
+
+/// A gap holds the signature types of a held member, and does not open a
+/// dev-dependency of a dependency.
+#[test]
+fn a_gap_holds_signature_types_and_skips_transitive_dev_dependencies() {
+    let deep = "(".repeat(20_000);
+    let dir = workspace(&[
+        ("app/src/main.rs", "mod deep;\nfn main() {}\n"),
+        ("app/src/deep.rs", &deep),
+        (
+            "mid/src/lib.rs",
+            "pub fn make() -> base::Thing { base::Thing }\n",
+        ),
+        (
+            "base/src/lib.rs",
+            "pub struct Extra;\npub struct Thing;\nimpl Thing {\n    \
+             pub fn only_here(&self) -> Extra { Extra }\n}\n",
+        ),
+        (
+            "testing/src/lib.rs",
+            "pub struct Mock;\nimpl Mock {\n    pub fn unused_method(&self) {}\n}\n",
+        ),
+    ]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&["dead-public Mock", "dead-public Mock::unused_method"])
+    );
+    assert_eq!(
+        undecided,
+        set(&[
+            "dead-public Extra",
+            "dead-public Thing::only_here",
+            "dead-public make",
+        ])
+    );
+}
+
+/// When a build script has an unread file, generated code can name any
+/// dependency of the package.
+#[test]
+fn an_unread_build_script_file_opens_each_dependency() {
+    let deep = "(".repeat(20_000);
+    let dir = workspace(&[
+        ("app/build.rs", "mod gen_code;\nfn main() {}\n"),
+        ("app/gen_code.rs", &deep),
+        (
+            "app/src/main.rs",
+            "include!(concat!(env!(\"OUT_DIR\"), \"/g.rs\"));\nfn main() {}\n",
+        ),
+        ("mid/src/lib.rs", "pub fn from_generated() {}\n"),
+    ]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(found, set(&[]));
+    assert_eq!(undecided, set(&["dead-public from_generated"]));
 }
 
 /// rust-analyzer does not search the files in the target folder, so `--precise`

@@ -708,7 +708,7 @@ impl<'g> Resolver<'g> {
         if untyped_origin && segments.len() == 1 {
             // A bare name cannot name a field or a method. A `Member`
             // reference covers the names that can.
-            self.credit_names(
+            self.credit_constructors(
                 credits,
                 base,
                 &segments[0],
@@ -735,7 +735,23 @@ impl<'g> Resolver<'g> {
         {
             // A path names no field. A one-name path names no method.
             let single = segments.len() == 1;
-            self.credit_names(credits, base, last, class, NameFilter::PathEnd { single });
+            self.credit_constructors(credits, base, last, class, NameFilter::PathEnd { single });
+        }
+    }
+
+    /// Credits each item called `name`. The name can be a constructor, so the tuple
+    /// fields of each item get credit too.
+    fn credit_constructors(
+        &self,
+        credits: &mut Credits,
+        base: Credit,
+        name: &str,
+        class: Class,
+        filter: NameFilter,
+    ) {
+        self.credit_names(credits, base, name, class, filter);
+        if base.origin != Origin::Signature {
+            self.credit_names(credits, base, name, class, NameFilter::TupleField);
         }
     }
 
@@ -830,6 +846,7 @@ impl<'g> Resolver<'g> {
                 continue;
             }
             self.push_targets(&mut credits.direct, base, Class::Untyped, &targets, &trail);
+            self.credit_tuple_fields(&mut credits.direct, base, Class::Untyped, &targets);
         }
         if !unresolved {
             return;
@@ -846,7 +863,7 @@ impl<'g> Resolver<'g> {
                 NameFilter::NotMember,
             );
         }
-        self.credit_names(
+        self.credit_constructors(
             credits,
             base,
             last,
@@ -917,6 +934,20 @@ impl<'g> Resolver<'g> {
             .collect()
     }
 
+    /// The fields of a tuple struct or a tuple variant.
+    fn tuple_fields(&self, item: ItemId) -> Vec<ItemId> {
+        let kind = self.graph.items[item].kind;
+        if !matches!(kind, ItemKind::Struct | ItemKind::Variant) {
+            return Vec::new();
+        }
+        let mut fields = self.fields_of(item, ALL_FIELDS);
+        fields.retain(|&field| {
+            let name = &self.graph.items[field].name;
+            name.bytes().all(|byte| byte.is_ascii_digit())
+        });
+        fields
+    }
+
     /// A call or a pattern of a tuple struct or a tuple variant, `Wrapper(x)`,
     /// needs each tuple field to be visible here.
     fn credit_tuple_fields(
@@ -930,28 +961,12 @@ impl<'g> Resolver<'g> {
             let Target::Item(item) = *target else {
                 continue;
             };
-            if !matches!(
-                self.graph.items[item].kind,
-                ItemKind::Struct | ItemKind::Variant
-            ) {
-                continue;
-            }
-            let owner = &self.graph.items[item];
-            for &field in self
-                .members
-                .get(&(owner.krate, owner.name.as_str()))
-                .into_iter()
-                .flatten()
-            {
-                let candidate = &self.graph.items[field];
-                let tuple = candidate.name.bytes().all(|byte| byte.is_ascii_digit());
-                if candidate.kind == ItemKind::Field && candidate.parent == Some(item) && tuple {
-                    credits.push(Credit {
-                        item: field,
-                        class,
-                        ..base
-                    });
-                }
+            for field in self.tuple_fields(item) {
+                credits.push(Credit {
+                    item: field,
+                    class,
+                    ..base
+                });
             }
         }
     }
@@ -973,19 +988,17 @@ impl<'g> Resolver<'g> {
         let scope = self.scope(base, class);
         let group = credits.group((filter, base.krate, scope), name, || {
             let visible = self.scope_crates(base.krate, scope);
-            items
+            let items = items
                 .iter()
                 .copied()
-                .filter(|&item| {
-                    let candidate = &self.graph.items[item];
-                    let matches_filter = if filter == NameFilter::Pattern {
-                        self.is_pattern_item(item)
-                    } else {
-                        filter.keeps(candidate.kind)
-                    };
-                    matches_filter && visible.contains(&candidate.krate)
-                })
-                .collect()
+                .filter(|&item| visible.contains(&self.graph.items[item].krate));
+            match filter {
+                NameFilter::TupleField => items.flat_map(|item| self.tuple_fields(item)).collect(),
+                NameFilter::Pattern => items.filter(|&item| self.is_pattern_item(item)).collect(),
+                _ => items
+                    .filter(|&item| filter.keeps(self.graph.items[item].kind))
+                    .collect(),
+            }
         });
         if credits.groups[group].is_empty() {
             return;

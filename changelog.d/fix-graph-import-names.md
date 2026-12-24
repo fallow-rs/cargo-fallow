@@ -4,3 +4,5 @@
   as in `extern crate self as name;`, in each module of the crate.
 - For `cargo fallow visibility`, a `use` in a function no longer hides a glob
   import, a crate or an item of the module around it.
+- A tuple struct that macro tokens name, as in `vec![Id(1)]`, no longer gives a
+  finding for its fields. `cargo fallow visibility` puts them in `undecided`.

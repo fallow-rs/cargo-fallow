@@ -517,3 +517,23 @@ fn a_glob_import_in_a_block_adds_no_item_to_a_reexport() {
     assert_eq!(found, set(&[]));
     assert_eq!(undecided, set(&[]));
 }
+
+/// A call such as `Id(1)` needs each tuple field to be visible. In macro tokens
+/// the graph knows only the name.
+#[test]
+fn a_tuple_constructor_in_macro_tokens_uses_the_fields() {
+    let main = "mod a {\n    pub(crate) struct Id(pub(crate) u8);\n    \
+                pub(crate) struct Idle(pub(crate) u8);\n    \
+                pub(crate) fn idle() -> Idle { Idle(2) }\n}\nuse a::Id;\n\
+                fn main() { let ids = vec![Id(1)]; let _ = (ids.len(), a::idle()); }\n";
+    let dir = workspace(&[("app/src/main.rs", main)]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&["unnecessary-restricted-visibility a::Idle::0"])
+    );
+    assert_eq!(
+        undecided,
+        set(&["unnecessary-restricted-visibility a::Id::0"])
+    );
+}

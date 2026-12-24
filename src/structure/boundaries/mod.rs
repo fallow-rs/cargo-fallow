@@ -675,7 +675,11 @@ fn source_rule(
         .iter()
         .map(|pattern| (pattern.clone(), lex(pattern)))
         .collect();
-    if let Some((pattern, _)) = patterns.iter().find(|(_, tokens)| tokens.is_empty()) {
+    if let Some(pattern) = rule
+        .deny
+        .iter()
+        .find(|pattern| sources::is_empty_pattern(rule.matching, pattern))
+    {
         return Err(invalid(&format!(
             "rule `{}` has the empty pattern `{pattern}`",
             rule.rule

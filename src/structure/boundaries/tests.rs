@@ -87,3 +87,13 @@ fn module_paths_must_start_at_the_crate() {
     assert!(module_paths("r", &strings(&["a::b"])).is_err());
     assert!(module_paths("r", &strings(&["crate::"])).is_err());
 }
+
+#[test]
+fn a_text_pattern_is_empty_only_without_text() {
+    use crate::structure::config::Matching;
+
+    assert!(!sources::is_empty_pattern(Matching::Text, "// TODO"));
+    assert!(sources::is_empty_pattern(Matching::Text, "  "));
+    assert!(sources::is_empty_pattern(Matching::Tokens, "// TODO"));
+    assert!(!sources::is_empty_pattern(Matching::Tokens, "a(b)"));
+}

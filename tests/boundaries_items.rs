@@ -369,6 +369,27 @@ fn a_local_binding_that_shadows_a_glob_name_gives_no_finding() {
     );
 }
 
+/// A glob import in a block gives no name to the module around it. The item rules
+/// must not use the wide resolver, which mixes the two.
+#[test]
+fn a_glob_import_in_a_block_gives_no_name_to_the_module() {
+    let lib = "mod api {\n    pub fn init() { use engine::dead_code::*; let _ = T; }\n    \
+               pub fn analyze() {}\n}\npub fn f() { api::analyze(); }\n";
+    let (lines, report) = cli_findings(RULES, lib);
+    assert!(lines.is_empty(), "{report:#}");
+}
+
+/// The graph does not see a module that a macro makes. An import through it can
+/// have the path of a denied item of another crate.
+#[test]
+fn an_import_through_an_unknown_module_gives_no_finding() {
+    let lib = "macro_rules! make {\n    () => { mod dead_code { pub fn analyze() {} } };\n}\n\
+               make!();\nuse dead_code::analyze;\nuse engine::dead_code::T;\n\
+               pub fn f(_: T) { analyze(); }\n";
+    let (lines, report) = cli_findings(RULES, lib);
+    assert_eq!(lines, [6], "{report:#}");
+}
+
 #[test]
 fn a_glob_clique_ends_in_time() {
     let mut lib = String::new();

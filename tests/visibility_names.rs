@@ -438,3 +438,168 @@ fn a_path_through_a_glob_reexport_needs_the_item_visible_there() {
     let (found, _) = findings(&dir, &[]);
     assert_eq!(found, set(&["unnecessary-restricted-visibility imp::own"]));
 }
+
+/// An `extern crate` item in the root module gives its alias to each module of
+/// the crate.
+#[test]
+fn an_alias_of_a_crate_is_in_scope_in_each_module() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        ("base/src/lib.rs", "pub fn go() {}\npub fn idle() {}\n"),
+        (
+            "mid/src/lib.rs",
+            "extern crate base as bb;\nextern crate self as me;\n\
+             mod inner { pub(crate) fn helper() {} pub(crate) fn again() {} pub(crate) fn unused() {} }\n\
+             mod user { pub(crate) fn call() { bb::go(); me::inner::helper(); ::me::inner::again(); } }\n\
+             pub fn run() { user::call(); }\n",
+        ),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&[
+            "dead-public idle",
+            "unnecessary-restricted-visibility inner::unused",
+        ])
+    );
+}
+
+/// A name from a `use` in a block is in scope only in that block. It hides no
+/// name of the module, and a glob import in a block comes before the names of
+/// the module.
+#[test]
+fn a_use_in_a_block_hides_no_name_of_the_module() {
+    let dir = workspace(&[
+        (
+            "app/src/main.rs",
+            "mod a { pub(crate) fn go() {} pub(crate) fn over() {} pub(crate) fn unused() {} }\n\
+             mod b { pub(crate) fn go() {} }\nuse a::*;\nfn over() {}\n\
+             fn named() { use b::go; go(); }\nfn glob() { use a::*; over(); }\n\
+             fn main() { go(); over(); named(); glob(); mid::run(); }\n",
+        ),
+        (
+            "mid/src/lib.rs",
+            "mod shim { pub(crate) mod base { pub(crate) fn go() {} pub(crate) fn idle() {} } }\n\
+             fn local() { use shim::base; base::go(); }\npub fn run() { local(); base::go(); }\n",
+        ),
+        ("base/src/lib.rs", "pub fn go() {}\npub fn idle() {}\n"),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&[
+            "dead-public idle",
+            "unnecessary-restricted-visibility a::unused",
+            "unnecessary-restricted-visibility shim::base::idle",
+        ])
+    );
+}
+
+/// `Api` is `open::S`. The glob import of a block gives its names to that block
+/// only, so the re-export does not make `secret::S` a public item. The wide
+/// resolver mixes the two, thus the exported surface must not use it.
+#[test]
+fn a_glob_import_in_a_block_adds_no_item_to_a_reexport() {
+    let dir = workspace(&[
+        (
+            "app/src/main.rs",
+            "fn main() { let _ = (mid::S, mid::Api); mid::run(); }\n",
+        ),
+        (
+            "mid/src/lib.rs",
+            "mod secret { pub struct S { pub x: u8 } }\nmod open { pub struct S; }\n\
+             pub use open::S;\npub use S as Api;\n\
+             fn block() { use secret::*; let s = S { x: 1 }; let _ = s.x; }\n\
+             pub fn run() { block(); }\n",
+        ),
+    ]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(found, set(&[]));
+    assert_eq!(undecided, set(&[]));
+}
+
+/// A call such as `Id(1)` needs each tuple field to be visible. In macro tokens
+/// the graph knows only the name.
+#[test]
+fn a_tuple_constructor_in_macro_tokens_uses_the_fields() {
+    let main = "mod a {\n    pub(crate) struct Id(pub(crate) u8);\n    \
+                pub(crate) struct Idle(pub(crate) u8);\n    \
+                pub(crate) fn idle() -> Idle { Idle(2) }\n}\nuse a::Id;\n\
+                fn main() { let ids = vec![Id(1)]; let _ = (ids.len(), a::idle()); }\n";
+    let dir = workspace(&[("app/src/main.rs", main)]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&["unnecessary-restricted-visibility a::Idle::0"])
+    );
+    assert_eq!(
+        undecided,
+        set(&["unnecessary-restricted-visibility a::Id::0"])
+    );
+}
+
+/// The re-export of `sys` is in macro tokens, so no import of `lib.rs`
+/// resolves. The last name of an import still names an item, and an alias
+/// stands for that name.
+#[test]
+fn an_import_that_does_not_resolve_uses_the_real_name() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        (
+            "mid/src/lib.rs",
+            "mod sys;\nuse sys::Ext as _;\nuse sys::dir::*;\nuse sys::net as sys_net;\n\
+             use sys::{Fd as SysFd, Socket as SysSocket, connect as sys_connect, start as sys_start};\n\
+             pub fn run() {\n    SysSocket::open();\n    SysFd(1);\n    sys_connect();\n    \
+             sys_net::dial();\n    list();\n    1u8.read();\n    vec![sys_start()];\n}\n",
+        ),
+        (
+            "mid/src/sys.rs",
+            "mod unix;\nplatform! { pub(crate) use unix::*; }\n",
+        ),
+        (
+            "mid/src/sys/unix.rs",
+            "pub(crate) struct Socket;\nimpl Socket { pub(crate) fn open() {} }\n\
+             pub(crate) struct Fd(pub(crate) u8);\npub(crate) struct Idle(pub(crate) u8);\n\
+             pub(crate) fn connect() {}\npub(crate) fn start() {}\npub(crate) fn unused() {}\n\
+             pub(crate) mod net { pub(crate) fn dial() {} }\n\
+             pub(crate) mod dir { pub(crate) fn list() {} }\n\
+             pub(crate) trait Ext { fn read(&self) {} }\nimpl Ext for u8 {}\n",
+        ),
+    ]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&[
+            "unnecessary-restricted-visibility sys::unix::Idle",
+            "unnecessary-restricted-visibility sys::unix::Idle::0",
+            "unnecessary-restricted-visibility sys::unix::unused",
+        ])
+    );
+    assert_eq!(undecided, set(&[]));
+}
+
+/// When a local module and a workspace crate share a name, a wide lookup steps
+/// through both. If the local module cannot resolve the next segment (for
+/// example behind a macro re-export) while the crate can, the path still needs
+/// a fallback name credit for the local item.
+#[test]
+fn a_wide_union_keeps_fallback_credit_when_one_branch_fails() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        ("base/src/lib.rs", "pub fn go() {}\n"),
+        (
+            "mid/src/lib.rs",
+            "macro_rules! platform { ($($t:tt)*) => { $($t)* } }\n\
+             mod base {\n\
+                 mod imp { pub(crate) fn go() {} pub(crate) fn unused() {} }\n\
+                 platform! { pub(crate) use imp::*; }\n\
+             }\n\
+             pub fn run() { base::go(); ::base::go(); }\n",
+        ),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&["unnecessary-restricted-visibility base::imp::unused"])
+    );
+}

@@ -11,6 +11,7 @@ use ra_ap_syntax::{AstNode, AstToken, SyntaxKind, SyntaxNode, TextSize, WalkEven
 use crate::attrs::{
     AttrClass, applied_bodies, attr_body, attributes_of, plain_name, start_after_comments,
 };
+use crate::graph::ImportScope;
 use crate::graph::item_attrs::{UnknownAttrs, allows_dead, is_builtin_attribute, read_attribute};
 use crate::graph::tokens::{
     OUTPUT_MACROS, TokenPath, paths_in_code, paths_in_tree, rust_code_blocks_at,
@@ -233,6 +234,8 @@ pub struct RawUse {
     /// True for `#[macro_use] extern crate`, which brings the macros of the
     /// crate into scope by one name.
     pub macro_use: bool,
+    /// Where the name is in scope.
+    pub scope: ImportScope,
 }
 
 /// The way that code names something.
@@ -1176,6 +1179,11 @@ impl<'a> Walker<'a> {
                 line: self.line_at(self.cursor),
                 cfg: self.conditions(),
                 macro_use: false,
+                scope: if local {
+                    ImportScope::Block
+                } else {
+                    ImportScope::Module
+                },
             });
         }
     }
@@ -1213,6 +1221,11 @@ impl<'a> Walker<'a> {
             line: self.line_at(self.cursor),
             cfg: self.conditions(),
             macro_use: item.attrs().any(|attr| loads_macros(&attr_body(&attr))),
+            scope: if self.in_local_scope() {
+                ImportScope::Block
+            } else {
+                ImportScope::Crate
+            },
         });
     }
 

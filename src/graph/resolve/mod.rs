@@ -22,7 +22,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::graph::credits::{Credits, NameFilter, Scope, Site};
 use crate::graph::expansion::{Expansion, expansions};
 use crate::graph::extract::{ALL_FIELDS, Binding, ItemKind, Origin, RefKind};
-use crate::graph::{CrateId, Extern, Graph, Item, ItemId, ModuleId};
+use crate::graph::{CrateId, Extern, Graph, ImportScope, Item, ItemId, ModuleId};
 use crate::parse::Edition;
 
 /// The names that resolve outside the workspace when no item has them.
@@ -43,6 +43,14 @@ enum Target {
     Item(ItemId),
     Module(ModuleId),
     Outside,
+}
+
+/// An explicit name of a module: an item, or an import with an index into
+/// [`Graph::imports`].
+#[derive(Debug, Clone, Copy)]
+enum Explicit {
+    Item,
+    Import(usize),
 }
 
 /// A namespace. rustc looks up a type, a value and a macro with one name apart
@@ -156,6 +164,9 @@ struct Trail<'a> {
     items: Vec<ItemId>,
     /// Each module that the path looks a name up in, with that name.
     lookups: Vec<(ModuleId, &'a str)>,
+    /// True when a steppable branch of a wide lookup failed to resolve a
+    /// segment.
+    missed: bool,
 }
 
 /// The items that a name gives through imports, each with the module of the
@@ -165,6 +176,8 @@ type Seen = Vec<(ItemId, ModuleId)>;
 /// The resolver. Build it once for a graph.
 pub struct Resolver<'g> {
     graph: &'g Graph,
+    /// True for [`Resolver::wide`].
+    wide: bool,
     declared: Vec<FxHashMap<&'g str, Vec<ItemId>>>,
     members: FxHashMap<(CrateId, &'g str), Vec<ItemId>>,
     by_name: FxHashMap<&'g str, Vec<ItemId>>,
@@ -319,12 +332,24 @@ fn renames(graph: &Graph) -> FxHashMap<&str, Vec<&str>> {
 }
 
 impl<'g> Resolver<'g> {
-    /// Indexes the graph.
+    /// Indexes the graph. An explicit name of a module hides each other item with
+    /// the name, so a rule can report what the name means.
     pub fn new(graph: &'g Graph) -> Self {
+        Self::build(graph, false)
+    }
+
+    /// Indexes the graph for a check that needs each item that a name can mean. A
+    /// name that is not in scope in all code of its module then hides no item.
+    pub fn wide(graph: &'g Graph) -> Self {
+        Self::build(graph, true)
+    }
+
+    fn build(graph: &'g Graph, wide: bool) -> Self {
         let (declared, members, by_name) = item_indexes(graph);
         let (named, globs) = import_indexes(graph);
         let resolver = Self {
             graph,
+            wide,
             declared,
             members,
             by_name,
@@ -417,6 +442,9 @@ impl<'g> Resolver<'g> {
                     false,
                 );
                 self.push_targets(&mut credits.direct, base, class, &targets, &trail);
+                if class != Class::Exact || trail.missed {
+                    self.credit_import_name(&mut credits, base, &import.path);
+                }
                 continue;
             }
             let targets = self.import_targets(index);
@@ -428,6 +456,10 @@ impl<'g> Resolver<'g> {
                 false,
             );
             self.push_targets(&mut credits.direct, base, class, &targets, &trail);
+            let own = import.item.map(Target::Item);
+            if targets.iter().all(|target| Some(*target) == own) || trail.missed {
+                self.credit_import_name(&mut credits, base, &import.path);
+            }
         }
         for (index, reference) in self.graph.refs.iter().enumerate() {
             let base = Credit {
@@ -446,6 +478,14 @@ impl<'g> Resolver<'g> {
             self.credit_ref(&mut credits, base, &reference.kind);
         }
         credits
+    }
+
+    /// The credit of an import that does not resolve: each item with the last
+    /// name of its path can be the one.
+    fn credit_import_name(&self, credits: &mut Credits, base: Credit, path: &[String]) {
+        if let Some(last) = path.last() {
+            self.credit_names(credits, base, last, Class::Fallback, NameFilter::NotMember);
+        }
     }
 
     /// The items and the modules that a named import resolves to, without the
@@ -686,7 +726,7 @@ impl<'g> Resolver<'g> {
         if untyped_origin && segments.len() == 1 {
             // A bare name cannot name a field or a method. A `Member`
             // reference covers the names that can.
-            self.credit_names(
+            self.credit_constructors(
                 credits,
                 base,
                 &segments[0],
@@ -707,13 +747,44 @@ impl<'g> Resolver<'g> {
             self.credit_tuple_fields(&mut credits.direct, base, class, &targets);
         }
         // A path that did not resolve to its end, for example through a
-        // type alias, can name any item with its last name.
-        if class != Class::Exact
+        // type alias or a failed branch of a wide lookup, can name any item
+        // with its last name.
+        if (class != Class::Exact || trail.missed)
             && let Some(last) = segments.last()
         {
             // A path names no field. A one-name path names no method.
             let single = segments.len() == 1;
-            self.credit_names(credits, base, last, class, NameFilter::PathEnd { single });
+            let fallback = if untyped_origin {
+                Class::Untyped
+            } else {
+                Class::Fallback
+            };
+            self.credit_constructors(
+                credits,
+                base,
+                last,
+                fallback,
+                NameFilter::PathEnd { single },
+            );
+        }
+    }
+
+    /// Credits each item called `name`, or with a name behind the alias `name`.
+    /// The name can be a constructor, so the tuple fields of each item get credit
+    /// too.
+    fn credit_constructors(
+        &self,
+        credits: &mut Credits,
+        base: Credit,
+        name: &str,
+        class: Class,
+        filter: NameFilter,
+    ) {
+        for real in self.real_names(name) {
+            self.credit_names(credits, base, real, class, filter);
+            if base.origin != Origin::Signature {
+                self.credit_names(credits, base, real, class, NameFilter::TupleField);
+            }
         }
     }
 
@@ -803,11 +874,12 @@ impl<'g> Resolver<'g> {
         for &caller in &expansion.callers {
             let root = self.graph.crates[caller].root_module;
             let (targets, class, trail) = self.resolve_path(caller, root, segments, global, false);
+            unresolved |= class != Class::Exact || trail.missed;
             if class != Class::Exact {
-                unresolved = true;
                 continue;
             }
             self.push_targets(&mut credits.direct, base, Class::Untyped, &targets, &trail);
+            self.credit_tuple_fields(&mut credits.direct, base, Class::Untyped, &targets);
         }
         if !unresolved {
             return;
@@ -824,7 +896,7 @@ impl<'g> Resolver<'g> {
                 NameFilter::NotMember,
             );
         }
-        self.credit_names(
+        self.credit_constructors(
             credits,
             base,
             last,
@@ -851,7 +923,8 @@ impl<'g> Resolver<'g> {
         }
         let doc = base.origin == Origin::Doc;
 
-        let (targets, class, _) = self.resolve_path(base.krate, base.module, segments, global, doc);
+        let (targets, class, trail) =
+            self.resolve_path(base.krate, base.module, segments, global, doc);
         let fields: Vec<ItemId> = targets
             .iter()
             .filter_map(|target| match target {
@@ -869,6 +942,9 @@ impl<'g> Resolver<'g> {
                     class,
                     ..base
                 });
+            }
+            if trail.missed {
+                self.credit_names(credits, base, field, Class::Untyped, NameFilter::Field);
             }
         } else if !outside {
             // The struct is unknown, so any field with the name can be
@@ -895,6 +971,20 @@ impl<'g> Resolver<'g> {
             .collect()
     }
 
+    /// The fields of a tuple struct or a tuple variant.
+    fn tuple_fields(&self, item: ItemId) -> Vec<ItemId> {
+        let kind = self.graph.items[item].kind;
+        if !matches!(kind, ItemKind::Struct | ItemKind::Variant) {
+            return Vec::new();
+        }
+        let mut fields = self.fields_of(item, ALL_FIELDS);
+        fields.retain(|&field| {
+            let name = &self.graph.items[field].name;
+            name.bytes().all(|byte| byte.is_ascii_digit())
+        });
+        fields
+    }
+
     /// A call or a pattern of a tuple struct or a tuple variant, `Wrapper(x)`,
     /// needs each tuple field to be visible here.
     fn credit_tuple_fields(
@@ -908,28 +998,12 @@ impl<'g> Resolver<'g> {
             let Target::Item(item) = *target else {
                 continue;
             };
-            if !matches!(
-                self.graph.items[item].kind,
-                ItemKind::Struct | ItemKind::Variant
-            ) {
-                continue;
-            }
-            let owner = &self.graph.items[item];
-            for &field in self
-                .members
-                .get(&(owner.krate, owner.name.as_str()))
-                .into_iter()
-                .flatten()
-            {
-                let candidate = &self.graph.items[field];
-                let tuple = candidate.name.bytes().all(|byte| byte.is_ascii_digit());
-                if candidate.kind == ItemKind::Field && candidate.parent == Some(item) && tuple {
-                    credits.push(Credit {
-                        item: field,
-                        class,
-                        ..base
-                    });
-                }
+            for field in self.tuple_fields(item) {
+                credits.push(Credit {
+                    item: field,
+                    class,
+                    ..base
+                });
             }
         }
     }
@@ -951,19 +1025,17 @@ impl<'g> Resolver<'g> {
         let scope = self.scope(base, class);
         let group = credits.group((filter, base.krate, scope), name, || {
             let visible = self.scope_crates(base.krate, scope);
-            items
+            let items = items
                 .iter()
                 .copied()
-                .filter(|&item| {
-                    let candidate = &self.graph.items[item];
-                    let matches_filter = if filter == NameFilter::Pattern {
-                        self.is_pattern_item(item)
-                    } else {
-                        filter.keeps(candidate.kind)
-                    };
-                    matches_filter && visible.contains(&candidate.krate)
-                })
-                .collect()
+                .filter(|&item| visible.contains(&self.graph.items[item].krate));
+            match filter {
+                NameFilter::TupleField => items.flat_map(|item| self.tuple_fields(item)).collect(),
+                NameFilter::Pattern => items.filter(|&item| self.is_pattern_item(item)).collect(),
+                _ => items
+                    .filter(|&item| filter.keeps(self.graph.items[item].kind))
+                    .collect(),
+            }
         });
         if credits.groups[group].is_empty() {
             return;
@@ -1070,11 +1142,15 @@ impl<'g> Resolver<'g> {
         let Some((second, after)) = rest.split_first() else {
             return (Vec::new(), Class::Fallback, rest);
         };
-        let types = self.types_named(krate, first, doc);
+        let names = self.real_names(first);
+        let types: Vec<Target> = names
+            .iter()
+            .flat_map(|name| self.types_named(krate, name, doc))
+            .collect();
         if !types.is_empty() {
             return (types, Class::Fallback, rest);
         }
-        let members = self.members_of_hidden_type(krate, first, second, doc);
+        let members = self.members_of_hidden_type(krate, &names, second, doc);
         if !members.is_empty() {
             return (members, Class::Exact, after);
         }
@@ -1107,24 +1183,38 @@ impl<'g> Resolver<'g> {
             if let Some(module) = self.module_of(*target) {
                 trail.lookups.push((module, segment));
             }
-            next.extend(self.step(*target, segment));
+            let stepped = self.step(*target, segment);
+            if self.wide && stepped.is_empty() && self.can_step(*target) {
+                trail.missed = true;
+            }
+            next.extend(stepped);
         }
         next.sort_unstable();
         next.dedup();
         next
     }
 
-    /// The members called `member` in the inherent `impl` blocks of a type
-    /// called `name` that has no item, for example a type in the tokens of
-    /// `bitflags!`. Such a block can only be for a type of its own crate. An
-    /// import can give the type another name.
-    fn members_of_hidden_type(
-        &self,
-        krate: CrateId,
-        name: &str,
-        member: &str,
-        doc: bool,
-    ) -> Vec<Target> {
+    /// True when `target` is a module or a type that a path segment can step
+    /// through.
+    fn can_step(&self, target: Target) -> bool {
+        if self.module_of(target).is_some() {
+            return true;
+        }
+        let Target::Item(item) = target else {
+            return false;
+        };
+        matches!(
+            self.graph.items[item].kind,
+            ItemKind::Struct
+                | ItemKind::Enum
+                | ItemKind::Union
+                | ItemKind::Trait
+                | ItemKind::TypeAlias
+        )
+    }
+
+    /// `name` and each name that it stands for through an import with `as`.
+    fn real_names<'a>(&'a self, name: &'a str) -> Vec<&'a str> {
         let mut names = vec![name];
         let mut index = 0;
         while let Some(renames) = names.get(index).map(|name| self.renames.get(name)) {
@@ -1135,6 +1225,20 @@ impl<'g> Resolver<'g> {
             }
             index += 1;
         }
+        names
+    }
+
+    /// The members called `member` in the inherent `impl` blocks of a type
+    /// called `name` that has no item, for example a type in the tokens of
+    /// `bitflags!`. Such a block can only be for a type of its own crate. An
+    /// import can give the type another name.
+    fn members_of_hidden_type(
+        &self,
+        krate: CrateId,
+        names: &[&str],
+        member: &str,
+        doc: bool,
+    ) -> Vec<Target> {
         visible_crates(self.graph, krate, doc)
             .into_iter()
             .flat_map(|visible| names.iter().map(move |&name| (visible, name)))
@@ -1157,16 +1261,6 @@ impl<'g> Resolver<'g> {
     /// imports goes through. The item must be visible in each of them, because
     /// a glob import leaves out an item that it cannot see.
     fn seen_through(&self, module: ModuleId, name: &str) -> Seen {
-        let explicit = |module: ModuleId, target: Target| {
-            let declared = self.declared[module].get(name).into_iter().flatten();
-            let named = self.named.get(&(module, name)).into_iter().flatten();
-            declared
-                .into_iter()
-                .any(|&item| target == Target::Item(item))
-                || named
-                    .into_iter()
-                    .any(|&import| self.import_targets(import).contains(&target))
-        };
         let mut seen = Vec::new();
         let mut modules = vec![module];
         let mut index = 0;
@@ -1179,11 +1273,17 @@ impl<'g> Resolver<'g> {
                 }
                 _ => None,
             }));
-            // An explicit name hides a glob import only in its own namespace.
-            if found.iter().all(|target| explicit(current, *target)) {
-                continue;
-            }
+            let names = self.explicit(current, name);
             for &glob in &self.globs[current] {
+                // An explicit name hides a glob import only in its own namespace.
+                let hidden = |target: &Target| {
+                    names
+                        .iter()
+                        .any(|(name, targets)| targets.contains(target) && self.hides(*name, glob))
+                };
+                if found.iter().all(hidden) {
+                    continue;
+                }
                 for source in self.glob_targets(glob) {
                     modules.extend(
                         self.module_of(source)
@@ -1297,7 +1397,14 @@ impl<'g> Resolver<'g> {
             _ => {}
         }
         if !doc {
-            let local = self.lookup(module, first);
+            let mut local = self.lookup(module, first);
+            if self.wide && !local.is_empty() {
+                // Where the local name is not in scope, the name is the crate.
+                let crates = self.extern_targets(krate, first, doc);
+                local.extend(crates.iter().filter(|&&found| found != Target::Outside));
+                local.sort_unstable();
+                local.dedup();
+            }
             if !local.is_empty() {
                 return local;
             }
@@ -1316,10 +1423,27 @@ impl<'g> Resolver<'g> {
                 })
             })
             .collect();
+        if found.is_empty() && !doc {
+            found = self.crate_aliases(krate, name);
+        }
         if found.is_empty() && OUTSIDE_ROOTS.contains(&name) {
             found.push(Target::Outside);
         }
         found
+    }
+
+    /// The targets of an `extern crate name as alias;` item in the root module
+    /// of the crate. A documentation test is another crate, so it cannot use
+    /// the alias.
+    fn crate_aliases(&self, krate: CrateId, alias: &str) -> Vec<Target> {
+        let root = self.graph.crates[krate].root_module;
+        self.named
+            .get(&(root, alias))
+            .into_iter()
+            .flatten()
+            .filter(|&&index| self.graph.imports[index].scope == ImportScope::Crate)
+            .flat_map(|&index| self.import_targets(index))
+            .collect()
     }
 
     fn module_of(&self, target: Target) -> Option<ModuleId> {
@@ -1468,9 +1592,28 @@ impl<'g> Resolver<'g> {
         self.lookup_in(module, name, space, depth)
     }
 
-    /// The declared items and the named imports of `module`, or else the names
-    /// of its glob imports: an explicit name hides the names of a glob import in
-    /// its own namespace.
+    /// The explicit names `name` of `module`, each with its targets.
+    fn explicit(&self, module: ModuleId, name: &str) -> Vec<(Explicit, Vec<Target>)> {
+        let items = self.declared[module].get(name).into_iter().flatten();
+        let imports = self.named.get(&(module, name)).into_iter().flatten();
+        items
+            .map(|&item| (Explicit::Item, vec![Target::Item(item)]))
+            .chain(imports.map(|&index| (Explicit::Import(index), self.import_targets(index))))
+            .collect()
+    }
+
+    /// True when an explicit name hides the names of the glob import `glob` of its
+    /// module. In a wide lookup, a name in a block does not, and nothing hides a
+    /// glob import in a block.
+    fn hides(&self, explicit: Explicit, glob: usize) -> bool {
+        let in_block = |index: usize| self.graph.imports[index].scope == ImportScope::Block;
+        let block =
+            in_block(glob) || matches!(explicit, Explicit::Import(index) if in_block(index));
+        !(self.wide && block)
+    }
+
+    /// The explicit names of `module`, and the names of each glob import that they
+    /// do not hide. An explicit name hides a glob import only in its own namespace.
     fn lookup_in(
         &self,
         module: ModuleId,
@@ -1478,21 +1621,16 @@ impl<'g> Resolver<'g> {
         space: Namespace,
         depth: usize,
     ) -> Vec<Target> {
-        let mut found: Vec<Target> = self.declared[module]
-            .get(name)
-            .into_iter()
-            .flatten()
-            .map(|item| Target::Item(*item))
-            .collect();
-        self.keep_namespace(&mut found, space);
-        for &index in self.named.get(&(module, name)).into_iter().flatten() {
-            let mut targets = self.import_targets(index);
-            self.keep_namespace(&mut targets, space);
-            found.extend(targets);
-        }
-        if found.is_empty() && depth < MAX_GLOB_DEPTH {
+        let mut names = self.explicit(module, name);
+        names.retain_mut(|(_, targets)| {
+            self.keep_namespace(targets, space);
+            !targets.is_empty()
+        });
+        let mut found = Vec::new();
+        if depth < MAX_GLOB_DEPTH {
             for &index in &self.globs[module] {
-                if self.active.borrow().contains(&index) {
+                let hidden = names.iter().any(|(name, _)| self.hides(*name, index));
+                if hidden || self.active.borrow().contains(&index) {
                     continue;
                 }
                 self.active.borrow_mut().insert(index);
@@ -1502,6 +1640,7 @@ impl<'g> Resolver<'g> {
                 self.active.borrow_mut().remove(&index);
             }
         }
+        found.extend(names.into_iter().flat_map(|(_, targets)| targets));
         // Two glob paths can reach one item. Without the dedup, each memo
         // that a walk reads adds its copies again, so the result of a cycle of
         // glob imports doubles with each module.
@@ -1569,6 +1708,9 @@ impl<'g> Resolver<'g> {
             if root.parent.is_none()
                 && path.first().is_some_and(|first| {
                     self.declared[entry.root_module].contains_key(first.as_str())
+                        || self
+                            .named
+                            .contains_key(&(entry.root_module, first.as_str()))
                 })
             {
                 let mut full = vec!["crate".to_owned()];

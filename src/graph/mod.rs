@@ -219,6 +219,19 @@ pub struct Item {
     pub flags: ItemFlags,
 }
 
+/// Where the name of an import is in scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportScope {
+    /// A `use` item of a module: in that module.
+    Module,
+    /// An `extern crate` item of a module: in that module. In the root module,
+    /// the name is in scope in each module of the crate.
+    Crate,
+    /// An item of a block: only in that block. The graph keeps it in the module
+    /// around the block.
+    Block,
+}
+
 /// One import.
 #[derive(Debug, Clone)]
 pub struct Import {
@@ -245,6 +258,8 @@ pub struct Import {
     pub cfg: Vec<String>,
     /// True for `#[macro_use] extern crate`.
     pub macro_use: bool,
+    /// Where the name is in scope.
+    pub scope: ImportScope,
 }
 
 /// One reference.
@@ -873,6 +888,7 @@ fn import_of(
         line: raw.line,
         cfg: raw.cfg,
         macro_use: raw.macro_use,
+        scope: raw.scope,
     }
 }
 

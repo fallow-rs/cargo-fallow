@@ -122,9 +122,10 @@ pub fn trace(
     let mut analysis = analyze(graph, options);
     skip_generated(graph, &mut analysis);
     analysis.retain_kinds(kinds);
-    let resolver = Resolver::new(graph);
-    let credits = resolver.credits();
-    let surface = Surface::new(graph, &resolver, options);
+    // Each item that a name can mean is a use. An exported item must be the one
+    // that the re-export means.
+    let credits = Resolver::wide(graph).credits();
+    let surface = Surface::new(graph, &Resolver::new(graph), options);
     let kinds = |list: &[Finding], item: ItemId| -> Vec<&'static str> {
         list.iter()
             .filter(|finding| finding.item == item)

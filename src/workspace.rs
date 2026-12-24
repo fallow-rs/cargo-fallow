@@ -162,9 +162,11 @@ impl LockGuard {
             Some(bytes) => {
                 fs::write(&self.path, bytes).map_err(|err| lock_error("restore", &self.path, &err))
             }
-            None => {
-                fs::remove_file(&self.path).map_err(|err| lock_error("remove", &self.path, &err))
-            }
+            None => match fs::remove_file(&self.path) {
+                // Another run can remove the new lock file first.
+                Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+                removed => removed.map_err(|err| lock_error("remove", &self.path, &err)),
+            },
         }
     }
 }

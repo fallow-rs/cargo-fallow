@@ -6,6 +6,9 @@
   through a symbolic link.
 - `cargo fallow files` no longer reports a file that the code of a doc comment
   includes.
+- `cargo fallow files` parses the file of an `include!` call with the edition of its
+  crate. Before, it skipped a package of an older edition when the file has a name
+  that is a keyword in edition 2024, for example `gen`.
 
 ### Changed
 

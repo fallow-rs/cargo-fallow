@@ -284,12 +284,7 @@ struct Reached {
     skipped: BTreeMap<String, String>,
 }
 
-fn reach(
-    root: &Path,
-    workspace: &Workspace,
-    packages: &Packages<'_>,
-    scans: FileScans,
-) -> Reached {
+fn reach(root: &Path, workspace: &Workspace, packages: &Packages<'_>, scans: FileScans) -> Reached {
     let roots: Vec<TargetRoot> = workspace
         .members
         .iter()
@@ -304,7 +299,7 @@ fn reach(
     let mut files: BTreeSet<String> = BTreeSet::new();
     let walked = walk_modules(root, &roots, scans);
     let mut workspace_wide = None;
-    for (path, found) in &walked.files {
+    for (path, edition, found) in &walked.files {
         files.insert(path.clone());
         files.extend(found.includes.iter().cloned());
         files.extend(found.credited.iter().cloned());
@@ -312,7 +307,7 @@ fn reach(
             found
                 .code_includes
                 .iter()
-                .find_map(|file| included_reach(root, file))
+                .find_map(|file| included_reach(root, file, *edition))
         });
         if let (Some(reason), Some(package)) = (reason, packages.of(path)) {
             skipped
@@ -360,7 +355,11 @@ fn real_files(root: &Path, files: &BTreeSet<String>) -> BTreeSet<String> {
 /// Walks the module trees. The first walk finds the macro definitions. While a
 /// walk finds a new one, the next walk resolves each definition at each macro
 /// call. The number of definitions only grows, so the loop ends.
-fn walk_modules(root: &Path, roots: &[TargetRoot], mut scans: FileScans) -> Walk<(String, Scan)> {
+fn walk_modules(
+    root: &Path,
+    roots: &[TargetRoot],
+    mut scans: FileScans,
+) -> Walk<(String, crate::parse::Edition, Scan)> {
     let mut defined = DefinedModules::default();
     loop {
         let walked = walk(root, roots, |visit| {
@@ -381,10 +380,10 @@ fn walk_modules(root: &Path, roots: &[TargetRoot], mut scans: FileScans) -> Walk
             for inline in &found.calls {
                 modules.extend(defined.at(inline));
             }
-            Ok(((visit.path.clone(), found), modules))
+            Ok(((visit.path.clone(), visit.edition, found), modules))
         });
         let mut all = DefinedModules::default();
-        for (_, found) in &walked.files {
+        for (_, _, found) in &walked.files {
             all.merge(&found.defined);
         }
         if all.named.len() == defined.named.len() {
@@ -397,17 +396,17 @@ fn walk_modules(root: &Path, roots: &[TargetRoot], mut scans: FileScans) -> Walk
 /// The files that the doc tests include, and the files that these files include.
 /// A comment can also name a file that does not exist, and such a name must not
 /// make its folder a folder with a reached file.
-fn doc_files(root: &Path, walked: &[(String, Scan)]) -> BTreeSet<String> {
-    let named: BTreeSet<&String> = walked
+fn doc_files(root: &Path, walked: &[(String, crate::parse::Edition, Scan)]) -> BTreeSet<String> {
+    let named: BTreeSet<(&String, crate::parse::Edition)> = walked
         .iter()
-        .flat_map(|(_, found)| &found.doc_includes)
-        .filter(|path| root.join(path).is_file())
+        .flat_map(|(_, edition, found)| found.doc_includes.iter().map(move |path| (path, *edition)))
+        .filter(|(path, _)| root.join(path).is_file())
         .collect();
     let mut files = BTreeSet::new();
-    for path in named {
+    for (path, edition) in named {
         files.insert(path.clone());
         if is_rust_file(path)
-            && let Ok(inner) = scan_text(root, path, crate::parse::Edition::CURRENT)
+            && let Ok(inner) = scan_text(root, path, edition)
         {
             files.extend(inner.includes);
         }
@@ -439,12 +438,11 @@ pub fn skips_the_parse(source: &str, generated: bool) -> bool {
 /// The reason when an included `.rs` file reaches more files: its modules and
 /// includes resolve from the including file, and the walk does not follow
 /// them.
-fn included_reach(root: &Path, path: &str) -> Option<&'static str> {
+fn included_reach(root: &Path, path: &str, edition: crate::parse::Edition) -> Option<&'static str> {
     if !is_rust_file(path) {
         return None;
     }
     let source = fs::read_to_string(root.join(path)).ok()?;
-    let edition = crate::parse::Edition::CURRENT;
     let found = with_parsed(&source, edition, |file, _| scan::scan(file, path));
     match found {
         Ok(found)

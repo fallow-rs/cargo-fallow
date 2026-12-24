@@ -449,6 +449,29 @@ fn included_file_with_modules_skips_the_package() {
     assert_eq!(report["summary"]["skipped_packages"][0]["package"], "app");
 }
 
+/// `gen` is a keyword only since edition 2024.
+#[test]
+fn an_included_file_has_the_edition_of_its_crate() {
+    let dir = workspace(
+        "",
+        &[
+            ("app/src/lib.rs", "include!(\"part.rs\");\n"),
+            (
+                "app/src/part.rs",
+                "pub fn f() -> u8 {\n    let gen = 1;\n    gen\n}\n",
+            ),
+            ("app/src/orphan.rs", ""),
+        ],
+    );
+    write(
+        dir.path(),
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&["app/src/orphan.rs"]), "{report}");
+}
+
 #[test]
 fn cfg_attr_path_that_each_build_uses_reports_the_default_file() {
     let dir = workspace(

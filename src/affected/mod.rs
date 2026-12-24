@@ -30,7 +30,7 @@ use serde::Serialize;
 use crate::cli::{CargoArgs, Format};
 use crate::error::{CliError, ErrorCode};
 use crate::gates::parse_edition;
-use crate::mutation::process::new_command;
+use crate::mutation::run::shell_word;
 use crate::parse::Edition;
 use crate::render;
 use crate::workspace::{LinkKind, Workspace};
@@ -117,7 +117,7 @@ impl MapArgs {
         let mut flags: Vec<String> = self
             .features
             .iter()
-            .flat_map(|value| ["--features".to_owned(), value.clone()])
+            .flat_map(|value| ["--features".to_owned(), normalize_features(value)])
             .collect();
         if self.all_features {
             flags.push("--all-features".to_owned());
@@ -127,6 +127,12 @@ impl MapArgs {
         }
         flags
     }
+}
+
+/// Collapses whitespace (including newlines and tabs) in a `--features` list
+/// into single spaces so the stored map matches what `tests select` accepts.
+fn normalize_features(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The flags of `tests select`.
@@ -189,6 +195,10 @@ pub struct SelectReport {
     pub version: &'static str,
     /// The commit of the map. The diff starts from this commit.
     pub commit: String,
+    /// The feature flags of the map build, as cargo arguments. Give the same
+    /// flags to `cargo nextest run`. The list is empty for the default features
+    /// and for a map of an older version.
+    pub feature_flags: Vec<String>,
     /// True when the change selects every test.
     pub all: bool,
     /// The packages whose tests all run.
@@ -322,6 +332,7 @@ fn run_select(args: &SelectArgs) -> Result<(), CliError> {
         kind: "tests-select",
         version: env!("CARGO_PKG_VERSION"),
         commit: map.commit,
+        feature_flags: map.feature_flags,
         all: selection.all,
         packages: selection.packages.iter().cloned().collect(),
         tests: selection.tests.iter().cloned().collect(),
@@ -332,12 +343,12 @@ fn run_select(args: &SelectArgs) -> Result<(), CliError> {
     let text = match args.format {
         Format::Json => serde_json::to_string_pretty(&report)
             .map_err(|err| CliError::output(&std::io::Error::other(err)))?,
-        _ => human_select(&report),
+        _ => human_select(args, &report),
     };
     render::write_report(&text).map_err(|err| CliError::output(&err))
 }
 
-fn human_select(report: &SelectReport) -> String {
+fn human_select(args: &SelectArgs, report: &SelectReport) -> String {
     let short = report.commit.get(..12).unwrap_or(&report.commit);
     let mut text = format!("cargo fallow tests select: changes since {short}\n");
     for file in &report.files {
@@ -367,36 +378,42 @@ fn human_select(report: &SelectReport) -> String {
             report.unmapped
         );
     }
-    text.push_str(
-        "run: cargo nextest run --workspace -E \"$(cargo fallow tests select --print-filter)\"",
+    text.push_str(&run_line(args, &report.feature_flags));
+    text
+}
+
+/// The command that runs the selected tests. It repeats the paths of this call, so
+/// its `tests select` reads the same map.
+fn run_line(args: &SelectArgs, feature_flags: &[String]) -> String {
+    let manifest = path_flag("--manifest-path", args.manifest_path.as_deref());
+    let map = path_flag("--map", args.map.as_deref());
+    let mut text = format!("run: cargo nextest run --workspace{manifest}");
+    for flag in feature_flags {
+        let _ = write!(text, " {}", shell_word(flag));
+    }
+    let _ = write!(
+        text,
+        " -E \"$(cargo fallow tests select{manifest}{map} --print-filter)\""
     );
     text
 }
 
+/// A flag with its path as words for a shell, and a space before them.
+fn path_flag(name: &str, path: Option<&Path>) -> String {
+    path.map_or_else(String::new, |path| {
+        format!(" {name} {}", shell_word(&path.to_string_lossy()))
+    })
+}
+
+/// Runs git in `root` without the variables that a hook sets.
 fn git(root: &Path, args: &[&str]) -> Result<String, CliError> {
-    let output = new_command("git")
-        .current_dir(root)
-        .args(args)
-        .output()
-        .map_err(|err| {
-            CliError::new(
-                ErrorCode::InvalidArgument,
-                format!("cannot start git: {err}"),
-            )
-        })?;
-    if !output.status.success() {
-        return Err(CliError::new(
+    let output = crate::diff::git(root, args).map_err(|detail| {
+        CliError::new(
             ErrorCode::InvalidArgument,
-            format!(
-                "`git {}` failed: {}",
-                args.join(" "),
-                String::from_utf8_lossy(&output.stderr).trim()
-            ),
-        ));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .trim_end()
-        .to_owned())
+            format!("`git {}` failed: {}", args.join(" "), detail.trim()),
+        )
+    })?;
+    Ok(String::from_utf8_lossy(&output).trim_end().to_owned())
 }
 
 /// The cached map of the commit closest to `HEAD` among the ancestors of `HEAD`.
@@ -728,5 +745,12 @@ mod tests {
         assert_eq!(files[2].old_path, None);
         assert_eq!(files[3].path, "src/c.rs");
         assert_eq!(files[3].status, Status::Other);
+    }
+
+    #[test]
+    fn feature_lists_collapse_multiline_whitespace() {
+        assert_eq!(normalize_features("a\nb\tc"), "a b c");
+        assert_eq!(normalize_features("  a,\n  b  "), "a, b");
+        assert_eq!(normalize_features(""), "");
     }
 }

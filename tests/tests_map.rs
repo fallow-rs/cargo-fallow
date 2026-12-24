@@ -74,7 +74,7 @@ fn the_map_build_keeps_the_flags_and_the_wrapper_of_the_user() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .args(["fallow", "tests", "map", "--format", "json", "--offline"])
-        .args(["--out", "map.json"])
+        .args(["--no-default-features", "--out", "map.json"])
         .current_dir(root)
         .env("MBX_DISABLE", "1")
         // An outer nextest run names its own profile, and a fixture has no such profile.
@@ -99,6 +99,7 @@ fn the_map_build_keeps_the_flags_and_the_wrapper_of_the_user() {
     assert_eq!(report["unmapped"], 0, "{report}");
     let text = fs::read_to_string(root.join("map.json")).expect("read the map");
     let map: Value = serde_json::from_str(&text).expect("a map");
+    assert_eq!(map["feature_flags"], json!(["--no-default-features"]));
     // Line 3 is the body of `answer`. The only test runs it.
     let file = &map["files"]["src/lib.rs"];
     let holds_line_3 = |range: &Value| {

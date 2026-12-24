@@ -356,3 +356,46 @@ fn no_cached_map_is_an_error_with_a_code() {
     let error: Value = serde_json::from_slice(&output.stdout).expect("a JSON error");
     assert_eq!(error["code"], "CARGO_FALLOW_NO_TEST_MAP");
 }
+
+#[test]
+fn the_run_line_has_the_features_of_the_map_and_the_paths_of_the_call() {
+    let (dir, _) = repo();
+    let root = dir.path();
+    assert_eq!(report(root)["feature_flags"], json!([]));
+    let map = fs::read_to_string(root.join("map.json")).expect("read the map");
+    let mut map: Value = serde_json::from_str(&map).expect("a map");
+    let flags = json!(["--features", "a b"]);
+    map["feature_flags"] = flags.clone();
+    write(root, "map.json", &map.to_string());
+    assert_eq!(report(root)["feature_flags"], flags);
+    let human = select(root, &["--manifest-path", "Cargo.toml"]);
+    assert_eq!(
+        String::from_utf8_lossy(&human.stdout).lines().next_back(),
+        Some(
+            "run: cargo nextest run --workspace --manifest-path Cargo.toml --features 'a b' \
+             -E \"$(cargo fallow tests select --manifest-path Cargo.toml --map map.json \
+             --print-filter)\""
+        )
+    );
+}
+
+#[test]
+fn the_git_variables_of_a_hook_do_not_change_the_selection() {
+    let (dir, _) = repo();
+    let edited = LIB.replace("text.len()", "text.len() + 1");
+    write(dir.path(), "crates/core/src/lib.rs", &edited);
+    let direct = report(dir.path());
+    assert_eq!(direct["all"], false, "{direct}");
+    let output = Command::new(BIN)
+        .args(["fallow", "tests", "select", "--map", "map.json"])
+        .args(["--offline", "--format", "json"])
+        .current_dir(dir.path())
+        .env("GIT_DIR", "/nonexistent/.git")
+        .env("GIT_WORK_TREE", "/nonexistent")
+        .env("GIT_INDEX_FILE", "/nonexistent/index")
+        .output()
+        .expect("run cargo-fallow");
+    assert!(output.status.success(), "{output:?}");
+    let hook: Value = serde_json::from_slice(&output.stdout).expect("a JSON report");
+    assert_eq!(hook, direct);
+}

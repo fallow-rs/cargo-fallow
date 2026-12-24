@@ -51,7 +51,8 @@ The map goes to `target/fallow/tests/<workspace key>/map-<commit>.json`. The key
 is a hash of the workspace root, so two workspaces can share a target folder.
 `--out` writes a copy, for example to share it as a CI artifact. `--features`,
 `--all-features` and `--no-default-features` go to each cargo call of the
-build. Two map builds of one workspace cannot run at the same time.
+build. The map records these flags. Two map builds of one workspace cannot run
+at the same time.
 
 The build runs each test one time, with no retry. A test runner from the
 environment or from `target.<host>.runner` in a Cargo config file still starts
@@ -87,6 +88,12 @@ Without `--map`, the command reads the cached map of the commit that is
 closest to `HEAD` among the ancestors of `HEAD`. The diff starts from the
 commit of the map. It holds the commits after the map commit, the changes of
 the working tree and the untracked files.
+
+A map holds the tests of one set of features. The `run:` line and `feature_flags`
+in the JSON output give the feature flags of the map build. Give the same flags
+to `cargo nextest run`. The flags do not change the selection, and
+`--print-filter` prints only the filter. The `run:` line also repeats `--map` and
+`--manifest-path`.
 
 The rules choose a larger set when the map cannot tell. Each rule only adds
 tests:
@@ -144,6 +151,8 @@ package still selects the tests of its own package too.
 `--format json` gives a `tests-select` document:
 
 - `commit`: the commit of the map.
+- `feature_flags`: the feature flags of the map build, as cargo arguments. The
+  list is empty for the default features and for a map of an older version.
 - `all`: true when the change selects each test.
 - `packages`: the packages whose tests all run.
 - `tests`: the single tests to run, as `binary_id` and `name`.
@@ -184,3 +193,5 @@ both documents.
 - From the Cargo config, the build reads `build.rustc-wrapper` and the runner
   only in the `.cargo/config.toml` and `.cargo/config` files. It does not read
   a file that an `include` key names.
+- The selection does not name a test that only another set of features has. Give
+  `tests map` and `cargo nextest run` the same feature flags.

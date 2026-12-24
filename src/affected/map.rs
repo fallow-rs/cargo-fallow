@@ -47,6 +47,10 @@ pub struct TestMap {
     pub commit: String,
     /// The output of `rustc -vV` for the build of the map.
     pub rustc: String,
+    /// The feature flags of the build, as cargo arguments. The list is empty for
+    /// the default features and for a map of an older version.
+    #[serde(default)]
+    pub feature_flags: Vec<String>,
     /// The package of each test binary, by binary id.
     pub packages: BTreeMap<String, String>,
     /// The tests with usable data.
@@ -169,6 +173,12 @@ impl TestMap {
                 self.commit
             ));
         }
+        if !are_feature_flags(&self.feature_flags) {
+            return Err(format!(
+                "the map has the feature flags {:?}, and `tests map` does not write them",
+                self.feature_flags
+            ));
+        }
         let count = self.tests.len();
         for (file, functions) in &self.files {
             if functions.functions.len() != functions.tests.len() {
@@ -236,6 +246,26 @@ pub fn is_commit_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// True when the list holds only feature flags in the form that `tests map`
+/// writes. The `run:` line repeats them, so a map must not add another flag or a
+/// second line to it.
+fn are_feature_flags(flags: &[String]) -> bool {
+    let mut flags = flags.iter();
+    while let Some(flag) = flags.next() {
+        let known = match flag.as_str() {
+            "--all-features" | "--no-default-features" => true,
+            "--features" => flags.next().is_some_and(|value| {
+                !value.starts_with('-') && !value.chars().any(char::is_control)
+            }),
+            _ => false,
+        };
+        if !known {
+            return false;
+        }
+    }
+    true
+}
+
 /// The path of the cached map of `commit` in the map folder.
 pub fn cached_path(folder: &Path, commit: &str) -> PathBuf {
     folder.join(format!("map-{commit}.json"))
@@ -287,6 +317,31 @@ mod tests {
         assert!(TestMap::read(&path).is_err());
         assert!(is_commit_id(COMMIT));
         assert!(!is_commit_id("HEAD"));
+    }
+
+    #[test]
+    fn a_map_loads_only_with_the_feature_flags_that_tests_map_writes() {
+        let check = |flags: &[&str]| {
+            let feature_flags = flags.iter().map(|&flag| flag.to_owned()).collect();
+            TestMap {
+                feature_flags,
+                ..map()
+            }
+            .check()
+        };
+        let build = ["--features", "a b", "--features", "", "--all-features"];
+        assert_eq!(check(&build), Ok(()));
+        assert_eq!(check(&["--no-default-features"]), Ok(()));
+        let bad: [&[&str]; 5] = [
+            &["--config", "a"],
+            &["--features"],
+            &["--features", "--config"],
+            &["--features", "a\nb"],
+            &["a"],
+        ];
+        for flags in bad {
+            assert!(check(flags).is_err(), "{flags:?}");
+        }
     }
 
     fn tests(list: &[u32]) -> BTreeSet<u32> {

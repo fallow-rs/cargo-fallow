@@ -1229,9 +1229,7 @@ impl PathScan<'_> {
                         if let Some(name) = rename.name() {
                             entry.names.insert(crate::attrs::plain_name(&name));
                         }
-                    } else if let Some(last) =
-                        tree.path().and_then(|path| segments(&path).pop())
-                    {
+                    } else if let Some(last) = tree.path().and_then(|path| segments(&path).pop()) {
                         if last == "self" {
                             entry.open = true;
                         } else {
@@ -1410,7 +1408,9 @@ fn separator_len(tokens: &[(SyntaxKind, String, usize)], at: usize) -> Option<us
     if tokens.get(at).is_some_and(|(kind, _, _)| *kind == T![::]) {
         Some(1)
     } else if tokens.get(at).is_some_and(|(kind, _, _)| *kind == T![:])
-        && tokens.get(at + 1).is_some_and(|(kind, _, _)| *kind == T![:])
+        && tokens
+            .get(at + 1)
+            .is_some_and(|(kind, _, _)| *kind == T![:])
     {
         Some(2)
     } else {

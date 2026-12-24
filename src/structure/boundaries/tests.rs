@@ -113,7 +113,7 @@ impl S {
 }
 ";
     let base = strings(&["crate", "a"]);
-    let used = with_parsed(text, Edition::CURRENT, |file, normalized| {
+    let used = match with_parsed(text, Edition::CURRENT, |file, normalized| {
         let mut scan = PathScan {
             text: normalized,
             used: Vec::new(),
@@ -127,8 +127,10 @@ impl S {
         };
         scan.items(file.syntax(), &base, 0, &mut Vec::new());
         scan.used
-    })
-    .expect("the snippet parses");
+    }) {
+        Ok(used) => used,
+        Err(outcome) => panic!("the snippet did not parse: {outcome:?}"),
+    };
     let joined: Vec<String> = used.iter().map(|item| item.path.join("::")).collect();
     assert_eq!(
         joined,

@@ -147,11 +147,7 @@ fn a_visibility_is_no_use_and_a_raw_name_is_a_plain_name() {
         "src/a.rs",
         "pub fn call() -> u8 {\n    crate::b::r#type()\n}\n",
     );
-    write(
-        raw_root,
-        "src/b.rs",
-        "pub fn r#type() -> u8 {\n    1\n}\n",
-    );
+    write(raw_root, "src/b.rs", "pub fn r#type() -> u8 {\n    1\n}\n");
 
     for deny in ["crate::b::type", "crate::b::r#type"] {
         write(raw_root, "Cargo.toml", &manifest(deny));
@@ -248,7 +244,9 @@ fn a_package_name_that_matches_nothing_is_a_config_error() {
         write(
             root,
             "Cargo.toml",
-            &format!("[workspace]\nmembers = [\"crates/a\", \"crates/b\"]\nresolver = \"3\"\n\n{table}"),
+            &format!(
+                "[workspace]\nmembers = [\"crates/a\", \"crates/b\"]\nresolver = \"3\"\n\n{table}"
+            ),
         );
         let (code, report) = boundaries(&dir);
         assert_eq!(code, 2, "{bad}: {report}");

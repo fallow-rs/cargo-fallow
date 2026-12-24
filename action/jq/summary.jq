@@ -20,8 +20,10 @@ def mutants_line:
   | "Mutation score \($s.score | percent): \($s.killed) killed, \($s.survived) survived, \($s.no_coverage) no coverage, \($s.timeout) timeout, \($s.pending) pending.";
 
 # A code span in a table cell. A backtick would end the span, so it becomes
-# a quote. An empty or a null value gives an empty cell.
-def code: (. // "" | tostring) as $text | if $text == "" then "" else "`\($text | gsub("`"; "'") | cell)`" end;
+# a quote. Each backslash doubles before `cell` escapes `|`, so `\|` cannot end
+# the cell. An empty or a null value gives an empty cell.
+def code_cell: gsub("\\\\"; "\\\\") | cell;
+def code: (. // "" | tostring) as $text | if $text == "" then "" else "`\($text | gsub("`"; "'") | code_cell)`" end;
 
 # The text of a message in a table cell. The tool writes a name between two
 # backticks. When the backticks form such pairs, only the text outside them is
@@ -31,9 +33,8 @@ def plain:
 def prose:
   tostring
   | (split("`")) as $parts
-  | if contains("``") or ($parts | length) % 2 == 0 then gsub("`"; "'") | plain
-    else [$parts | to_entries[] | if .key % 2 == 1 then .value else (.value | plain) end] | join("`") end
-  | cell;
+  | if contains("``") or ($parts | length) % 2 == 0 then gsub("`"; "'") | plain | cell
+    else [$parts | to_entries[] | if .key % 2 == 1 then (.value | code_cell) else (.value | plain | cell) end] | join("`") end;
 
 def api_rows:
   [.findings[]? | select(.change != "added" and .change != "crate-added")] as $rows

@@ -818,9 +818,7 @@ fn report_usage_error(err: &clap::Error, args: &[OsString]) -> u8 {
     }
     // These formats have the error on stdout. For each other format, clap
     // writes its message and the usage line to stderr.
-    if let Some(format @ (Format::Json | Format::GithubAnnotations | Format::GithubSummary)) =
-        requested_format(args, rejected_format(err))
-    {
+    if let Some(format) = requested_format(args, rejected_format(err)) {
         CliError::new(ErrorCode::InvalidArgument, first_line(err))
             .with_help("Run `cargo fallow --help` for the list of flags.")
             .emit(format);
@@ -839,7 +837,7 @@ fn first_line(err: &clap::Error) -> String {
 }
 
 /// The `--format` value that clap rejected, when the subcommand does not accept
-/// it. That format cannot frame the error.
+/// it. The command cannot write the error in that format.
 fn rejected_format(err: &clap::Error) -> Option<&str> {
     if err.kind() != ErrorKind::InvalidValue {
         return None;
@@ -857,21 +855,36 @@ fn rejected_format(err: &clap::Error) -> Option<&str> {
     }
 }
 
-/// The format that the raw arguments ask for. The arguments did not parse, so
-/// this reads the text of `--format <value>` and `--format=<value>`.
+/// The stdout error format that the raw arguments ask for. The arguments did
+/// not parse, so this reads `--format <value>` and `--format=<value>`. `json`
+/// wins over another format so a wrapper that appends `--format json` still
+/// gets a JSON error document.
 fn requested_format(args: &[OsString], rejected: Option<&str>) -> Option<Format> {
-    args.iter().enumerate().find_map(|(index, arg)| {
-        let rest = arg.to_str()?.strip_prefix("--format")?;
+    let mut github = None;
+    for (index, arg) in args.iter().enumerate() {
+        let Some(rest) = arg.to_str().and_then(|text| text.strip_prefix("--format")) else {
+            continue;
+        };
         let value = if rest.is_empty() {
-            args.get(index + 1)?.to_str()?
+            args.get(index + 1).and_then(|next| next.to_str())
         } else {
-            rest.strip_prefix('=')?
+            rest.strip_prefix('=')
+        };
+        let Some(value) = value else {
+            continue;
         };
         if rejected == Some(value) {
-            return None;
+            continue;
         }
-        Format::from_str(value, false).ok()
-    })
+        match Format::from_str(value, false).ok() {
+            Some(Format::Json) => return Some(Format::Json),
+            Some(format @ (Format::GithubAnnotations | Format::GithubSummary)) => {
+                github.get_or_insert(format);
+            }
+            _ => {}
+        }
+    }
+    github
 }
 
 #[cfg(test)]
@@ -901,9 +914,15 @@ mod tests {
             requested(&["x", "--bogus", "--format=github-summary"]),
             Some(Format::GithubSummary)
         );
+        assert_eq!(requested(&["x", "--format", "sarif", "json"]), None);
+        // `json` wins when `--format` appears more than once.
         assert_eq!(
-            requested(&["x", "--format", "sarif", "json"]),
-            Some(Format::Sarif)
+            requested(&["x", "--format", "human", "--format", "json"]),
+            Some(Format::Json)
+        );
+        assert_eq!(
+            requested(&["x", "--format", "human", "--format=github-annotations"]),
+            Some(Format::GithubAnnotations)
         );
         // A value that is no format does not count. The next one decides.
         assert_eq!(

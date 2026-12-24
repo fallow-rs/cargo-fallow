@@ -175,7 +175,7 @@ pub fn section(
     let packages = Packages::new(workspace);
     let reached = reach(root, workspace, &packages, scans.unwrap_or_default());
     let candidates = candidates(root, workspace);
-    // A text file that `include_str!` reads does not make its folder a module
+    // A file without the `.rs` extension does not make its folder a module
     // folder.
     let reached_folders: BTreeSet<&str> = reached
         .files

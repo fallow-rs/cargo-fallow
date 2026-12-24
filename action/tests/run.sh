@@ -214,6 +214,11 @@ OUT="$(jq -r --arg command x --arg exit_code 0 --arg max 5 --arg prefix "" \
   --argjson sarif "$(cat "$WORK/markup.json")" -f "$JQ_DIR/summary.jq" "$WORK/pipe.json")"
 assert_contains "$OUT" "| \`src/a'](b) <i>.rs:3\` | \`r\` |" "a backtick in a path cannot end the code span"
 assert_contains "$OUT" "| No target compiles \`src/x.rs\`. !\\[a\\](b) &lt;b&gt;x&lt;/b&gt; a\\_b |" "markup in a message is escaped, and a code span stays"
+jq -n '[{runs:[{results:[{ruleId:"r",message:{text:"Code `a\\|<img src=x>` and plain a\\|<img>"},locations:[{physicalLocation:{artifactLocation:{uri:"src/a\\|<img src=x>.rs"},region:{startLine:1}}}]}]}]}]' > "$WORK/backslash-pipe.json"
+OUT="$(jq -r --arg command x --arg exit_code 0 --arg max 5 --arg prefix "" \
+  --argjson sarif "$(cat "$WORK/backslash-pipe.json")" -f "$JQ_DIR/summary.jq" "$WORK/pipe.json")"
+assert_contains "$OUT" "| \`src/a\\\\\\|<img src=x>.rs:1\` | \`r\` |" "a backslash before a pipe in a path cannot end the cell"
+assert_contains "$OUT" "| Code \`a\\\\\\|<img src=x>\` and plain a\\\\\\|&lt;img&gt; |" "a backslash before a pipe in a message cannot end the cell"
 
 # --- gates.jq ----------------------------------------------------------------
 

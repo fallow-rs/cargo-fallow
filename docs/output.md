@@ -76,8 +76,9 @@ format before you start it.
 
 The annotations have the same text as the output of the jq filter in the
 GitHub Action, so a workflow without the action gets the same annotations.
-`github-summary` escapes more characters than the jq filter. Its text can be
-different, but GitHub shows the same result. When the run has an error,
+`github-summary` and the jq filter escape the same markdown and HTML
+characters outside code spans; the jq filter turns unpaired or double backticks
+into quotes. When the run has an error,
 `github-annotations` writes an `::error` command, and `github-summary` writes
 a short summary.
 
@@ -121,7 +122,9 @@ include the file. `--quiet` does not hide the warning.
 
 With `--format json`, cargo-fallow writes an error to stdout as an error
 document: `{ "error": true, "message": "...", "exit_code": 2, "code": "..." }`.
-In the other formats, it writes the error to stderr.
+With `--format github-annotations` or `--format github-summary`, it writes the
+error command or summary to stdout and the message to stderr. In the other
+formats, it writes the error to stderr.
 
 ## JSON Schema
 

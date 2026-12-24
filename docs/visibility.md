@@ -119,10 +119,11 @@ expansion:
 - each item with a name in macro tokens, in an attribute or in a
   documentation code block. A string in macro tokens or an attribute can be a
   format string, so its captured names count as uses too. This covers `{name}`
-  and a width or a precision `name$`, as in `format!("{label:>width$}")`,
+  and a width or a precision `name$`, as in `format!("{label:>width$}")`. A
+  name in the body of an exported macro counts in each crate that can call it,
 - each item with the last name of a path or an import that the command cannot
-  follow, for example through a re-export in macro tokens. An alias stands for
-  the name before `as`,
+  follow, for example through a re-export in the body of a macro. An alias
+  stands for the name before `as`,
 - each item that the output tokens of a proc-macro crate name. See
   [Proc-macro output](#proc-macro-output),
 - items of trait impls, `#[macro_export]` macros and proc-macro entry points,
@@ -133,8 +134,9 @@ expansion:
   `cfg_attr(..)` counts the same as a plain one,
 - each trait that is in scope at a use of a name that the trait declares,
   because a glob import can bring the trait into scope,
-- each `mod` item in the tokens of a macro call, because the macro can need
-  its keyword. The items in the file of that module can get a finding,
+- each `mod` item and each re-export in the tokens of a macro call, because the
+  macro can need its keyword. The items in the file of that module can get a
+  finding,
 - `pub` items that only a build with `cfg(doctest)` compiles, because rustdoc
   runs the code blocks of their documentation,
 - items behind a glob re-export.
@@ -161,7 +163,8 @@ a warning:
 
 The command ignores `cfg` conditions. It reads the code of each branch. When a
 name means one item in one build and another item in another build, each of the
-two counts as used.
+two counts as used. A `use` in the tokens of a macro call, such as `cfg_if!`,
+is an import.
 
 ### Proc-macro output
 

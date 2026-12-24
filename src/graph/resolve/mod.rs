@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::graph::credits::{Credits, NameFilter, Scope, Site};
-use crate::graph::expansion::{Expansion, expansions};
+use crate::graph::expansion::{Expansion, expansions, exported_macros};
 use crate::graph::extract::{ALL_FIELDS, Binding, ItemKind, Origin, RefKind, UNKNOWN_CFG};
 use crate::graph::{CrateId, Extern, Graph, ImportScope, Item, ItemId, ModuleId};
 use crate::parse::Edition;
@@ -192,6 +192,8 @@ pub struct Resolver<'g> {
     /// For each proc-macro crate and each helper crate, the crates where its
     /// output can be.
     expansion: FxHashMap<CrateId, Expansion>,
+    /// The crates that can call the exported macros of a crate.
+    exported_macros: FxHashMap<CrateId, Expansion>,
     memo: RefCell<FxHashMap<usize, Vec<Target>>>,
     glob_memo: RefCell<FxHashMap<usize, Vec<Target>>>,
     lookup_memo: RefCell<Vec<FxHashMap<String, Vec<Target>>>>,
@@ -363,6 +365,7 @@ impl<'g> Resolver<'g> {
                 .collect(),
             renames: renames(graph),
             expansion: expansions(graph),
+            exported_macros: exported_macros(graph),
             memo: RefCell::new(FxHashMap::default()),
             glob_memo: RefCell::new(FxHashMap::default()),
             lookup_memo: RefCell::new(vec![FxHashMap::default(); graph.modules.len()]),
@@ -720,9 +723,6 @@ impl<'g> Resolver<'g> {
             Origin::Macro | Origin::PublicMacro | Origin::Attr | Origin::Doc
         );
         let doc = base.origin == Origin::Doc;
-        if segments.len() > 1 && self.in_proc_macro_tokens(base) {
-            self.credit_expansion_path(credits, base, segments, global);
-        }
         if untyped_origin && segments.len() == 1 {
             // A bare name cannot name a field or a method. A `Member`
             // reference covers the names that can.
@@ -737,6 +737,7 @@ impl<'g> Resolver<'g> {
         }
         let (targets, class, trail) =
             self.resolve_path(base.krate, base.module, segments, global, doc);
+        self.credit_callers(credits, base, segments, global, &targets);
         let class = if untyped_origin && class == Class::Fallback {
             Class::Untyped
         } else {
@@ -854,22 +855,42 @@ impl<'g> Resolver<'g> {
         }
     }
 
-    /// The credits of a path in the output tokens of a proc-macro crate or
-    /// of a helper crate. The path resolves in the crate that calls the
-    /// macro, so the resolver resolves it from the root module of each
-    /// caller. When it does not resolve in each caller, for example because
-    /// the output is in a module with other imports, each name of the path
-    /// can name an item: the type and the function of `a::Thing::new`.
-    fn credit_expansion_path(
+    /// The credits of a path in the crates that can call the macro with the path: a
+    /// proc-macro whose output has it, or an exported macro whose body has it. For an
+    /// exported macro, only a path that its own crate does not know needs them.
+    fn credit_callers(
         &self,
         credits: &mut Credits,
         base: Credit,
         segments: &[String],
         global: bool,
+        targets: &[Target],
     ) {
-        let Some(expansion) = self.expansion.get(&base.krate) else {
-            return;
-        };
+        let output = (segments.len() > 1 && self.in_proc_macro_tokens(base))
+            .then(|| self.expansion.get(&base.krate))
+            .flatten();
+        let body = (targets == [Target::Outside])
+            .then(|| self.macro_callers(base))
+            .flatten();
+        for expansion in output.into_iter().chain(body) {
+            self.credit_expansion_path(credits, base, expansion, segments, global);
+        }
+    }
+
+    /// The credits of a path in the output tokens of a proc-macro crate or
+    /// of a helper crate, or in the body of an exported macro. The path resolves
+    /// in the crate that calls the macro, so the resolver resolves it from the
+    /// root module of each caller. When it does not resolve in each caller, for
+    /// example because the output is in a module with other imports, each name of
+    /// the path can name an item: the type and the function of `a::Thing::new`.
+    fn credit_expansion_path(
+        &self,
+        credits: &mut Credits,
+        base: Credit,
+        expansion: &Expansion,
+        segments: &[String],
+        global: bool,
+    ) {
         let mut unresolved = expansion.callers.is_empty();
         for &caller in &expansion.callers {
             let root = self.graph.crates[caller].root_module;
@@ -946,7 +967,7 @@ impl<'g> Resolver<'g> {
             if trail.missed {
                 self.credit_unknown_field(credits, base, segments, field);
             }
-        } else if !outside {
+        } else if !outside || self.macro_callers(base).is_some() {
             // The struct is unknown, so any field with the name can be
             // the one.
             self.credit_unknown_field(credits, base, segments, field);
@@ -1081,17 +1102,24 @@ impl<'g> Resolver<'g> {
                 .expansion
                 .get(&krate)
                 .map_or_default(|expansion| expansion.crates.clone()),
+            Scope::Callers => self
+                .exported_macros
+                .get(&krate)
+                .map_or_default(|expansion| expansion.crates.clone()),
         }
     }
 
     /// The scope of a name credit. Only an untyped credit from the macro
     /// tokens of a proc-macro crate or of a helper crate gets the crates of
-    /// the macro output.
+    /// the macro output. The body of an exported macro is code of each crate
+    /// that can call the macro.
     fn scope(&self, base: Credit, class: Class) -> Scope {
         if base.origin == Origin::Doc {
             Scope::Doc
         } else if class == Class::Untyped && self.in_proc_macro_tokens(base) {
             Scope::Expansion
+        } else if self.macro_callers(base).is_some() {
+            Scope::Callers
         } else {
             Scope::Code
         }
@@ -1108,6 +1136,16 @@ impl<'g> Resolver<'g> {
         };
         let reference = &self.graph.refs[index];
         reference.output && !reference.test_only && self.expansion.contains_key(&base.krate)
+    }
+
+    /// The crates that can call the exported macro whose body has the code, or
+    /// `None` for other code.
+    fn macro_callers(&self, base: Credit) -> Option<&Expansion> {
+        let in_tokens = matches!(base.origin, Origin::Macro | Origin::PublicMacro);
+        let exported = in_tokens && self.graph.items[base.owner?].flags.macro_export;
+        exported
+            .then(|| self.exported_macros.get(&base.krate))
+            .flatten()
     }
 
     fn externs(&self, krate: CrateId, doc: bool) -> &'g [Extern] {

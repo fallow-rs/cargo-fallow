@@ -736,3 +736,36 @@ fn a_name_under_a_cfg_hides_no_glob_import_and_no_crate() {
         ])
     );
 }
+
+/// With no `$crate`, a name in the body of an exported macro is a name of the code
+/// with the call. Here, `base` cannot see `mid` and `app`.
+#[test]
+fn a_name_in_an_exported_macro_counts_in_the_crates_with_the_call() {
+    let dir = workspace(&[
+        (
+            "app/src/main.rs",
+            "mod util { pub(crate) fn local() {} pub(crate) fn other() {} }\n\
+             fn main() { mid::call!(); }\n",
+        ),
+        (
+            "mid/src/lib.rs",
+            "pub use base::call;\npub struct Wrap(pub u8);\n\
+             impl Wrap { pub fn get(&self) {} }\npub struct Config { pub size: u8 }\n\
+             pub fn answer() {}\npub fn idle() {}\n",
+        ),
+        (
+            "base/src/lib.rs",
+            "#[macro_export]\nmacro_rules! call {\n    () => {{\n        \
+             mid::answer(); crate::util::local();\n        \
+             let _ = mid::Config { size: 1 }; mid::Wrap(1).get()\n    }};\n}\n",
+        ),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&[
+            "dead-public idle",
+            "unnecessary-restricted-visibility util::other",
+        ])
+    );
+}

@@ -643,8 +643,11 @@ The command stores two files in `target/fallow-mutation/<package>/` of the
 workspace, so `cargo clean` removes them. `--no-cache` disables both files.
 
 - The coverage map has a key that is a hash of each file in the workspace copy,
-  the compiler version, `RUSTFLAGS` and the cargo-fallow version. Any change to a
-  source file or a test gives a new map.
+  the compiler version, the cargo-fallow version and the build settings. The
+  build settings are the Cargo config files above the workspace and in the Cargo
+  home, and these variables: `RUSTFLAGS`, `RUSTDOCFLAGS`, their `CARGO_ENCODED_`
+  forms, `NEXTEST_PROFILE`, `CARGO_BUILD_*`, `CARGO_PROFILE_*` and
+  `CARGO_TARGET_*`. Any change to a source file, a test or a setting gives a new map.
 - The journal has one line for each mutant with a result. Its key also includes
   the options that can change a status. If a limit or low memory stops
   the run, the command keeps the journal.

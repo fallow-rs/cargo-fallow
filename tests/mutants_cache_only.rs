@@ -463,6 +463,8 @@ fn inspect_without_a_build_reads_the_map_of_an_earlier_inspect() {
     );
     assert_eq!(fake.calls(), "", "a mode without a build ran cargo");
 
+    assert_settings_change_the_key(dir.path(), &fake);
+
     // A change of the source makes the map stale, so the mode stops.
     let path = dir.path().join("b/src/lib.rs");
     fs::write(&path, SOURCE.replace("a == 3", "a == 4")).expect("change the source");
@@ -478,6 +480,28 @@ fn inspect_without_a_build_reads_the_map_of_an_earlier_inspect() {
     let run = mutants(dir.path(), Some(&fake), &flags);
     assert_eq!(run.code, Some(2), "{}", run.stderr);
     assert_eq!(run.json()["code"], "CARGO_FALLOW_NO_CACHED_MAP");
+}
+
+/// A build setting is a part of the key, so the map of another setting does not count.
+/// The run replaces the job count, so that variable changes nothing.
+fn assert_settings_change_the_key(dir: &Path, fake: &FakeCargo) {
+    let home = tempfile::tempdir().expect("create a temporary directory");
+    fs::write(
+        home.path().join("config.toml"),
+        "[profile.test]\noverflow-checks = false\n",
+    )
+    .expect("write the config of the Cargo home");
+    let home = home.path().to_str().expect("a UTF-8 path");
+    for (name, value, map) in [
+        ("CARGO_BUILD_JOBS", "3", "cached"),
+        ("CARGO_PROFILE_TEST_OPT_LEVEL", "1", "none"),
+        ("CARGO_HOME", home, "none"),
+    ] {
+        let list = ["--list", "-p", "b", "--format", "json"];
+        let run = mutants_with(dir, Some(fake), &[(name, value)], &list);
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        assert_eq!(run.json()["selection"]["map"], map, "{name}");
+    }
 }
 
 /// The planned tier is the tier of a run, so `--no-schema` leaves no schema mutant.

@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use self::workspace_stage::WorkspacePhase;
 use crate::error::{CliError, ErrorCode};
-use crate::mutation::cache::{Cache, parts_hash, tree_hash};
+use crate::mutation::cache::{Cache, parts_hash, settings_hash, tree_hash};
 use crate::mutation::coverage::{
     CoverageMap, INSTRUMENT, MapInput, Tools, build_map, find_tools, rustc_version,
 };
@@ -555,17 +555,15 @@ impl Engine<'_> {
         }
         let hash = tree_hash(&self.dirs.scratch).map_err(|err| failure("hash the source", &err))?;
         let version = rustc_version(package);
-        let flags = std::env::var("RUSTFLAGS").unwrap_or_default();
-        let encoded_flags = std::env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
         Ok(Some(CachedTree {
             cache: Cache::new(&self.target_dir, &self.package),
             key: parts_hash(&[
                 env!("CARGO_PKG_VERSION"),
                 &hash.to_string(),
                 &version,
-                &flags,
-                &encoded_flags,
+                &settings_hash(std::env::vars_os()).to_string(),
                 &self.dirs.parent_configs,
+                &self.dirs.home_config,
                 &self.select.join(" "),
                 &self.package,
             ]),

@@ -22,7 +22,8 @@ describes the output of `mutants`.
   `check`, `rule`, `severity`, `message`, `location`, `related_locations` and
   `actions`. A finding with no other place has no `related_locations`.
 - `sarif`: a SARIF 2.1.0 log on stdout, with one run. The results, the rules
-  and the gate notifications come from the SARIF log of each check.
+  and the gate notifications come from the SARIF log of each check, plus the
+  `stale-baseline` gate notification when a baseline has stale entries.
 - `codeclimate`: a JSON array with one CodeClimate issue for each finding, for
   the code quality report of GitLab. Each command that reports findings has this
   format. The [GitLab CI template](gitlab.md) writes it for the merge request

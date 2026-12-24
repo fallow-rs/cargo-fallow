@@ -1179,7 +1179,11 @@ impl<'a> Walker<'a> {
                 line: self.line_at(self.cursor),
                 cfg: self.conditions(),
                 macro_use: false,
-                scope: ImportScope::Module,
+                scope: if local {
+                    ImportScope::Block
+                } else {
+                    ImportScope::Module
+                },
             });
         }
     }
@@ -1217,7 +1221,11 @@ impl<'a> Walker<'a> {
             line: self.line_at(self.cursor),
             cfg: self.conditions(),
             macro_use: item.attrs().any(|attr| loads_macros(&attr_body(&attr))),
-            scope: ImportScope::Crate,
+            scope: if self.in_local_scope() {
+                ImportScope::Block
+            } else {
+                ImportScope::Crate
+            },
         });
     }
 

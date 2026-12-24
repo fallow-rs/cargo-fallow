@@ -463,3 +463,57 @@ fn an_alias_of_a_crate_is_in_scope_in_each_module() {
         ])
     );
 }
+
+/// A name from a `use` in a block is in scope only in that block. It hides no
+/// name of the module, and a glob import in a block comes before the names of
+/// the module.
+#[test]
+fn a_use_in_a_block_hides_no_name_of_the_module() {
+    let dir = workspace(&[
+        (
+            "app/src/main.rs",
+            "mod a { pub(crate) fn go() {} pub(crate) fn over() {} pub(crate) fn unused() {} }\n\
+             mod b { pub(crate) fn go() {} }\nuse a::*;\nfn over() {}\n\
+             fn named() { use b::go; go(); }\nfn glob() { use a::*; over(); }\n\
+             fn main() { go(); over(); named(); glob(); mid::run(); }\n",
+        ),
+        (
+            "mid/src/lib.rs",
+            "mod shim { pub(crate) mod base { pub(crate) fn go() {} pub(crate) fn idle() {} } }\n\
+             fn local() { use shim::base; base::go(); }\npub fn run() { local(); base::go(); }\n",
+        ),
+        ("base/src/lib.rs", "pub fn go() {}\npub fn idle() {}\n"),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&[
+            "dead-public idle",
+            "unnecessary-restricted-visibility a::unused",
+            "unnecessary-restricted-visibility shim::base::idle",
+        ])
+    );
+}
+
+/// `Api` is `open::S`. The glob import of a block gives its names to that block
+/// only, so the re-export does not make `secret::S` a public item. The wide
+/// resolver mixes the two, thus the exported surface must not use it.
+#[test]
+fn a_glob_import_in_a_block_adds_no_item_to_a_reexport() {
+    let dir = workspace(&[
+        (
+            "app/src/main.rs",
+            "fn main() { let _ = mid::Api; mid::run(); }\n",
+        ),
+        (
+            "mid/src/lib.rs",
+            "mod secret { pub struct S { pub x: u8 } }\nmod open { pub struct S; }\n\
+             use open::S;\npub use S as Api;\n\
+             fn block() { use secret::*; let s = S { x: 1 }; let _ = s.x; }\n\
+             pub fn run() { block(); }\n",
+        ),
+    ]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(found, set(&[]));
+    assert_eq!(undecided, set(&[]));
+}

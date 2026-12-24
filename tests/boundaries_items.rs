@@ -369,6 +369,16 @@ fn a_local_binding_that_shadows_a_glob_name_gives_no_finding() {
     );
 }
 
+/// A glob import in a block gives no name to the module around it. The item rules
+/// must not use the wide resolver, which mixes the two.
+#[test]
+fn a_glob_import_in_a_block_gives_no_name_to_the_module() {
+    let lib = "mod api {\n    pub fn init() { use engine::dead_code::*; let _ = T; }\n    \
+               pub fn analyze() {}\n}\npub fn f() { api::analyze(); }\n";
+    let (lines, report) = cli_findings(RULES, lib);
+    assert!(lines.is_empty(), "{report:#}");
+}
+
 #[test]
 fn a_glob_clique_ends_in_time() {
     let mut lib = String::new();

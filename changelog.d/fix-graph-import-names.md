@@ -2,3 +2,5 @@
 
 - `cargo fallow visibility` now follows the alias of an `extern crate` item,
   as in `extern crate self as name;`, in each module of the crate.
+- For `cargo fallow visibility`, a `use` in a function no longer hides a glob
+  import, a crate or an item of the module around it.

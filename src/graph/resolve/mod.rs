@@ -45,6 +45,14 @@ enum Target {
     Outside,
 }
 
+/// An explicit name of a module: an item, or an import with an index into
+/// [`Graph::imports`].
+#[derive(Debug, Clone, Copy)]
+enum Explicit {
+    Item,
+    Import(usize),
+}
+
 /// A namespace. rustc looks up a type, a value and a macro with one name apart
 /// from each other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,6 +173,8 @@ type Seen = Vec<(ItemId, ModuleId)>;
 /// The resolver. Build it once for a graph.
 pub struct Resolver<'g> {
     graph: &'g Graph,
+    /// True for [`Resolver::wide`].
+    wide: bool,
     declared: Vec<FxHashMap<&'g str, Vec<ItemId>>>,
     members: FxHashMap<(CrateId, &'g str), Vec<ItemId>>,
     by_name: FxHashMap<&'g str, Vec<ItemId>>,
@@ -319,12 +329,24 @@ fn renames(graph: &Graph) -> FxHashMap<&str, Vec<&str>> {
 }
 
 impl<'g> Resolver<'g> {
-    /// Indexes the graph.
+    /// Indexes the graph. An explicit name of a module hides each other item with
+    /// the name, so a rule can report what the name means.
     pub fn new(graph: &'g Graph) -> Self {
+        Self::build(graph, false)
+    }
+
+    /// Indexes the graph for a check that needs each item that a name can mean. A
+    /// name that is not in scope in all code of its module then hides no item.
+    pub fn wide(graph: &'g Graph) -> Self {
+        Self::build(graph, true)
+    }
+
+    fn build(graph: &'g Graph, wide: bool) -> Self {
         let (declared, members, by_name) = item_indexes(graph);
         let (named, globs) = import_indexes(graph);
         let resolver = Self {
             graph,
+            wide,
             declared,
             members,
             by_name,
@@ -1157,16 +1179,6 @@ impl<'g> Resolver<'g> {
     /// imports goes through. The item must be visible in each of them, because
     /// a glob import leaves out an item that it cannot see.
     fn seen_through(&self, module: ModuleId, name: &str) -> Seen {
-        let explicit = |module: ModuleId, target: Target| {
-            let declared = self.declared[module].get(name).into_iter().flatten();
-            let named = self.named.get(&(module, name)).into_iter().flatten();
-            declared
-                .into_iter()
-                .any(|&item| target == Target::Item(item))
-                || named
-                    .into_iter()
-                    .any(|&import| self.import_targets(import).contains(&target))
-        };
         let mut seen = Vec::new();
         let mut modules = vec![module];
         let mut index = 0;
@@ -1179,11 +1191,17 @@ impl<'g> Resolver<'g> {
                 }
                 _ => None,
             }));
-            // An explicit name hides a glob import only in its own namespace.
-            if found.iter().all(|target| explicit(current, *target)) {
-                continue;
-            }
+            let names = self.explicit(current, name);
             for &glob in &self.globs[current] {
+                // An explicit name hides a glob import only in its own namespace.
+                let hidden = |target: &Target| {
+                    names
+                        .iter()
+                        .any(|(name, targets)| targets.contains(target) && self.hides(*name, glob))
+                };
+                if found.iter().all(hidden) {
+                    continue;
+                }
                 for source in self.glob_targets(glob) {
                     modules.extend(
                         self.module_of(source)
@@ -1297,7 +1315,14 @@ impl<'g> Resolver<'g> {
             _ => {}
         }
         if !doc {
-            let local = self.lookup(module, first);
+            let mut local = self.lookup(module, first);
+            if self.wide && !local.is_empty() {
+                // Where the local name is not in scope, the name is the crate.
+                let crates = self.extern_targets(krate, first, doc);
+                local.extend(crates.iter().filter(|&&found| found != Target::Outside));
+                local.sort_unstable();
+                local.dedup();
+            }
             if !local.is_empty() {
                 return local;
             }
@@ -1485,9 +1510,28 @@ impl<'g> Resolver<'g> {
         self.lookup_in(module, name, space, depth)
     }
 
-    /// The declared items and the named imports of `module`, or else the names
-    /// of its glob imports: an explicit name hides the names of a glob import in
-    /// its own namespace.
+    /// The explicit names `name` of `module`, each with its targets.
+    fn explicit(&self, module: ModuleId, name: &str) -> Vec<(Explicit, Vec<Target>)> {
+        let items = self.declared[module].get(name).into_iter().flatten();
+        let imports = self.named.get(&(module, name)).into_iter().flatten();
+        items
+            .map(|&item| (Explicit::Item, vec![Target::Item(item)]))
+            .chain(imports.map(|&index| (Explicit::Import(index), self.import_targets(index))))
+            .collect()
+    }
+
+    /// True when an explicit name hides the names of the glob import `glob` of its
+    /// module. In a wide lookup, a name in a block does not, and nothing hides a
+    /// glob import in a block.
+    fn hides(&self, explicit: Explicit, glob: usize) -> bool {
+        let in_block = |index: usize| self.graph.imports[index].scope == ImportScope::Block;
+        let block =
+            in_block(glob) || matches!(explicit, Explicit::Import(index) if in_block(index));
+        !(self.wide && block)
+    }
+
+    /// The explicit names of `module`, and the names of each glob import that they
+    /// do not hide. An explicit name hides a glob import only in its own namespace.
     fn lookup_in(
         &self,
         module: ModuleId,
@@ -1495,21 +1539,16 @@ impl<'g> Resolver<'g> {
         space: Namespace,
         depth: usize,
     ) -> Vec<Target> {
-        let mut found: Vec<Target> = self.declared[module]
-            .get(name)
-            .into_iter()
-            .flatten()
-            .map(|item| Target::Item(*item))
-            .collect();
-        self.keep_namespace(&mut found, space);
-        for &index in self.named.get(&(module, name)).into_iter().flatten() {
-            let mut targets = self.import_targets(index);
-            self.keep_namespace(&mut targets, space);
-            found.extend(targets);
-        }
-        if found.is_empty() && depth < MAX_GLOB_DEPTH {
+        let mut names = self.explicit(module, name);
+        names.retain_mut(|(_, targets)| {
+            self.keep_namespace(targets, space);
+            !targets.is_empty()
+        });
+        let mut found = Vec::new();
+        if depth < MAX_GLOB_DEPTH {
             for &index in &self.globs[module] {
-                if self.active.borrow().contains(&index) {
+                let hidden = names.iter().any(|(name, _)| self.hides(*name, index));
+                if hidden || self.active.borrow().contains(&index) {
                     continue;
                 }
                 self.active.borrow_mut().insert(index);
@@ -1519,6 +1558,7 @@ impl<'g> Resolver<'g> {
                 self.active.borrow_mut().remove(&index);
             }
         }
+        found.extend(names.into_iter().flat_map(|(_, targets)| targets));
         // Two glob paths can reach one item. Without the dedup, each memo
         // that a walk reads adds its copies again, so the result of a cycle of
         // glob imports doubles with each module.

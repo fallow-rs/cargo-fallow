@@ -229,9 +229,10 @@ pub fn fast_report(
 
 /// Runs the check.
 pub fn analyze(graph: &Graph, options: &Options) -> Analysis {
-    let resolver = Resolver::new(graph);
-    let credits = resolver.credits();
-    let surface = Surface::new(graph, &resolver, options);
+    // Each item that a name can mean is a use. An exported item must be the one
+    // that the re-export means.
+    let credits = Resolver::wide(graph).credits();
+    let surface = Surface::new(graph, &Resolver::new(graph), options);
     let findings = decide(graph, &surface, &credits, options, |_| true);
     // A doc block credit and a doc link credit stay: a type-aware check of
     // the crate cannot see the doc tests and the doc links either.

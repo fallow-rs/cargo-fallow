@@ -227,6 +227,9 @@ pub enum ImportScope {
     /// An `extern crate` item of a module: in that module. In the root module,
     /// the name is in scope in each module of the crate.
     Crate,
+    /// An item of a block: only in that block. The graph keeps it in the module
+    /// around the block.
+    Block,
 }
 
 /// One import.

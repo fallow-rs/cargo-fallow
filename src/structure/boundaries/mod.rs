@@ -399,8 +399,9 @@ fn text_rules(
         findings.extend(found);
         source_files += read;
     }
+    let mut walks: BTreeMap<String, Vec<Walk<FileScan>>> = BTreeMap::new();
     for rule in &settings.modules {
-        findings.extend(module_rule(workspace, rule)?);
+        findings.extend(module_rule(workspace, rule, &mut walks)?);
     }
     Ok((findings, source_files))
 }
@@ -907,7 +908,11 @@ struct ModuleFacts {
     open: bool,
 }
 
-fn module_rule(workspace: &Workspace, rule: &ModuleRule) -> Result<Vec<Finding>, CliError> {
+fn module_rule(
+    workspace: &Workspace,
+    rule: &ModuleRule,
+    walks_by_package: &mut BTreeMap<String, Vec<Walk<FileScan>>>,
+) -> Result<Vec<Finding>, CliError> {
     let Some(member) = workspace
         .members
         .iter()
@@ -925,16 +930,20 @@ fn module_rule(workspace: &Workspace, rule: &ModuleRule) -> Result<Vec<Finding>,
         allow: module_paths(&rule.rule, &rule.allow)?,
     };
     let root = workspace.root.as_std_path();
-    let walks: Vec<Walk<FileScan>> = member
-        .targets
-        .iter()
-        .map(|target| used_paths(root, target))
-        .collect();
+    let walks = walks_by_package
+        .entry(member.name.clone())
+        .or_insert_with(|| {
+            member
+                .targets
+                .iter()
+                .map(|target| used_paths(root, target))
+                .collect()
+        });
     if walks.iter().all(|walked| walked.skipped.is_empty()) {
-        validate_module_rule(rule, &paths, &walks)?;
+        validate_module_rule(rule, &paths, walks)?;
     }
     let mut found: BTreeMap<(String, u32, u32, String), Finding> = BTreeMap::new();
-    for walked in &walks {
+    for walked in walks.iter() {
         for skipped in &walked.skipped {
             warn(&format!(
                 "the rule `{}` does not judge `{}`: {}",

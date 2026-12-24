@@ -38,6 +38,14 @@ pub enum NameFilter {
         /// module.
         module: Option<ModuleId>,
     },
+    /// A trait that declares a member with the name, for code in `module` that
+    /// finds the trait through a glob import in `through`.
+    TraitThrough {
+        /// The module of the code.
+        module: ModuleId,
+        /// The module of the glob import.
+        through: ModuleId,
+    },
 }
 
 impl NameFilter {
@@ -52,7 +60,7 @@ impl NameFilter {
             Self::Field => kind == ItemKind::Field,
             Self::Member => matches!(kind, ItemKind::Field | ItemKind::Method),
             Self::Macro => kind == ItemKind::Macro,
-            Self::Trait { .. } => kind == ItemKind::Trait,
+            Self::Trait { .. } | Self::TraitThrough { .. } => kind == ItemKind::Trait,
         }
     }
 }

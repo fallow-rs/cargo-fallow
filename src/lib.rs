@@ -29,6 +29,7 @@ mod health;
 mod hooks;
 mod hotspots;
 mod init;
+mod macro_modules;
 mod modules;
 mod mutation;
 mod parse;

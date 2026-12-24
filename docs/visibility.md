@@ -126,6 +126,10 @@ expansion:
   `cfg_attr(..)` counts the same as a plain one,
 - each trait that is in scope at a use of a name that the trait declares,
   because a glob import can bring the trait into scope,
+- each `mod` item in the tokens of a macro call, because the macro can need
+  its keyword. The items in the file of that module can get a finding,
+- `pub` items that only a build with `cfg(doctest)` compiles, because rustdoc
+  runs the code blocks of their documentation,
 - items behind a glob re-export.
 
 Three other uses keep an item at its visibility, because the change would add

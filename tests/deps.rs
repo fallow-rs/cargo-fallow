@@ -828,123 +828,34 @@ fn readme_doctest_through_the_package_folder_gives_credit() {
     );
 }
 
-/// The compiler loads the file of a `mod name;` that a macro such as
-/// `cfg_if!` passes on, so the code of that file uses its dependencies.
+/// rustc loads the module files that an `include!` file declares, also in the
+/// tokens of a macro call. A test file and a production file can have one
+/// module name.
 #[test]
-fn module_file_in_a_macro_call_gives_credit() {
-    let names = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta"];
-    let deps: String = names.iter().map(|name| path_dep(name)).collect();
+fn a_module_file_that_an_included_file_declares_gives_credit() {
+    let deps: String = ["alpha", "beta", "gamma", "delta"].map(path_dep).concat();
     let dir = workspace(
         &format!("[dependencies]\n{deps}"),
         &[
+            ("app/src/lib.rs", "include!(\"inc.rs\");\n"),
             (
-                "app/src/lib.rs",
-                "cfg_if::cfg_if! {\n    if #[cfg(unix)] {\n        mod unix;\n        pub use unix::*;\n    } else {\n        \
-                 #[path = \"imp/other.rs\"]\n        mod fallback;\n        mod missing;\n    }\n}\n\
-                 mod plain;\nmacro_rules! unused { () => { mod never; } }\n",
+                "app/src/inc.rs",
+                "#[cfg(test)]\n#[path = \"t.rs\"]\nmod imp;\n#[cfg(not(test))]\n#[path = \"p.rs\"]\nmod imp;\n\
+                 items! { mod child; }\n",
             ),
-            (
-                "app/src/unix.rs",
-                "mod child;\n#[cfg(test)]\nmod tests;\npub fn g() { alpha::f(); }\n",
-            ),
-            ("app/src/unix/tests.rs", "use eta::f;\n"),
-            ("app/src/unix/child.rs", "use beta::f;\n"),
-            ("app/src/imp/other.rs", "pub fn g() { gamma::f(); }\n"),
-            ("app/src/plain.rs", "items! { mod outer { mod inner; } }\n"),
-            (
-                "app/src/plain/outer/inner.rs",
-                "pub fn g() { delta::f(); }\n",
-            ),
-            ("app/src/inner.rs", "pub fn g() { epsilon::f(); }\n"),
-            ("app/src/never.rs", "pub fn g() { zeta::f(); }\n"),
+            ("app/src/p.rs", "pub fn g() { alpha::f(); }\n"),
+            ("app/src/t.rs", "pub fn g() { beta::f(); }\n"),
+            ("app/src/child.rs", "pub fn g() { gamma::f(); }\n"),
         ],
     );
     let (_, report) = run(&dir, &[]);
     assert_eq!(
         findings(&report),
         set(&[
-            "unused-dependency app dependencies epsilon",
-            "unused-dependency app dependencies zeta",
-            "misplaced-dependency app dependencies eta",
+            "misplaced-dependency app dependencies beta",
+            "unused-dependency app dependencies delta",
         ])
     );
-}
-
-/// Each form of a module file under a macro call that rustc loads. In each
-/// case, only one file uses `alpha`.
-#[test]
-fn each_module_file_under_a_macro_call_gives_credit() {
-    const USE: &str = "pub fn g() { alpha::f(); }\n";
-    /// The name, the text of `lib.rs` and the other files.
-    type Case = (
-        &'static str,
-        &'static str,
-        &'static [(&'static str, &'static str)],
-    );
-    let cases: &[Case] = &[
-        (
-            "a path on an inline module around the call",
-            "#[path = \"imp\"] mod outer { items! { mod inner; } }\n",
-            &[("app/src/imp/inner.rs", USE)],
-        ),
-        (
-            "a macro call in the tokens of a macro call",
-            "items! { mod a; items! { mod b; } }\n",
-            &[("app/src/a.rs", ""), ("app/src/b.rs", USE)],
-        ),
-        (
-            "a module of an included file",
-            "items! { mod outer; }\n",
-            &[
-                ("app/src/outer.rs", "include!(\"inc.rs\");\n"),
-                ("app/src/inc.rs", "mod child;\n"),
-                ("app/src/child.rs", USE),
-            ],
-        ),
-        (
-            "a test file and a production file with one module name",
-            "items! { mod outer; }\n",
-            &[
-                (
-                    "app/src/outer.rs",
-                    "#[cfg(test)] #[path = \"t.rs\"] mod imp;\n#[cfg(not(test))] #[path = \"p.rs\"] mod imp;\n",
-                ),
-                ("app/src/t.rs", ""),
-                ("app/src/p.rs", USE),
-            ],
-        ),
-        (
-            "the documentation of the module",
-            "items! { pub mod user; }\n",
-            &[
-                (
-                    "app/src/user.rs",
-                    "#![doc = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/README.md\"))]\n",
-                ),
-                ("app/README.md", "```\nalpha::f();\n```\n"),
-            ],
-        ),
-    ];
-    for (case, lib, files) in cases {
-        let mut all = vec![("app/src/lib.rs", *lib)];
-        all.extend_from_slice(files);
-        let section = if case.contains("documentation") {
-            "dev-dependencies"
-        } else {
-            "dependencies"
-        };
-        let dir = workspace(
-            &format!("[{section}]\n{}{}", path_dep("alpha"), path_dep("beta")),
-            &all,
-        );
-        let (_, report) = run(&dir, &[]);
-        let rule = section.trim_end_matches("dependencies");
-        assert_eq!(
-            findings(&report),
-            set(&[&format!("unused-{rule}dependency app {section} beta")]),
-            "{case}"
-        );
-    }
 }
 
 /// Only an `env!` call moves the folder of the path, not a comment with the
@@ -1060,6 +971,81 @@ fn each_cfg_attr_path_of_a_module_is_part_of_the_graph() {
     assert_eq!(
         findings(&report),
         set(&["unused-dependency app dependencies delta"])
+    );
+}
+
+/// A test build can load a mock file for a module of the production code. The
+/// removal of a dependency of the production file then breaks the build.
+#[test]
+fn a_mock_file_for_a_test_build_does_not_make_the_module_test_code() {
+    let deps = format!("[dependencies]\n{}{}", path_dep("alpha"), path_dep("beta"));
+    let dir = workspace(
+        &deps,
+        &[
+            (
+                "app/src/lib.rs",
+                "#[cfg(not(test))]\nmod imp;\n#[cfg(test)]\n#[path = \"mock.rs\"]\nmod imp;\n",
+            ),
+            ("app/src/imp.rs", "pub fn f() { alpha::f(); }\n"),
+            ("app/src/mock.rs", "pub fn f() { beta::f(); }\n"),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        findings(&report),
+        set(&["misplaced-dependency app dependencies beta"]),
+        "{report}"
+    );
+}
+
+/// Without the module declarations of a macro call, each dependency that only
+/// such a module uses gets a false finding.
+#[test]
+fn a_module_that_a_macro_call_declares_is_part_of_the_graph() {
+    let deps = format!(
+        "[dependencies]\n{}{}{}{}{}\n[dev-dependencies]\n{}{}{}",
+        path_dep("alpha"),
+        path_dep("beta"),
+        path_dep("gamma"),
+        path_dep("theta"),
+        path_dep("delta"),
+        path_dep("epsilon"),
+        path_dep("zeta"),
+        path_dep("eta"),
+    );
+    let dir = workspace(
+        &deps,
+        &[
+            (
+                "app/src/lib.rs",
+                "cfg_rt! {\n    /// Docs.\n    pub(crate) mod runtime;\n    pub mod outer { mod inner; }\n}\n\
+                 cfg_if::cfg_if! {\n    if #[cfg(unix)] {\n        #[path = \"sys/unix.rs\"]\n        mod imp;\n    }\n}\n\
+                 cfg_rt! { #[cfg(test)] mod mocks; }\n\
+                 #[path = \"moved\"]\nmod named { cfg_rt! { mod below; } }\n",
+            ),
+            ("app/src/runtime.rs", "pub fn f() { alpha::f(); }\n"),
+            ("app/src/outer/inner.rs", "pub fn f() { beta::f(); }\n"),
+            ("app/src/sys/unix.rs", "pub fn f() { gamma::f(); }\n"),
+            ("app/src/moved/below.rs", "pub fn f() { theta::f(); }\n"),
+            ("app/src/mocks.rs", "pub fn f() { epsilon::f(); }\n"),
+            (
+                "app/tests/suite/main.rs",
+                "automod::dir!(\"tests/suite\");\n",
+            ),
+            (
+                "app/tests/suite/one-case.rs",
+                "#[test]\nfn t() { zeta::f(); }\n",
+            ),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        findings(&report),
+        set(&[
+            "unused-dependency app dependencies delta",
+            "unused-dev-dependency app dev-dependencies eta",
+        ]),
+        "{report}"
     );
 }
 

@@ -36,6 +36,7 @@ use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity
 use crate::gates::RustGateName as Gate;
 use crate::gates::parse_edition;
 use crate::graph::{self, Graph};
+use crate::macro_modules;
 use crate::modules::{ModuleDecl, TargetRoot, Walk, walk};
 use crate::parse::{Edition, with_parsed};
 use crate::render::{Progress, warn};
@@ -962,8 +963,14 @@ fn used_paths(root: &Path, target: &workspace::Target) -> Walk<(String, Vec<Used
                 text: normalized,
                 used: Vec::new(),
                 decls: Vec::new(),
+                calls: Vec::new(),
             };
             scan.items(file.syntax(), &base, &mut Vec::new());
+            for (call, inline) in &scan.calls {
+                scan.decls.extend(macro_modules::declarations(
+                    root, visit, call, inline, false,
+                ));
+            }
             ((visit.path.clone(), scan.used), scan.decls)
         })
         .map_err(crate::structure::source::parse_reason)
@@ -1027,6 +1034,9 @@ struct PathScan<'a> {
     text: &'a str,
     used: Vec<UsedPath>,
     decls: Vec<ModuleDecl>,
+    /// The macro calls in the place of an item, with the inline modules around
+    /// each call.
+    calls: Vec<(ast::MacroCall, Vec<String>)>,
 }
 
 impl PathScan<'_> {
@@ -1044,6 +1054,13 @@ impl PathScan<'_> {
                     }
                 }
                 SyntaxKind::PATH => self.path(&child, module),
+                SyntaxKind::MACRO_CALL => {
+                    if matches!(node.kind(), SyntaxKind::SOURCE_FILE | SyntaxKind::ITEM_LIST) {
+                        let call = ast::MacroCall::cast(child.clone());
+                        self.calls.extend(call.map(|call| (call, inline.clone())));
+                    }
+                    self.items(&child, module, inline);
+                }
                 _ => self.items(&child, module, inline),
             }
         }

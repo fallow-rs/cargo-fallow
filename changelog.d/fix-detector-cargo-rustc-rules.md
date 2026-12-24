@@ -8,11 +8,9 @@
   `#![doc = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/README.md"))]`
   includes. Before, it reported the dev-dependencies that only those blocks
   use.
-- `deps` and `visibility` now read the module files that a macro call
-  declares, for example `cfg_if! { if #[cfg(unix)] { mod unix; } }`. Before,
-  they reported the dependencies and the items that only those files use.
-  They do not check the items of those files. They also read the modules that
-  an `include!` file declares.
+- `deps` and `visibility` now read the module files that an `include!` file
+  declares. Before, they reported the dependencies and the items that only
+  those files use. They do not check the items of those files.
 - `cargo fallow visibility` no longer reports a function that a glob import
   supplies when a module, or a type with no constructor, in the same scope has
   the same name.

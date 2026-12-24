@@ -6,16 +6,16 @@
 //! because the syntax tree cannot leave the sized stack of the parse.
 
 use ra_ap_syntax::ast::{self, HasAttrs, HasName, HasVisibility, VisibilityKind};
-use ra_ap_syntax::{AstNode, AstToken, SyntaxKind, SyntaxNode, WalkEvent};
+use ra_ap_syntax::{AstNode, AstToken, SyntaxKind, SyntaxNode, TextSize, WalkEvent};
 
 use crate::attrs::{
     AttrClass, applied_bodies, attr_body, attributes_of, plain_name, start_after_comments,
 };
 use crate::graph::item_attrs::{UnknownAttrs, allows_dead, is_builtin_attribute, read_attribute};
-use crate::graph::macro_modules::{Declaration, declarations};
 use crate::graph::tokens::{
     OUTPUT_MACROS, TokenPath, paths_in_code, paths_in_tree, rust_code_blocks_at,
 };
+use crate::macro_modules::{automod_visibility, folders, token_declarations, token_modules};
 use crate::modules::ModuleDecl;
 use crate::parse::{Edition, ParseOutcome, with_parsed};
 
@@ -137,6 +137,9 @@ pub struct ItemFlags {
     /// An attribute macro is on the item, for example `#[wasm_bindgen]`. Its
     /// output can use the item from any place.
     pub attr_macro: bool,
+    /// The item is a `mod` item that a macro call declares. The macro can need
+    /// its visibility.
+    pub in_macro: bool,
 }
 
 /// A range of text, with one-based lines and columns in characters. The end
@@ -286,7 +289,7 @@ pub enum Origin {
 
 /// True when a macro call is in the place of an item: in a file, a module,
 /// an `impl` block, a trait or an `extern` block.
-pub fn is_item_position(call: &SyntaxNode) -> bool {
+fn is_item_position(call: &SyntaxNode) -> bool {
     call.parent().is_some_and(|parent| {
         matches!(
             parent.kind(),
@@ -360,9 +363,12 @@ pub struct FileFacts {
     pub uses: Vec<RawUse>,
     /// The references.
     pub refs: Vec<RawRef>,
-    /// The `mod name;` declarations, also in test code, each with the index of
-    /// its `mod` item.
-    pub modules: Vec<(ModuleDecl, usize)>,
+    /// The `mod name;` declarations, also in test code and in macro calls.
+    pub modules: Vec<ModuleDecl>,
+    /// One `mod` item and its declaration, both with no real name, for each
+    /// module folder of an `automod::dir!` call. The call declares such an item
+    /// for each file of the folder.
+    pub module_folders: Vec<(RawItem, ModuleDecl)>,
     /// The files that `#[doc = include_str!(..)]` reads, for their code blocks.
     pub doc_includes: Vec<DocPath>,
     /// True when an inner attribute of the file allows the `dead_code` lint.
@@ -372,9 +378,6 @@ pub struct FileFacts {
     /// The files that `#[doc = include_str!(..)]` reads, for their intra-doc
     /// links.
     pub doc_link_includes: Vec<DocInclude>,
-    /// The `mod name;` declarations in the tokens of the macro calls in the
-    /// place of an item, for example `cfg_if! { .. }`.
-    pub macro_modules: Vec<MacroModule>,
 }
 
 /// The path of a documentation file in an `include_str!` call.
@@ -386,17 +389,6 @@ pub struct DocPath {
     /// `env!("CARGO_MANIFEST_DIR")`. Else it is relative to the file with the
     /// attribute.
     pub from_package: bool,
-}
-
-/// A `mod name;` declaration in the tokens of a macro call. The macro can
-/// drop or change the declaration, so the graph only reads the references of
-/// the file.
-#[derive(Debug, Clone)]
-pub struct MacroModule {
-    /// The declaration.
-    pub decl: ModuleDecl,
-    /// The place of the call, in the declared module. Its path is empty.
-    pub site: RawRef,
 }
 
 /// A documentation file that an item includes. Its intra-doc links resolve
@@ -1052,7 +1044,7 @@ impl<'a> Walker<'a> {
         if self.in_local_scope() {
             return;
         }
-        let item = self.add_item(node, name.clone(), ItemKind::Module, vis_of(node));
+        self.add_item(node, name.clone(), ItemKind::Module, vis_of(node));
         if module.item_list().is_some() {
             self.push(node, Frame::Module(name));
             return;
@@ -1064,12 +1056,9 @@ impl<'a> Walker<'a> {
             path_attr: None,
             under_cfg: self.under_cfg(),
             cfg_off: self.cfg_off(),
-            test_only: false,
+            test_only: self.test_only(),
         };
-        let decls = decl.for_module(&module);
-        self.facts
-            .modules
-            .extend(decls.into_iter().map(|decl| (decl, item)));
+        self.facts.modules.extend(decl.for_module(&module));
     }
 
     fn impl_block(&mut self, node: &SyntaxNode) {
@@ -1404,11 +1393,11 @@ impl<'a> Walker<'a> {
         let Some(call) = ast::MacroCall::cast(node.clone()) else {
             return;
         };
+        if is_item_position(node) && !self.in_local_scope() && self.owner().is_none() {
+            self.call_modules(&call);
+        }
         let quoted = self.macro_name_refs(node, &call);
         if let Some(tree) = call.token_tree() {
-            if !quoted && is_item_position(node) && !self.in_local_scope() {
-                self.macro_modules(node, tree.syntax());
-            }
             let origin = if writes_pub(tree.syntax()) {
                 Origin::PublicMacro
             } else {
@@ -1418,31 +1407,64 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Adds the `mod name;` declarations in the tokens of a macro call.
-    fn macro_modules(&mut self, node: &SyntaxNode, tree: &SyntaxNode) {
-        for Declaration { decl, cfg } in declarations(node, tree, self.edition) {
-            // The macro can put the declaration under any `cfg`.
-            let mut conditions = self.conditions();
-            conditions.push(UNKNOWN_CFG.to_owned());
-            conditions.extend(cfg);
-            let site = RawRef {
-                inline: decl.module_path(),
-                owner: None,
-                kind: RefKind::Path {
-                    segments: Vec::new(),
-                    global: false,
-                },
-                origin: Origin::Macro,
-                test_only: self.test_only() || decl.test_only,
-                under_cfg: true,
-                line: self.line_at(self.cursor),
-                cfg: conditions,
-                output: false,
-                invocation: false,
-                included: true,
+    /// Adds the modules that a macro call in the place of an item declares.
+    fn call_modules(&mut self, call: &ast::MacroCall) {
+        let inline = self.inline();
+        for folder in folders(call, &inline) {
+            let source = format!("{} mod files;", automod_visibility(call));
+            let at = call
+                .path()
+                .map_or_else(|| call.syntax().clone(), |path| path.syntax().clone());
+            let items = self.macro_items(&source, &[at.text_range().start()], &[]);
+            let folder = ModuleDecl {
+                under_cfg: self.under_cfg() || folder.under_cfg,
+                cfg_off: self.cfg_off() || folder.cfg_off,
+                test_only: self.test_only() || folder.test_only,
+                ..folder
             };
-            self.facts.macro_modules.push(MacroModule { decl, site });
+            let entries = items.into_iter().map(|item| (item, folder.clone()));
+            self.facts.module_folders.extend(entries);
         }
+        if let Some(modules) = token_modules(call) {
+            // The macro can add a `cfg` that the syntax does not show.
+            let items = self.macro_items(&modules.source, &modules.names, &[UNKNOWN_CFG]);
+            self.facts.items.extend(items);
+            let mut decls = token_declarations(call, &inline, self.edition);
+            for decl in &mut decls {
+                decl.test_only |= self.test_only();
+            }
+            self.facts.modules.extend(decls);
+        }
+    }
+
+    /// The items of the modules in `source`, in the context of the macro call
+    /// that the walk is in. `names` holds the offset of the name of each module
+    /// in this file, and `cfg` the conditions that the macro can add.
+    fn macro_items(&self, source: &str, names: &[TextSize], cfg: &[&str]) -> Vec<RawItem> {
+        let Ok(facts) = extract(source, self.edition) else {
+            return Vec::new();
+        };
+        let mut conditions = self.conditions();
+        conditions.extend(cfg.iter().map(|&condition| condition.to_owned()));
+        let items = facts.items.into_iter().zip(names).map(|(item, &name)| {
+            let (line, column) = self.line_col(usize::from(name));
+            RawItem {
+                inline: [self.inline(), item.inline].concat(),
+                line,
+                column,
+                end_line: line,
+                vis_span: None,
+                test_only: self.test_only() || item.test_only,
+                under_cfg: !cfg.is_empty() || self.under_cfg() || item.under_cfg,
+                cfg: [conditions.clone(), item.cfg].concat(),
+                flags: ItemFlags {
+                    in_macro: true,
+                    ..item.flags
+                },
+                ..item
+            }
+        });
+        items.collect()
     }
 
     fn macro_def(&mut self, node: &SyntaxNode) {

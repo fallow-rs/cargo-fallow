@@ -1279,6 +1279,168 @@ fn an_include_without_a_literal_path_opens_each_dependency() {
     assert_eq!(undecided, set(&["dead-public a", "dead-public b"]));
 }
 
+/// The graph does not have the uses of a file that does not parse. Such a file
+/// can name each item of its crate and each `pub` item of a dependency. It can
+/// also call a method of an indirect dependency. It cannot name a function of
+/// an indirect dependency.
+#[test]
+fn a_file_that_does_not_parse_holds_what_it_can_name() {
+    let deep = format!(
+        "fn user() {{\n    crate::api::helper();\n    mid::make().only_here();\n    {}\n}}\n",
+        "(".repeat(20_000)
+    );
+    let dir = workspace(&[
+        ("app/src/main.rs", "mod api;\nmod deep;\nfn main() {}\n"),
+        ("app/src/api.rs", "pub(crate) fn helper() {}\n"),
+        ("app/src/deep.rs", &deep),
+        (
+            "mid/src/lib.rs",
+            "pub fn make() -> base::Thing { base::Thing }\n",
+        ),
+        (
+            "base/src/lib.rs",
+            "pub struct Thing;\nimpl Thing {\n    pub fn only_here(&self) {}\n}\npub fn unrelated() {}\n",
+        ),
+    ]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(found, set(&["dead-public unrelated"]));
+    assert_eq!(
+        undecided,
+        set(&[
+            "dead-public Thing::only_here",
+            "dead-public make",
+            "unnecessary-restricted-visibility api::helper",
+        ])
+    );
+    let (_, json) = run(&dir, &["--format", "json"]);
+    let report: Value = serde_json::from_str(&json).expect("the output is JSON");
+    assert_eq!(report["summary"]["held"], 3, "{report}");
+    assert_eq!(
+        report["graph"]["gaps"],
+        serde_json::json!([{
+            "kind": "unread-file",
+            "package": "app",
+            "crate": "app",
+            "path": "app/src/deep.rs",
+            "line": null,
+            "reason": "the parse failed: TooDeep",
+        }])
+    );
+    let (_, text) = run(&dir, &["--format", "human"]);
+    assert!(
+        text.contains("3 candidates stay undecided, because"),
+        "{text}"
+    );
+    assert!(!text.contains("--precise"), "{text}");
+}
+
+/// The code behind a macro is alone in its module. It can name an item of its own
+/// crate only through a path that the build script writes. The code of `part` can
+/// also name the module of the other call.
+#[test]
+fn a_macro_that_includes_generated_code_holds_what_the_code_names() {
+    let own = GENERATING_BUILD_SCRIPT.replace("mid::from_generated", "crate::inner::helper");
+    let (public, restricted, module) = (
+        "dead-public from_generated",
+        "unnecessary-restricted-visibility inner::helper",
+        "unnecessary-restricted-visibility google::rpc",
+    );
+    for (script, free, held) in [
+        (GENERATING_BUILD_SCRIPT, restricted, public),
+        (own.as_str(), public, restricted),
+    ] {
+        let mut files = generated_code_files();
+        files.push(("app/build.rs", script));
+        files.push((
+            "app/src/main.rs",
+            "mod part {\n    tonic::include_proto!(\"g\");\n}\nmod google {\n    \
+             tonic::include_proto!(\"google\");\n    \
+             pub(crate) mod rpc {\n        tonic::include_proto!(\"google.rpc\");\n    }\n}\n\
+             mod inner {\n    pub(super) fn helper() {}\n    \
+             pub(super) fn call() { helper(); }\n}\n\
+             fn main() { part::generated(); inner::call(); }\n",
+        ));
+        let (found, undecided) = findings(&workspace(&files), &[]);
+        assert_eq!(found, set(&["dead-public unrelated", free]), "{script}");
+        assert_eq!(undecided, set(&[held, module]), "{script}");
+    }
+}
+
+/// When one target of a shared file has a gap, no target reports a finding on
+/// that file.
+#[test]
+fn a_shared_file_stays_undecided_when_one_target_has_a_gap() {
+    let deep = "(".repeat(20_000);
+    let dir = workspace(&[
+        ("app/src/lib.rs", "mod api;\n"),
+        ("app/src/main.rs", "mod api;\nmod deep;\nfn main() {}\n"),
+        ("app/src/api.rs", "pub(crate) fn helper() {}\n"),
+        ("app/src/deep.rs", &deep),
+    ]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(found, set(&[]));
+    assert_eq!(
+        undecided,
+        set(&["unnecessary-restricted-visibility api::helper"])
+    );
+}
+
+/// A gap holds the signature types of a held member, and does not open a
+/// dev-dependency of a dependency.
+#[test]
+fn a_gap_holds_signature_types_and_skips_transitive_dev_dependencies() {
+    let deep = "(".repeat(20_000);
+    let dir = workspace(&[
+        ("app/src/main.rs", "mod deep;\nfn main() {}\n"),
+        ("app/src/deep.rs", &deep),
+        (
+            "mid/src/lib.rs",
+            "pub fn make() -> base::Thing { base::Thing }\n",
+        ),
+        (
+            "base/src/lib.rs",
+            "pub struct Extra;\npub struct Thing;\nimpl Thing {\n    \
+             pub fn only_here(&self) -> Extra { Extra }\n}\n",
+        ),
+        (
+            "testing/src/lib.rs",
+            "pub struct Mock;\nimpl Mock {\n    pub fn unused_method(&self) {}\n}\n",
+        ),
+    ]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&["dead-public Mock", "dead-public Mock::unused_method"])
+    );
+    assert_eq!(
+        undecided,
+        set(&[
+            "dead-public Extra",
+            "dead-public Thing::only_here",
+            "dead-public make",
+        ])
+    );
+}
+
+/// When a build script has an unread file, generated code can name any
+/// dependency of the package.
+#[test]
+fn an_unread_build_script_file_opens_each_dependency() {
+    let deep = "(".repeat(20_000);
+    let dir = workspace(&[
+        ("app/build.rs", "mod gen_code;\nfn main() {}\n"),
+        ("app/gen_code.rs", &deep),
+        (
+            "app/src/main.rs",
+            "include!(concat!(env!(\"OUT_DIR\"), \"/g.rs\"));\nfn main() {}\n",
+        ),
+        ("mid/src/lib.rs", "pub fn from_generated() {}\n"),
+    ]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(found, set(&[]));
+    assert_eq!(undecided, set(&["dead-public from_generated"]));
+}
+
 /// rust-analyzer does not search the files in the target folder, so `--precise`
 /// mode must not decide an item that generated code can name.
 #[cfg(feature = "precise")]

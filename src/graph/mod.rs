@@ -14,6 +14,7 @@ pub mod credits;
 pub mod doc_links;
 pub mod expansion;
 pub mod extract;
+pub mod gaps;
 pub mod includes;
 mod item_attrs;
 pub mod resolve;
@@ -31,6 +32,7 @@ use crate::graph::extract::{
     Binding, CodeInclude, DocInclude, DocPath, FileFacts, ItemFlags, ItemKind, Origin, RawItem,
     RawRef, RefKind, UNKNOWN_CFG, Vis, doc_refs_of_markdown, extract, extract_and,
 };
+use crate::graph::gaps::{Gap, GapKind, add_include_gaps};
 use crate::macro_modules::{DefinedModules, folder_files};
 use crate::modules::{
     ModuleDecl, SkippedFile, TargetRoot, Visit, child_dir, normalize, resolve_module, walk,
@@ -324,8 +326,8 @@ pub struct Graph {
     pub paths: Vec<String>,
     /// The number of parsed files, counted once for each crate.
     pub files: u32,
-    /// The files that a declaration reached but that did not parse.
-    pub skipped: Vec<SkippedFile>,
+    /// The code that the graph does not have.
+    pub gaps: Vec<Gap>,
     /// The `.rs` files under the root folders that no declaration reached.
     pub unreached: u32,
     /// The parsed files with a generator header or an `@generated` comment in
@@ -442,6 +444,11 @@ fn build_inner(workspace: &Workspace, production: &Production, scan: bool) -> (G
         };
         add_files(&mut graph, &context, files);
     }
+    add_include_gaps(&mut graph);
+    graph
+        .gaps
+        .sort_by(|a, b| (a.krate, &a.path, a.line).cmp(&(b.krate, &b.path, b.line)));
+    graph.gaps.dedup();
     (graph, scans)
 }
 
@@ -683,7 +690,12 @@ struct CrateContext<'a> {
 }
 
 fn add_files(graph: &mut Graph, context: &CrateContext<'_>, files: CrateFiles) {
-    graph.skipped.extend(files.skipped);
+    graph.gaps.extend(
+        files
+            .skipped
+            .into_iter()
+            .map(|file| Gap::unread(context.krate, file)),
+    );
     graph.unreached += files.unreached;
     let mut by_path: BTreeMap<Vec<String>, ModuleId> = BTreeMap::new();
     by_path.insert(Vec::new(), graph.crates[context.krate].root_module);
@@ -726,7 +738,12 @@ fn add_file(
             .imports
             .push(import_of(raw, context.krate, module, &ids, file_id));
     }
-    let refs = file_refs(context, &path, is_mod_rs, facts);
+    let (refs, unread) = file_refs(context, &path, is_mod_rs, facts);
+    graph.gaps.extend(
+        unread
+            .into_iter()
+            .map(|file| Gap::unread(context.krate, file)),
+    );
     for raw in refs {
         if raw.origin == Origin::Doc && !context.doctest {
             continue;
@@ -849,10 +866,13 @@ fn file_refs(
     path: &str,
     is_mod_rs: bool,
     facts: FileFacts,
-) -> Vec<RawRef> {
+) -> (Vec<RawRef>, Vec<SkippedFile>) {
     let declared = declared_files(context, path, is_mod_rs, &facts);
     let mut refs = facts.refs;
-    let mut budget = MAX_INCLUDED_FILES;
+    let mut reading = Reading {
+        budget: MAX_INCLUDED_FILES,
+        unread: Vec::new(),
+    };
     let files = facts
         .code_includes
         .into_iter()
@@ -863,7 +883,7 @@ fn file_refs(
         context,
         &mut vec![path.to_owned()],
         files,
-        &mut budget,
+        &mut reading,
     ));
     refs.extend(file_docs(
         context,
@@ -871,7 +891,7 @@ fn file_refs(
         &facts.doc_includes,
         facts.doc_link_includes,
     ));
-    refs
+    (refs, reading.unread)
 }
 
 fn import_of(
@@ -1144,42 +1164,79 @@ fn at_site(site: &RawRef, raw: RawRef) -> RawRef {
     }
 }
 
+/// The read of the extra files of one file.
+struct Reading {
+    /// The number of files that the graph can still read.
+    budget: u32,
+    /// The module files that the graph cannot read or parse.
+    unread: Vec<SkippedFile>,
+}
+
 /// The references of the files that `include!("path")` reads and of the module
 /// files that these files declare. An import of the file becomes a path
 /// reference, because the graph does not add the items of the file. `chain`
 /// holds the file of the call and the files that include it. When an
 /// `include!` file cannot be read or parsed, is on the chain, is too deep or is
-/// over the budget, the `include` reference at the call stays.
+/// over the budget, the `include` reference at the call stays. A module file
+/// that cannot be read or parsed goes into `reading.unread`.
 fn included_code(
     context: &CrateContext<'_>,
     chain: &mut Vec<String>,
     files: Vec<CodeFile>,
-    budget: &mut u32,
+    reading: &mut Reading,
 ) -> Vec<RawRef> {
     let mut refs = Vec::new();
     for file in files {
-        let path = file.path.filter(|path| {
-            !chain.contains(path) && chain.len() <= MAX_INCLUDE_DEPTH && *budget > 0
-        });
-        let facts = path.as_ref().and_then(|path| {
-            *budget -= 1;
-            let source = fs::read_to_string(context.root.join(path)).ok()?;
-            extract(&source, context.edition).ok()
-        });
         let site = file.site;
-        let (Some(path), Some(facts)) = (path, facts) else {
+        // The graph has the code of a file on the chain.
+        let Some(path) = file.path.filter(|path| !chain.contains(path)) else {
             if file.required {
                 refs.push(site);
             }
             continue;
         };
+        let facts = match read_code(context, &path, chain.len(), &mut reading.budget) {
+            Ok(facts) => facts,
+            Err(_) if file.required => {
+                refs.push(site);
+                continue;
+            }
+            Err(reason) => {
+                reading.unread.push(SkippedFile { path, reason });
+                continue;
+            }
+        };
         let nested = nested_files(context, &path, file.is_mod_rs, &site, &facts);
         refs.extend(code_refs(context, &path, &site, facts));
         chain.push(path);
-        refs.extend(included_code(context, chain, nested, budget));
+        refs.extend(included_code(context, chain, nested, reading));
         chain.pop();
     }
     refs
+}
+
+/// The facts of an extra file, or the reason that the graph does not have them.
+/// `depth` is the number of files on the chain to this file.
+fn read_code(
+    context: &CrateContext<'_>,
+    path: &str,
+    depth: usize,
+    budget: &mut u32,
+) -> Result<FileFacts, String> {
+    if depth > MAX_INCLUDE_DEPTH {
+        return Err(format!(
+            "more than {MAX_INCLUDE_DEPTH} files include each other"
+        ));
+    }
+    if *budget == 0 {
+        return Err(format!(
+            "one file includes more than {MAX_INCLUDED_FILES} files"
+        ));
+    }
+    *budget -= 1;
+    let source = fs::read_to_string(context.root.join(path))
+        .map_err(|err| format!("cannot read the file: {err}"))?;
+    extract(&source, context.edition).map_err(|outcome| format!("the parse failed: {outcome:?}"))
 }
 
 /// The files that the code of an included file reads: its `include!` calls, its
@@ -1356,6 +1413,14 @@ impl Graph {
         chain.reverse();
         parts.extend(chain);
         parts.join("::")
+    }
+
+    /// The files that a declaration reached and that the graph cannot read or
+    /// parse.
+    pub fn unread_files(&self) -> impl Iterator<Item = &Gap> {
+        self.gaps
+            .iter()
+            .filter(|gap| gap.kind == GapKind::UnreadFile)
     }
 }
 

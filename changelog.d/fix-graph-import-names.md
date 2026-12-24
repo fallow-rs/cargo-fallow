@@ -6,3 +6,5 @@
   import, a crate or an item of the module around it.
 - A tuple struct that macro tokens name, as in `vec![Id(1)]`, no longer gives a
   finding for its fields. `cargo fallow visibility` puts them in `undecided`.
+- `cargo fallow boundaries` no longer reports an import through a module that a
+  macro makes.

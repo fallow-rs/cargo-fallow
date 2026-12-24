@@ -379,6 +379,17 @@ fn a_glob_import_in_a_block_gives_no_name_to_the_module() {
     assert!(lines.is_empty(), "{report:#}");
 }
 
+/// The graph does not see a module that a macro makes. An import through it can
+/// have the path of a denied item of another crate.
+#[test]
+fn an_import_through_an_unknown_module_gives_no_finding() {
+    let lib = "macro_rules! make {\n    () => { mod dead_code { pub fn analyze() {} } };\n}\n\
+               make!();\nuse dead_code::analyze;\nuse engine::dead_code::T;\n\
+               pub fn f(_: T) { analyze(); }\n";
+    let (lines, report) = cli_findings(RULES, lib);
+    assert_eq!(lines, [6], "{report:#}");
+}
+
 #[test]
 fn a_glob_clique_ends_in_time() {
     let mut lib = String::new();

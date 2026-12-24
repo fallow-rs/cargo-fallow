@@ -191,6 +191,10 @@ impl Context<'_> {
                 continue;
             }
             let resolved = self.resolver.resolve_import(index);
+            // A guessed first name can be a module that the graph does not see.
+            if resolved.guessed {
+                continue;
+            }
             if self.goes_via(&resolved, via) {
                 settled.insert(index);
                 continue;

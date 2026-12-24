@@ -18,6 +18,9 @@ use crate::graph::{CrateId, CrateKind, Graph, Import};
 /// can be.
 #[derive(Debug, Default)]
 pub struct Expansion {
+    /// The proc-macro crate and each crate that re-exports the macro. A caller
+    /// names one of them.
+    pub sources: Vec<CrateId>,
     /// Each other crate that can name the macro: a crate that depends on the
     /// proc-macro crate, or on a crate that re-exports the macro.
     pub callers: Vec<CrateId>,
@@ -196,11 +199,14 @@ pub fn expansions(graph: &Graph) -> FxHashMap<CrateId, Expansion> {
         let expansion = &found[&proc_macro];
         for helper in helper_crates(graph, proc_macro) {
             let entry = helpers.entry(helper).or_default();
+            entry.sources.extend(expansion.sources.iter().copied());
             entry.callers.extend(expansion.callers.iter().copied());
             entry.crates.extend(expansion.crates.iter().copied());
         }
     }
     for (helper, mut expansion) in helpers {
+        expansion.sources.sort_unstable();
+        expansion.sources.dedup();
         expansion.callers.sort_unstable();
         expansion.callers.dedup();
         expansion.crates.sort_unstable();
@@ -234,9 +240,15 @@ fn macro_expansion(
             .or_insert_with(|| visible_crates(graph, krate, false));
         crates.extend(seen.iter().copied());
     }
+    let mut sources_list: Vec<CrateId> = sources.keys().copied().collect();
+    sources_list.sort_unstable();
     crates.sort_unstable();
     crates.dedup();
-    Expansion { callers, crates }
+    Expansion {
+        sources: sources_list,
+        callers,
+        crates,
+    }
 }
 
 /// The helper crates of a proc-macro crate: each workspace library in the

@@ -143,6 +143,7 @@ pub fn analyze_with(
 ) -> Analysis {
     let mut usage = usage::collect(graph, workspace.root.as_std_path());
     add_codegen_names(metadata, &mut usage);
+    add_compile_test_names(metadata, &mut usage);
     let mut analysis = Analysis::default();
     let skipped = skipped_packages(workspace, graph);
     let features = super::features::FeatureRule::new(workspace, metadata);
@@ -404,6 +405,17 @@ const COMPILE_TEST_HARNESSES: [&str; 4] = ["trybuild", "macrotest", "ui_test", "
 /// for example `prost-build` for `prost`.
 const CODEGEN_SUFFIXES: [&str; 4] = ["-build", "_build", "-codegen", "_codegen"];
 
+/// More crates that the code of a generator names, as `(generator, crates)`.
+/// Read the source of a generator before you add its row.
+const CODEGEN_RUNTIMES: [(&str, &[&str]); 5] = [
+    ("grpc-protobuf-build", &["grpc", "protobuf"]),
+    ("pbjson-build", &["serde"]),
+    ("prost-build", &["prost_types"]),
+    // tonic-build runs prost-build in each version before 0.14.
+    ("tonic-build", &["prost", "prost_types"]),
+    ("tonic-prost-build", &["prost", "prost_types", "tonic"]),
+];
+
 /// Adds the runtime crate of each code generator in `[build-dependencies]` to
 /// the names that the build script can write.
 pub(super) fn add_codegen_names(metadata: &Metadata, usage: &mut BTreeMap<String, PackageUsage>) {
@@ -418,11 +430,36 @@ pub(super) fn add_codegen_names(metadata: &Metadata, usage: &mut BTreeMap<String
             if dependency.kind != DependencyKind::Build {
                 continue;
             }
-            for suffix in CODEGEN_SUFFIXES {
-                if let Some(stem) = dependency.name.strip_suffix(suffix) {
-                    names.insert(crate_name(stem));
-                }
-            }
+            names.extend(generator_crates(&dependency.name));
+        }
+    }
+}
+
+/// The crates that the code of the generator `name` uses.
+fn generator_crates(name: &str) -> impl Iterator<Item = String> + '_ {
+    let stems = CODEGEN_SUFFIXES
+        .iter()
+        .filter_map(move |suffix| name.strip_suffix(*suffix));
+    let more = CODEGEN_RUNTIMES
+        .iter()
+        .filter(move |(generator, _)| *generator == name)
+        .flat_map(|(_, crates)| crates.iter().map(|&name| name.to_owned()));
+    stems.map(crate_name).chain(more)
+}
+
+/// Adds the names in the `tests` folder of each package with a compile-test
+/// harness.
+fn add_compile_test_names(metadata: &Metadata, usage: &mut BTreeMap<String, PackageUsage>) {
+    for package in metadata.workspace_packages() {
+        let harness = package.dependencies.iter().any(|dependency| {
+            dependency.kind == DependencyKind::Development
+                && COMPILE_TEST_HARNESSES.contains(&dependency.name.as_str())
+        });
+        if harness
+            && let Some(used) = usage.get_mut(package.name.as_str())
+            && let Some(folder) = package.manifest_path.parent()
+        {
+            used.compile_tests = usage::compile_test_names(folder.as_std_path());
         }
     }
 }
@@ -814,6 +851,10 @@ fn judge_entries<'a>(
         entry.section == Section::Dev
             && COMPILE_TEST_HARNESSES.contains(&entry.dependency.name.as_str())
     });
+    // `ui_test` builds the files with `[dependencies]` only.
+    let ui_test = declared
+        .iter()
+        .any(|entry| entry.section == Section::Dev && entry.dependency.name == "ui_test");
     let mut judged = Vec::new();
     for (index, entry) in declared.iter().enumerate() {
         if compile_tests && entry.section == Section::Dev {
@@ -823,7 +864,8 @@ fn judge_entries<'a>(
             continue;
         };
         let links = resolved.iter().any(|dep| dep.links.is_some());
-        let contexts = used.contexts(&code_name(entry.dependency, &resolved));
+        let name = code_name(entry.dependency, &resolved);
+        let contexts = used.contexts(&name);
         let also_normal = declared.iter().any(|other| {
             other.section == Section::Normal && other.dependency.name == entry.dependency.name
         });
@@ -835,6 +877,14 @@ fn judge_entries<'a>(
         ) else {
             continue;
         };
+        // A compile test names the entry, and no target uses it. With `ui_test`,
+        // the entry must also stay when a test uses it.
+        let in_compile_test = entry.section == Section::Normal
+            && used.compile_tests.contains(&name)
+            && (used_by.is_empty() || ui_test);
+        if in_compile_test {
+            continue;
+        }
         // A package with a `links` key can link a native library, or give facts
         // to the build script of this package, with no name in the code. Only
         // a warning stays.
@@ -962,7 +1012,11 @@ fn rule_of(
                 .any(|context| context.is_test() || context.is_production());
             // A dev-dependency that repeats a normal one often turns on more
             // features for the tests.
-            (!used && !also_normal).then_some((Rule::UnusedDevDependency, Vec::new()))
+            if used || also_normal {
+                None
+            } else {
+                unused(Rule::UnusedDevDependency)
+            }
         }
         Section::Build => {
             if contexts.contains(&Context::Build) {

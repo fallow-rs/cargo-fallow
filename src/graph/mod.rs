@@ -12,8 +12,9 @@
 
 pub mod credits;
 pub mod doc_links;
-mod expansion;
+pub mod expansion;
 pub mod extract;
+pub mod includes;
 mod item_attrs;
 pub mod resolve;
 pub mod tokens;

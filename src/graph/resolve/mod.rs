@@ -263,7 +263,7 @@ type ImportIndexes<'g> = (FxHashMap<(ModuleId, &'g str), Vec<usize>>, Vec<Vec<us
 /// The crate and the workspace crates that it depends on, also through
 /// other crates: a re-export can give a type of a deeper crate, and the code
 /// can call its methods.
-pub(super) fn visible_crates(graph: &Graph, krate: CrateId, doc: bool) -> Vec<CrateId> {
+pub fn visible_crates(graph: &Graph, krate: CrateId, doc: bool) -> Vec<CrateId> {
     let entry = &graph.crates[krate];
     let externs = if doc {
         &entry.doc_externs

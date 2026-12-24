@@ -98,20 +98,34 @@ command counts the dependency as used, or does not report it:
   `include!(concat!(env!("OUT_DIR"), "/gen.rs"))`, can add code that the
   command cannot read. If the package has a build script, the command counts
   these dependencies as used in that target: each `name::` in the text of the
-  build script, and the runtime crate of an `X-build` or `X-codegen` build
-  dependency. If the package has no build script, the
-  command counts each dependency as used. A literal `include!` path that the
-  command cannot read or parse gets the same treatment.
+  build script, and the runtime crates of the build dependencies. An `X-build`
+  or `X-codegen` build dependency credits `X`, and known generators credit
+  extra runtime crates: `tonic-prost-build` (`tonic`, `prost`, `prost-types`),
+  `tonic-build` (`prost`, `prost-types`), `prost-build` (`prost-types`),
+  `grpc-protobuf-build` (`grpc`, `protobuf`) and `pbjson-build` (`serde`). If
+  the package has no build script, the command counts each dependency as used.
+- A literal `include!` path that the command cannot read or parse, or a call of
+  a macro with an `include!` in its definition, counts the same. The command
+  knows the macros of the workspace and `tonic::include_proto!`.
 - If a file of a package does not parse, the command does not check the
   dependencies of that package. The report lists the package in `skipped`.
 - The command does not report a dev-dependency that repeats a normal
   dependency. Such an entry often turns on more features for the tests.
 - If `[dev-dependencies]` has `trybuild`, `macrotest`, `ui_test` or
   `compiletest_rs`, the package gets no dev-dependency findings. These
-  harnesses build test files that no target declares.
+  harnesses build test files that no target declares. A `[dependencies]` entry
+  of such a package gets no finding when only a file in the `tests` folder names
+  it. `ui_test` builds with `[dependencies]` only, so with `ui_test` such an
+  entry also gets no finding when a test uses it.
 - If code uses a macro crate `X_derive`, `X_derives`, `X_macro`, `X_macros`,
   `X_impl`, `X_internal` or `X_attributes`, the crate `X` is in use too. The
   output of the macro names `X`, as `serde_derive` output names `serde`.
+- If code names a proc-macro crate of the workspace, or a crate that re-exports
+  its macro, each name in the `quote!` tokens of that crate counts too. The
+  output of the macro is code of the package with the call.
+- If code calls a `#[macro_export]` macro of a workspace crate that it can reach
+  through its dependencies, each name in the definition of the macro counts too.
+  Without `$crate`, such a name is a crate of the package with the call.
 - Two macro crates have a runtime crate with a different name. A use of
   `num-derive` counts as a use of `num-traits`, and a use of `serde_repr`
   counts as a use of `serde`. For a different pair, add the runtime crate to

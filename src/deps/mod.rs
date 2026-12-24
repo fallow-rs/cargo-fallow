@@ -9,14 +9,20 @@
 //! syntax does not show:
 //! - a dependency with a `links` key, which can link a native library or give
 //!   its build script facts to the build script of the package,
-//! - in a target with an `include!` call that the graph cannot read, each
-//!   `name::` in the text of the build script and the runtime crate of an
-//!   `X-build` build dependency, or each dependency when the package has no
-//!   build script. The graph reads the file of `include!("path")`,
+//! - in a target with an `include!` call that the graph cannot read, or a call
+//!   of a macro with an `include!`, each `name::` in the text of the build script
+//!   and the runtime crate of an `X-build` build dependency, or each dependency
+//!   when the package has no build script. The graph reads the file of
+//!   `include!("path")`,
 //! - each dependency of a package with a file that did not parse,
 //! - a dev-dependency that repeats a normal dependency,
 //! - each dev-dependency of a package with a compile-test harness, such as
-//!   `trybuild`, because the harness builds files that no target declares.
+//!   `trybuild`, and each normal dependency that only a file in `tests/` names,
+//!   because the harness builds files that no target declares,
+//! - each crate that the `quote!` output of a workspace proc-macro names, in a
+//!   package that uses the macro or a re-export of it,
+//! - each crate that an exported `macro_rules!` macro of the workspace names
+//!   without `$crate`, in a package that calls the macro.
 //!
 //! An optional dependency and a dependency that a feature configures give a
 //! warning, not an error.

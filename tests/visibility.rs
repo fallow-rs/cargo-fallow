@@ -1279,6 +1279,41 @@ fn an_include_without_a_literal_path_opens_each_dependency() {
     assert_eq!(undecided, set(&["dead-public a", "dead-public b"]));
 }
 
+/// The graph does not have the uses of a file that does not parse. Such a file
+/// can name each item of its crate and each `pub` item of a dependency. It can
+/// also call a method of an indirect dependency. It cannot name a function of
+/// an indirect dependency.
+#[test]
+fn a_file_that_does_not_parse_holds_what_it_can_name() {
+    let deep = format!(
+        "fn user() {{\n    crate::api::helper();\n    mid::make().only_here();\n    {}\n}}\n",
+        "(".repeat(20_000)
+    );
+    let dir = workspace(&[
+        ("app/src/main.rs", "mod api;\nmod deep;\nfn main() {}\n"),
+        ("app/src/api.rs", "pub(crate) fn helper() {}\n"),
+        ("app/src/deep.rs", &deep),
+        (
+            "mid/src/lib.rs",
+            "pub fn make() -> base::Thing { base::Thing }\n",
+        ),
+        (
+            "base/src/lib.rs",
+            "pub struct Thing;\nimpl Thing {\n    pub fn only_here(&self) {}\n}\npub fn unrelated() {}\n",
+        ),
+    ]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(found, set(&["dead-public unrelated"]));
+    assert_eq!(
+        undecided,
+        set(&[
+            "dead-public Thing::only_here",
+            "dead-public make",
+            "unnecessary-restricted-visibility api::helper",
+        ])
+    );
+}
+
 /// rust-analyzer does not search the files in the target folder, so `--precise`
 /// mode must not decide an item that generated code can name.
 #[cfg(feature = "precise")]

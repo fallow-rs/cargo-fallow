@@ -32,7 +32,7 @@ use crate::graph::credits::{Credits, Site};
 use crate::graph::extract::{Binding, ItemFlags, ItemKind, Origin, Vis};
 use crate::graph::gaps::GapKind;
 use crate::graph::resolve::{Class, Credit, Resolver};
-use crate::graph::{CrateKind, Graph, Import, ItemId, ModuleId};
+use crate::graph::{CrateId, CrateKind, Graph, Import, ItemId, ModuleId};
 
 /// The options of the check.
 #[derive(Debug, Clone, Default)]
@@ -116,10 +116,9 @@ pub struct Analysis {
     /// or in a consumer workspace. rust-analyzer does not see such code, so
     /// `--precise` mode does not decide these items. Sorted.
     pub cfg_used: Vec<ItemId>,
-    /// The undecided candidates that code the graph cannot read can use: the
-    /// output of an `include!` with a path that is not a literal, for example
-    /// a file in `OUT_DIR`. rust-analyzer does not search those files either,
-    /// so `--precise` mode does not decide these candidates. Sorted.
+    /// The undecided candidates that code in a gap of the graph can use.
+    /// rust-analyzer does not decide these candidates in `--precise` mode.
+    /// Sorted.
     pub opaque: Vec<Finding>,
 }
 
@@ -295,46 +294,87 @@ pub fn skip_generated(graph: &Graph, analysis: &mut Analysis) {
     analysis.opaque.retain(keep);
 }
 
-/// How far code that the graph cannot read reaches into a crate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How far code that the graph does not have reaches into a crate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Reach {
+    /// The code can have a value of the crate, so it can use each `pub`
+    /// member: a field, a method or a variant.
+    Members,
     /// The code can name each `pub` item of the crate.
     Public,
     /// The code is in the crate, so it can name each item.
     All,
 }
 
-/// The crates that code from an `include!` with a path that the graph cannot
-/// read can name. The code is in the crate of the call, so that crate is open
-/// for each kind. The code can name the `pub` items of each dependency. When
-/// the package has a build script, the generated code can name only the crates
-/// that the build script text names as `name::`, as in the `deps` check.
-fn opaque_crates(graph: &Graph, options: &Options) -> FxHashMap<usize, Reach> {
-    let including: FxHashSet<usize> = graph
-        .gaps
-        .iter()
-        .filter(|gap| gap.kind == GapKind::OpaqueInclude)
-        .map(|gap| gap.krate)
-        .collect();
+impl Reach {
+    /// True when the code can make `finding` wrong.
+    fn holds(self, graph: &Graph, finding: &Finding) -> bool {
+        let restricted = finding.kind == FindingKind::UnnecessaryRestricted;
+        match self {
+            Self::All => true,
+            Self::Public => !restricted,
+            Self::Members => !restricted && graph.items[finding.item].parent.is_some(),
+        }
+    }
+}
+
+/// The crates that the code of a gap can name, with the reach of that code.
+///
+/// The code is in the crate of the gap, so that crate is open for each kind.
+/// The code can name the `pub` items of each dependency. When the package has a
+/// build script, the code of an `include!` can name only the crates that the
+/// build script text names as `name::`, as in the `deps` check. Other code can
+/// also have a value of an indirect dependency.
+fn opaque_crates(graph: &Graph, options: &Options) -> FxHashMap<CrateId, Reach> {
     let mut open = FxHashMap::default();
-    if including.is_empty() {
+    if graph.gaps.is_empty() {
         return open;
     }
     let generated = crate::deps::usage::build_script_names(graph, &options.root);
-    for krate in including {
-        open.insert(krate, Reach::All);
-        let entry = &graph.crates[krate];
-        let names = generated.get(&entry.package);
+    for gap in &graph.gaps {
+        let entry = &graph.crates[gap.krate];
+        let names = match gap.kind {
+            GapKind::UnreadFile => None,
+            GapKind::OpaqueInclude => generated.get(&entry.package),
+        };
+        raise(&mut open, gap.krate, Reach::All);
         for dependency in &entry.externs {
-            let Some(target) = dependency.target else {
-                continue;
-            };
-            if names.is_none_or(|names| names.contains(&dependency.name)) {
-                open.entry(target).or_insert(Reach::Public);
+            if let Some(target) = dependency.target
+                && names.is_none_or(|names| names.contains(&dependency.name))
+            {
+                raise(&mut open, target, Reach::Public);
             }
+        }
+        if names.is_none() {
+            open_members(graph, gap.krate, &mut open);
         }
     }
     open
+}
+
+/// Records `reach` for `krate`, or keeps the known reach when it is wider.
+fn raise(open: &mut FxHashMap<CrateId, Reach>, krate: CrateId, reach: Reach) {
+    let known = open.entry(krate).or_insert(reach);
+    *known = reach.max(*known);
+}
+
+/// Opens the members of each crate that `krate` depends on, also through
+/// another crate. Code can use a member of a value without the crate name.
+fn open_members(graph: &Graph, krate: CrateId, open: &mut FxHashMap<CrateId, Reach>) {
+    let mut seen = FxHashSet::default();
+    let mut waiting = vec![krate];
+    while let Some(next) = waiting.pop() {
+        for target in graph.crates[next]
+            .externs
+            .iter()
+            .filter_map(|name| name.target)
+        {
+            if seen.insert(target) {
+                raise(open, target, Reach::Members);
+                waiting.push(target);
+            }
+        }
+    }
 }
 
 /// Moves each finding that code the graph cannot read can make wrong to the
@@ -344,10 +384,9 @@ fn hold_opaque(graph: &Graph, options: &Options, analysis: &mut Analysis) {
     if open.is_empty() {
         return;
     }
-    let is_opaque = |finding: &Finding| match open.get(&graph.items[finding.item].krate) {
-        Some(Reach::All) => true,
-        Some(Reach::Public) => finding.kind != FindingKind::UnnecessaryRestricted,
-        None => false,
+    let is_opaque = |finding: &Finding| {
+        open.get(&graph.items[finding.item].krate)
+            .is_some_and(|reach| reach.holds(graph, finding))
     };
     let (held, kept): (Vec<Finding>, Vec<Finding>) = analysis
         .findings

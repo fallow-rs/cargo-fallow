@@ -120,6 +120,9 @@ command counts the dependency as used, or does not report it:
 - If code uses a macro crate `X_derive`, `X_derives`, `X_macro`, `X_macros`,
   `X_impl`, `X_internal` or `X_attributes`, the crate `X` is in use too. The
   output of the macro names `X`, as `serde_derive` output names `serde`.
+- If code names a proc-macro crate of the workspace, or a crate that re-exports
+  its macro, each name in the `quote!` tokens of that crate counts too. The
+  output of the macro is code of the package with the call.
 - Two macro crates have a runtime crate with a different name. A use of
   `num-derive` counts as a use of `num-traits`, and a use of `serde_repr`
   counts as a use of `serde`. For a different pair, add the runtime crate to

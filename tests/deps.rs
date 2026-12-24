@@ -406,6 +406,52 @@ fn derive_crate_gives_credit_to_its_runtime_crate() {
     );
 }
 
+/// `helper` has a macro whose output names `alpha`, and `gamma` re-exports it. The
+/// tokens in a test of `helper` name `beta`, and they are no output of the macro.
+#[test]
+fn the_output_of_a_workspace_proc_macro_is_code_of_the_caller() {
+    let macros = "use proc_macro::TokenStream;\n#[proc_macro]\npub fn show(_: TokenStream) -> TokenStream {\n    \
+                  quote::quote! { pub fn shown() { alpha::f(); } }.into()\n}\n\
+                  #[test]\nfn t() { quote::quote! { beta::f(); }; }\n";
+    let test_only = "#[cfg(test)]\nmod tests { helper::show!(); }\n";
+    let cases: [(&str, &[&str]); 4] = [
+        ("helper::show!();\n", &["unused beta", "unused gamma"]),
+        ("gamma::show!();\n", &["unused beta", "unused helper"]),
+        (
+            test_only,
+            &[
+                "misplaced alpha",
+                "misplaced helper",
+                "unused beta",
+                "unused gamma",
+            ],
+        ),
+        (
+            "",
+            &[
+                "unused alpha",
+                "unused beta",
+                "unused gamma",
+                "unused helper",
+            ],
+        ),
+    ];
+    let names = ["alpha", "beta", "gamma", "helper"];
+    let deps = format!("[dependencies]\n{}", names.map(path_dep).concat());
+    for (code, rows) in cases {
+        let dir = workspace(&deps, &[("app/src/lib.rs", code)]);
+        add_lib(&dir, "helper", "[lib]\nproc-macro = true\n", macros);
+        let helper = "[dependencies]\nhelper = { path = \"../helper\" }\n";
+        add_lib(&dir, "gamma", helper, "pub use helper::show;\n");
+        let (_, report) = run(&dir, &[]);
+        let row = |row: &&str| row.replace(' ', "-dependency app dependencies ");
+        let expected: BTreeSet<String> = rows.iter().map(row).collect();
+        assert_eq!(findings(&report), expected, "{code}");
+        let (_, trace) = run(&dir, &["--trace", "alpha"]);
+        assert_eq!(trace["is_used"], !rows.contains(&"unused alpha"), "{trace}");
+    }
+}
+
 #[test]
 fn extern_crate_and_global_allocator_count() {
     let deps = format!("[dependencies]\n{}{}", path_dep("alpha"), path_dep("beta"));

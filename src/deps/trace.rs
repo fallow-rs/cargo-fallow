@@ -296,12 +296,10 @@ fn declaration_of(
     let Some(code_name) = code_name else {
         return (declaration, Vec::new());
     };
+    let used = inputs.usage.get(package.name.as_str());
     let mut names = vec![code_name.clone()];
-    names.extend(usage::macro_crates(&code_name));
-    let include = inputs
-        .usage
-        .get(package.name.as_str())
-        .is_some_and(|used| used.can_generate(&code_name));
+    names.extend(used.map_or_default(|used| used.macro_crates(&code_name)));
+    let include = used.is_some_and(|used| used.can_generate(&code_name));
     let sites = usage::sites(inputs.module_graph, &package.name, &names, include);
     // A build entry serves the build script. Another entry serves the other
     // parts.

@@ -12,3 +12,6 @@
 - `cargo fallow deps` treats a call of a macro with an `include!`, for example
   `tonic::include_proto!`, as an `include!` call. Before, `cargo fallow fix`
   removed a dependency that only the generated code uses.
+- `cargo fallow deps` counts a crate as used when the output of a workspace
+  proc-macro names it, in each package that uses the macro. Before,
+  `cargo fallow fix` removed the entry.

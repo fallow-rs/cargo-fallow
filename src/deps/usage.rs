@@ -6,6 +6,7 @@ use std::path::Path;
 
 use rustc_hash::FxHashSet;
 
+use crate::graph::expansion::expansions;
 use crate::graph::extract::{Origin, RefKind};
 use crate::graph::includes::include_macros;
 use crate::graph::resolve::Resolver;
@@ -91,6 +92,9 @@ pub struct PackageUsage {
     /// The names in the files of the `tests` folder, for a package with a
     /// compile-test harness. No target declares such a file.
     pub compile_tests: BTreeSet<String>,
+    /// The names in the output of the workspace proc-macros that the package can
+    /// call, keyed by the crate that gives it the macro.
+    pub outputs: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl PackageUsage {
@@ -99,7 +103,7 @@ impl PackageUsage {
         let mut contexts = self.names.get(name).cloned().unwrap_or_default();
         // The output of a derive or macro crate names its runtime crate, for
         // example `serde_derive` output names `serde`.
-        for macro_crate in macro_crates(name) {
+        for macro_crate in self.macro_crates(name) {
             if let Some(used) = self.names.get(&macro_crate) {
                 contexts.extend(used.iter().copied());
             }
@@ -108,6 +112,16 @@ impl PackageUsage {
             contexts.extend(self.included.iter().copied());
         }
         contexts
+    }
+
+    /// The macro crates whose output names the crate `name`: by their name, or by
+    /// the tokens of a workspace proc-macro.
+    pub fn macro_crates(&self, name: &str) -> Vec<String> {
+        let outputs = self.outputs.iter();
+        let written = outputs.filter(|(_, names)| names.contains(name));
+        macro_crates(name)
+            .chain(written.map(|(krate, _)| krate.clone()))
+            .collect()
     }
 
     /// True when the code of an `include!` call that the graph cannot read
@@ -121,7 +135,7 @@ impl PackageUsage {
 
 /// The macro crates whose output names the crate `name`, for example
 /// `serde_derive` for `serde`.
-pub fn macro_crates(name: &str) -> impl Iterator<Item = String> + '_ {
+fn macro_crates(name: &str) -> impl Iterator<Item = String> + '_ {
     MACRO_SUFFIXES
         .iter()
         .map(move |suffix| format!("{name}{suffix}"))
@@ -383,8 +397,52 @@ pub fn collect(graph: &Graph, root: &Path) -> BTreeMap<String, PackageUsage> {
             add_ref(&mut usage, &krate.package, reference, context, &includes);
         }
     }
+    add_outputs(graph, &mut usage);
     add_single_invocations(graph, &mut usage);
     usage
+}
+
+/// Adds the names in the output of each workspace proc-macro to the packages that
+/// can call the macro. The output is code of the crate with the call.
+fn add_outputs(graph: &Graph, usage: &mut BTreeMap<String, PackageUsage>) {
+    let written = output_names(graph);
+    if written.is_empty() {
+        return;
+    }
+    for (krate, expansion) in expansions(graph) {
+        let Some(names) = written.get(&krate) else {
+            continue;
+        };
+        for caller in expansion.callers.iter().map(|&id| &graph.crates[id]) {
+            let used = usage.entry(caller.package.clone()).or_default();
+            for entry in &caller.externs {
+                if entry
+                    .target
+                    .is_some_and(|id| expansion.sources.contains(&id))
+                {
+                    let output = used.outputs.entry(entry.name.clone()).or_default();
+                    output.extend(names.iter().cloned());
+                }
+            }
+        }
+    }
+}
+
+/// The first name of each path in the output tokens of each crate. The tests of a
+/// proc-macro crate do not run the macro in a caller, so their tokens do not count.
+fn output_names(graph: &Graph) -> BTreeMap<CrateId, BTreeSet<String>> {
+    let mut written: BTreeMap<CrateId, BTreeSet<String>> = BTreeMap::new();
+    for reference in &graph.refs {
+        if reference.output
+            && !reference.test_only
+            && !is_test_module(graph, reference.module)
+            && let RefKind::Path { segments, .. } = &reference.kind
+        {
+            let names = written.entry(reference.krate).or_default();
+            names.extend(segments.first().cloned());
+        }
+    }
+    written
 }
 
 /// The names that the build script of each package can write into generated

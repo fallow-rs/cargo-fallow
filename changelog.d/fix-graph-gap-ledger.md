@@ -13,6 +13,9 @@
 
 - `cargo fallow visibility` puts an item in `undecided` when a file that does
   not parse can use it. Before, the item got a finding.
+- `cargo fallow visibility` puts an item in `undecided` when the code behind a
+  macro such as `tonic::include_proto!` can use it. Before, the item got a
+  finding.
 - `cargo fallow deps` skips the package that declares a file that does not
   parse. Before, it skipped the package whose folder holds the file. It also
   skips a package when an `include!` file, a macro or a function declares it.

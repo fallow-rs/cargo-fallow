@@ -105,7 +105,8 @@ pub struct GraphSummary {
 pub struct GapRow {
     /// `unread-file`: a file that cannot be read or parsed. `opaque-include`:
     /// an `include!` call whose file is not known or cannot be read.
-    #[schemars(extend("enum" = ["unread-file", "opaque-include"]))]
+    /// `macro-include`: a call of a macro that adds the code of a file.
+    #[schemars(extend("enum" = ["unread-file", "opaque-include", "macro-include"]))]
     pub kind: &'static str,
     /// The package.
     pub package: String,

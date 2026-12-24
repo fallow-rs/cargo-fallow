@@ -24,13 +24,14 @@ pub mod precise;
 pub mod report;
 pub mod trace;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::graph::credits::{Credits, Site};
 use crate::graph::extract::{Binding, ItemFlags, ItemKind, Origin, Vis};
-use crate::graph::gaps::GapKind;
+use crate::graph::gaps::{Gap, GapKind};
 use crate::graph::resolve::{Class, Credit, Resolver};
 use crate::graph::{CrateId, CrateKind, Graph, Import, ItemId, ModuleId};
 
@@ -320,24 +321,29 @@ impl Reach {
 
 /// The crates that the code of a gap can name, with the reach of that code.
 ///
-/// The code is in the crate of the gap, so that crate is open for each kind.
-/// The code can name the `pub` items of each dependency. When the package has a
-/// build script, the code of an `include!` can name only the crates that the
-/// build script text names as `name::`, as in the `deps` check. Other code can
-/// also have a value of an indirect dependency.
+/// An unread file and a direct `include!` call open their own crate for each
+/// kind. A macro call opens its own crate only when its module has other code,
+/// the build script writes a crate-local path or the package has no build
+/// script. The code can name the `pub` items of each dependency. When the
+/// package has a build script, the code of an `include!` or macro call can name
+/// only the crates that the build script text names as `name::`, as in the
+/// `deps` check. Other code can also have a value of an indirect dependency.
 fn opaque_crates(graph: &Graph, options: &Options) -> FxHashMap<CrateId, Reach> {
     let mut open = FxHashMap::default();
     if graph.gaps.is_empty() {
         return open;
     }
     let generated = crate::deps::usage::build_script_names(graph, &options.root);
+    let shared = named_modules(graph);
     for gap in &graph.gaps {
         let entry = &graph.crates[gap.krate];
         let names = match gap.kind {
             GapKind::UnreadFile => None,
-            GapKind::OpaqueInclude => generated.get(&entry.package),
+            GapKind::OpaqueInclude | GapKind::MacroInclude => generated.get(&entry.package),
         };
-        raise(&mut open, gap.krate, Reach::All);
+        if !apart(gap, names, &shared) {
+            raise(&mut open, gap.krate, Reach::All);
+        }
         for dependency in &entry.externs {
             if let Some(target) = dependency.target
                 && names.is_none_or(|names| names.contains(&dependency.name))
@@ -350,6 +356,51 @@ fn opaque_crates(graph: &Graph, options: &Options) -> FxHashMap<CrateId, Reach> 
         }
     }
     open
+}
+
+/// The modules with an item or an import. Included code in such a module can
+/// use these names without a path.
+fn named_modules(graph: &Graph) -> FxHashSet<ModuleId> {
+    let items = graph.items.iter().map(|item| item.module);
+    let imports = graph.imports.iter().map(|import| import.module);
+    items.chain(imports).collect()
+}
+
+/// True when the code behind a macro cannot name an item of its own crate. The
+/// code is alone in its module, and the build script writes no path of the
+/// crate. A direct `include!` call always opens its own crate.
+fn apart(gap: &Gap, names: Option<&BTreeSet<String>>, shared: &FxHashSet<ModuleId>) -> bool {
+    gap.kind == GapKind::MacroInclude
+        && gap.module.is_some_and(|module| !shared.contains(&module))
+        && names.is_some_and(|names| {
+            !["crate", "super", "self"]
+                .iter()
+                .any(|name| names.contains(*name))
+        })
+}
+
+/// The `mod` items that hold some of the macro calls of their crate, but not
+/// all. The code of another call can name such a module, because a generator
+/// can write a `super::` path from one of its files to another.
+fn generated_modules(graph: &Graph) -> FxHashSet<ItemId> {
+    let mut total: FxHashMap<CrateId, usize> = FxHashMap::default();
+    let mut calls: FxHashMap<ItemId, usize> = FxHashMap::default();
+    for gap in graph
+        .gaps
+        .iter()
+        .filter(|gap| gap.kind == GapKind::MacroInclude)
+    {
+        *total.entry(gap.krate).or_default() += 1;
+        let mut next = gap.module;
+        while let Some(module) = next.map(|id| &graph.modules[id]) {
+            if let Some(item) = module.item {
+                *calls.entry(item).or_default() += 1;
+            }
+            next = module.parent;
+        }
+    }
+    calls.retain(|item, count| *count < total[&graph.items[*item].krate]);
+    calls.into_keys().collect()
 }
 
 /// Records `reach` for `krate`, or keeps the known reach when it is wider.
@@ -381,12 +432,17 @@ fn open_members(graph: &Graph, krate: CrateId, open: &mut FxHashMap<CrateId, Rea
 /// undecided list, and records those candidates in [`Analysis::opaque`].
 fn hold_opaque(graph: &Graph, options: &Options, analysis: &mut Analysis) {
     let open = opaque_crates(graph, options);
-    if open.is_empty() {
+    let modules = generated_modules(graph);
+    if open.is_empty() && modules.is_empty() {
         return;
     }
     let is_opaque = |finding: &Finding| {
-        open.get(&graph.items[finding.item].krate)
-            .is_some_and(|reach| reach.holds(graph, finding))
+        let named =
+            finding.kind != FindingKind::UnnecessaryPublic && modules.contains(&finding.item);
+        named
+            || open
+                .get(&graph.items[finding.item].krate)
+                .is_some_and(|reach| reach.holds(graph, finding))
     };
     let (held, kept): (Vec<Finding>, Vec<Finding>) = analysis
         .findings

@@ -1334,6 +1334,37 @@ fn a_file_that_does_not_parse_holds_what_it_can_name() {
     assert!(!text.contains("--precise"), "{text}");
 }
 
+/// The code behind a macro is alone in its module. It can name an item of its own
+/// crate only through a path that the build script writes. The code of `part` can
+/// also name the module of the other call.
+#[test]
+fn a_macro_that_includes_generated_code_holds_what_the_code_names() {
+    let own = GENERATING_BUILD_SCRIPT.replace("mid::from_generated", "crate::inner::helper");
+    let (public, restricted, module) = (
+        "dead-public from_generated",
+        "unnecessary-restricted-visibility inner::helper",
+        "unnecessary-restricted-visibility google::rpc",
+    );
+    for (script, free, held) in [
+        (GENERATING_BUILD_SCRIPT, restricted, public),
+        (own.as_str(), public, restricted),
+    ] {
+        let mut files = generated_code_files();
+        files.push(("app/build.rs", script));
+        files.push((
+            "app/src/main.rs",
+            "mod part {\n    tonic::include_proto!(\"g\");\n}\nmod google {\n    \
+             pub(crate) mod rpc {\n        tonic::include_proto!(\"google.rpc\");\n    }\n}\n\
+             mod inner {\n    pub(super) fn helper() {}\n    \
+             pub(super) fn call() { helper(); }\n}\n\
+             fn main() { part::generated(); inner::call(); }\n",
+        ));
+        let (found, undecided) = findings(&workspace(&files), &[]);
+        assert_eq!(found, set(&["dead-public unrelated", free]), "{script}");
+        assert_eq!(undecided, set(&[held, module]), "{script}");
+    }
+}
+
 /// rust-analyzer does not search the files in the target folder, so `--precise`
 /// mode must not decide an item that generated code can name.
 #[cfg(feature = "precise")]

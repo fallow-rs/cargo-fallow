@@ -2805,10 +2805,11 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "`unread-file`: a file that cannot be read or parsed. `opaque-include`:\nan `include!` call whose file is not known or cannot be read.",
+          "description": "`unread-file`: a file that cannot be read or parsed. `opaque-include`:\nan `include!` call whose file is not known or cannot be read.\n`macro-include`: a call of a macro that adds the code of a file.",
           "enum": [
             "unread-file",
-            "opaque-include"
+            "opaque-include",
+            "macro-include"
           ]
         },
         "package": {

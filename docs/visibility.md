@@ -242,6 +242,7 @@ each place in `graph.gaps`:
 | --- | --- |
 | `unread-file` | A file that the command cannot read or parse. |
 | `opaque-include` | The file of an `include!` call. The path is not a literal, for example `include!(concat!(env!("OUT_DIR"), "/gen.rs"))`, or the command cannot read the file. |
+| `macro-include` | The file of a macro that calls `include!`, for example `tonic::include_proto!`. |
 
 This code can name the items of its own crate and the `pub` items of the
 dependencies. It can also use the `pub` members of an indirect dependency. The
@@ -251,6 +252,11 @@ them.
 If the package has a build script, the code of an `include!` can name only the
 dependencies that the build script names as `name::`. `cargo fallow deps` uses
 the same rule.
+
+The code of a `macro-include` is often alone in its module. It can then name the
+items of its own crate only when the build script writes a path with `crate::`,
+`super::` or `self::`. When a crate has more than one such call, the code of one
+call can also name the module of another call.
 
 ### Generated files
 

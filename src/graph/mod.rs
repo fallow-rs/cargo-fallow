@@ -357,12 +357,7 @@ fn build_inner(workspace: &Workspace, production: &Production, scan: bool) -> (G
         .flat_map(|member| member.targets.iter().map(move |target| (member, target)))
         .collect();
     let parsed = parse_all(root, &targets, scan);
-    let mut defined = DefinedModules::default();
-    for files in &parsed {
-        for file in &files.files {
-            defined.merge(&file.facts.defined);
-        }
-    }
+    let defined = collect_defined(&parsed);
     let mut graph = Graph::default();
     let mut scans = FileScans::default();
     let libs = libraries(&targets, true);
@@ -428,6 +423,17 @@ fn build_inner(workspace: &Workspace, production: &Production, scan: bool) -> (G
         add_files(&mut graph, &context, files);
     }
     (graph, scans)
+}
+
+/// The module declarations of every macro definition in the workspace.
+fn collect_defined(parsed: &[CrateFiles]) -> DefinedModules {
+    let mut defined = DefinedModules::default();
+    for files in parsed {
+        for file in &files.files {
+            defined.merge(&file.facts.defined);
+        }
+    }
+    defined
 }
 
 /// The library of each package, by package name. A workspace crate links

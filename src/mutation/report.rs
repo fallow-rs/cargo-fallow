@@ -508,6 +508,8 @@ pub struct DiffInfo {
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[schemars(rename = "MutantsReport")]
 pub struct Report {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
     /// The version of the report shape.
     pub schema_version: u32,
     /// The version of cargo-fallow.
@@ -625,6 +627,8 @@ pub struct InspectCoverage {
 /// The report of `--inspect`.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct InspectReport {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
     /// The version of the report shape.
     pub schema_version: u32,
     /// The version of cargo-fallow.
@@ -759,6 +763,7 @@ mod tests {
             );
             let report = Report {
                 workspace_tests: None,
+                protocol_version: crate::report::PROTOCOL_VERSION,
                 schema_version: 1,
                 version: "0",
                 kind: KIND,

@@ -14,6 +14,8 @@ pub const KIND: &str = "dupes-trace";
 /// The trace of one fingerprint. The field order is the wire order.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct DupesTrace {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
     /// The version of the trace shape.
     pub schema_version: u32,
     /// The version of cargo-fallow.
@@ -50,6 +52,7 @@ pub fn trace(report: &Value, fingerprint: &str) -> Result<DupesTrace, CliError> 
         ));
     }
     Ok(DupesTrace {
+        protocol_version: crate::report::PROTOCOL_VERSION,
         schema_version: crate::trace::SCHEMA_VERSION,
         version: crate::report::TOOL_VERSION,
         kind: KIND,

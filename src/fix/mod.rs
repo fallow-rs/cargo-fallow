@@ -30,7 +30,7 @@ use serde::Serialize;
 use crate::cli::{Format, VisibilityOptions};
 use crate::error::{CliError, ErrorCode};
 use crate::render::{self, Progress};
-use crate::report::TOOL_VERSION;
+use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::scope::Scope;
 use crate::section::pretty;
 use crate::workspace::{self, Workspace};
@@ -153,6 +153,8 @@ impl Fix {
 /// The report of a `fix` run. The field order is the wire order.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct FixReport {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
     /// The version of the report shape.
     pub schema_version: u32,
     /// The version of cargo-fallow.
@@ -226,6 +228,7 @@ pub fn run(args: &FixArgs) -> Result<u8, CliError> {
     }
     let total_fixed = fixes.iter().filter(|fix| fix.applied()).count();
     let report = FixReport {
+        protocol_version: PROTOCOL_VERSION,
         schema_version: SCHEMA_VERSION,
         version: TOOL_VERSION,
         kind: "fix",
@@ -1256,6 +1259,7 @@ mod tests {
         let mut left_out = edit("a::y", "src/a.rs");
         left_out.skip_reason = Some(COMPILER_WARNING);
         let mut report = FixReport {
+            protocol_version: PROTOCOL_VERSION,
             schema_version: SCHEMA_VERSION,
             version: TOOL_VERSION,
             kind: "fix",

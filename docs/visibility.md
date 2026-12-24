@@ -263,9 +263,10 @@ The items of a generated file still count as uses of other items. A file in
 
 ## Output
 
-The JSON report has `schema_version`, `version`, `kind` (`visibility`),
-`language`, `mode` (`fast` or `precise`), `total_issues`, `summary`,
-`gate_outcomes`, `precise`, `graph`, `crates`, `findings` and `undecided`.
+The JSON report has `protocol_version`, `schema_version`, `version`, `kind`
+(`visibility`), `language`, `mode` (`fast` or `precise`), `total_issues`,
+`summary`, `gate_outcomes`, `precise`, `graph`, `crates`, `findings` and
+`undecided`.
 
 Each finding has an `actions` array. The first action has the type
 `change-visibility`. The action gives the written keyword (`from`), the new

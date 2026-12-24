@@ -544,6 +544,7 @@ mod tests {
             Summary, WorkspaceTests,
         };
         let report = Report {
+            protocol_version: crate::report::PROTOCOL_VERSION,
             schema_version: 1,
             version: "0.0.0",
             kind: "mutants",

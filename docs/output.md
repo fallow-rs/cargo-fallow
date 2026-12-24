@@ -11,9 +11,9 @@ describes the output of `mutants`.
   enforced. A run with findings ends with a `Next:` line that names
   `cargo fallow explain` and, when an edit is automatic,
   `cargo fallow fix --dry-run`.
-- `json`: the report on stdout. The report has `schema_version` (1),
-  `version`, `kind`, `language`, `workspace`, `checks`, `total_issues`,
-  `health`, `findings`, `gate_outcomes` and `sections`. When
+- `json`: the report on stdout. The report has `protocol_version` (1),
+  `schema_version` (1), `version`, `kind`, `language`, `workspace`, `checks`,
+  `total_issues`, `health`, `findings`, `gate_outcomes` and `sections`. When
   `health.missing_checks` names a check, `health` has no `score` and no
   `grade`. When no check with a penalty runs, the report has no `health`.
   `sections` has the JSON report of each check that ran, except `parse`, keyed
@@ -143,8 +143,10 @@ In the other formats, it writes the error to stderr.
     `agent-status`.
   - The error document uses `error`.
 - Each document has `schema_version` 1, except those of `init` and `explain`
-  and the error document. When a change removes a field or changes
-  the type of a field, the maintainers increment the version of that report.
+  and the error document. Each report of an analysis command also has
+  `protocol_version` 1. The MCP server of fallow refuses a report without it.
+  When a change removes a field or changes the type of a field, the
+  maintainers increment the `schema_version` of that report.
 - A test generates the schema and compares it with the file. When a report
   changes and the schema file does not, CI fails. To write the file again, run
   the tests with `CARGO_FALLOW_UPDATE_SCHEMA=1`.

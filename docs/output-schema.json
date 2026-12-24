@@ -846,6 +846,12 @@
     "CheckReport": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -1005,6 +1011,7 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "version",
         "kind",
@@ -1633,6 +1640,12 @@
     "DepsReport": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -1702,6 +1715,7 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "version",
         "kind",
@@ -1749,6 +1763,12 @@
     "DepsTrace": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -1805,6 +1825,7 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "version",
         "kind",
@@ -1986,6 +2007,12 @@
     "DupesTrace": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -2017,6 +2044,7 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "version",
         "kind",
@@ -2623,6 +2651,12 @@
     "FixReport": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -2673,6 +2707,7 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "version",
         "kind",
@@ -3546,6 +3581,12 @@
     "InspectReport": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -3578,6 +3619,7 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "version",
         "kind",
@@ -4324,6 +4366,12 @@
     "MutantsReport": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -4466,6 +4514,7 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "version",
         "kind",
@@ -4964,6 +5013,12 @@
     "Report_of_ApiSummary": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -5024,6 +5079,7 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "version",
         "kind",
@@ -5038,6 +5094,12 @@
     "Report_of_BoundariesSummary": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -5098,6 +5160,7 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "version",
         "kind",
@@ -5112,6 +5175,12 @@
     "Report_of_ComplexitySummary": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -5172,6 +5241,7 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "version",
         "kind",
@@ -5186,6 +5256,12 @@
     "Report_of_DupesSummary": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -5246,6 +5322,7 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "version",
         "kind",
@@ -5260,6 +5337,12 @@
     "Report_of_FilesSummary": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -5320,6 +5403,7 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "version",
         "kind",
@@ -5334,6 +5418,12 @@
     "Report_of_SizeSummary": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -5394,6 +5484,7 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "version",
         "kind",
@@ -6859,6 +6950,12 @@
     "VisibilityReport": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -6956,6 +7053,7 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "version",
         "kind",
@@ -7011,6 +7109,12 @@
     "VisibilityTrace": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -7042,6 +7146,7 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "version",
         "kind",

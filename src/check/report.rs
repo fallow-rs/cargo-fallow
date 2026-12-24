@@ -18,7 +18,7 @@ use crate::finding::{Finding, codeclimate};
 use crate::gates::RustGateName;
 use crate::health::Health;
 use crate::render;
-use crate::report::TOOL_VERSION;
+use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::scope::Scope;
 use crate::section::{Section, pretty};
 use crate::workspace::{Member, Workspace};
@@ -30,6 +30,8 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// The report of a `check` run. The field order is the wire order.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct CheckReport {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
     /// The version of the report shape.
     pub schema_version: u32,
     /// The version of cargo-fallow.
@@ -172,6 +174,7 @@ impl CheckReport {
             }
         }
         Self {
+            protocol_version: PROTOCOL_VERSION,
             schema_version: SCHEMA_VERSION,
             version: TOOL_VERSION,
             kind: "check",

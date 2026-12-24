@@ -17,6 +17,8 @@ pub const KIND: &str = "visibility-trace";
 /// The trace of one item path. The field order is the wire order.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct VisibilityTrace {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
     /// The version of the trace shape.
     pub schema_version: u32,
     /// The version of cargo-fallow.
@@ -161,6 +163,7 @@ pub fn trace(
         })
         .collect();
     Ok(VisibilityTrace {
+        protocol_version: crate::report::PROTOCOL_VERSION,
         schema_version: crate::trace::SCHEMA_VERSION,
         version: crate::report::TOOL_VERSION,
         kind: KIND,

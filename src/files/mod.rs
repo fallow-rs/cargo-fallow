@@ -175,7 +175,14 @@ pub fn section(
     let packages = Packages::new(workspace);
     let reached = reach(root, workspace, &packages, scans.unwrap_or_default());
     let candidates = candidates(root, workspace);
-    let reached_folders: BTreeSet<&str> = reached.files.iter().map(|path| parent(path)).collect();
+    // A text file that `include_str!` reads does not make its folder a module
+    // folder.
+    let reached_folders: BTreeSet<&str> = reached
+        .files
+        .iter()
+        .filter(|path| is_rust_file(path))
+        .map(|path| parent(path))
+        .collect();
     let mut findings = Vec::new();
     for (path, package) in &candidates {
         let unused = !reached.files.contains(path)

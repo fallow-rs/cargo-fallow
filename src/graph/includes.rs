@@ -14,19 +14,25 @@ use crate::graph::extract::{ItemKind, RefKind};
 const INCLUDE_MACROS: [&str; 2] = ["include", "include_proto"];
 
 /// The names of the macros that add the code of a file: the names in
-/// [`INCLUDE_MACROS`], and each workspace macro with such a name in its tokens.
-/// The match is by name, so it can only give too much credit.
+/// [`INCLUDE_MACROS`], and each workspace macro whose tokens name one of them,
+/// also through another workspace macro. The match is by name, so it can only
+/// give too much credit.
 pub fn include_macros(graph: &Graph) -> FxHashSet<&str> {
     let mut names = FxHashSet::from_iter(INCLUDE_MACROS);
-    for reference in &graph.refs {
-        if let RefKind::Path { segments, .. } = &reference.kind
-            && let Some(last) = segments.last()
-            && INCLUDE_MACROS.contains(&last.as_str())
-            && let Some(owner) = reference.owner.map(|owner| &graph.items[owner])
-            && owner.kind == ItemKind::Macro
-        {
-            names.insert(owner.name.as_str());
+    loop {
+        let before = names.len();
+        for reference in &graph.refs {
+            if let RefKind::Path { segments, .. } = &reference.kind
+                && let Some(last) = segments.last()
+                && names.contains(last.as_str())
+                && let Some(owner) = reference.owner.map(|owner| &graph.items[owner])
+                && owner.kind == ItemKind::Macro
+            {
+                names.insert(owner.name.as_str());
+            }
+        }
+        if names.len() == before {
+            return names;
         }
     }
-    names
 }

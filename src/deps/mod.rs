@@ -17,7 +17,12 @@
 //! - each dependency of a package with a file that did not parse,
 //! - a dev-dependency that repeats a normal dependency,
 //! - each dev-dependency of a package with a compile-test harness, such as
-//!   `trybuild`, because the harness builds files that no target declares.
+//!   `trybuild`, and each normal dependency that only a file in `tests/` names,
+//!   because the harness builds files that no target declares,
+//! - each crate that the `quote!` output of a workspace proc-macro names, in a
+//!   package that uses the macro or a re-export of it,
+//! - each crate that an exported `macro_rules!` macro of the workspace names
+//!   without `$crate`, in a package that calls the macro.
 //!
 //! An optional dependency and a dependency that a feature configures give a
 //! warning, not an error.

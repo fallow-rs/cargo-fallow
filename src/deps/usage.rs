@@ -90,7 +90,7 @@ pub struct PackageUsage {
     /// workspace that an import in scope can bring the name from.
     pub invoked: BTreeMap<String, BTreeSet<Context>>,
     /// The names in the files of the `tests` folder, for a package with a
-    /// compile-test harness. No target declares such a file.
+    /// compile-test harness. The scan also covers files that no target declares.
     pub compile_tests: BTreeSet<String>,
     /// The names in the output of the workspace proc-macros that the package can
     /// call, keyed by the crate that gives it the macro.
@@ -115,13 +115,37 @@ impl PackageUsage {
     }
 
     /// The macro crates whose output names the crate `name`: by their name, or by
-    /// the tokens of a workspace proc-macro.
+    /// the tokens of a workspace proc-macro, also through another macro crate.
     pub fn macro_crates(&self, name: &str) -> Vec<String> {
-        let outputs = self.outputs.iter();
-        let written = outputs.filter(|(_, names)| names.contains(name));
-        macro_crates(name)
-            .chain(written.map(|(krate, _)| krate.clone()))
-            .collect()
+        let mut crates = BTreeSet::new();
+        let mut visited = BTreeSet::from([name.to_owned()]);
+        let mut queue = vec![name.to_owned()];
+        while let Some(target) = queue.pop() {
+            for macro_crate in macro_crates(&target) {
+                let in_output = self
+                    .outputs
+                    .values()
+                    .any(|names| names.contains(&macro_crate));
+                if in_output && visited.insert(macro_crate.clone()) {
+                    queue.push(macro_crate.clone());
+                }
+                crates.insert(macro_crate);
+            }
+            for krate in self.output_writers(&target) {
+                if visited.insert(krate.to_owned()) {
+                    queue.push(krate.to_owned());
+                }
+                crates.insert(krate.to_owned());
+            }
+        }
+        crates.into_iter().collect()
+    }
+
+    fn output_writers<'a>(&'a self, target: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.outputs
+            .iter()
+            .filter(move |(_, names)| names.contains(target))
+            .map(|(krate, _)| krate.as_str())
     }
 
     /// True when the code of an `include!` call that the graph cannot read

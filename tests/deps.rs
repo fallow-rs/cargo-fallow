@@ -406,12 +406,13 @@ fn derive_crate_gives_credit_to_its_runtime_crate() {
     );
 }
 
-/// `helper` has a macro whose output names `alpha`, and `gamma` re-exports it. The
-/// tokens in a test of `helper` name `beta`, and they are no output of the macro.
+/// `helper` has a macro whose output names `alpha` and `delta_derive`, and `gamma`
+/// re-exports it. The tokens in a test of `helper` name `beta`, and they are no
+/// output of the macro.
 #[test]
 fn the_output_of_a_workspace_proc_macro_is_code_of_the_caller() {
     let macros = "use proc_macro::TokenStream;\n#[proc_macro]\npub fn show(_: TokenStream) -> TokenStream {\n    \
-                  quote::quote! { pub fn shown() { alpha::f(); } }.into()\n}\n\
+                  quote::quote! { #[derive(delta_derive::Thing)] pub struct S; pub fn shown() { alpha::f(); } }.into()\n}\n\
                   #[test]\nfn t() { quote::quote! { beta::f(); }; }\n";
     let test_only = "#[cfg(test)]\nmod tests { helper::show!(); }\n";
     let cases: [(&str, &[&str]); 4] = [
@@ -421,6 +422,8 @@ fn the_output_of_a_workspace_proc_macro_is_code_of_the_caller() {
             test_only,
             &[
                 "misplaced alpha",
+                "misplaced delta",
+                "misplaced delta_derive",
                 "misplaced helper",
                 "unused beta",
                 "unused gamma",
@@ -431,15 +434,18 @@ fn the_output_of_a_workspace_proc_macro_is_code_of_the_caller() {
             &[
                 "unused alpha",
                 "unused beta",
+                "unused delta",
+                "unused delta_derive",
                 "unused gamma",
                 "unused helper",
             ],
         ),
     ];
-    let names = ["alpha", "beta", "gamma", "helper"];
+    let names = ["alpha", "beta", "delta", "delta_derive", "gamma", "helper"];
     let deps = format!("[dependencies]\n{}", names.map(path_dep).concat());
     for (code, rows) in cases {
         let dir = workspace(&deps, &[("app/src/lib.rs", code)]);
+        add_lib(&dir, "delta_derive", "", "pub fn f() {}\n");
         add_lib(&dir, "helper", "[lib]\nproc-macro = true\n", macros);
         let helper = "[dependencies]\nhelper = { path = \"../helper\" }\n";
         add_lib(&dir, "gamma", helper, "pub use helper::show;\n");
@@ -447,8 +453,14 @@ fn the_output_of_a_workspace_proc_macro_is_code_of_the_caller() {
         let row = |row: &&str| row.replace(' ', "-dependency app dependencies ");
         let expected: BTreeSet<String> = rows.iter().map(row).collect();
         assert_eq!(findings(&report), expected, "{code}");
-        let (_, trace) = run(&dir, &["--trace", "alpha"]);
-        assert_eq!(trace["is_used"], !rows.contains(&"unused alpha"), "{trace}");
+        for dep in ["alpha", "delta"] {
+            let (_, trace) = run(&dir, &["--trace", dep]);
+            assert_eq!(
+                trace["is_used"],
+                !rows.contains(&format!("unused {dep}").as_str()),
+                "{dep}: {trace}"
+            );
+        }
     }
 }
 
@@ -761,8 +773,10 @@ fn an_include_in_a_macro_counts_at_the_call() {
     let build = "fn main() { std::fs::write(\"part.rs\", \"fn f() { alpha::f(); }\").unwrap(); }\n";
     let define = "macro_rules! code { ($file:literal) => { include!($file); }; }\n";
     let local = format!("{define}code!(\"part.rs\");\n");
+    let nested =
+        format!("{define}macro_rules! pb {{ () => {{ code!(\"part.rs\"); }}; }}\npb!();\n");
     // The code, the build script and the dependencies with a finding.
-    let cases: [(&str, Option<&str>, &[&str]); 4] = [
+    let cases: [(&str, Option<&str>, &[&str]); 5] = [
         (
             "mod part { beta::generated!(\"part.rs\"); }\n",
             Some(build),
@@ -774,6 +788,7 @@ fn an_include_in_a_macro_counts_at_the_call() {
             &["beta", "gamma"],
         ),
         (&local, None, &[]),
+        (&nested, None, &[]),
         (define, None, &["alpha", "beta", "gamma"]),
     ];
     let deps = format!(

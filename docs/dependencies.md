@@ -98,15 +98,15 @@ command counts the dependency as used, or does not report it:
   `include!(concat!(env!("OUT_DIR"), "/gen.rs"))`, can add code that the
   command cannot read. If the package has a build script, the command counts
   these dependencies as used in that target: each `name::` in the text of the
-  build script, and the runtime crate of an `X-build` or `X-codegen` build
-  dependency. Some generators name more crates: `tonic-prost-build`, `tonic-build`
-  and `prost-build` also name `prost` and `prost-types`, `grpc-protobuf-build`
-  names `grpc` and `protobuf`, and `pbjson-build` names `serde`. If the package
-  has no build script, the
-  command counts each dependency as used. A literal `include!` path that the
-  command cannot read or parse gets the same treatment. A call of a macro with
-  an `include!` in its definition counts the same. The command knows the macros
-  of the workspace and `tonic::include_proto!`.
+  build script, and the runtime crates of the build dependencies. An `X-build`
+  or `X-codegen` build dependency credits `X`, and known generators credit
+  extra runtime crates: `tonic-prost-build` (`tonic`, `prost`, `prost-types`),
+  `tonic-build` (`prost`, `prost-types`), `prost-build` (`prost-types`),
+  `grpc-protobuf-build` (`grpc`, `protobuf`) and `pbjson-build` (`serde`). If
+  the package has no build script, the command counts each dependency as used.
+- A literal `include!` path that the command cannot read or parse, or a call of
+  a macro with an `include!` in its definition, counts the same. The command
+  knows the macros of the workspace and `tonic::include_proto!`.
 - If a file of a package does not parse, the command does not check the
   dependencies of that package. The report lists the package in `skipped`.
 - The command does not report a dev-dependency that repeats a normal

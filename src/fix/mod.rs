@@ -1161,7 +1161,8 @@ fn write_and_check(
     Err(match write_back(&written, partial) {
         // Only the check can name the edits that a next round leaves out.
         None if wrote_all => Failed::Restored(error.with_help(RESTORED_HELP)),
-        None => Failed::Stuck(error.with_help(RESTORED_HELP)),
+        None if written.is_empty() => Failed::Stuck(error.with_help("No file changed.")),
+        None => Failed::Stuck(error.with_help(PARTIAL_RESTORED_HELP)),
         Some(help) => Failed::Stuck(error.with_help(help)),
     })
 }
@@ -1169,6 +1170,11 @@ fn write_and_check(
 /// The help of a failed run after each file got its old bytes again.
 const RESTORED_HELP: &str = "The command wrote back the old bytes of each file. Run \
                              `cargo fallow fix --dry-run` to see the edits.";
+
+/// The help of a run that stopped during the writes, after each file that it
+/// edited got its old bytes again.
+const PARTIAL_RESTORED_HELP: &str = "The command wrote back the old bytes of each file that it \
+                                     edited. Run `cargo fallow fix --dry-run` to see the edits.";
 
 /// Replaces `path` with `bytes` through a temporary file and a rename.
 fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -1496,7 +1502,15 @@ mod tests {
         // A file that changed before its edit gets no edit, and the run stops.
         write(&b, "mine\n");
         let outcome = write_and_check(&planned, || Ok(()));
-        assert!(matches!(outcome, Err(Failed::Stuck(_))));
+        let Err(Failed::Stuck(error)) = outcome else {
+            panic!("the run goes on after a file changed before its edit");
+        };
+        assert!(
+            error
+                .help
+                .as_deref()
+                .is_some_and(|help| help.contains("each file that it edited"))
+        );
         assert_eq!([read(&a), read(&b)], ["old\n", "mine\n"]);
     }
 

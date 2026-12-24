@@ -128,6 +128,17 @@ impl Output {
 
 /// Runs `cargo-fallow mutants`. With `fake`, only `cargo metadata` can run.
 fn mutants(dir: &Path, fake: Option<&FakeCargo>, flags: &[&str]) -> Output {
+    mutants_with(dir, fake, &[], flags)
+}
+
+/// Runs `cargo-fallow mutants` with extra environment variables. With `fake`, only
+/// `cargo metadata` can run.
+fn mutants_with(
+    dir: &Path,
+    fake: Option<&FakeCargo>,
+    env: &[(&str, &str)],
+    flags: &[&str],
+) -> Output {
     let _one_run = fake
         .is_none()
         .then(|| ONE_RUN.lock().unwrap_or_else(PoisonError::into_inner));
@@ -150,6 +161,7 @@ fn mutants(dir: &Path, fake: Option<&FakeCargo>, flags: &[&str]) -> Output {
             .env("PATH", std::env::join_paths(parts).expect("a valid PATH"))
             .env("CARGO", fake.program());
     }
+    command.envs(env.iter().copied());
     let output = command.output().expect("the binary runs");
     Output {
         code: output.status.code(),
@@ -451,6 +463,8 @@ fn inspect_without_a_build_reads_the_map_of_an_earlier_inspect() {
     );
     assert_eq!(fake.calls(), "", "a mode without a build ran cargo");
 
+    assert_settings_change_the_key(dir.path(), &fake);
+
     // A change of the source makes the map stale, so the mode stops.
     let path = dir.path().join("b/src/lib.rs");
     fs::write(&path, SOURCE.replace("a == 3", "a == 4")).expect("change the source");
@@ -466,6 +480,28 @@ fn inspect_without_a_build_reads_the_map_of_an_earlier_inspect() {
     let run = mutants(dir.path(), Some(&fake), &flags);
     assert_eq!(run.code, Some(2), "{}", run.stderr);
     assert_eq!(run.json()["code"], "CARGO_FALLOW_NO_CACHED_MAP");
+}
+
+/// A build setting is a part of the key, so the map of another setting does not count.
+/// The run replaces the job count, so that variable changes nothing.
+fn assert_settings_change_the_key(dir: &Path, fake: &FakeCargo) {
+    let home = tempfile::tempdir().expect("create a temporary directory");
+    fs::write(
+        home.path().join("config.toml"),
+        "[profile.test]\noverflow-checks = false\n",
+    )
+    .expect("write the config of the Cargo home");
+    let home = home.path().to_str().expect("a UTF-8 path");
+    for (name, value, map) in [
+        ("CARGO_BUILD_JOBS", "3", "cached"),
+        ("CARGO_PROFILE_TEST_OPT_LEVEL", "1", "none"),
+        ("CARGO_HOME", home, "none"),
+    ] {
+        let list = ["--list", "-p", "b", "--format", "json"];
+        let run = mutants_with(dir, Some(fake), &[(name, value)], &list);
+        assert_eq!(run.code, Some(0), "{name}: {}", run.stderr);
+        assert_eq!(run.json()["selection"]["map"], map, "{name}");
+    }
 }
 
 /// The planned tier is the tier of a run, so `--no-schema` leaves no schema mutant.
@@ -576,4 +612,49 @@ fn list_excludes_the_named_mutant_and_rejects_a_bad_id() {
     assert_eq!(conflict.code, Some(2), "{}", conflict.stderr);
     assert_eq!(conflict.json()["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
     assert_eq!(fake.calls(), "", "list or argument check ran cargo");
+}
+
+/// The copy of the workspace holds each folder of it, so also a work folder.
+#[test]
+fn a_work_folder_in_the_workspace_is_refused() {
+    let dir = workspace();
+    let fake = FakeCargo::new();
+    let list = ["--list", "-p", "b", "--format", "json"];
+    let id = id_on_line(&mutants(dir.path(), Some(&fake), &list).json(), 3);
+    let inspect = ["--inspect", &id, "--no-build", "--format", "json"];
+    let work = dir.path().join("work");
+    let work_dir = ["--work-dir", work.to_str().expect("a UTF-8 path")];
+    for flags in [&list[..], &inspect[..]] {
+        let run = mutants(dir.path(), Some(&fake), &[flags, &work_dir].concat());
+        assert_eq!(run.code, Some(2), "{}", run.stderr);
+        assert_eq!(run.json()["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
+        assert!(!work.exists(), "the refused run made the folder");
+    }
+
+    // The temporary folder of the system gets the same check.
+    let root = dir.path().to_str().expect("a UTF-8 path");
+    let run = mutants_with(dir.path(), Some(&fake), &[("TMPDIR", root)], &list);
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    assert_eq!(run.json()["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
+
+    // An empty TMPDIR resolves to the current folder.
+    let output = Command::cargo_bin("cargo-fallow")
+        .expect("the binary exists")
+        .current_dir(dir.path())
+        .env("MBX_DISABLE", "1")
+        .env("TMPDIR", "")
+        .env("CARGO", fake.program())
+        .args(["mutants", "--quiet", "--jobs", "2"])
+        .args(list)
+        .output()
+        .expect("the binary runs");
+    assert_eq!(output.status.code(), Some(2));
+    let json: Value = serde_json::from_slice(&output.stdout).expect("JSON error");
+    assert_eq!(json["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
+
+    // The copy leaves out the target folder, so a folder below it is valid.
+    let below = dir.path().join("target/work");
+    let work_dir = ["--work-dir", below.to_str().expect("a UTF-8 path")];
+    let run = mutants(dir.path(), Some(&fake), &[&list[..], &work_dir].concat());
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
 }

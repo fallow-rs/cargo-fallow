@@ -20,6 +20,7 @@ cargo fallow mutants --package my-crate --list --format json
 | `--manifest-path <PATH>` | The `Cargo.toml` of the workspace or the package. |
 | `--package <NAME>` | The package to mutate. In a workspace with one package, you can omit this flag. |
 | `--target-cache <PATH>` | A dedicated Cargo target folder to reuse dependency builds across runs. See [Target cache](#target-cache). |
+| `--work-dir <PATH>` | A new folder for the copies and the build output. It stays after the run. Without this flag, the command uses the temporary folder of the system. Both must be outside the workspace or under its `target` folder. |
 | `--in-diff <REF>` | Run only the mutants on changed lines. See [Changed code](#changed-code). |
 | `--file <PATH>` | Mutate only the code in this file or folder. Give the path from the workspace root. You can repeat the flag. A value that matches no file is an error. |
 | `--exclude <ID>` | Run no mutant with this id, and give it the status `excluded`. You can repeat the flag. See [Exclude](#exclude). |
@@ -560,7 +561,8 @@ stops unless you pass `--no-memory-guard`.
 
 `--jobs` defaults to a quarter of the cores, with a minimum of 1 and a maximum of
 2. The time limit of each mutant run is 5 times the baseline of the tests that it
-runs, with a minimum of 20 seconds. `--timeout` sets another limit.
+runs, with a minimum of 20 seconds. `--timeout` sets another limit. Each build has
+a time limit of 1 hour.
 
 ## Test selection
 
@@ -642,8 +644,11 @@ The command stores two files in `target/fallow-mutation/<package>/` of the
 workspace, so `cargo clean` removes them. `--no-cache` disables both files.
 
 - The coverage map has a key that is a hash of each file in the workspace copy,
-  the compiler version, `RUSTFLAGS` and the cargo-fallow version. Any change to a
-  source file or a test gives a new map.
+  the compiler version, the cargo-fallow version and the build settings. The
+  build settings are the Cargo config files above the workspace and in the Cargo
+  home, and these variables: `RUSTFLAGS`, `RUSTDOCFLAGS`, their `CARGO_ENCODED_`
+  forms, `NEXTEST_PROFILE`, `CARGO_BUILD_*`, `CARGO_PROFILE_*` and
+  `CARGO_TARGET_*`. Any change to a source file, a test or a setting gives a new map.
 - The journal has one line for each mutant with a result. Its key also includes
   the options that can change a status. If a limit or low memory stops
   the run, the command keeps the journal.

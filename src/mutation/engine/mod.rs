@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use self::workspace_stage::WorkspacePhase;
 use crate::error::{CliError, ErrorCode};
-use crate::mutation::cache::{Cache, parts_hash, tree_hash};
+use crate::mutation::cache::{Cache, parts_hash, settings_hash, tree_hash};
 use crate::mutation::coverage::{
     CoverageMap, INSTRUMENT, MapInput, Tools, build_map, find_tools, rustc_version,
 };
@@ -44,16 +44,14 @@ use crate::mutation::selection::{Picked, Selector, write_order};
 use crate::mutation::status::{OVERLAP, Status, Tier, Verdict, merge_retry};
 use crate::mutation::target_cache::{BuildKind, TargetState};
 use crate::mutation::testrun::{
-    BuildMeta, KnownFailures, RunSpec, Suite, SuiteStatus, TestRun, TestTree, build_targets,
-    classify, compare, failures, filter_of_each, killers, known_failures, lost_passes, prepare,
-    run_doctests, run_nextest,
+    BUILD_LIMIT, BuildMeta, KnownFailures, RunSpec, Suite, SuiteStatus, TestRun, TestTree,
+    build_targets, classify, compare, failures, filter_of_each, killers, known_failures,
+    lost_passes, prepare, run_doctests, run_nextest,
 };
 use crate::mutation::workdir::WorkDirs;
 use crate::mutation::workers::run_workers;
 use crate::render;
 
-/// The time limit of one compile.
-const BUILD_LIMIT: Duration = Duration::from_hours(1);
 /// The time limit of one baseline suite.
 const BASELINE_LIMIT: Duration = Duration::from_mins(30);
 /// A mutant run can take this many times the baseline, because a machine under
@@ -483,9 +481,14 @@ impl Engine<'_> {
         let meta = prepare(tree, "clean")
             .map_err(|err| failure("run a build", &err))?
             .map_err(|failure| {
+                let prefix = if failure.ended {
+                    "the package does not build"
+                } else {
+                    "the build of the package did not end"
+                };
                 CliError::new(
                     ErrorCode::MutationFailed,
-                    format!("the package does not build: {}", detail(&failure)),
+                    format!("{prefix}: {}", detail(&failure)),
                 )
             })?;
         self.target_state.set_kind(BuildKind::Clean);
@@ -555,17 +558,15 @@ impl Engine<'_> {
         }
         let hash = tree_hash(&self.dirs.scratch).map_err(|err| failure("hash the source", &err))?;
         let version = rustc_version(package);
-        let flags = std::env::var("RUSTFLAGS").unwrap_or_default();
-        let encoded_flags = std::env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
         Ok(Some(CachedTree {
             cache: Cache::new(&self.target_dir, &self.package),
             key: parts_hash(&[
                 env!("CARGO_PKG_VERSION"),
                 &hash.to_string(),
                 &version,
-                &flags,
-                &encoded_flags,
+                &settings_hash(std::env::vars_os()).to_string(),
                 &self.dirs.parent_configs,
+                &self.dirs.home_config,
                 &self.select.join(" "),
                 &self.package,
             ]),

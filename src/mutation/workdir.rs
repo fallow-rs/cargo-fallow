@@ -32,6 +32,9 @@ pub struct WorkDirs {
     pub logs: PathBuf,
     /// The files of `.cargo/config.toml` above the workspace, joined in a text.
     pub parent_configs: String,
+    /// The config files of the Cargo home, joined in a text. cargo also reads these files
+    /// for the copies. The text can hold a registry token, so use it only for a hash.
+    pub home_config: String,
     /// The lock on an external `--target-cache` folder, when one is in use.
     target_cache: Option<TargetCache>,
     /// True when the end of this value removes the work folder.
@@ -88,17 +91,16 @@ impl WorkDirs {
             .map_or_else(|| root.join("target"), |cache| cache.path.clone());
         let configs = cargo_configs_above(workspace);
         let parent = copy_parent_configs(&root, &configs)?;
-        let parent_configs = configs
-            .iter()
-            .flat_map(|levels| levels.iter().map(|(_, text)| text.as_str()))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let parent_configs = joined_text(&configs);
+        let home_config =
+            joined_text(&[cargo_home().map_or_else(Vec::new, |home| config_level(&home))]);
         let dirs = Self {
             scratch: parent.join("scratch"),
             schema: parent.join("schema"),
             target,
             logs: root.join("logs"),
             parent_configs,
+            home_config,
             target_cache: locked_cache,
             root,
             remove,
@@ -189,16 +191,26 @@ fn cargo_configs_above(workspace: &Path) -> Vec<ConfigLevel> {
         .skip(1)
         .map(|folder| folder.join(".cargo"))
         .filter(|folder| home.as_ref() != folder.canonicalize().ok().as_ref())
-        .map(|folder| {
-            CONFIG_NAMES
-                .iter()
-                .filter_map(|name| Some((*name, fs::read_to_string(folder.join(name)).ok()?)))
-                .collect()
-        })
+        .map(|folder| config_level(&folder))
         .filter(|level: &ConfigLevel| !level.is_empty())
         .collect();
     levels.reverse();
     levels
+}
+
+fn config_level(folder: &Path) -> ConfigLevel {
+    CONFIG_NAMES
+        .iter()
+        .filter_map(|name| Some((*name, fs::read_to_string(folder.join(name)).ok()?)))
+        .collect()
+}
+
+fn joined_text(levels: &[ConfigLevel]) -> String {
+    levels
+        .iter()
+        .flat_map(|level| level.iter().map(|(_, text)| text.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn cargo_home() -> Option<PathBuf> {

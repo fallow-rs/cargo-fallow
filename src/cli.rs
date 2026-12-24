@@ -278,8 +278,9 @@ struct MutantsArgs {
     #[arg(long, short = 'p')]
     package: Option<String>,
     /// A new folder for the copies and the build output. An existing folder or a
-    /// symlink is an error. The folder stays after the run. Without this flag the
-    /// run uses a temporary folder.
+    /// symlink is an error, and so is a folder inside the workspace that is not under
+    /// its target folder. The folder stays after the run. Without this flag the run
+    /// uses a temporary folder.
     #[arg(long, value_name = "PATH")]
     work_dir: Option<PathBuf>,
     /// A dedicated Cargo target folder to reuse dependency builds across runs.

@@ -99,7 +99,10 @@ command counts the dependency as used, or does not report it:
   command cannot read. If the package has a build script, the command counts
   these dependencies as used in that target: each `name::` in the text of the
   build script, and the runtime crate of an `X-build` or `X-codegen` build
-  dependency. If the package has no build script, the
+  dependency. Some generators name more crates: `tonic-prost-build`, `tonic-build`
+  and `prost-build` also name `prost` and `prost-types`, `grpc-protobuf-build`
+  names `grpc` and `protobuf`, and `pbjson-build` names `serde`. If the package
+  has no build script, the
   command counts each dependency as used. A literal `include!` path that the
   command cannot read or parse gets the same treatment.
 - If a file of a package does not parse, the command does not check the

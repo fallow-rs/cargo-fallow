@@ -404,6 +404,17 @@ const COMPILE_TEST_HARNESSES: [&str; 4] = ["trybuild", "macrotest", "ui_test", "
 /// for example `prost-build` for `prost`.
 const CODEGEN_SUFFIXES: [&str; 4] = ["-build", "_build", "-codegen", "_codegen"];
 
+/// More crates that the code of a generator names, as `(generator, crates)`.
+/// Read the source of a generator before you add its row.
+const CODEGEN_RUNTIMES: [(&str, &[&str]); 5] = [
+    ("grpc-protobuf-build", &["grpc", "protobuf"]),
+    ("pbjson-build", &["serde"]),
+    ("prost-build", &["prost_types"]),
+    // tonic-build runs prost-build in each version before 0.14.
+    ("tonic-build", &["prost", "prost_types"]),
+    ("tonic-prost-build", &["prost", "prost_types", "tonic"]),
+];
+
 /// Adds the runtime crate of each code generator in `[build-dependencies]` to
 /// the names that the build script can write.
 pub(super) fn add_codegen_names(metadata: &Metadata, usage: &mut BTreeMap<String, PackageUsage>) {
@@ -418,13 +429,21 @@ pub(super) fn add_codegen_names(metadata: &Metadata, usage: &mut BTreeMap<String
             if dependency.kind != DependencyKind::Build {
                 continue;
             }
-            for suffix in CODEGEN_SUFFIXES {
-                if let Some(stem) = dependency.name.strip_suffix(suffix) {
-                    names.insert(crate_name(stem));
-                }
-            }
+            names.extend(generator_crates(&dependency.name));
         }
     }
+}
+
+/// The crates that the code of the generator `name` uses.
+fn generator_crates(name: &str) -> impl Iterator<Item = String> + '_ {
+    let stems = CODEGEN_SUFFIXES
+        .iter()
+        .filter_map(move |suffix| name.strip_suffix(*suffix));
+    let more = CODEGEN_RUNTIMES
+        .iter()
+        .filter(move |(generator, _)| *generator == name)
+        .flat_map(|(_, crates)| crates.iter().map(|&name| name.to_owned()));
+    stems.map(crate_name).chain(more)
 }
 
 /// True for a rule whose fix removes the entry, so that the entry no longer

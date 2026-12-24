@@ -3,3 +3,6 @@
 - `cargo fallow deps` gives the warning `feature-only-dependency` for a
   dev-dependency that only a feature value such as `key/feature` names. Before,
   `cargo fallow fix` removed the entry and the feature value.
+- `cargo fallow deps` counts each crate as used that the code of
+  `tonic-prost-build`, `tonic-build`, `prost-build`, `grpc-protobuf-build` or
+  `pbjson-build` names. Before, `cargo fallow fix` removed `prost`, for example.

@@ -602,6 +602,29 @@ fn generated_include_gives_credit_to_the_names_of_the_build_script() {
     );
 }
 
+/// The build script does not name the crates that the generated code uses.
+#[test]
+fn generated_code_uses_the_runtime_crates_of_its_generator() {
+    let runtimes = ["tonic-prost", "tonic", "prost", "prost-types"];
+    let deps = format!(
+        "[build-dependencies]\n{}\n[dependencies]\n{}{}",
+        path_dep("tonic-prost-build"),
+        runtimes.map(path_dep).concat(),
+        path_dep("alpha")
+    );
+    let code = "include!(concat!(env!(\"OUT_DIR\"), \"/part.rs\"));\n";
+    let build = "fn main() { tonic_prost_build::f(); }\n";
+    let dir = workspace(&deps, &[("app/src/lib.rs", code), ("app/build.rs", build)]);
+    for name in runtimes.iter().chain(&["tonic-prost-build"]) {
+        add_lib(&dir, name, "", "pub fn f() {}\n");
+    }
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        findings(&report),
+        set(&["unused-dependency app dependencies alpha"])
+    );
+}
+
 #[test]
 fn ignore_lists_hide_findings_and_a_stale_entry_is_reported() {
     let deps = format!(

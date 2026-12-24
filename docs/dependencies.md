@@ -68,7 +68,7 @@ dependency that Cargo cannot get. In that case the run fails with exit code 2.
 | `unused-dev-dependency` | error | No test, bench, example, doc test or `cfg(test)` code uses the entry. |
 | `unused-build-dependency` | error | The build script does not use the entry. |
 | `misplaced-dependency` | error | Only tests, benches, examples or doc tests use the `[dependencies]` entry. `used_by` names them. |
-| `unused-workspace-dependency` | error | No workspace member inherits the `[workspace.dependencies]` entry, or each member entry that inherits it is unused. |
+| `unused-workspace-dependency` | error | No workspace member inherits the `[workspace.dependencies]` entry, or each member entry that inherits it has a visible removal finding. |
 | `unused-optional-dependency` | warn | No code uses the optional dependency. A feature enables it. |
 | `feature-only-dependency` | warn | No code uses the dependency, and a feature sets its features (`dep/feature`). |
 | `redundant-ignore` | warn | An ignore entry hides no finding. |

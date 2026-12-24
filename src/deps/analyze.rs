@@ -258,51 +258,57 @@ fn root_findings(
     classify: &mut impl FnMut(&Finding) -> Visibility,
 ) {
     let root_manifest = workspace.root.join("Cargo.toml");
-    if let Ok(text) = fs::read_to_string(&root_manifest) {
-        let root_path = workspace::relative_path(&workspace.root, &root_manifest);
-        for entry in manifest::entries(&text) {
-            if entry.section != Section::Workspace
-                || member_keys.contains(&entry.key)
-                || workspace_ignores.hides(&[entry.key.as_str()])
-            {
-                continue;
-            }
-            let mut finding = finding(
-                Rule::UnusedWorkspaceDependency,
-                None,
-                Section::Workspace.label().to_owned(),
-                None,
-                entry.key.clone(),
-            );
-            finding.manifest_path.clone_from(&root_path);
-            finding.line = Some(entry.line);
-            finding.manual = inherited
-                .kept
-                .contains(&entry.key)
-                .then_some(MANUAL_INHERITED);
-            if finding.manual.is_none() {
-                finding.guard = inherited.guarded.get(&entry.key).cloned();
-            }
-            finding.actions = actions(&finding);
-            if classify(&finding) == Visibility::Keep
-                && !inherited.out_of_package.contains(&entry.key)
-            {
-                analysis.findings.push(finding);
-            }
+    let Ok(text) = fs::read_to_string(&root_manifest) else {
+        return;
+    };
+    let root_path = workspace::relative_path(&workspace.root, &root_manifest);
+    for entry in manifest::entries(&text) {
+        if entry.section != Section::Workspace
+            || member_keys.contains(&entry.key)
+            || workspace_ignores.hides(&[entry.key.as_str()])
+        {
+            continue;
         }
-        for name in workspace_ignores.redundant() {
-            let finding = redundant_ignore(
-                None,
-                &root_path,
-                WORKSPACE_IGNORE_TABLE,
-                name,
-                manifest::line_in_table(&text, WORKSPACE_IGNORE_TABLE, name),
-            );
-            if classify(&finding) == Visibility::Keep {
-                analysis.findings.push(finding);
-            }
+        let finding = workspace_finding(&root_path, &entry, inherited);
+        if classify(&finding) == Visibility::Keep && !inherited.out_of_package.contains(&entry.key)
+        {
+            analysis.findings.push(finding);
         }
     }
+    for name in workspace_ignores.redundant() {
+        let finding = redundant_ignore(
+            None,
+            &root_path,
+            WORKSPACE_IGNORE_TABLE,
+            name,
+            manifest::line_in_table(&text, WORKSPACE_IGNORE_TABLE, name),
+        );
+        if classify(&finding) == Visibility::Keep {
+            analysis.findings.push(finding);
+        }
+    }
+}
+
+/// Builds one `unused-workspace-dependency` finding for a root manifest entry.
+fn workspace_finding(root_path: &str, entry: &Entry, inherited: &Inherited) -> Finding {
+    let mut finding = finding(
+        Rule::UnusedWorkspaceDependency,
+        None,
+        Section::Workspace.label().to_owned(),
+        None,
+        entry.key.clone(),
+    );
+    root_path.clone_into(&mut finding.manifest_path);
+    finding.line = Some(entry.line);
+    finding.manual = inherited
+        .kept
+        .contains(&entry.key)
+        .then_some(MANUAL_INHERITED);
+    if finding.manual.is_none() {
+        finding.guard = inherited.guarded.get(&entry.key).cloned();
+    }
+    finding.actions = actions(&finding);
+    finding
 }
 
 /// Adds the findings of one package that no ignore list hides, with their
@@ -320,41 +326,52 @@ fn add_findings(
     let [own, above] = ignores;
     let mut removed = Vec::new();
     let mut out_of_package = Vec::new();
-    for mut finding in found {
-        let names = [finding.dependency.as_str(), package_name(&finding)];
-        // Each list must see the names, so that each list marks its hits.
-        let hidden_here = own.hides(&names);
-        let hidden_above = above.hides(&names);
-        if hidden_here || hidden_above {
+    for finding in found {
+        let Some(finding) = prepare_finding(finding, own, above, manifest_path, entries) else {
+            continue;
+        };
+        let visibility = classify(&finding);
+        if visibility == Visibility::Hidden {
             continue;
         }
-        manifest_path.clone_into(&mut finding.manifest_path);
-        // A feature finding has the line of its key already.
-        if finding.rule != Rule::UnusedFeature {
-            finding.line = line_of(entries, &finding);
+        if is_removal(finding.rule) {
+            let bucket = if visibility == Visibility::OutOfPackage {
+                &mut out_of_package
+            } else {
+                &mut removed
+            };
+            bucket.push(finding.clone());
         }
-        finding.actions = actions(&finding);
-        match classify(&finding) {
-            Visibility::Keep => {
-                if is_removal(finding.rule) {
-                    removed.push(finding.clone());
-                }
-                analysis.findings.push(finding);
-            }
-            Visibility::OutOfChanged => {
-                if is_removal(finding.rule) {
-                    removed.push(finding);
-                }
-            }
-            Visibility::OutOfPackage => {
-                if is_removal(finding.rule) {
-                    out_of_package.push(finding);
-                }
-            }
-            Visibility::Hidden => {}
+        if visibility == Visibility::Keep {
+            analysis.findings.push(finding);
         }
     }
     (removed, out_of_package)
+}
+
+/// Sets the manifest path, line and actions of a finding, or returns `None`
+/// when an ignore list hides it.
+fn prepare_finding(
+    mut finding: Finding,
+    own: &mut IgnoreList,
+    above: &mut IgnoreList,
+    manifest_path: &str,
+    entries: &[Entry],
+) -> Option<Finding> {
+    let names = [finding.dependency.as_str(), package_name(&finding)];
+    // Each list must see the names, so that each list marks its hits.
+    let hidden_here = own.hides(&names);
+    let hidden_above = above.hides(&names);
+    if hidden_here || hidden_above {
+        return None;
+    }
+    manifest_path.clone_into(&mut finding.manifest_path);
+    // A feature finding has the line of its key already.
+    if finding.rule != Rule::UnusedFeature {
+        finding.line = line_of(entries, &finding);
+    }
+    finding.actions = actions(&finding);
+    Some(finding)
 }
 
 /// The `unused-feature` findings of one package, with the line of each key.

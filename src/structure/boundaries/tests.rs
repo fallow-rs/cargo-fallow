@@ -87,3 +87,61 @@ fn module_paths_must_start_at_the_crate() {
     assert!(module_paths("r", &strings(&["a::b"])).is_err());
     assert!(module_paths("r", &strings(&["crate::"])).is_err());
 }
+
+#[test]
+fn a_text_pattern_is_empty_only_without_text() {
+    use crate::structure::config::Matching;
+
+    assert!(!sources::is_empty_pattern(Matching::Text, "// TODO"));
+    assert!(sources::is_empty_pattern(Matching::Text, "  "));
+    assert!(sources::is_empty_pattern(Matching::Tokens, "// TODO"));
+    assert!(!sources::is_empty_pattern(Matching::Tokens, "a(b)"));
+}
+
+#[test]
+fn paths_in_the_tokens_of_a_macro_call_are_read() {
+    let text = "\
+struct S;
+impl S {
+    fn h(&self, v: u8) {
+        let _ = format!(\"{}\", crate::b::g());
+        let _ = write!(self.out, \"{}\", self::x::y());
+        let _ = matches!(v, super::E::A | crate::c::E::B);
+        let _ = vec![crate::d::make::<u8>(); 2];
+        let _ = other::plain!(not_a::path());
+    }
+}
+";
+    let base = strings(&["crate", "a"]);
+    let used = match with_parsed(text, Edition::CURRENT, |file, normalized| {
+        let mut scan = PathScan {
+            text: normalized,
+            used: Vec::new(),
+            decls: Vec::new(),
+            calls: Vec::new(),
+            modules: vec![ModuleFacts {
+                path: base.clone(),
+                names: BTreeSet::new(),
+                submodules: BTreeSet::new(),
+                open: false,
+            }],
+        };
+        scan.items(file.syntax(), &base, 0, &mut Vec::new());
+        scan.used
+    }) {
+        Ok(used) => used,
+        Err(outcome) => panic!("the snippet did not parse: {outcome:?}"),
+    };
+    let joined: Vec<String> = used.iter().map(|item| item.path.join("::")).collect();
+    assert_eq!(
+        joined,
+        strings(&[
+            "crate::b::g",
+            "crate::a::x::y",
+            "crate::E::A",
+            "crate::c::E::B",
+            "crate::d::make",
+        ])
+    );
+    assert_eq!((used[0].line, used[0].col), (4, 31));
+}

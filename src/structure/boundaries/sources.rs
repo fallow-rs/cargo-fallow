@@ -42,6 +42,15 @@ pub fn test_files(workspace: &Workspace) -> BTreeSet<String> {
         .collect()
 }
 
+/// True when a pattern can match nothing: it has no token with the token
+/// match, or only spaces with the text match.
+pub fn is_empty_pattern(matching: Matching, pattern: &str) -> bool {
+    match matching {
+        Matching::Tokens => lex(pattern).is_empty(),
+        Matching::Text => pattern.trim().is_empty(),
+    }
+}
+
 /// The `allow` entries of the rule, by path. An entry must name a file that
 /// the rule reads, one time, and a `require` pattern must not be empty.
 pub fn allowed<'r>(
@@ -57,7 +66,11 @@ pub fn allowed<'r>(
                 rule.rule, entry.path
             )));
         }
-        if let Some(pattern) = entry.require.iter().find(|pattern| lex(pattern).is_empty()) {
+        if let Some(pattern) = entry
+            .require
+            .iter()
+            .find(|pattern| is_empty_pattern(rule.matching, pattern))
+        {
             return Err(invalid(&format!(
                 "rule `{}` requires the empty pattern `{pattern}` in `{}`",
                 rule.rule, entry.path

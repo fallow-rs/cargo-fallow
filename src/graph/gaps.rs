@@ -15,6 +15,16 @@ pub enum GapKind {
     OpaqueInclude,
 }
 
+impl GapKind {
+    /// The name of the gap kind in the JSON report.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::UnreadFile => "unread-file",
+            Self::OpaqueInclude => "opaque-include",
+        }
+    }
+}
+
 /// Code of one crate that the graph does not have.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gap {

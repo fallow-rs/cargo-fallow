@@ -233,13 +233,24 @@ can get a finding:
 - a name in the `quote!` tokens of a library crate that is no helper crate
   of a proc-macro crate.
 
-The command cannot read the file of an `include!` call when the path is not
-a literal, for example `include!(concat!(env!("OUT_DIR"), "/gen.rs"))`. The
-included code can name the items of its own crate and the `pub` items of the
-dependencies. The command puts those items in `undecided`, not in `findings`.
-If the package has a build script, the command uses only the dependencies
-that the build script names as `name::`. `cargo fallow deps` uses the same
-rule.
+### Code that the graph does not have
+
+The compiler reads some code that the command cannot read. The JSON report lists
+each place in `graph.gaps`:
+
+| `kind` | The code |
+| --- | --- |
+| `unread-file` | A file that the command cannot read or parse. |
+| `opaque-include` | The file of an `include!` call. The path is not a literal, for example `include!(concat!(env!("OUT_DIR"), "/gen.rs"))`, or the command cannot read the file. |
+
+This code can name the items of its own crate and the `pub` items of the
+dependencies. It can also use the `pub` members of an indirect dependency. The
+command puts those items in `undecided`, not in `findings`. `summary.held` counts
+them.
+
+If the package has a build script, the code of an `include!` can name only the
+dependencies that the build script names as `name::`. `cargo fallow deps` uses
+the same rule.
 
 ### Generated files
 
@@ -300,14 +311,17 @@ A `change-visibility` action of a finding has `auto_fixable: true`, and
 - the action of each undecided candidate.
 
 `undecided` lists the candidates that are used only by a name match without a
-type. These candidates are not findings. With `--format sarif`, the command
+type, and the candidates that code in `graph.gaps` can use (`summary.held`).
+These candidates are not findings. `--precise` does not decide a held
+candidate. With `--format sarif`, the command
 writes one result for each finding. The level of a result follows the
 severity of its finding: `error` by default, `warning` for a rule at `warn`.
 The gate is `visibility-findings`.
 
 ## Precise mode
 
-`--precise` checks only the undecided candidates. These are method calls on
+`--precise` checks only the undecided candidates that no gap of the graph
+holds. These are method calls on
 a type that the syntax does not show, and names in macro output. A worker
 process loads the workspace into rust-analyzer and runs the build scripts and
 the proc-macros. Then the worker uses name resolution and type inference to

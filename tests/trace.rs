@@ -198,6 +198,22 @@ fn a_visibility_trace_names_a_glob_reexport_hold() {
 }
 
 #[test]
+fn a_visibility_trace_names_the_gap_that_holds_an_item() {
+    let deep = "(".repeat(20_000);
+    let dir = workspace(&[
+        ("mid/src/lib.rs", "mod api;\nmod deep;\n"),
+        ("mid/src/api.rs", "pub(crate) fn helper() {}\n"),
+        ("mid/src/deep.rs", &deep),
+    ]);
+    let (_, trace) = run(&dir, &["visibility", "--trace", "mid::api::helper"]);
+    let item = &trace["items"][0];
+    assert_eq!(item["findings"], serde_json::json!([]), "{trace:#}");
+    assert_eq!(item["holds"], serde_json::json!(["graph-gap"]), "{trace:#}");
+    let reason = item["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("does not have"), "{reason}");
+}
+
+#[test]
 fn a_trace_of_an_unknown_item_is_an_input_error() {
     let dir = workspace(&[]);
     let (code, error) = run(&dir, &["visibility", "--trace", "base::missing"]);

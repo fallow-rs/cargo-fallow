@@ -1312,6 +1312,26 @@ fn a_file_that_does_not_parse_holds_what_it_can_name() {
             "unnecessary-restricted-visibility api::helper",
         ])
     );
+    let (_, json) = run(&dir, &["--format", "json"]);
+    let report: Value = serde_json::from_str(&json).expect("the output is JSON");
+    assert_eq!(report["summary"]["held"], 3, "{report}");
+    assert_eq!(
+        report["graph"]["gaps"],
+        serde_json::json!([{
+            "kind": "unread-file",
+            "package": "app",
+            "crate": "app",
+            "path": "app/src/deep.rs",
+            "line": null,
+            "reason": "the parse failed: TooDeep",
+        }])
+    );
+    let (_, text) = run(&dir, &["--format", "human"]);
+    assert!(
+        text.contains("3 candidates stay undecided, because"),
+        "{text}"
+    );
+    assert!(!text.contains("--precise"), "{text}");
 }
 
 /// rust-analyzer does not search the files in the target folder, so `--precise`

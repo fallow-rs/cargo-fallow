@@ -2800,6 +2800,53 @@
       ],
       "description": "One planned edit. The field order is the wire order."
     },
+    "GapRow": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "`unread-file`: a file that cannot be read or parsed. `opaque-include`:\nan `include!` call whose file is not known or cannot be read.",
+          "enum": [
+            "unread-file",
+            "opaque-include"
+          ]
+        },
+        "package": {
+          "type": "string",
+          "description": "The package."
+        },
+        "crate": {
+          "type": "string",
+          "description": "The crate name."
+        },
+        "path": {
+          "type": "string",
+          "description": "The unread file or the file of the call."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The line of the call. `None` for an unread file."
+        },
+        "reason": {
+          "type": "string",
+          "description": "The reason."
+        }
+      },
+      "required": [
+        "kind",
+        "package",
+        "crate",
+        "path",
+        "line",
+        "reason"
+      ],
+      "description": "Code of one crate that the graph does not have."
+    },
     "Gaps": {
       "type": "object",
       "properties": {
@@ -3014,6 +3061,13 @@
           },
           "description": "The files that a declaration reached but that did not parse. Their\nitems and uses are not in the graph."
         },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GapRow"
+          },
+          "description": "The code that the graph does not have."
+        },
         "unreached_files": {
           "type": "integer",
           "format": "uint32",
@@ -3027,6 +3081,7 @@
         "items",
         "files",
         "skipped_files",
+        "gaps",
         "unreached_files"
       ],
       "description": "The size of the graph."
@@ -6607,7 +6662,7 @@
           "items": {
             "type": "string"
           },
-          "description": "The finding kinds that only an untyped credit stops. `--precise` mode\ndecides them."
+          "description": "The finding kinds that only an untyped credit or a gap of the graph\nstops. `--precise` mode does not decide a kind when `holds` has\n`graph-gap`."
         },
         "holds": {
           "type": "array",
@@ -7049,7 +7104,7 @@
           "items": {
             "$ref": "#/$defs/FindingRow"
           },
-          "description": "The candidates that only an untyped credit keeps: a method call, a field\naccess, or a name in macro tokens or in an attribute. They are not\nfindings. `--precise` mode decides them."
+          "description": "The candidates that only an untyped credit keeps: a method call, a field\naccess, or a name in macro tokens or in an attribute. They are not\nfindings. `--precise` mode decides them. It also has the candidates that\ncode in a gap of the graph can use, see `graph.gaps`."
         }
       },
       "required": [
@@ -7096,13 +7151,20 @@
           "format": "uint",
           "minimum": 0,
           "description": "The undecided candidates."
+        },
+        "held": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The undecided candidates that code in a gap can use. `--precise` mode\ndoes not decide them."
         }
       },
       "required": [
         "dead_public",
         "unnecessary_public",
         "unnecessary_restricted_visibility",
-        "undecided"
+        "undecided",
+        "held"
       ],
       "description": "The count of each finding kind."
     },

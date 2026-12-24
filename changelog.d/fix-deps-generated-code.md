@@ -6,3 +6,6 @@
 - `cargo fallow deps` counts each crate as used that the code of
   `tonic-prost-build`, `tonic-build`, `prost-build`, `grpc-protobuf-build` or
   `pbjson-build` names. Before, `cargo fallow fix` removed `prost`, for example.
+- `cargo fallow deps` keeps a `[dependencies]` entry that only a compile test
+  names, in a package with `trybuild`, `macrotest`, `ui_test` or
+  `compiletest_rs`. Before, `cargo fallow fix` removed the entry.

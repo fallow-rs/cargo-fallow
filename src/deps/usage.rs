@@ -7,6 +7,7 @@ use std::path::Path;
 use crate::graph::extract::{Origin, RefKind};
 use crate::graph::resolve::Resolver;
 use crate::graph::{CrateId, CrateKind, Graph, ModuleId, Ref};
+use crate::modules::list_rust_files;
 
 /// The part of a package that uses a name. The labels are the names in the
 /// `used_by` list of a finding.
@@ -83,6 +84,9 @@ pub struct PackageUsage {
     /// for example `#[name]` or `name!(..);`, adds each crate outside the
     /// workspace that an import in scope can bring the name from.
     pub invoked: BTreeMap<String, BTreeSet<Context>>,
+    /// The names in the files of the `tests` folder, for a package with a
+    /// compile-test harness. No target declares such a file.
+    pub compile_tests: BTreeSet<String>,
 }
 
 impl PackageUsage {
@@ -394,6 +398,18 @@ pub fn build_script_names(graph: &Graph, root: &Path) -> BTreeMap<String, BTreeS
         }
     }
     names
+}
+
+/// Each `name::` in the text of the `.rs` files in the `tests` folder of the
+/// package at `package`.
+pub fn compile_test_names(package: &Path) -> BTreeSet<String> {
+    let mut files = BTreeSet::new();
+    list_rust_files(package, Path::new("tests"), &mut files);
+    files
+        .iter()
+        .filter_map(|file| fs::read_to_string(package.join(file)).ok())
+        .flat_map(|text| path_prefixes(&text))
+        .collect()
 }
 
 /// Each identifier that `::` follows in the text. A lexical scan, so it also

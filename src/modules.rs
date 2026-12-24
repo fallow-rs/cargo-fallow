@@ -453,7 +453,8 @@ fn count_unreached(workspace: &Path, folders: &BTreeSet<PathBuf>, seen: &BTreeSe
     u32::try_from(unreached).unwrap_or(u32::MAX)
 }
 
-fn list_rust_files(workspace: &Path, folder: &Path, into: &mut BTreeSet<String>) {
+/// Adds each `.rs` file below `folder`, relative to `workspace`.
+pub fn list_rust_files(workspace: &Path, folder: &Path, into: &mut BTreeSet<String>) {
     let Ok(entries) = fs::read_dir(workspace.join(folder)) else {
         return;
     };

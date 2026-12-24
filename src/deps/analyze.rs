@@ -143,6 +143,7 @@ pub fn analyze_with(
 ) -> Analysis {
     let mut usage = usage::collect(graph, workspace.root.as_std_path());
     add_codegen_names(metadata, &mut usage);
+    add_compile_test_names(metadata, &mut usage);
     let mut analysis = Analysis::default();
     let skipped = skipped_packages(workspace, graph);
     let features = super::features::FeatureRule::new(workspace, metadata);
@@ -444,6 +445,23 @@ fn generator_crates(name: &str) -> impl Iterator<Item = String> + '_ {
         .filter(move |(generator, _)| *generator == name)
         .flat_map(|(_, crates)| crates.iter().map(|&name| name.to_owned()));
     stems.map(crate_name).chain(more)
+}
+
+/// Adds the names in the `tests` folder of each package with a compile-test
+/// harness.
+fn add_compile_test_names(metadata: &Metadata, usage: &mut BTreeMap<String, PackageUsage>) {
+    for package in metadata.workspace_packages() {
+        let harness = package.dependencies.iter().any(|dependency| {
+            dependency.kind == DependencyKind::Development
+                && COMPILE_TEST_HARNESSES.contains(&dependency.name.as_str())
+        });
+        if harness
+            && let Some(used) = usage.get_mut(package.name.as_str())
+            && let Some(folder) = package.manifest_path.parent()
+        {
+            used.compile_tests = usage::compile_test_names(folder.as_std_path());
+        }
+    }
 }
 
 /// True for a rule whose fix removes the entry, so that the entry no longer
@@ -833,6 +851,10 @@ fn judge_entries<'a>(
         entry.section == Section::Dev
             && COMPILE_TEST_HARNESSES.contains(&entry.dependency.name.as_str())
     });
+    // `ui_test` builds the files with `[dependencies]` only.
+    let ui_test = declared
+        .iter()
+        .any(|entry| entry.section == Section::Dev && entry.dependency.name == "ui_test");
     let mut judged = Vec::new();
     for (index, entry) in declared.iter().enumerate() {
         if compile_tests && entry.section == Section::Dev {
@@ -842,7 +864,8 @@ fn judge_entries<'a>(
             continue;
         };
         let links = resolved.iter().any(|dep| dep.links.is_some());
-        let contexts = used.contexts(&code_name(entry.dependency, &resolved));
+        let name = code_name(entry.dependency, &resolved);
+        let contexts = used.contexts(&name);
         let also_normal = declared.iter().any(|other| {
             other.section == Section::Normal && other.dependency.name == entry.dependency.name
         });
@@ -854,6 +877,14 @@ fn judge_entries<'a>(
         ) else {
             continue;
         };
+        // A compile test names the entry, and no target uses it. With `ui_test`,
+        // the entry must also stay when a test uses it.
+        let in_compile_test = entry.section == Section::Normal
+            && used.compile_tests.contains(&name)
+            && (used_by.is_empty() || ui_test);
+        if in_compile_test {
+            continue;
+        }
         // A package with a `links` key can link a native library, or give facts
         // to the build script of this package, with no name in the code. Only
         // a warning stays.

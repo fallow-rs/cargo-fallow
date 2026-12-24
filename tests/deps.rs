@@ -443,6 +443,38 @@ fn compile_test_harness_gives_credit_to_each_dev_dependency() {
     assert_eq!(findings(&report), set(&[]));
 }
 
+/// A harness builds a file that no target declares. `ui_test` builds it with
+/// `[dependencies]` only, so there an entry that a unit test uses must stay too.
+#[test]
+fn a_compile_test_gives_credit_to_a_normal_dependency() {
+    let unit = "#[test]\nfn t() { alpha::f(); }\n";
+    let cases: [(&str, &str, &[&str]); 3] = [
+        ("trybuild", "", &["unused beta"]),
+        ("trybuild", unit, &["misplaced alpha", "unused beta"]),
+        ("ui_test", unit, &["unused beta"]),
+    ];
+    for (harness, code, rows) in cases {
+        let deps = format!(
+            "[dependencies]\n{}{}\n[dev-dependencies]\n{}",
+            path_dep("alpha"),
+            path_dep("beta"),
+            path_dep(harness)
+        );
+        let ui = format!("#[test]\nfn ui() {{ {harness}::f(); }}\n");
+        let files = [
+            ("app/src/lib.rs", code),
+            ("app/tests/ui.rs", ui.as_str()),
+            ("app/tests/ui/pass.rs", "fn main() { alpha::f(); }\n"),
+        ];
+        let dir = workspace(&deps, &files);
+        add_lib(&dir, harness, "", "pub fn f() {}\n");
+        let (_, report) = run(&dir, &[]);
+        let row = |row: &&str| row.replace(' ', "-dependency app dependencies ");
+        let expected: BTreeSet<String> = rows.iter().map(row).collect();
+        assert_eq!(findings(&report), expected, "{harness}: {code}");
+    }
+}
+
 #[test]
 fn platform_dependency_used_in_cfg_code_counts() {
     let deps = format!(

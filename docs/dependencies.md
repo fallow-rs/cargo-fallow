@@ -111,7 +111,10 @@ command counts the dependency as used, or does not report it:
   dependency. Such an entry often turns on more features for the tests.
 - If `[dev-dependencies]` has `trybuild`, `macrotest`, `ui_test` or
   `compiletest_rs`, the package gets no dev-dependency findings. These
-  harnesses build test files that no target declares.
+  harnesses build test files that no target declares. A `[dependencies]` entry
+  of such a package gets no finding when only a file in the `tests` folder names
+  it. `ui_test` builds with `[dependencies]` only, so with `ui_test` such an
+  entry also gets no finding when a test uses it.
 - If code uses a macro crate `X_derive`, `X_derives`, `X_macro`, `X_macros`,
   `X_impl`, `X_internal` or `X_attributes`, the crate `X` is in use too. The
   output of the macro names `X`, as `serde_derive` output names `serde`.

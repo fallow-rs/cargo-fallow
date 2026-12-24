@@ -167,3 +167,153 @@ fn name_credits_grow_with_the_sites_and_the_items() {
         "each access names the field"
     );
 }
+
+fn analyze_workspace(files: &[(&str, &str)]) -> Vec<String> {
+    let dir = ok(tempfile::tempdir(), "a temporary directory");
+    let root = dir.path();
+    for (path, text) in files {
+        let full = root.join(path);
+        if let Some(parent) = full.parent() {
+            ok(fs::create_dir_all(parent), "create a folder");
+        }
+        ok(fs::write(full, text), "write a file");
+    }
+    let workspace = ok(
+        crate::workspace::load(Some(&root.join("Cargo.toml")), &[]),
+        "the workspace",
+    );
+    let module_graph = graph::build(&workspace, &Production { bins: Vec::new() });
+    let options = Options {
+        exclude: Vec::new(),
+        public: None,
+        uniform_fields: false,
+        root: root.to_path_buf(),
+    };
+    let analysis = analyze(&module_graph, &options);
+    analysis
+        .findings
+        .iter()
+        .map(|finding| {
+            let item = &module_graph.items[finding.item];
+            format!("{:?} {} {}", finding.kind, item.file, item.name)
+        })
+        .collect()
+}
+
+#[test]
+fn glob_imported_const_in_match_pattern_is_credited_same_crate() {
+    let findings = analyze_workspace(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n",
+        ),
+        (
+            "src/main.rs",
+            "mod consts;\nmod consumer;\nfn main() { let _ = consumer::eval(1); let _ = consumer::go(1); }\n",
+        ),
+        (
+            "src/consts.rs",
+            "pub(crate) const OP_ADD: u8 = 1;\n\
+             pub(crate) const OP_DIV: u8 = 2;\n\
+             pub(crate) const OP_INC: u8 = 3;\n\
+             pub(crate) fn run() {}\n",
+        ),
+        (
+            "src/consumer.rs",
+            "use crate::consts::*;\n\
+             include!(\"body.in\");\n\
+             pub(crate) fn eval(b: u8) -> u8 {\n\
+                 let run = 1u8;\n\
+                 match b {\n\
+                     OP_ADD => 1,\n\
+                     _ => 0,\n\
+                 }\n\
+             }\n",
+        ),
+        (
+            "src/body.in",
+            "use crate::consts::*;\n\
+             pub(crate) fn go(b: u8) -> u8 {\n\
+                 match b {\n\
+                     OP_INC => 1,\n\
+                     _ => 0,\n\
+                 }\n\
+             }\n",
+        ),
+    ]);
+    for used in ["OP_ADD", "OP_INC"] {
+        assert!(
+            !findings
+                .iter()
+                .any(|row| row.ends_with(&format!(" {used}"))),
+            "{used} is matched in a pattern: {findings:?}"
+        );
+    }
+    for unused in ["OP_DIV", "run"] {
+        assert!(
+            findings
+                .iter()
+                .any(|row| row == &format!("UnnecessaryRestricted src/consts.rs {unused}")),
+            "expected UnnecessaryRestricted for {unused}: {findings:?}"
+        );
+    }
+}
+
+#[test]
+fn glob_imported_const_in_match_pattern_is_credited_cross_crate() {
+    let findings = analyze_workspace(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"app\", \"base\"]\nresolver = \"3\"\n",
+        ),
+        (
+            "base/Cargo.toml",
+            "[package]\nname = \"base\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+        ),
+        (
+            "base/src/lib.rs",
+            "pub const OP_ADD: u8 = 1;\n\
+             pub const OP_DIV: u8 = 2;\n\
+             pub enum E { V, Br {}, Dead }\n",
+        ),
+        (
+            "app/Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+             [dependencies]\nbase = { path = \"../base\" }\n",
+        ),
+        (
+            "app/src/main.rs",
+            "use base::*;\n\
+             use base::E::*;\n\
+             fn main() {\n\
+                 let b = 1u8;\n\
+                 let _ = match b {\n\
+                     OP_ADD => 1,\n\
+                     _ => 0,\n\
+                 };\n\
+                 let e = V;\n\
+                 let _ = match e {\n\
+                     V => 1,\n\
+                     _ => 0,\n\
+                 };\n\
+                 let Br = 3u8;\n\
+             }\n",
+        ),
+    ]);
+    for used in ["OP_ADD", "V"] {
+        assert!(
+            !findings
+                .iter()
+                .any(|row| row.ends_with(&format!(" {used}"))),
+            "{used} is matched in a pattern from app: {findings:?}"
+        );
+    }
+    for unused in ["OP_DIV", "Br", "Dead"] {
+        assert!(
+            findings
+                .iter()
+                .any(|row| row == &format!("DeadPublic base/src/lib.rs {unused}")),
+            "expected DeadPublic for {unused}: {findings:?}"
+        );
+    }
+}

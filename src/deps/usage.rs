@@ -231,6 +231,9 @@ fn ref_site(
     include: bool,
     wanted: &impl Fn(&str) -> Option<String>,
 ) -> Option<(String, &'static str)> {
+    if reference.origin == Origin::Pattern {
+        return None;
+    }
     match &reference.kind {
         RefKind::Path { segments, .. } | RefKind::RecordField { segments, .. } => {
             let name = segments.first().and_then(|first| wanted(first))?;
@@ -244,7 +247,7 @@ fn ref_site(
 /// The name of the way that a path of `origin` names a crate.
 const fn via_of(origin: Origin) -> &'static str {
     match origin {
-        Origin::Body | Origin::Signature => "path",
+        Origin::Body | Origin::Signature | Origin::Pattern => "path",
         Origin::Macro | Origin::PublicMacro => "macro-tokens",
         Origin::Attr => "attribute",
         Origin::Doc => "doc-code",
@@ -259,6 +262,9 @@ fn add_ref(
     reference: &Ref,
     context: Context,
 ) {
+    if reference.origin == Origin::Pattern {
+        return;
+    }
     match &reference.kind {
         RefKind::Path { segments, .. } | RefKind::RecordField { segments, .. } => {
             if let Some(first) = segments.first() {
@@ -590,5 +596,41 @@ mod tests {
             context_of(CrateKind::Bin, true, false),
             Some(Context::UnitTest)
         );
+    }
+
+    #[test]
+    fn pattern_ref_does_not_credit_a_crate_name() {
+        let make_ref = |origin| Ref {
+            krate: 0,
+            module: 0,
+            owner: None,
+            kind: RefKind::Path {
+                segments: vec!["ext".to_owned()],
+                global: false,
+            },
+            origin,
+            test_only: false,
+            under_cfg: false,
+            file: 0,
+            line: 1,
+            cfg: Vec::new(),
+            output: false,
+            invocation: false,
+            included: false,
+        };
+        let wanted = |name: &str| (name == "ext").then(|| name.to_owned());
+        let pattern = make_ref(Origin::Pattern);
+        assert_eq!(ref_site(&pattern, false, &wanted), None);
+        let mut usage = BTreeMap::new();
+        add_ref(&mut usage, "app", &pattern, Context::Lib);
+        assert!(usage.is_empty());
+
+        let body = make_ref(Origin::Body);
+        assert_eq!(
+            ref_site(&body, false, &wanted),
+            Some(("ext".to_owned(), "path"))
+        );
+        add_ref(&mut usage, "app", &body, Context::Lib);
+        assert!(usage["app"].contexts("ext").contains(&Context::Lib));
     }
 }

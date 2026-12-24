@@ -239,9 +239,21 @@ impl Context<'_> {
         {
             return RefVerdict::Skip;
         }
-        let resolved = self
-            .resolver
-            .resolve(reference.krate, reference.module, segments, global);
+        let mut resolved =
+            self.resolver
+                .resolve(reference.krate, reference.module, segments, global);
+        if reference.origin == Origin::Pattern {
+            if !resolved.exact || resolved.guessed {
+                return RefVerdict::Skip;
+            }
+            resolved
+                .items
+                .retain(|&item| self.resolver.is_pattern_item(item));
+            resolved.modules.clear();
+            if resolved.items.is_empty() {
+                return RefVerdict::Skip;
+            }
+        }
         if !resolved.exact {
             let last = segments.last().map_or_default(String::as_str);
             return RefVerdict::unresolved(scope.denied_names.contains(last));

@@ -125,8 +125,8 @@ pub struct ItemFlags {
     /// The same as `helper_derive`, for a derive inside `cfg_attr`. A build can
     /// leave it out.
     pub cfg_helper_derive: bool,
-    /// The item is a struct with named fields in braces. It has no
-    /// constructor in the value namespace.
+    /// The item is a struct or an enum variant with named fields in braces. It
+    /// has no constructor in the value namespace.
     pub record: bool,
     /// The item is in an `impl Trait for Type` block.
     pub trait_impl: bool,
@@ -273,6 +273,9 @@ pub enum Origin {
     Body,
     /// In a signature: parameter and return types, field types, bounds.
     Signature,
+    /// A bare identifier in a pattern, which can name a constant, a unit
+    /// struct or a unit variant in scope.
+    Pattern,
     /// In the tokens of a macro call or a `macro_rules!` body.
     Macro,
     /// In the tokens of a macro call or a macro body that can write a `pub`
@@ -639,6 +642,7 @@ impl<'a> Walker<'a> {
             SyntaxKind::RECORD_FIELD | SyntaxKind::TUPLE_FIELD => self.field(node),
             SyntaxKind::VARIANT => self.variant(node),
             SyntaxKind::PATH => self.path(node),
+            SyntaxKind::IDENT_PAT => self.ident_pat(node),
             SyntaxKind::METHOD_CALL_EXPR => self.method_call(node),
             SyntaxKind::FIELD_EXPR => self.field_access(node),
             SyntaxKind::RECORD_EXPR_FIELD | SyntaxKind::RECORD_PAT_FIELD => self.record_field(node),
@@ -948,6 +952,8 @@ impl<'a> Walker<'a> {
         let mut flags = ItemFlags {
             record: ast::Struct::cast(node.clone()).is_some_and(|item| {
                 matches!(item.field_list(), Some(ast::FieldList::RecordFieldList(_)))
+            }) || ast::Variant::cast(node.clone()).is_some_and(|item| {
+                matches!(item.field_list(), Some(ast::FieldList::RecordFieldList(_)))
             }),
             ..ItemFlags::default()
         };
@@ -1229,6 +1235,33 @@ impl<'a> Walker<'a> {
         if !segments.is_empty() {
             self.add_ref(RefKind::Path { segments, global }, Origin::Body);
         }
+    }
+
+    /// A bare identifier in a pattern without `ref`, `mut` or `@` can name a
+    /// constant, a unit struct or a unit variant in scope.
+    fn ident_pat(&mut self, node: &SyntaxNode) {
+        let Some(pat) = ast::IdentPat::cast(node.clone()) else {
+            return;
+        };
+        if pat.ref_token().is_some() || pat.mut_token().is_some() || pat.at_token().is_some() {
+            return;
+        }
+        // In `S { a }`, `a` is a shorthand field binding, never a constant.
+        if node.parent().is_some_and(|parent| {
+            ast::RecordPatField::cast(parent).is_some_and(|field| field.colon_token().is_none())
+        }) {
+            return;
+        }
+        let Some(name) = pat.name() else {
+            return;
+        };
+        self.add_ref(
+            RefKind::Path {
+                segments: vec![plain_name(&name)],
+                global: false,
+            },
+            Origin::Pattern,
+        );
     }
 
     /// The path of an attribute, for example `#[tokio::main]`, is a reference

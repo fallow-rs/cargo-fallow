@@ -170,6 +170,12 @@ impl SourceSettings {
         if let Some(complexity) = &complexity {
             complexity.validate()?;
         }
+        let dupes: Option<config::Duplication> = runs(CheckName::Dupes)
+            .then(|| config::section(workspace, "dupes"))
+            .transpose()?;
+        if let Some(dupes) = &dupes {
+            dupes.validate()?;
+        }
         Ok(Self {
             scores: false,
             changes: None,
@@ -178,9 +184,7 @@ impl SourceSettings {
                 .then(|| config::section(workspace, "size"))
                 .transpose()?,
             complexity,
-            dupes: runs(CheckName::Dupes)
-                .then(|| config::section(workspace, "dupes"))
-                .transpose()?,
+            dupes,
         })
     }
 }

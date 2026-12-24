@@ -408,6 +408,25 @@ impl Default for Duplication {
     }
 }
 
+impl Duplication {
+    /// Stops a run with a threshold that is not a finite value of 0 or more.
+    pub fn validate(&self) -> Result<(), CliError> {
+        if self.threshold.is_finite() && self.threshold >= 0.0 {
+            return Ok(());
+        }
+        Err(CliError::new(
+            ErrorCode::InvalidConfig,
+            format!(
+                "`[workspace.metadata.{ROOT_KEY}.dupes]` is not valid: `threshold` is {}, but it must be 0 or more",
+                self.threshold
+            ),
+        )
+        .with_help(
+            "Set `threshold` to a finite number of 0 or more. The value 0 turns the threshold gate off.",
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -463,5 +482,26 @@ mod tests {
         assert!(matches_prefix("a.rs", &prefixes));
         assert!(!matches_prefix("crates/cli/srcx/x.rs", &prefixes));
         assert!(!matches_prefix("b/a.rs", &prefixes));
+    }
+
+    #[test]
+    fn dupes_threshold_must_be_finite_and_non_negative() {
+        for valid in [0.0, 0.5, 100.0] {
+            let settings = Duplication {
+                threshold: valid,
+                ..Duplication::default()
+            };
+            assert!(settings.validate().is_ok(), "{valid}");
+        }
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.1] {
+            let settings = Duplication {
+                threshold: invalid,
+                ..Duplication::default()
+            };
+            let Err(err) = settings.validate() else {
+                panic!("{invalid} must fail validation");
+            };
+            assert_eq!(err.code, ErrorCode::InvalidConfig);
+        }
     }
 }

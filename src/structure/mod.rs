@@ -137,7 +137,7 @@ pub struct DupesArgs {
     min_lines: Option<u32>,
     /// Exit 1 when the duplicated lines are more than this percentage of all
     /// lines.
-    #[arg(long, value_name = "PERCENT")]
+    #[arg(long, value_name = "PERCENT", value_parser = parse_threshold)]
     threshold: Option<f64>,
     /// Exit 1 when the run finds a clone group.
     #[arg(
@@ -158,6 +158,18 @@ pub struct DupesArgs {
     /// the baseline, `--changed-since` and `--fail-on-issues`.
     #[arg(long, value_name = "FINGERPRINT")]
     trace: Option<String>,
+}
+
+/// Parses a `--threshold` percentage: a finite number of 0 or more.
+fn parse_threshold(value: &str) -> Result<f64, String> {
+    let parsed: f64 = value
+        .parse()
+        .map_err(|_| format!("`{value}` is not a number"))?;
+    if parsed.is_finite() && parsed >= 0.0 {
+        Ok(parsed)
+    } else {
+        Err(format!("`{value}` must be a finite number of 0 or more"))
+    }
 }
 
 impl Command {

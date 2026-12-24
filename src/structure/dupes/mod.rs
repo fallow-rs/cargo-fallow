@@ -12,8 +12,7 @@
 //! 4. From the longest group down, a group whose token ranges a kept group
 //!    already covers is dropped.
 //! 5. A group under `min-lines` lines is dropped. With `skip-local`, a group
-//!    with all places in one folder is dropped. Places in one file whose lines
-//!    overlap join.
+//!    with all places in one folder is dropped.
 //! 6. From the most tokens down, a group whose line ranges kept groups already
 //!    cover is dropped.
 //! 7. A `// fallow-ignore-next-line code-duplication` comment above a place
@@ -257,6 +256,7 @@ fn settings(args: &DupesArgs) -> Result<(workspace::Workspace, Duplication, Prog
         &args.common.cargo.flags(),
     )?;
     let mut settings: Duplication = config::section(&workspace, "dupes")?;
+    settings.validate()?;
     if let Some(mode) = args.mode {
         settings.mode = mode;
     }
@@ -558,14 +558,26 @@ fn place(instance: &Instance) -> Location {
 
 /// The findings in the shared shape: one for each place of each clone group,
 /// the same as the SARIF results. The id uses the group fingerprint, the file
-/// and the first line of the place.
+/// and the first line of the place. A second copy that starts on the same line
+/// adds its start column so each finding keeps a unique id.
 fn shared_findings(report: &Report<Summary, CloneGroup>) -> Vec<shared::Finding> {
     report
         .findings
         .iter()
         .flat_map(|group| {
+            let mut seen_lines: BTreeMap<(&str, u32), usize> = BTreeMap::new();
             group.instances.iter().map(move |instance| {
                 let line = instance.start_line.to_string();
+                let count = seen_lines
+                    .entry((instance.file.as_str(), instance.start_line))
+                    .or_default();
+                *count += 1;
+                let col = instance.start_col.to_string();
+                let identity: &[&str] = if *count == 1 {
+                    &[&group.fingerprint, &instance.file, &line]
+                } else {
+                    &[&group.fingerprint, &instance.file, &line, &col]
+                };
                 shared::Finding::new(Draft {
                     check: "dupes",
                     rule: DUPES_RULE,
@@ -578,7 +590,7 @@ fn shared_findings(report: &Report<Summary, CloneGroup>) -> Vec<shared::Finding>
                         group.instances.len()
                     ),
                     location: place(instance),
-                    identity: &[&group.fingerprint, &instance.file, &line],
+                    identity,
                     category: Category::Duplication,
                     impact: Impact::Minor,
                 })
@@ -990,24 +1002,12 @@ fn line_group(files: &[&File], group: &Raw, settings: &Duplication) -> Option<(C
             return None;
         }
     }
-    instances.sort_by(|a, b| (&a.file, a.start_line).cmp(&(&b.file, b.start_line)));
-    let mut joined: Vec<Instance> = Vec::with_capacity(instances.len());
-    for instance in instances {
-        if let Some(last) = joined.last_mut()
-            && last.file == instance.file
-            && instance.start_line <= last.end_line
-        {
-            if instance.end_line > last.end_line {
-                last.end_line = instance.end_line;
-                last.end_col = instance.end_col;
-            }
-            continue;
-        }
-        joined.push(instance);
-    }
-    if joined.len() < 2 {
-        return None;
-    }
+    // `drop_overlaps` already removed overlapping token spans in each file.
+    // Two distinct copies can still share a boundary line when one repeat
+    // extends to tokens at the start of the next item, so keep each instance.
+    instances.sort_by(|a, b| {
+        (&a.file, a.start_line, a.start_col).cmp(&(&b.file, b.start_line, b.start_col))
+    });
     // The hash reads the hash of each normalized token, not its rank. A rank
     // depends on each token of the workspace, so a change in another file
     // would change the fingerprint.
@@ -1019,7 +1019,7 @@ fn line_group(files: &[&File], group: &Raw, settings: &Duplication) -> Option<(C
     Some((
         CloneGroup {
             fingerprint: String::new(),
-            instances: joined,
+            instances,
             token_count: u32::try_from(group.length).unwrap_or(u32::MAX),
             line_count,
             actions: Vec::new(),

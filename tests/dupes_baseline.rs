@@ -217,7 +217,11 @@ fn a_new_copy_on_a_shared_line_fails_but_a_line_break_does_not() {
     let (code, report) = gated(&dir);
     assert_eq!(code, 1, "{report}");
     let copies = report["findings"][0]["instances"].as_array().map(Vec::len);
-    assert_eq!(copies, Some(2), "the copies on one line are one instance");
+    assert_eq!(
+        copies,
+        Some(3),
+        "two copies sharing a line stay separate instances"
+    );
 
     dupes(&dir, &["--save-baseline", BASELINE]);
     write(dir.path(), "src/a.rs", &split);

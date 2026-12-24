@@ -146,14 +146,28 @@ impl Walk<'_> {
             return;
         };
         for &replacement in swaps {
+            let operator = token_range(&token);
+            // `a as u32 << b` does not parse, so the mutant puts the left
+            // operand in parentheses. The splice then starts at that operand.
+            let cast = binary
+                .lhs()
+                .filter(|lhs| replacement == "<<" && ends_with_cast(lhs));
+            let (range, text) = match &cast {
+                Some(lhs) => {
+                    let left = range_of(lhs.syntax());
+                    let inner = self.text.get(left.clone()).unwrap_or_default();
+                    (left.start..operator.end, format!("({inner}) {replacement}"))
+                }
+                None => (operator, replacement.to_owned()),
+            };
             self.push(Part {
                 site: binary.syntax(),
                 operator: "arithmetic-operator",
-                range: token_range(&token),
-                replacement: replacement.to_owned(),
+                range: range.clone(),
+                replacement: text,
                 under_cfg,
                 probe: ProbeSpot::Wrap(range_of(binary.syntax())),
-                schema: Some((range_of(binary.syntax()), splice(&token_range(&token)))),
+                schema: Some((range_of(binary.syntax()), splice(&range))),
             });
         }
     }
@@ -198,6 +212,15 @@ impl Walk<'_> {
             self.found.unknown_return_types += 1;
             return;
         };
+        let own_default = is_own_default(function);
+        let values: Vec<String> = values
+            .into_iter()
+            .filter(|value| !(own_default && value.contains("Default::default()")))
+            .collect();
+        if own_default && values.is_empty() {
+            self.found.unknown_return_types += 1;
+            return;
+        }
         let range = range_of(body.syntax());
         // An opaque type is one concrete type, and the arms of a switch have two
         // types, so such a mutant is only a rebuild.
@@ -450,6 +473,16 @@ fn arm_guard_form(arm: &ast::MatchArm) -> Option<(Range<usize>, Shape)> {
 fn token_range(token: &SyntaxToken) -> Range<usize> {
     let range = token.text_range();
     usize::from(range.start())..usize::from(range.end())
+}
+
+/// True when the text of `expr` ends with the type of a cast, as in `a as u32`
+/// and `a * b as u32`. After such a text, `<<` starts generic arguments.
+fn ends_with_cast(expr: &ast::Expr) -> bool {
+    match expr {
+        ast::Expr::CastExpr(_) => true,
+        ast::Expr::BinExpr(binary) => binary.rhs().is_some_and(|rhs| ends_with_cast(&rhs)),
+        _ => false,
+    }
 }
 
 const fn arithmetic_swaps(kind: SyntaxKind) -> Option<&'static [&'static str]> {
@@ -709,6 +742,26 @@ fn split_top(text: &str, separator: char) -> Option<Vec<&str>> {
         parts.push(&text[start..]);
     }
     Some(parts)
+}
+
+/// True for the function `default` of an `impl Default for T` block. In its
+/// body, `Default::default()` is a call of the function itself.
+fn is_own_default(function: &ast::Fn) -> bool {
+    if function.name().is_none_or(|name| name.text() != "default") {
+        return false;
+    }
+    function
+        .syntax()
+        .parent()
+        .and_then(|list| list.parent())
+        .and_then(ast::Impl::cast)
+        .and_then(|block| block.trait_())
+        .is_some_and(|of| {
+            let text = of.syntax().text().to_string();
+            text.rsplit("::")
+                .next()
+                .is_some_and(|last| last.trim() == "Default")
+        })
 }
 
 /// True for `_` and a lone binding, also `x @ _`. A binding with another
@@ -1183,6 +1236,64 @@ mod tests {
             assert_eq!(found.unknown_return_types, 1, "{source}");
             assert!(found.rewrites.is_empty(), "{source}");
         }
+    }
+
+    #[test]
+    fn the_default_function_of_a_default_impl_gets_no_call_of_itself() {
+        for source in [
+            "struct S(u8);\nimpl Default for S { fn default() -> Self { S(7) } }",
+            "struct S(u8);\nimpl core::default::Default for S { fn default() -> S { S(7) } }",
+        ] {
+            let found = found(source);
+            assert!(found.rewrites.is_empty(), "{source}");
+            assert_eq!(found.unknown_return_types, 1, "{source}");
+        }
+        // Controls: `default` outside a `Default` block, and another function
+        // of a type with a `Default` block.
+        let inherent = "struct S(u8);\nimpl S { fn default() -> Self { S(7) } }";
+        assert_eq!(only_operator(inherent, "return-value").len(), 1);
+        let other = "struct S(u8);\nimpl Default for S { fn default() -> Self { S(7) } }\nimpl S { fn new() -> Self { S(1) } }";
+        assert_eq!(only_operator(other, "return-value").len(), 1);
+    }
+
+    #[test]
+    fn a_shift_to_the_left_after_a_cast_gets_parentheses() {
+        // `x as u32 << 3` does not parse: `<<` after a type starts generic arguments.
+        let source = "fn f(x: u64) { let _ = x as u32 >> 3; }";
+        assert_eq!(
+            only_operator(source, "arithmetic-operator"),
+            ["fn f(x: u64) { let _ = (x as u32) << 3; }"]
+        );
+        // The arm of the schema switch has the same text.
+        let sites = schema_sites(&found(source).rewrites);
+        let Some(site) = sites
+            .iter()
+            .find(|site| site.mutants[0].operator == "arithmetic-operator")
+        else {
+            panic!("the shift has a schema site: {sites:?}");
+        };
+        assert_eq!(
+            crate::mutation::schema::mutated_text(source, site, &site.mutants[0]),
+            "(x as u32) << 3"
+        );
+        // The cast is the last part of the left operand.
+        let nested = "fn f(a: u32, b: u64) { let _ = a * b as u32 >> 3; }";
+        assert!(
+            only_operator(nested, "arithmetic-operator")
+                .contains(&"fn f(a: u32, b: u64) { let _ = (a * b as u32) << 3; }".to_owned())
+        );
+        // Controls: no cast, and a cast that has parentheses.
+        assert_eq!(
+            only_operator("fn f(x: u32) { let _ = x >> 3; }", "arithmetic-operator"),
+            ["fn f(x: u32) { let _ = x << 3; }"]
+        );
+        assert_eq!(
+            only_operator(
+                "fn f(x: u64) { let _ = (x as u32) >> 3; }",
+                "arithmetic-operator"
+            ),
+            ["fn f(x: u64) { let _ = (x as u32) << 3; }"]
+        );
     }
 
     #[test]

@@ -111,7 +111,7 @@ command counts the dependency as used, or does not report it:
 - A literal `include!` path that the command cannot read or parse, or a call of
   a macro with an `include!` in its definition, counts the same. The command
   knows the macros of the workspace and `tonic::include_proto!`.
-- If a file of a package does not parse, the command does not check the
+- If a file that a package declares does not parse, the command does not check the
   dependencies of that package. The report lists the package in `skipped`.
 - The command does not report a dev-dependency that repeats a normal
   dependency. Such an entry often turns on more features for the tests.

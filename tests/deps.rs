@@ -952,6 +952,25 @@ fn file_that_does_not_parse_skips_its_package() {
     assert_eq!(report["skipped"][0]["package"], "app");
 }
 
+/// The package that declares the file is skipped, not the package whose folder
+/// holds the file.
+#[test]
+fn an_unread_file_skips_the_package_that_declares_it() {
+    let text = "(".repeat(20_000);
+    for path in ["shared/deep.rs", "libs/beta/src/deep.rs"] {
+        let declaration = format!("#[path = \"../../{path}\"]\nmod deep;\n");
+        let dir = workspace(
+            &format!("[dependencies]\n{}", path_dep("alpha")),
+            &[("app/src/lib.rs", &declaration), (path, &text)],
+        );
+        let (_, report) = run(&dir, &[]);
+        assert_eq!(findings(&report), set(&[]), "{path}");
+        let skipped = report["skipped"].as_array().expect("skipped is an array");
+        assert_eq!(skipped.len(), 1, "{path}: {skipped:?}");
+        assert_eq!(skipped[0]["package"], "app", "{path}");
+    }
+}
+
 #[test]
 fn human_and_sarif_forms_name_the_finding() {
     let dir = workspace(&format!("[dependencies]\n{}", path_dep("alpha")), &[]);

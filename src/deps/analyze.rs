@@ -145,7 +145,7 @@ pub fn analyze_with(
     add_codegen_names(metadata, &mut usage);
     add_compile_test_names(metadata, &mut usage);
     let mut analysis = Analysis::default();
-    let skipped = skipped_packages(workspace, graph);
+    let skipped = skipped_packages(graph);
     let features = super::features::FeatureRule::new(workspace, metadata);
     let mut workspace_ignores = IgnoreList::from_metadata(&metadata.workspace_metadata);
     let mut member_keys: BTreeSet<String> = BTreeSet::new();
@@ -546,29 +546,16 @@ fn package_name(finding: &Finding) -> &str {
         .unwrap_or(finding.dependency.as_str())
 }
 
-/// The packages with a file that did not parse, keyed by package name. The
-/// graph does not see the code of such a file, so each rule stays silent.
-fn skipped_packages(workspace: &Workspace, graph: &Graph) -> BTreeMap<String, String> {
+/// The packages with a file that the graph cannot read, keyed by package name.
+/// The graph does not see the code of such a file, so each rule stays silent.
+fn skipped_packages(graph: &Graph) -> BTreeMap<String, String> {
     let mut skipped = BTreeMap::new();
     for file in graph.unread_files() {
-        let owner = workspace
-            .members
-            .iter()
-            .filter(|member| file.path.starts_with(manifest_dir(&member.manifest_path)))
-            .max_by_key(|member| member.manifest_path.len());
-        if let Some(member) = owner {
-            skipped
-                .entry(member.name.clone())
-                .or_insert_with(|| format!("`{}` is not in the graph: {}", file.path, file.reason));
-        }
+        skipped
+            .entry(graph.crates[file.krate].package.clone())
+            .or_insert_with(|| format!("`{}` is not in the graph: {}", file.path, file.reason));
     }
     skipped
-}
-
-fn manifest_dir(manifest_path: &str) -> &str {
-    manifest_path
-        .strip_suffix("Cargo.toml")
-        .unwrap_or(manifest_path)
 }
 
 /// The manifest section of a dependency kind.

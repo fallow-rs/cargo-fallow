@@ -177,6 +177,8 @@ fn parse_unified(text: &str) -> ParsedDiff {
             continue;
         }
         if let Some(path) = line.strip_prefix("+++ ") {
+            // git ends the header with a tab when the path has a space.
+            let path = path.strip_suffix('\t').unwrap_or(path);
             current = path.strip_prefix("b/");
             if path.starts_with('"') {
                 parsed.quoted.push(path.to_owned());
@@ -230,6 +232,8 @@ mod tests {
     fn a_hunk_gives_its_new_lines() {
         let diff = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1,2 +1,3 @@ fn f()\n-a\n-b\n+c\n+d\n+e\n@@ -9 +10 @@\n-f\n+g\n";
         assert_eq!(ranges(diff, "x.rs"), [(1, 3), (10, 10)]);
+        let space = "--- a/my part.rs\t\n+++ b/my part.rs\t\n@@ -1 +1 @@\n-a\n+b\n";
+        assert_eq!(ranges(space, "my part.rs"), [(1, 1)]);
     }
 
     #[test]

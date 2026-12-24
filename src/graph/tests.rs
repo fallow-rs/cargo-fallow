@@ -191,3 +191,33 @@ fn derive_path_inside_cfg_attr_is_a_reference() {
         path_refs(&found)
     );
 }
+
+#[test]
+fn bare_ident_pattern_is_a_pattern_ref_and_bindings_are_not() {
+    let found = facts(
+        "fn f(b: u8, s: S) -> u8 {\n\
+             let S { a, b: OP_FIELD } = s;\n\
+             match b {\n\
+                 OP_ADD => 1,\n\
+                 mut OP_MUT => 2,\n\
+                 ref OP_REF => 3,\n\
+                 OP_AT @ 9 => 4,\n\
+                 _ => a,\n\
+             }\n\
+         }\n",
+    );
+    let patterns: Vec<String> = found
+        .refs
+        .iter()
+        .filter(|reference| reference.origin == Origin::Pattern)
+        .filter_map(|reference| match &reference.kind {
+            RefKind::Path { segments, .. } => Some(segments.join("::")),
+            _ => None,
+        })
+        .collect();
+    assert!(patterns.contains(&"OP_ADD".to_owned()), "{patterns:?}");
+    assert!(patterns.contains(&"OP_FIELD".to_owned()), "{patterns:?}");
+    for binding in ["OP_MUT", "OP_REF", "OP_AT", "a"] {
+        assert!(!patterns.contains(&binding.to_owned()), "{patterns:?}");
+    }
+}

@@ -62,7 +62,7 @@ impl Namespace {
     fn holds(self, item: &Item) -> Option<bool> {
         let held: &[Self] = match item.kind {
             ItemKind::Use => return None,
-            ItemKind::Struct if item.flags.record => &[Self::Type],
+            ItemKind::Struct | ItemKind::Variant if item.flags.record => &[Self::Type],
             ItemKind::Struct | ItemKind::Variant => &[Self::Type, Self::Value],
             ItemKind::Module
             | ItemKind::Enum
@@ -650,8 +650,31 @@ impl<'g> Resolver<'g> {
         }
     }
 
+    /// True when `item` can be matched by a bare identifier pattern: a
+    /// constant, a unit struct or a unit variant.
+    pub fn is_pattern_item(&self, item: ItemId) -> bool {
+        let entry = &self.graph.items[item];
+        match entry.kind {
+            ItemKind::Const => true,
+            ItemKind::Struct | ItemKind::Variant if !entry.flags.record => !self
+                .members
+                .get(&(entry.krate, entry.name.as_str()))
+                .into_iter()
+                .flatten()
+                .any(|&member| {
+                    let candidate = &self.graph.items[member];
+                    candidate.kind == ItemKind::Field && candidate.parent == Some(item)
+                }),
+            _ => false,
+        }
+    }
+
     /// The credits of a path in code.
     fn credit_path(&self, credits: &mut Credits, base: Credit, segments: &[String], global: bool) {
+        if base.origin == Origin::Pattern {
+            self.credit_pattern(credits, base, segments);
+            return;
+        }
         let untyped_origin = matches!(
             base.origin,
             Origin::Macro | Origin::PublicMacro | Origin::Attr | Origin::Doc
@@ -691,6 +714,72 @@ impl<'g> Resolver<'g> {
             // A path names no field. A one-name path names no method.
             let single = segments.len() == 1;
             self.credit_names(credits, base, last, class, NameFilter::PathEnd { single });
+        }
+    }
+
+    /// The credits of a bare identifier in a pattern. When the name is in
+    /// scope as a constant, a unit struct or a unit variant, it credits that
+    /// item. Otherwise it is a local binding and gives no credit.
+    fn credit_pattern(&self, credits: &mut Credits, base: Credit, segments: &[String]) {
+        let [name] = segments else {
+            return;
+        };
+        let targets = self.lookup(base.module, name);
+        if targets.is_empty() {
+            let included =
+                matches!(base.source, Source::Ref(index) if self.graph.refs[index].included);
+            if included {
+                self.credit_names(credits, base, name, Class::Fallback, NameFilter::Pattern);
+            }
+            return;
+        }
+        let has_pattern = targets
+            .iter()
+            .any(|target| matches!(target, Target::Item(item) if self.is_pattern_item(*item)));
+        let has_outside = targets.contains(&Target::Outside);
+        let has_other_known = targets.iter().any(|target| match target {
+            Target::Item(item) => {
+                self.graph.items[*item].kind != ItemKind::Use && !self.is_pattern_item(*item)
+            }
+            Target::Module(_) => true,
+            Target::Outside => false,
+        });
+        let keep_use = has_pattern || (has_outside && !has_other_known);
+        let kept: Vec<ItemId> = targets
+            .iter()
+            .filter_map(|target| match target {
+                Target::Item(item)
+                    if self.is_pattern_item(*item)
+                        || (keep_use && self.graph.items[*item].kind == ItemKind::Use) =>
+                {
+                    Some(*item)
+                }
+                _ => None,
+            })
+            .collect();
+        if kept.is_empty() {
+            return;
+        }
+        let base = Credit {
+            outside: has_outside,
+            ..base
+        };
+        for &item in &kept {
+            credits.direct.push(Credit {
+                item,
+                class: Class::Exact,
+                ..base
+            });
+        }
+        for (item, module) in self.seen(base.module, name) {
+            if module != base.module && kept.contains(&item) {
+                credits.direct.push(Credit {
+                    item,
+                    module,
+                    class: Class::Exact,
+                    ..base
+                });
+            }
         }
     }
 
@@ -867,7 +956,12 @@ impl<'g> Resolver<'g> {
                 .copied()
                 .filter(|&item| {
                     let candidate = &self.graph.items[item];
-                    filter.keeps(candidate.kind) && visible.contains(&candidate.krate)
+                    let matches_filter = if filter == NameFilter::Pattern {
+                        self.is_pattern_item(item)
+                    } else {
+                        filter.keeps(candidate.kind)
+                    };
+                    matches_filter && visible.contains(&candidate.krate)
                 })
                 .collect()
         });

@@ -32,6 +32,9 @@ pub enum NameFilter {
     Member,
     /// A `macro_rules!` macro: a macro call.
     Macro,
+    /// A constant, a unit struct or a unit variant: a bare pattern in an
+    /// `include!` file.
+    Pattern,
     /// A trait that declares a member with the name.
     Trait {
         /// The module with the trait in scope, or `None` for a trait of each
@@ -60,6 +63,9 @@ impl NameFilter {
             Self::Field => kind == ItemKind::Field,
             Self::Member => matches!(kind, ItemKind::Field | ItemKind::Method),
             Self::Macro => kind == ItemKind::Macro,
+            Self::Pattern => {
+                matches!(kind, ItemKind::Const | ItemKind::Struct | ItemKind::Variant)
+            }
             Self::Trait { .. } | Self::TraitThrough { .. } => kind == ItemKind::Trait,
         }
     }

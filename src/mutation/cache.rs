@@ -82,7 +82,12 @@ const REPLACED_SETTINGS: [&str; 3] = [
 /// of the variables has no effect.
 pub fn settings_hash(variables: impl Iterator<Item = (OsString, OsString)>) -> u64 {
     let mut settings: Vec<[String; 2]> = variables
-        .map(|(name, value)| [name, value].map(|text| text.to_string_lossy().into_owned()))
+        .map(|(name, value)| {
+            [
+                name.to_string_lossy().into_owned(),
+                value.to_string_lossy().into_owned(),
+            ]
+        })
         .filter(|[name, _]| is_setting(name))
         .collect();
     settings.sort_unstable();

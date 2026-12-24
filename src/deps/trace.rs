@@ -23,6 +23,8 @@ pub const KIND: &str = "deps-trace";
 /// The trace of one dependency. The field order is the wire order.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct DepsTrace {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
     /// The version of the trace shape.
     pub schema_version: u32,
     /// The version of cargo-fallow.
@@ -204,6 +206,7 @@ pub fn trace(
         (&a.manifest_path, a.line, a.rule).cmp(&(&b.manifest_path, b.line, b.rule))
     });
     Ok(DepsTrace {
+        protocol_version: crate::report::PROTOCOL_VERSION,
         schema_version: crate::trace::SCHEMA_VERSION,
         version: crate::report::TOOL_VERSION,
         kind: KIND,

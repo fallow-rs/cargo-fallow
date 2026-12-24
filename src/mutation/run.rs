@@ -26,7 +26,7 @@ use crate::mutation::report::{
 };
 use crate::mutation::target_cache::{TargetState, WorkspaceTarget};
 use crate::mutation::workdir::{WorkDirs, prepare_copies};
-use crate::report::{SCHEMA_VERSION, TOOL_VERSION};
+use crate::report::{PROTOCOL_VERSION, SCHEMA_VERSION, TOOL_VERSION};
 use crate::workspace::{self, Member, Workspace};
 
 /// The target kinds that the engine mutates. A proc-macro runs in the compiler,
@@ -409,6 +409,7 @@ impl<'a> Run<'a> {
                 })
         });
         Report {
+            protocol_version: PROTOCOL_VERSION,
             schema_version: SCHEMA_VERSION,
             version: TOOL_VERSION,
             kind: KIND,
@@ -554,6 +555,7 @@ pub fn inspect(options: &Options, id: &str) -> Result<InspectReport, CliError> {
     let mut tests_without_data = map.unmapped;
     tests_without_data.sort_unstable();
     Ok(InspectReport {
+        protocol_version: PROTOCOL_VERSION,
         schema_version: SCHEMA_VERSION,
         version: TOOL_VERSION,
         kind: INSPECT_KIND,

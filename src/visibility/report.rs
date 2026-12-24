@@ -29,6 +29,8 @@ pub const REMOVE_ACTION: &str = "remove-item";
 /// The report.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct VisibilityReport {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
     /// The version of the report shape.
     pub schema_version: u32,
     /// The version of cargo-fallow.
@@ -269,6 +271,7 @@ impl VisibilityReport {
             findings_gate(&findings, enforced),
         );
         Self {
+            protocol_version: crate::report::PROTOCOL_VERSION,
             schema_version: SCHEMA_VERSION,
             version: crate::report::TOOL_VERSION,
             kind: KIND,

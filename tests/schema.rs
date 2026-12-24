@@ -195,6 +195,7 @@ fn each_report_of_the_structure_fixture_validates() {
     for (kind, args) in cases {
         let document = json_run(root, &args);
         if kind != "error" {
+            assert_eq!(document["protocol_version"], 1, "{args:?}: {document:#}");
             assert_eq!(document["kind"], kind, "{args:?}: {document:#}");
         }
         assert_valid(&schema, kind, &document);
@@ -207,6 +208,7 @@ fn each_report_of_the_structure_fixture_validates() {
         root,
         &["dupes", "--min-tokens", "30", "--trace", fingerprint],
     );
+    assert_eq!(traced["protocol_version"], 1, "{traced:#}");
     assert_eq!(traced["kind"], "dupes-trace", "{traced:#}");
     assert_valid(&schema, "dupes-trace", &traced);
     let saved: Value =
@@ -220,6 +222,7 @@ fn a_mutants_list_validates() {
     let dir = tempfile::tempdir().expect("temporary directory");
     copy_dir(&Path::new(FIXTURES).join("action-mutants"), dir.path());
     let document = json_run(dir.path(), &["mutants", "--list"]);
+    assert_eq!(document["protocol_version"], 1, "{document:#}");
     assert_eq!(document["kind"], "mutants", "{document:#}");
     assert_valid(&schema, "mutants", &document);
 

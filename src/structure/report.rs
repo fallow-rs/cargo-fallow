@@ -6,7 +6,7 @@ use fallow_report_protocol::{GateOutcome, GateStatus};
 use serde::Serialize;
 
 use crate::gates::RustGateName as Gate;
-use crate::report::TOOL_VERSION;
+use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::scope::Scope;
 
 /// The version of the report shape of the structure checks. A change that
@@ -17,6 +17,8 @@ pub const SCHEMA_VERSION: u32 = 1;
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[schemars(rename = "Report_of_{S}")]
 pub struct Report<S, F> {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
     /// The version of the report shape.
     pub schema_version: u32,
     /// The version of cargo-fallow.
@@ -39,6 +41,7 @@ impl<S, F> Report<S, F> {
     /// A report with the version fields set.
     pub fn new(kind: &'static str, summary: S, findings: Vec<F>) -> Self {
         Self {
+            protocol_version: PROTOCOL_VERSION,
             schema_version: SCHEMA_VERSION,
             version: TOOL_VERSION,
             kind,

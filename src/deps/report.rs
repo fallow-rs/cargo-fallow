@@ -6,7 +6,7 @@ use fallow_report_protocol::GateOutcome;
 use serde::Serialize;
 
 use crate::gates::RustGateName;
-use crate::report::TOOL_VERSION;
+use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 
 /// The version of the report shape. A change that removes a member or
 /// changes its type increments it.
@@ -225,6 +225,8 @@ pub struct SkippedPackage {
 /// The report of a `deps` run. The field order is the wire order.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct DepsReport {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
     /// The version of the report shape.
     pub schema_version: u32,
     /// The version of cargo-fallow.
@@ -280,6 +282,7 @@ impl DepsReport {
         let mut gate_outcomes = BTreeMap::new();
         gate_outcomes.insert(RustGateName::ErrorSeverityFindings, gate);
         Self {
+            protocol_version: PROTOCOL_VERSION,
             schema_version: SCHEMA_VERSION,
             version: TOOL_VERSION,
             kind: "deps",

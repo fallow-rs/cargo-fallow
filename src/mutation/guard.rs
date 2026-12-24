@@ -215,7 +215,9 @@ struct Registry {
     entries: BTreeMap<u64, Entry>,
     kills: u32,
     /// The processes that the RSS thread stopped. The decision thread resumes the
-    /// ones that it does not kill.
+    /// ones that it does not kill. The lock stays held from the change of this
+    /// list to the end of the signal. So the order of the signals is the order of
+    /// the changes.
     stopped: BTreeSet<u32>,
     /// The RSS of each process with a small footprint at its last check. The RSS
     /// thread stops such a process again only after more growth.
@@ -456,6 +458,8 @@ impl Drop for Guard {
             // A panic of the thread has no more effect here.
             let _ = thread.join();
         }
+        // No tick comes after the end of the threads, so this is the last resume.
+        resume_stopped(&self.shared);
         let roots_file = {
             let mut registry = self.shared.lock();
             registry.entries.clear();
@@ -611,11 +615,7 @@ fn rss_check(
     let rows = shared.keep_table(rows);
     *blind = 0;
     let trees = trees_of(&rows, roots);
-    let (candidate, to_stop) = rss_decision(shared, &trees, &rows, free, limits);
-    if !to_stop.is_empty() {
-        signal("-STOP", &to_stop);
-    }
-    if candidate {
+    if rss_decision(shared, &trees, &rows, free, limits) {
         CANDIDATE_RSS_TICK
     } else {
         RSS_TICK
@@ -637,14 +637,24 @@ fn table_needed(
         || !shared.lock().stopped.is_empty()
 }
 
-/// Returns true when a test process is a candidate, and the processes to stop.
+/// Stops each test process over the limit, and the largest process when the free
+/// memory is low. Returns true when a test process is a candidate. A tree that ended
+/// after the read of the table gets no signal.
 fn rss_decision(
     shared: &Shared,
     trees: &[Tree],
     rows: &[Row],
     free: Option<u32>,
     limits: Limits,
-) -> (bool, Vec<u32>) {
+) -> bool {
+    let mut registry = shared.lock();
+    let trees: Vec<&Tree> = trees
+        .iter()
+        .filter(|tree| {
+            let entry = registry.entries.get(&tree.ticket);
+            entry.is_some_and(|entry| entry.reason.is_none())
+        })
+        .collect();
     let test_pids = || {
         trees
             .iter()
@@ -652,7 +662,6 @@ fn rss_decision(
             .flat_map(|tree| tree.pids.iter().copied())
     };
     let candidate = test_pids().any(|pid| rss_of(rows, pid) >= limits.candidate_kib());
-    let mut registry = shared.lock();
     let margin = limits.process_kib / 4;
     let mut to_stop: Vec<u32> = test_pids()
         .filter(|&pid| rss_of(rows, pid) > limits.process_kib)
@@ -674,8 +683,9 @@ fn rss_decision(
     to_stop.sort_unstable();
     to_stop.dedup();
     registry.stopped.extend(to_stop.iter().copied());
+    signal("-STOP", &to_stop);
     drop(registry);
-    (candidate, to_stop)
+    candidate
 }
 
 fn decision_loop(shared: &Shared, probe: &dyn Probe, limits: Limits) {
@@ -795,14 +805,12 @@ fn note_cleared(shared: &Shared, rows: &[Row]) {
 /// to it changes nothing.
 fn resume_stopped(shared: &Shared) {
     let mut registry = shared.lock();
-    let stopped = std::mem::take(&mut registry.stopped);
+    let stopped: Vec<u32> = std::mem::take(&mut registry.stopped).into_iter().collect();
     if registry.entries.is_empty() {
         registry.cleared.clear();
     }
+    signal("-CONT", &stopped);
     drop(registry);
-    if !stopped.is_empty() {
-        signal("-CONT", &stopped.into_iter().collect::<Vec<u32>>());
-    }
 }
 
 /// The roots of a snapshot that are still watched.
@@ -1383,6 +1391,111 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         assert_eq!(reason, Some(KillReason::Blind));
+    }
+
+    /// The state of a process in `ps`. `T` is a stopped process.
+    #[cfg(unix)]
+    fn state_of(pid: u32) -> String {
+        let Ok(output) = new_command("ps")
+            .args(["-o", "state=", "-p", &pid.to_string()])
+            .output()
+        else {
+            panic!("ps must start");
+        };
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    /// The resume can come directly after the entry in the list of the stopped
+    /// processes. The stop must then be the first signal, else the process stays
+    /// stopped.
+    #[cfg(unix)]
+    #[test]
+    fn a_resume_after_the_entry_in_the_list_comes_after_the_stop() {
+        const ROUNDS: u32 = 20;
+        let Ok(mut child) = new_command("sleep").arg("60").spawn() else {
+            panic!("sleep must start");
+        };
+        let pid = child.id();
+        let row = Row {
+            pid,
+            ppid: 1,
+            rss_kib: OVER,
+        };
+        let probe = FakeProbe::with_rows(OVER, Ok(1), 80, vec![row]);
+        let guard = Guard::disabled();
+        let watch = guard.watch(pid, Scope::Tests);
+        let roots = current_roots(&guard.shared);
+        let mut listed = 0;
+        let mut left_stopped = 0;
+        for _ in 0..ROUNDS {
+            thread::scope(|scope| {
+                scope.spawn(|| {
+                    let mut blind = 0;
+                    let _ = rss_check(&guard.shared, probe.as_ref(), &roots, LIMITS, &mut blind);
+                });
+                let start = Instant::now();
+                while start.elapsed() < Duration::from_secs(5) {
+                    if !guard.shared.lock().stopped.is_empty() {
+                        listed += 1;
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(1));
+                }
+                resume_stopped(&guard.shared);
+            });
+            if state_of(pid).starts_with('T') {
+                left_stopped += 1;
+                signal("-CONT", &[pid]);
+            }
+        }
+        let _ = watch.finish();
+        let _ = child.kill();
+        let _ = child.wait();
+        // `listed` is the control: the RSS check found the process in each round.
+        assert_eq!((listed, left_stopped), (ROUNDS, 0));
+    }
+
+    /// A tool that a test starts can run on after the test. The threads end before
+    /// their next tick, so the end of the guard does the last resume.
+    #[cfg(unix)]
+    #[test]
+    fn the_end_of_the_guard_resumes_a_stopped_process() {
+        let Ok(mut child) = new_command("sleep").arg("60").spawn() else {
+            panic!("sleep must start");
+        };
+        let pid = child.id();
+        let guard = Guard::disabled();
+        guard.shared.lock().stopped.insert(pid);
+        signal("-STOP", &[pid]);
+        let before = state_of(pid);
+        drop(guard);
+        let after = state_of(pid);
+        let _ = child.kill();
+        let _ = child.wait();
+        // `before` is the control: the signal stopped the process.
+        assert!(before.starts_with('T'), "{before}");
+        assert!(!after.starts_with('T'), "{after}");
+    }
+
+    /// The read of the process table takes time, so a tree can end before the stop.
+    #[cfg(unix)]
+    #[test]
+    fn a_tree_that_ended_gets_no_stop() {
+        // No system gives a process an id that is this large.
+        let ended = i32::MAX.unsigned_abs();
+        let row = Row {
+            pid: ended,
+            ppid: 1,
+            rss_kib: OVER,
+        };
+        let probe = FakeProbe::with_rows(OVER, Ok(1), 80, vec![row]);
+        let guard = Guard::disabled();
+        let watch = guard.watch(ended, Scope::Tests);
+        let roots = current_roots(&guard.shared);
+        let _ = watch.finish();
+        let mut blind = 0;
+        let _ = rss_check(&guard.shared, probe.as_ref(), &roots, LIMITS, &mut blind);
+        assert!(guard.shared.lock().stopped.is_empty());
     }
 
     /// A large file mapping counts in RSS and not in the footprint. RSS stops the

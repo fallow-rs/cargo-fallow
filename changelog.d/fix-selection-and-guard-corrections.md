@@ -13,3 +13,6 @@
 - `cargo fallow tests` ignores the git variables that a hook sets, such as
   `GIT_DIR` and `GIT_INDEX_FILE`. Before, `tests select` in a hook of a linked
   worktree could select each test.
+- The memory guard of `cargo fallow mutants` no longer leaves a process stopped
+  when the resume comes at the same time as the stop, or when the run ends
+  directly after the stop.

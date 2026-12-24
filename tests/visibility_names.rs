@@ -603,3 +603,58 @@ fn a_wide_union_keeps_fallback_credit_when_one_branch_fails() {
         set(&["unnecessary-restricted-visibility base::imp::unused"])
     );
 }
+
+/// A struct base, `..base`, needs each field of the struct. The struct is in a macro
+/// call, in the body of a macro, or behind an import that a macro makes. `Point` is
+/// the control: the `..` of a pattern needs no field.
+#[test]
+fn a_struct_base_in_tokens_uses_each_field() {
+    let main = "mod a {\n    #[derive(Default)]\n    \
+                pub(crate) struct Call { pub(crate) size: u8, pub(crate) idle: u8 }\n    \
+                #[derive(Default)]\n    \
+                pub(crate) struct Body { pub(crate) low: u8, pub(crate) high: u8 }\n    \
+                #[derive(Default)]\n    \
+                pub(crate) struct Made { pub(crate) name: u8, pub(crate) spare: u8 }\n    \
+                pub(crate) struct Point { pub(crate) x: u8, pub(crate) y: u8 }\n    \
+                pub(crate) fn sum(call: &Call, body: &Body, made: &Made) -> u8 {\n        \
+                call.size + call.idle + body.low + body.high + made.name + made.spare\n    }\n    \
+                pub(crate) fn point() -> Point { Point { x: 1, y: 2 } }\n}\n\
+                macro_rules! body {\n    ($($name:ident: $value:expr,)*) => {\n        \
+                a::Body { $($name: $value,)* ..Default::default() }\n    };\n}\n\
+                macro_rules! bring {\n    () => { use a::Made; };\n}\nbring!();\n\
+                fn main() {\n    let call = vec![a::Call { size: 1, ..Default::default() }];\n    \
+                let made = Made { name: 1, ..Default::default() };\n    \
+                assert_eq!(a::sum(&call[0], &body!(low: 1,), &made), 3);\n    \
+                assert!(matches!(a::point(), a::Point { x: 1, .. }));\n}\n";
+    let dir = workspace(&[("app/src/main.rs", main)]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&["unnecessary-restricted-visibility a::Point::y"])
+    );
+}
+
+/// A doc example is code outside the crate, so a struct base in it needs each field to
+/// be `pub`. `Point` is the control.
+#[test]
+fn a_struct_base_in_a_doc_example_uses_each_field() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        (
+            "mid/src/lib.rs",
+            "/// ```\n/// drop(mid::Direct { size: 1, ..Default::default() });\n/// ```\n\
+             #[derive(Default)]\npub struct Direct { pub size: u8, pub idle: u8 }\n\
+             /// ```\n/// use mid::Imported;\n\
+             /// drop(Imported { name: 1, ..Default::default() });\n/// ```\n\
+             #[derive(Default)]\npub struct Imported { pub name: u8, pub spare: u8 }\n\
+             /// ```\n/// use mid::Point;\n/// let Point { x, .. } = Point::default();\n\
+             /// assert_eq!(x, 0);\n/// ```\n\
+             #[derive(Default)]\npub struct Point { pub x: u8, pub y: u8 }\n\
+             pub fn run() -> u8 {\n    \
+             let (a, b, c) = (Direct::default(), Imported::default(), Point::default());\n    \
+             a.size + a.idle + b.name + b.spare + c.x + c.y\n}\n",
+        ),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(found, set(&["unnecessary-public Point::y"]));
+}

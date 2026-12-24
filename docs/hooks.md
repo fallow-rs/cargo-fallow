@@ -41,7 +41,12 @@ For each shell command of the agent, the gate does these steps:
 
 1. It skips each command that is not a `git commit` or a `git push`. A
    command without the words `git` and `commit` or `push` does not start
-   `cargo-fallow`, unless it has a `\u` escape or a `$` after `git`.
+   `cargo-fallow`, unless it has a `\u` escape or a `$` after `git`. An
+   expansion after a common built-in subcommand such as `diff`, `log`, `show`
+   or `status` is an argument, so `git diff "$BASE"` is not a write. An
+   expansion still starts the check in the subcommand position (`git $SUB`),
+   after a value option (`git -C "$DIR" status`) or after any other
+   subcommand.
 2. It finds the workspace of the session folder, and of each folder that the
    command names (`cd`, `git -C`, `--work-tree`, `--git-dir`). A named folder
    counts only when it is in the same repository: in the work tree of the
@@ -114,7 +119,10 @@ and `uninstall` keeps it. Give `--force` to replace or remove it.
 (`git rev-parse --git-path hooks`), so `core.hooksPath` and worktrees work.
 With a `.husky/` folder, the hook is `.husky/pre-commit`. When `hk.pkl`,
 `lefthook.yml` or `.pre-commit-config.yaml` exists, the command writes no file
-and prints the command to add to the pre-commit step of that tool.
+and prints the command to add to the pre-commit step of that tool. When the
+workspace is in a subfolder, the printed command sets
+`CARGO_FALLOW_GATE_MANIFEST` to the path of its `Cargo.toml`. The path is
+relative to the git top level.
 
 The hook runs the same commit check as the agent gate. It blocks only on new
 findings, and an error of the tool does not block. Skip it for one commit with

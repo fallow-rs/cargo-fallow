@@ -1109,7 +1109,7 @@ impl<'g> Resolver<'g> {
         if !types.is_empty() {
             return (types, Class::Fallback, rest);
         }
-        let members = self.members_of_hidden_type(krate, first, second, doc);
+        let members = self.members_of_hidden_type(krate, &self.real_names(first), second, doc);
         if !members.is_empty() {
             return (members, Class::Exact, after);
         }
@@ -1149,17 +1149,8 @@ impl<'g> Resolver<'g> {
         next
     }
 
-    /// The members called `member` in the inherent `impl` blocks of a type
-    /// called `name` that has no item, for example a type in the tokens of
-    /// `bitflags!`. Such a block can only be for a type of its own crate. An
-    /// import can give the type another name.
-    fn members_of_hidden_type(
-        &self,
-        krate: CrateId,
-        name: &str,
-        member: &str,
-        doc: bool,
-    ) -> Vec<Target> {
+    /// `name` and each name that it stands for through an import with `as`.
+    fn real_names<'a>(&'a self, name: &'a str) -> Vec<&'a str> {
         let mut names = vec![name];
         let mut index = 0;
         while let Some(renames) = names.get(index).map(|name| self.renames.get(name)) {
@@ -1170,6 +1161,20 @@ impl<'g> Resolver<'g> {
             }
             index += 1;
         }
+        names
+    }
+
+    /// The members called `member` in the inherent `impl` blocks of a type
+    /// called `name` that has no item, for example a type in the tokens of
+    /// `bitflags!`. Such a block can only be for a type of its own crate. An
+    /// import can give the type another name.
+    fn members_of_hidden_type(
+        &self,
+        krate: CrateId,
+        names: &[&str],
+        member: &str,
+        doc: bool,
+    ) -> Vec<Target> {
         visible_crates(self.graph, krate, doc)
             .into_iter()
             .flat_map(|visible| names.iter().map(move |&name| (visible, name)))

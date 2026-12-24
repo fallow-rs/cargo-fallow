@@ -164,6 +164,9 @@ struct Trail<'a> {
     items: Vec<ItemId>,
     /// Each module that the path looks a name up in, with that name.
     lookups: Vec<(ModuleId, &'a str)>,
+    /// True when a steppable branch of a wide lookup failed to resolve a
+    /// segment.
+    missed: bool,
 }
 
 /// The items that a name gives through imports, each with the module of the
@@ -439,7 +442,7 @@ impl<'g> Resolver<'g> {
                     false,
                 );
                 self.push_targets(&mut credits.direct, base, class, &targets, &trail);
-                if class != Class::Exact {
+                if class != Class::Exact || trail.missed {
                     self.credit_import_name(&mut credits, base, &import.path);
                 }
                 continue;
@@ -454,7 +457,7 @@ impl<'g> Resolver<'g> {
             );
             self.push_targets(&mut credits.direct, base, class, &targets, &trail);
             let own = import.item.map(Target::Item);
-            if targets.iter().all(|target| Some(*target) == own) {
+            if targets.iter().all(|target| Some(*target) == own) || trail.missed {
                 self.credit_import_name(&mut credits, base, &import.path);
             }
         }
@@ -744,13 +747,25 @@ impl<'g> Resolver<'g> {
             self.credit_tuple_fields(&mut credits.direct, base, class, &targets);
         }
         // A path that did not resolve to its end, for example through a
-        // type alias, can name any item with its last name.
-        if class != Class::Exact
+        // type alias or a failed branch of a wide lookup, can name any item
+        // with its last name.
+        if (class != Class::Exact || trail.missed)
             && let Some(last) = segments.last()
         {
             // A path names no field. A one-name path names no method.
             let single = segments.len() == 1;
-            self.credit_constructors(credits, base, last, class, NameFilter::PathEnd { single });
+            let fallback = if untyped_origin {
+                Class::Untyped
+            } else {
+                Class::Fallback
+            };
+            self.credit_constructors(
+                credits,
+                base,
+                last,
+                fallback,
+                NameFilter::PathEnd { single },
+            );
         }
     }
 
@@ -908,7 +923,8 @@ impl<'g> Resolver<'g> {
         }
         let doc = base.origin == Origin::Doc;
 
-        let (targets, class, _) = self.resolve_path(base.krate, base.module, segments, global, doc);
+        let (targets, class, trail) =
+            self.resolve_path(base.krate, base.module, segments, global, doc);
         let fields: Vec<ItemId> = targets
             .iter()
             .filter_map(|target| match target {
@@ -926,6 +942,9 @@ impl<'g> Resolver<'g> {
                     class,
                     ..base
                 });
+            }
+            if trail.missed {
+                self.credit_names(credits, base, field, Class::Untyped, NameFilter::Field);
             }
         } else if !outside {
             // The struct is unknown, so any field with the name can be
@@ -1164,11 +1183,34 @@ impl<'g> Resolver<'g> {
             if let Some(module) = self.module_of(*target) {
                 trail.lookups.push((module, segment));
             }
-            next.extend(self.step(*target, segment));
+            let stepped = self.step(*target, segment);
+            if self.wide && stepped.is_empty() && self.can_step(*target) {
+                trail.missed = true;
+            }
+            next.extend(stepped);
         }
         next.sort_unstable();
         next.dedup();
         next
+    }
+
+    /// True when `target` is a module or a type that a path segment can step
+    /// through.
+    fn can_step(&self, target: Target) -> bool {
+        if self.module_of(target).is_some() {
+            return true;
+        }
+        let Target::Item(item) = target else {
+            return false;
+        };
+        matches!(
+            self.graph.items[item].kind,
+            ItemKind::Struct
+                | ItemKind::Enum
+                | ItemKind::Union
+                | ItemKind::Trait
+                | ItemKind::TypeAlias
+        )
     }
 
     /// `name` and each name that it stands for through an import with `as`.
@@ -1666,6 +1708,9 @@ impl<'g> Resolver<'g> {
             if root.parent.is_none()
                 && path.first().is_some_and(|first| {
                     self.declared[entry.root_module].contains_key(first.as_str())
+                        || self
+                            .named
+                            .contains_key(&(entry.root_module, first.as_str()))
                 })
             {
                 let mut full = vec!["crate".to_owned()];

@@ -3940,6 +3940,13 @@
           "line": 5,
           "verdict": "baseline"
         },
+        "3b0920e47022fcfa": {
+          "check": "visibility",
+          "rule": "unnecessary-restricted-visibility",
+          "path": "crates/typos-cli/src/policy.rs",
+          "line": 292,
+          "verdict": "true-positive"
+        },
         "3c7a6d5b168a148e": {
           "check": "deps",
           "rule": "unused-dev-dependency",
@@ -4187,12 +4194,26 @@
           "line": 361,
           "verdict": "baseline"
         },
+        "55ed859ae6845d65": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/typos-cli/src/dict.rs",
+          "line": 223,
+          "verdict": "true-positive"
+        },
         "56297fc979e708cf": {
           "check": "visibility",
           "rule": "unnecessary-public",
           "path": "crates/typos-cli/src/config.rs",
           "line": 334,
           "verdict": "baseline"
+        },
+        "59e1132aa4efc5c5": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/typos-cli/src/report.rs",
+          "line": 162,
+          "verdict": "true-positive"
         },
         "695f4fc5a8f9ad0a": {
           "check": "visibility",
@@ -4250,12 +4271,26 @@
           "line": 52,
           "verdict": "baseline"
         },
+        "83c2a8007a42d115": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/typos-cli/src/report.rs",
+          "line": 224,
+          "verdict": "true-positive"
+        },
         "8b4142bf84de7c1a": {
           "check": "visibility",
           "rule": "dead-public",
           "path": "crates/dictgen/src/trie.rs",
           "line": 9,
           "verdict": "baseline"
+        },
+        "948f3073d1032a35": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/typos-cli/src/report.rs",
+          "line": 183,
+          "verdict": "true-positive"
         },
         "9926abbaf4963a53": {
           "check": "visibility",

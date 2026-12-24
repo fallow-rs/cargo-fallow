@@ -503,12 +503,12 @@ fn a_glob_import_in_a_block_adds_no_item_to_a_reexport() {
     let dir = workspace(&[
         (
             "app/src/main.rs",
-            "fn main() { let _ = mid::Api; mid::run(); }\n",
+            "fn main() { let _ = (mid::S, mid::Api); mid::run(); }\n",
         ),
         (
             "mid/src/lib.rs",
             "mod secret { pub struct S { pub x: u8 } }\nmod open { pub struct S; }\n\
-             use open::S;\npub use S as Api;\n\
+             pub use open::S;\npub use S as Api;\n\
              fn block() { use secret::*; let s = S { x: 1 }; let _ = s.x; }\n\
              pub fn run() { block(); }\n",
         ),
@@ -576,4 +576,30 @@ fn an_import_that_does_not_resolve_uses_the_real_name() {
         ])
     );
     assert_eq!(undecided, set(&[]));
+}
+
+/// When a local module and a workspace crate share a name, a wide lookup steps
+/// through both. If the local module cannot resolve the next segment (for
+/// example behind a macro re-export) while the crate can, the path still needs
+/// a fallback name credit for the local item.
+#[test]
+fn a_wide_union_keeps_fallback_credit_when_one_branch_fails() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        ("base/src/lib.rs", "pub fn go() {}\n"),
+        (
+            "mid/src/lib.rs",
+            "macro_rules! platform { ($($t:tt)*) => { $($t)* } }\n\
+             mod base {\n\
+                 mod imp { pub(crate) fn go() {} pub(crate) fn unused() {} }\n\
+                 platform! { pub(crate) use imp::*; }\n\
+             }\n\
+             pub fn run() { base::go(); ::base::go(); }\n",
+        ),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&["unnecessary-restricted-visibility base::imp::unused"])
+    );
 }

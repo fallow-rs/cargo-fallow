@@ -111,8 +111,36 @@ fn strings(value: &Value) -> Vec<String> {
     })
 }
 
+/// How the caller's scope treats one candidate finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Visibility {
+    /// Keep the finding in the report.
+    Keep,
+    /// Drop the finding because a suppression comment or a rule set to `"off"`
+    /// hides it. A member entry with a hidden removal finding stays inherited.
+    Hidden,
+    /// Drop the finding because `--package` excludes its manifest. A member
+    /// entry excluded only by `--package` stays inherited in this run, while a
+    /// root suppression comment for it stays live.
+    OutOfPackage,
+    /// Drop the finding because `--changed-since` excludes its manifest. The
+    /// member entry is still unused in the workspace.
+    OutOfChanged,
+}
+
 /// Applies the rules to each member and to the workspace dependency table.
 pub fn analyze(workspace: &Workspace, metadata: &Metadata, graph: &Graph) -> Analysis {
+    analyze_with(workspace, metadata, graph, |_| Visibility::Keep)
+}
+
+/// Applies the rules to each member and to the workspace dependency table.
+/// Keeps only the findings that `classify` marks [`Visibility::Keep`].
+pub fn analyze_with(
+    workspace: &Workspace,
+    metadata: &Metadata,
+    graph: &Graph,
+    mut classify: impl FnMut(&Finding) -> Visibility,
+) -> Analysis {
     let mut usage = usage::collect(graph, workspace.root.as_std_path());
     add_codegen_names(metadata, &mut usage);
     let mut analysis = Analysis::default();
@@ -120,6 +148,10 @@ pub fn analyze(workspace: &Workspace, metadata: &Metadata, graph: &Graph) -> Ana
     let features = super::features::FeatureRule::new(workspace, metadata);
     let mut workspace_ignores = IgnoreList::from_metadata(&metadata.workspace_metadata);
     let mut member_keys: BTreeSet<String> = BTreeSet::new();
+    // The workspace keys whose inheriting member entries are unused, but
+    // excluded only by `--package`. The run keeps these workspace entries
+    // without marking a live root suppression comment as stale.
+    let mut out_of_package_keys: BTreeSet<String> = BTreeSet::new();
     let empty = PackageUsage::default();
     let removed = removed_entries(metadata, &skipped, &usage);
     // The workspace keys that a member entry inherits, where `fix` keeps the
@@ -161,24 +193,34 @@ pub fn analyze(workspace: &Workspace, metadata: &Metadata, graph: &Graph) -> Ana
         let found = package_findings(metadata, package, used, &removed)
             .into_iter()
             .chain(feature_findings(package, &text, &features));
-        let removed = add_findings(
+        let (removed, out_of_package) = add_findings(
             &mut analysis,
             found,
             [&mut ignores, &mut workspace_ignores],
             &manifest_path,
             &entries,
+            &mut classify,
         );
-        member_keys.extend(inherited_keys(&entries, &removed));
+        let all_removed: Vec<Finding> = removed
+            .iter()
+            .chain(out_of_package.iter())
+            .cloned()
+            .collect();
+        member_keys.extend(inherited_keys(&entries, &all_removed));
+        out_of_package_keys.extend(matched_inherited_keys(&entries, &out_of_package));
         kept_inherited.extend(kept_inherited_keys(&entries, &removed));
         guarded_inherited.extend(guarded_inherited_keys(&entries, &removed));
         for name in ignores.redundant() {
-            analysis.findings.push(redundant_ignore(
+            let finding = redundant_ignore(
                 Some(package.name.to_string()),
                 &manifest_path,
                 PACKAGE_IGNORE_TABLE,
                 name,
                 manifest::line_in_table(&text, PACKAGE_IGNORE_TABLE, name),
-            ));
+            );
+            if classify(&finding) == Visibility::Keep {
+                analysis.findings.push(finding);
+            }
         }
     }
     root_findings(
@@ -188,17 +230,21 @@ pub fn analyze(workspace: &Workspace, metadata: &Metadata, graph: &Graph) -> Ana
         &Inherited {
             kept: kept_inherited,
             guarded: guarded_inherited,
+            out_of_package: out_of_package_keys,
         },
         &mut workspace_ignores,
+        &mut classify,
     );
     analysis
 }
 
 /// The workspace keys that member entries inherit, where `fix` keeps the
-/// member entry or checks its removal with `cargo check`.
+/// member entry, checks its removal with `cargo check`, or leaves it out
+/// because of `--package`.
 struct Inherited {
     kept: BTreeSet<String>,
     guarded: BTreeMap<String, String>,
+    out_of_package: BTreeSet<String>,
 }
 
 /// Adds the findings of the workspace dependency table and of the workspace
@@ -209,80 +255,123 @@ fn root_findings(
     member_keys: &BTreeSet<String>,
     inherited: &Inherited,
     workspace_ignores: &mut IgnoreList,
+    classify: &mut impl FnMut(&Finding) -> Visibility,
 ) {
     let root_manifest = workspace.root.join("Cargo.toml");
-    if let Ok(text) = fs::read_to_string(&root_manifest) {
-        let root_path = workspace::relative_path(&workspace.root, &root_manifest);
-        for entry in manifest::entries(&text) {
-            if entry.section != Section::Workspace
-                || member_keys.contains(&entry.key)
-                || workspace_ignores.hides(&[entry.key.as_str()])
-            {
-                continue;
-            }
-            let mut finding = finding(
-                Rule::UnusedWorkspaceDependency,
-                None,
-                Section::Workspace.label().to_owned(),
-                None,
-                entry.key.clone(),
-            );
-            finding.manifest_path.clone_from(&root_path);
-            finding.line = Some(entry.line);
-            finding.manual = inherited
-                .kept
-                .contains(&entry.key)
-                .then_some(MANUAL_INHERITED);
-            if finding.manual.is_none() {
-                finding.guard = inherited.guarded.get(&entry.key).cloned();
-            }
-            finding.actions = actions(&finding);
+    let Ok(text) = fs::read_to_string(&root_manifest) else {
+        return;
+    };
+    let root_path = workspace::relative_path(&workspace.root, &root_manifest);
+    for entry in manifest::entries(&text) {
+        if entry.section != Section::Workspace
+            || member_keys.contains(&entry.key)
+            || workspace_ignores.hides(&[entry.key.as_str()])
+        {
+            continue;
+        }
+        let finding = workspace_finding(&root_path, &entry, inherited);
+        if classify(&finding) == Visibility::Keep && !inherited.out_of_package.contains(&entry.key)
+        {
             analysis.findings.push(finding);
         }
-        for name in workspace_ignores.redundant() {
-            analysis.findings.push(redundant_ignore(
-                None,
-                &root_path,
-                WORKSPACE_IGNORE_TABLE,
-                name,
-                manifest::line_in_table(&text, WORKSPACE_IGNORE_TABLE, name),
-            ));
+    }
+    for name in workspace_ignores.redundant() {
+        let finding = redundant_ignore(
+            None,
+            &root_path,
+            WORKSPACE_IGNORE_TABLE,
+            name,
+            manifest::line_in_table(&text, WORKSPACE_IGNORE_TABLE, name),
+        );
+        if classify(&finding) == Visibility::Keep {
+            analysis.findings.push(finding);
         }
     }
 }
 
+/// Builds one `unused-workspace-dependency` finding for a root manifest entry.
+fn workspace_finding(root_path: &str, entry: &Entry, inherited: &Inherited) -> Finding {
+    let mut finding = finding(
+        Rule::UnusedWorkspaceDependency,
+        None,
+        Section::Workspace.label().to_owned(),
+        None,
+        entry.key.clone(),
+    );
+    root_path.clone_into(&mut finding.manifest_path);
+    finding.line = Some(entry.line);
+    finding.manual = inherited
+        .kept
+        .contains(&entry.key)
+        .then_some(MANUAL_INHERITED);
+    if finding.manual.is_none() {
+        finding.guard = inherited.guarded.get(&entry.key).cloned();
+    }
+    finding.actions = actions(&finding);
+    finding
+}
+
 /// Adds the findings of one package that no ignore list hides, with their
-/// manifest path, line and actions. Returns the findings whose fix removes
-/// the entry.
+/// manifest path, line and actions. Returns the removal findings that remain
+/// active in the workspace, and the removal findings excluded only by
+/// `--package`.
 fn add_findings(
     analysis: &mut Analysis,
     found: impl Iterator<Item = Finding>,
     ignores: [&mut IgnoreList; 2],
     manifest_path: &str,
     entries: &[Entry],
-) -> Vec<Finding> {
+    classify: &mut impl FnMut(&Finding) -> Visibility,
+) -> (Vec<Finding>, Vec<Finding>) {
     let [own, above] = ignores;
     let mut removed = Vec::new();
-    for mut finding in found {
-        let names = [finding.dependency.as_str(), package_name(&finding)];
-        // Each list must see the names, so that each list marks its hits.
-        let hidden_here = own.hides(&names);
-        let hidden_above = above.hides(&names);
-        if hidden_here || hidden_above {
+    let mut out_of_package = Vec::new();
+    for finding in found {
+        let Some(finding) = prepare_finding(finding, own, above, manifest_path, entries) else {
+            continue;
+        };
+        let visibility = classify(&finding);
+        if visibility == Visibility::Hidden {
             continue;
         }
-        manifest_path.clone_into(&mut finding.manifest_path);
-        // A feature finding has the line of its key already.
-        if finding.rule != Rule::UnusedFeature {
-            finding.line = line_of(entries, &finding);
-        }
-        finding.actions = actions(&finding);
         if is_removal(finding.rule) {
-            removed.push(finding.clone());
+            let bucket = if visibility == Visibility::OutOfPackage {
+                &mut out_of_package
+            } else {
+                &mut removed
+            };
+            bucket.push(finding.clone());
         }
-        analysis.findings.push(finding);
+        if visibility == Visibility::Keep {
+            analysis.findings.push(finding);
+        }
     }
-    removed
+    (removed, out_of_package)
+}
+
+/// Sets the manifest path, line and actions of a finding, or returns `None`
+/// when an ignore list hides it.
+fn prepare_finding(
+    mut finding: Finding,
+    own: &mut IgnoreList,
+    above: &mut IgnoreList,
+    manifest_path: &str,
+    entries: &[Entry],
+) -> Option<Finding> {
+    let names = [finding.dependency.as_str(), package_name(&finding)];
+    // Each list must see the names, so that each list marks its hits.
+    let hidden_here = own.hides(&names);
+    let hidden_above = above.hides(&names);
+    if hidden_here || hidden_above {
+        return None;
+    }
+    manifest_path.clone_into(&mut finding.manifest_path);
+    // A feature finding has the line of its key already.
+    if finding.rule != Rule::UnusedFeature {
+        finding.line = line_of(entries, &finding);
+    }
+    finding.actions = actions(&finding);
+    Some(finding)
 }
 
 /// The `unused-feature` findings of one package, with the line of each key.
@@ -395,6 +484,22 @@ fn inherited_keys(entries: &[Entry], removed: &[Finding]) -> Vec<String> {
         })
         .map(|entry| entry.key.clone())
         .collect()
+}
+
+/// The keys of the inheriting entries that match a finding in `matched`.
+fn matched_inherited_keys<'a>(
+    entries: &'a [Entry],
+    matched: &'a [Finding],
+) -> impl Iterator<Item = String> + 'a {
+    entries
+        .iter()
+        .filter(|entry| entry.inherits)
+        .filter(|entry| {
+            matched
+                .iter()
+                .any(|finding| line_of(std::slice::from_ref(*entry), finding).is_some())
+        })
+        .map(|entry| entry.key.clone())
 }
 
 fn package_name(finding: &Finding) -> &str {

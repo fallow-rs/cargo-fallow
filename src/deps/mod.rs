@@ -136,20 +136,43 @@ pub fn report_with(
     scope: &Scope,
     drift: &drift::Drift,
 ) -> DepsReport {
-    let mut analysis = analyze::analyze(workspace, metadata, module_graph);
-    analysis.findings.extend(drift.findings.iter().cloned());
-    analysis.skipped.extend(drift.skipped.iter().cloned());
-    analysis
-        .findings
-        .retain(|finding| scope.keeps(&finding.manifest_path));
-    analysis.findings.retain(|finding| {
+    let classify = |finding: &report::Finding| {
+        if !scope.keeps(&finding.manifest_path) {
+            if scope.rules().is_off(&[finding.rule.as_str()]) {
+                return analyze::Visibility::Hidden;
+            }
+            if scope
+                .packages
+                .as_ref()
+                .is_some_and(|packages| !packages.keeps(&finding.manifest_path))
+            {
+                return analyze::Visibility::OutOfPackage;
+            }
+            return analyze::Visibility::OutOfChanged;
+        }
         let lines = finding.line.map(|line| line..=line);
-        !scope.hides(
+        if scope.hides(
             "deps",
             finding.rule.as_str(),
             &finding.manifest_path,
             lines.as_ref(),
-        ) && scope.keeps_entry_of(|| Entry::of(&render::deps::shared_finding(finding)))
+        ) || scope.rules().is_off(&[finding.rule.as_str()])
+        {
+            return analyze::Visibility::Hidden;
+        }
+        analyze::Visibility::Keep
+    };
+    let mut analysis = analyze::analyze_with(workspace, metadata, module_graph, classify);
+    analysis.findings.extend(
+        drift
+            .findings
+            .iter()
+            .filter(|finding| classify(finding) == analyze::Visibility::Keep)
+            .cloned(),
+    );
+    analysis.skipped.extend(drift.skipped.iter().cloned());
+    analysis.findings.retain(|finding| {
+        scope.keeps_entry_of(|| Entry::of(&render::deps::shared_finding(finding)))
     });
     // A configured level sets the severity, so the gate counts it.
     for finding in &mut analysis.findings {

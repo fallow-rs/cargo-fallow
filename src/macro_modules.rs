@@ -1,12 +1,14 @@
 //! The module files that a macro call at the level of the items declares.
 //!
-//! The parser gives the input of a macro call as tokens. Two forms declare a
+//! The parser gives the input of a macro call as tokens. Three forms declare a
 //! module file, and rustc loads the file as for a plain `mod` item:
 //!
 //! - `mod name;` in the tokens, for example `cfg_unix! { pub mod signal; }`.
 //!   The macro can add a `cfg` that the syntax does not show.
 //! - `automod::dir!("tests/suite")`. The macro writes one `mod` item for each
 //!   `.rs` file of the folder.
+//! - `mod name;` or `mod $name;` in a macro definition. Only the graph reads
+//!   this form.
 
 use std::fs;
 use std::path::Path;
@@ -17,7 +19,7 @@ use ra_ap_syntax::{
 };
 
 use crate::attrs::{AttrClass, attributes_of, plain_name};
-use crate::modules::{ModuleDecl, Visit, enclosing_modules, module_folder};
+use crate::modules::{InlineModule, ModuleDecl, Visit, enclosing_modules, module_folder};
 use crate::parse::{Edition, with_parsed};
 
 /// The files that `automod::dir!` does not declare.
@@ -57,16 +59,20 @@ struct Inline {
 /// The `mod name;` declarations in the tokens of a macro call in the place of
 /// an item. `None` when the tokens have no such declaration.
 pub fn token_modules(call: &ast::MacroCall) -> Option<MacroModules> {
-    let tree = call.token_tree()?;
+    tree_modules(call.token_tree()?.syntax())
+}
+
+/// The `mod name;` declarations in a token tree. `None` when the tokens have
+/// no such declaration.
+fn tree_modules(tree: &SyntaxNode) -> Option<MacroModules> {
     let tokens: Vec<SyntaxToken> = tree
-        .syntax()
         .descendants_with_tokens()
         .filter_map(NodeOrToken::into_token)
         .filter(|token| !token.kind().is_trivia())
         .collect();
     let kind = |index: usize| tokens.get(index).map(SyntaxToken::kind);
-    let base = tree.syntax().text_range().start();
-    let all = tree.syntax().text().to_string();
+    let base = tree.text_range().start();
+    let all = tree.text().to_string();
     let text = |first: usize, last: usize| {
         let range = TextRange::new(
             tokens[first].text_range().start(),
@@ -91,9 +97,13 @@ pub fn token_modules(call: &ast::MacroCall) -> Option<MacroModules> {
                 }
             }
             (Some(SyntaxKind::MOD_KW), Some(SyntaxKind::IDENT), Some(SyntaxKind::L_CURLY)) => {
-                let last = inner_attributes_end(&tokens, index + 2);
+                let mut head = item_source(&tokens, &all, base, index, index + 2);
+                for (first, last) in inner_attributes(&tokens, index + 2) {
+                    head.push(' ');
+                    head.push_str(text(first, last));
+                }
                 next = Some(Inline {
-                    head: text(item_start(&tokens, index), last).to_owned(),
+                    head,
                     name: tokens[index + 1].text_range().start(),
                     written: false,
                 });
@@ -103,8 +113,8 @@ pub fn token_modules(call: &ast::MacroCall) -> Option<MacroModules> {
                     found.push(&inline.head, inline.name);
                     inline.written = true;
                 }
-                let own = text(item_start(&tokens, index), index + 2);
-                found.push(own, tokens[index + 1].text_range().start());
+                let own = item_source(&tokens, &all, base, index, index + 2);
+                found.push(&own, tokens[index + 1].text_range().start());
             }
             _ => {}
         }
@@ -112,10 +122,44 @@ pub fn token_modules(call: &ast::MacroCall) -> Option<MacroModules> {
     (!found.names.is_empty()).then_some(found)
 }
 
-/// The index of the last token of the inner attributes after the brace at
-/// `brace`, or `brace` when there are none.
-fn inner_attributes_end(tokens: &[SyntaxToken], brace: usize) -> usize {
+/// The source of an item whose `mod` keyword is at `index` and whose head ends
+/// at `last`, skipping outer attributes that contain a macro variable `$`.
+fn item_source(
+    tokens: &[SyntaxToken],
+    all: &str,
+    base: TextSize,
+    index: usize,
+    last: usize,
+) -> String {
+    let slice = |first: usize, end: usize| {
+        let range = TextRange::new(
+            tokens[first].text_range().start(),
+            tokens[end].text_range().end(),
+        );
+        &all[range - base]
+    };
+    let vis = vis_start(tokens, index);
+    let mut source = String::new();
+    for (first, end) in outer_attributes(tokens, vis) {
+        source.push_str(slice(first, end));
+        source.push(' ');
+    }
+    source.push_str(slice(vis, last));
+    source
+}
+
+/// True when `tokens` contains a `$` token from a macro variable.
+fn has_macro_var(tokens: &[SyntaxToken]) -> bool {
+    tokens
+        .iter()
+        .any(|token| token.kind() == SyntaxKind::DOLLAR)
+}
+
+/// The token ranges of the inner attributes after the brace at `brace`,
+/// skipping attributes that contain a macro variable `$`.
+fn inner_attributes(tokens: &[SyntaxToken], brace: usize) -> Vec<(usize, usize)> {
     let kind = |index: usize| tokens.get(index).map(SyntaxToken::kind);
+    let mut attrs = Vec::new();
     let mut end = brace;
     while (kind(end + 1), kind(end + 2), kind(end + 3))
         == (
@@ -124,6 +168,7 @@ fn inner_attributes_end(tokens: &[SyntaxToken], brace: usize) -> usize {
             Some(SyntaxKind::L_BRACK),
         )
     {
+        let start = end + 1;
         let mut depth = 0_usize;
         let close = (end + 3..tokens.len()).find(|&index| {
             match tokens[index].kind() {
@@ -136,31 +181,46 @@ fn inner_attributes_end(tokens: &[SyntaxToken], brace: usize) -> usize {
         let Some(close) = close else {
             break;
         };
+        if !has_macro_var(&tokens[start..=close]) {
+            attrs.push((start, close));
+        }
         end = close;
     }
-    end
+    attrs
 }
 
-/// The index of the first token of the item whose `mod` keyword is at `index`:
-/// before its visibility and its attributes.
-fn item_start(tokens: &[SyntaxToken], index: usize) -> usize {
+/// The index of the visibility keyword before `mod` at `index`, or `index`
+/// when there is none.
+fn vis_start(tokens: &[SyntaxToken], index: usize) -> usize {
     let before = |at: usize| at.checked_sub(1).map(|at| (at, tokens[at].kind()));
-    let mut start = index;
-    match before(start) {
-        Some((at, SyntaxKind::PUB_KW)) => start = at,
+    match before(index) {
+        Some((at, SyntaxKind::PUB_KW)) => at,
         Some((close, SyntaxKind::R_PAREN)) => {
             if let Some((at, SyntaxKind::PUB_KW)) = group_start(tokens, close).and_then(before) {
-                start = at;
+                at
+            } else {
+                index
             }
         }
-        _ => {}
+        _ => index,
     }
+}
+
+/// The token ranges of the outer attributes before `start`, in source order,
+/// skipping attributes that contain a macro variable `$`.
+fn outer_attributes(tokens: &[SyntaxToken], mut start: usize) -> Vec<(usize, usize)> {
+    let before = |at: usize| at.checked_sub(1).map(|at| (at, tokens[at].kind()));
+    let mut attrs = Vec::new();
     while let Some((close, SyntaxKind::R_BRACK)) = before(start)
         && let Some((at, SyntaxKind::POUND)) = group_start(tokens, close).and_then(before)
     {
+        if !has_macro_var(&tokens[at..=close]) {
+            attrs.push((at, close));
+        }
         start = at;
     }
-    start
+    attrs.reverse();
+    attrs
 }
 
 /// The index of the opening bracket that matches the closing one at `close`.
@@ -293,7 +353,19 @@ pub fn token_declarations(
         return Vec::new();
     };
     let around = enclosing_modules(call.syntax());
-    with_parsed(&modules.source, edition, |file, _| {
+    source_declarations(&modules.source, &around, inline, edition)
+}
+
+/// The declarations of each `mod name;` in `source`, one for each file that it
+/// can load. `around` holds the inline modules around the call, and `inline`
+/// their names.
+fn source_declarations(
+    source: &str,
+    around: &[InlineModule],
+    inline: &[String],
+    edition: Edition,
+) -> Vec<ModuleDecl> {
+    with_parsed(source, edition, |file, _| {
         file.syntax()
             .descendants()
             .filter_map(ast::Module::cast)
@@ -321,11 +393,60 @@ pub fn token_declarations(
                     cfg_off: true,
                     test_only: chain.iter().any(is_test_module),
                 }
-                .for_module_in_call(&around, &module)
+                .for_module_in_call(around, &module)
             })
             .collect()
     })
     .unwrap_or_default()
+}
+
+/// The module files that the macro definitions of a workspace can declare.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DefinedModules {
+    /// The `mod name;` declarations in the definitions. Their paths start at
+    /// the module of the macro call.
+    pub named: Vec<ModuleDecl>,
+    /// True when a definition has `mod $name;`. A name in the tokens of the
+    /// call is then the name of the module.
+    pub from_input: bool,
+}
+
+impl DefinedModules {
+    /// Adds the declarations in `tree`, the tokens of a macro definition.
+    pub fn read(&mut self, tree: &SyntaxNode, edition: Edition) {
+        let kinds: Vec<SyntaxKind> = tree
+            .descendants_with_tokens()
+            .filter_map(NodeOrToken::into_token)
+            .map(|token| token.kind())
+            .filter(|kind| !kind.is_trivia())
+            .collect();
+        // A keyword can be the name of a macro variable, as in `$mod`.
+        self.from_input |= kinds.windows(4).any(|part| {
+            matches!(
+                part,
+                [
+                    SyntaxKind::MOD_KW,
+                    SyntaxKind::DOLLAR,
+                    _,
+                    SyntaxKind::SEMICOLON
+                ]
+            )
+        });
+        if let Some(modules) = tree_modules(tree) {
+            self.named
+                .extend(source_declarations(&modules.source, &[], &[], edition));
+        }
+    }
+
+    /// Adds the declarations of `other` that are new.
+    pub fn merge(&mut self, other: &Self) {
+        self.from_input |= other.from_input;
+        for decl in &other.named {
+            if !self.named.contains(decl) {
+                self.named.push(decl.clone());
+            }
+        }
+    }
 }
 
 /// True for a module with `#[cfg(test)]` on it or `#![cfg(test)]` in it.

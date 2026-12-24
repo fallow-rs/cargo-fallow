@@ -15,7 +15,9 @@ use crate::graph::item_attrs::{UnknownAttrs, allows_dead, is_builtin_attribute, 
 use crate::graph::tokens::{
     OUTPUT_MACROS, TokenPath, paths_in_code, paths_in_tree, rust_code_blocks_at,
 };
-use crate::macro_modules::{automod_visibility, folders, token_declarations, token_modules};
+use crate::macro_modules::{
+    DefinedModules, automod_visibility, folders, token_declarations, token_modules,
+};
 use crate::modules::ModuleDecl;
 use crate::parse::{Edition, ParseOutcome, with_parsed};
 
@@ -381,6 +383,11 @@ pub struct FileFacts {
     /// The files that `#[doc = include_str!(..)]` reads, for their intra-doc
     /// links.
     pub doc_link_includes: Vec<DocInclude>,
+    /// The module files that the macro definitions of the file can declare.
+    pub defined: DefinedModules,
+    /// The module files that a block declares, each with a reference at its
+    /// place. The modules are no items of the graph.
+    pub block_modules: Vec<(ModuleDecl, RawRef)>,
 }
 
 /// The path of a documentation file in an `include_str!` call.
@@ -1048,6 +1055,9 @@ impl<'a> Walker<'a> {
         };
         let name = plain_name(&name);
         if self.in_local_scope() {
+            if module.item_list().is_none() {
+                self.block_module(name, &module);
+            }
             return;
         }
         self.add_item(node, name.clone(), ItemKind::Module, vis_of(node));
@@ -1055,7 +1065,13 @@ impl<'a> Walker<'a> {
             self.push(node, Frame::Module(name));
             return;
         }
-        let decl = ModuleDecl {
+        let decl = self.declaration(name);
+        self.facts.modules.extend(decl.for_module(&module));
+    }
+
+    /// A module declaration in the current context.
+    fn declaration(&self, name: String) -> ModuleDecl {
+        ModuleDecl {
             name,
             inline_path: self.inline(),
             inline_folder: None,
@@ -1063,8 +1079,20 @@ impl<'a> Walker<'a> {
             under_cfg: self.under_cfg(),
             cfg_off: self.cfg_off(),
             test_only: self.test_only(),
-        };
-        self.facts.modules.extend(decl.for_module(&module));
+        }
+    }
+
+    /// Adds the files of a `mod name;` item in a block. The place is a
+    /// reference in the item that holds the block.
+    fn block_module(&mut self, name: String, module: &ast::Module) {
+        let decls = self.declaration(name.clone()).for_module(module);
+        let segments = vec![name];
+        let global = false;
+        self.add_ref(RefKind::Path { segments, global }, Origin::Body);
+        if let Some(place) = self.facts.refs.pop() {
+            let files = decls.into_iter().map(|decl| (decl, place.clone()));
+            self.facts.block_modules.extend(files);
+        }
     }
 
     fn impl_block(&mut self, node: &SyntaxNode) {
@@ -1512,6 +1540,7 @@ impl<'a> Walker<'a> {
             .filter(|child| child.kind() == SyntaxKind::TOKEN_TREE)
             .collect::<Vec<_>>();
         for tree in tree {
+            self.facts.defined.read(&tree, self.edition);
             let origin = if writes_pub(&tree) {
                 Origin::PublicMacro
             } else {

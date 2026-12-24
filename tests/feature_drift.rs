@@ -97,6 +97,9 @@ fn drift(report: &Value) -> Vec<&Value> {
 
 const UNIFY: &str = "\n[workspace.metadata.fallow.deps]\nunify-features = [\"app\"]\n";
 
+/// A lock file that names no package. Cargo rewrites it when it resolves.
+const STALE_LOCK: &str = "# stale\nversion = 4\n";
+
 #[test]
 fn a_feature_that_only_the_workspace_build_turns_on_is_drift() {
     let dir = workspace(UNIFY, "");
@@ -116,6 +119,14 @@ fn a_feature_that_only_the_workspace_build_turns_on_is_drift() {
     assert_eq!(found[0]["line"], 8, "{report:#}");
     assert_eq!(found[0]["severity"], "error");
     assert_eq!(found[0]["actions"][0]["type"], "pin-features", "{report:#}");
+    // `cargo tree` resolves the dependencies, so it can write the lock file.
+    let lock = dir.path().join("Cargo.lock");
+    assert!(!lock.exists(), "the run made a lock file");
+    fs::write(&lock, STALE_LOCK).expect("write the lock file");
+    let (_, again) = run(&dir);
+    assert_eq!(drift(&again).len(), 1, "{again:#}");
+    let after = fs::read_to_string(&lock).expect("read the lock file");
+    assert_eq!(after, STALE_LOCK);
 }
 
 /// The rule is opt-in: without `unify-features` it does not run.

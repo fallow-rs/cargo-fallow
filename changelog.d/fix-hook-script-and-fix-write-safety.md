@@ -6,3 +6,7 @@
 - A checkout with CRLF line ends no longer makes a generated script or skill an
   edited file. `cargo fallow hooks install` and `cargo fallow agent install`
   write it again with LF line ends, without `--force`.
+- The filter of the agent gate script reads only the shell command. Before, the
+  session folder counted too, so `echo $HOME` in a folder below `github` started
+  `cargo-fallow`. Run `cargo fallow hooks install --target agent` again to get
+  the new script.

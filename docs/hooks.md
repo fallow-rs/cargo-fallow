@@ -41,7 +41,10 @@ For each shell command of the agent, the gate does these steps:
 
 1. It skips each command that is not a `git commit` or a `git push`. A
    command without the words `git` and `commit` or `push` does not start
-   `cargo-fallow`, unless it has a `\u` escape or a `$` after `git`. An
+   `cargo-fallow`, unless it has a `\u` escape or a `$` after `git`. The
+   script looks for these words only after the `command` key of the payload,
+   so the name of the session folder does not count. A description after the
+   command counts. An
    expansion after a common built-in subcommand such as `diff`, `log`, `show`
    or `status` is an argument, so `git diff "$BASE"` is not a write. An
    expansion still starts the check in the subcommand position (`git $SUB`),

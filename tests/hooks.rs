@@ -251,6 +251,28 @@ fn a_missing_binary_fails_open_with_one_line() {
     assert!(stderr.contains("not found"), "{stderr}");
 }
 
+/// A missing binary gives a line for each payload that the filter of the
+/// script lets through. The filter reads the text after the first `command`
+/// key, and the complete payload when that key is not near the start.
+#[test]
+fn the_filter_of_the_script_reads_the_command_only() {
+    let dir = repo();
+    install(dir.path());
+    let folder = Path::new("/work/github/app");
+    let commit = r#""tool_input":{"command":"git commit -m x"}"#;
+    for (payload, runs) in [
+        (payload(folder, "echo $HOME"), false),
+        (payload(folder, "git commit -m x"), true),
+        (format!(r#"{{{commit},"cwd":"/w"}}"#), true),
+        (format!(r#"{{"x":{{"command":"ls"}},{commit}}}"#), true),
+        (format!(r#"{{"x":"{}",{commit}}}"#, "a".repeat(5000)), true),
+    ] {
+        let (code, stderr) = gate_with(dir.path(), &payload, "/nonexistent/cargo-fallow", &[]);
+        assert_eq!(code, 0, "{payload}: {stderr}");
+        assert_eq!(stderr.contains("not found"), runs, "{payload}: {stderr}");
+    }
+}
+
 #[test]
 fn a_bad_payload_fails_open_with_one_line() {
     let dir = repo();

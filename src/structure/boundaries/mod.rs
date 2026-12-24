@@ -28,7 +28,7 @@ use std::thread;
 
 use ra_ap_parser::LexedStr;
 use ra_ap_syntax::ast::{self, AstNode, HasName};
-use ra_ap_syntax::{SyntaxKind, SyntaxNode};
+use ra_ap_syntax::{NodeOrToken, SyntaxKind, SyntaxNode, T};
 use serde::Serialize;
 
 use crate::error::{CliError, ErrorCode};
@@ -1009,13 +1009,17 @@ fn module_finding(rule: &ModuleRule, path: &str, item: &UsedPath, denied: &[Stri
     }
 }
 
+fn strip_raw(text: &str) -> String {
+    text.strip_prefix("r#").unwrap_or(text).to_owned()
+}
+
 fn module_paths(rule: &str, values: &[String]) -> Result<Vec<Vec<String>>, CliError> {
     values
         .iter()
         .map(|value| {
             let segments: Vec<String> = value
                 .split("::")
-                .map(|part| part.trim().to_owned())
+                .map(|part| strip_raw(part.trim()))
                 .collect();
             if segments.first().map(String::as_str) != Some("crate")
                 || segments.iter().any(String::is_empty)
@@ -1064,6 +1068,13 @@ impl PathScan<'_> {
                         self.calls.extend(call.map(|call| (call, inline.clone())));
                     }
                     self.items(&child, module, inline);
+                }
+                // The path in `pub(in crate::a)` is a place, not a use.
+                SyntaxKind::VISIBILITY => {}
+                // The parser keeps the arguments of a macro call as tokens,
+                // so they hold no `PATH` node.
+                SyntaxKind::TOKEN_TREE if node.kind() == SyntaxKind::MACRO_CALL => {
+                    self.token_paths(&child, module);
                 }
                 _ => self.items(&child, module, inline),
             }
@@ -1134,6 +1145,24 @@ impl PathScan<'_> {
         }
     }
 
+    fn token_paths(&mut self, tree: &SyntaxNode, module: &[String]) {
+        let tokens: Vec<(SyntaxKind, String, usize)> = tree
+            .descendants_with_tokens()
+            .filter_map(NodeOrToken::into_token)
+            .filter(|token| !is_space_or_comment(token.kind()))
+            .map(|token| {
+                (
+                    token.kind(),
+                    token.text().to_owned(),
+                    usize::from(token.text_range().start()),
+                )
+            })
+            .collect();
+        for (path, offset) in token_chains(&tokens) {
+            self.push(module, &path, offset);
+        }
+    }
+
     fn push(&mut self, module: &[String], path: &[String], offset: usize) {
         let Some(absolute) = absolute(module, path) else {
             return;
@@ -1148,13 +1177,61 @@ impl PathScan<'_> {
     }
 }
 
+/// The `crate::`, `self::` and `super::` paths in a token stream of a macro
+/// call, each with the start offset of its first token.
+fn token_chains(tokens: &[(SyntaxKind, String, usize)]) -> Vec<(Vec<String>, usize)> {
+    let mut found = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        let (kind, ref text, offset) = tokens[index];
+        let is_root = matches!(kind, T![crate] | T![self] | T![super]);
+        let after_sep = (index >= 1 && tokens[index - 1].0 == T![::])
+            || (index >= 2 && tokens[index - 2].0 == T![:] && tokens[index - 1].0 == T![:]);
+        if !is_root || after_sep {
+            index += 1;
+            continue;
+        }
+        let mut path = vec![text.clone()];
+        let mut cursor = index + 1;
+        while let Some(sep) = separator_len(tokens, cursor) {
+            let Some((next_kind, next_text, _)) = tokens.get(cursor + sep) else {
+                break;
+            };
+            if !matches!(*next_kind, SyntaxKind::IDENT | T![super]) {
+                break;
+            }
+            path.push(strip_raw(next_text));
+            cursor += sep + 1;
+        }
+        if path.len() >= 2 {
+            found.push((path, offset));
+        }
+        index = cursor;
+    }
+    found
+}
+
+/// The number of tokens that form a `::` separator at `at`, or `None`.
+fn separator_len(tokens: &[(SyntaxKind, String, usize)], at: usize) -> Option<usize> {
+    if tokens.get(at).is_some_and(|(kind, _, _)| *kind == T![::]) {
+        Some(1)
+    } else if tokens.get(at).is_some_and(|(kind, _, _)| *kind == T![:])
+        && tokens.get(at + 1).is_some_and(|(kind, _, _)| *kind == T![:])
+    {
+        Some(2)
+    } else {
+        None
+    }
+}
+
 fn segments(path: &ast::Path) -> Vec<String> {
     path.segments()
         .map(|segment| {
-            segment.name_ref().map_or_else(
+            let text = segment.name_ref().map_or_else(
                 || segment.syntax().text().to_string(),
                 |name| name.text().to_string(),
-            )
+            );
+            strip_raw(&text)
         })
         .collect()
 }

@@ -80,3 +80,85 @@ fn a_comment_is_a_valid_text_pattern() {
         "{report:#}"
     );
 }
+
+#[test]
+fn a_path_in_macro_arguments_breaks_a_module_rule() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let root = dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[package]\nname = \"c6m\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[[workspace.metadata.fallow.boundaries.modules]]\nrule = \"a-does-not-use-b\"\npackage = \"c6m\"\nfrom = [\"crate::a\"]\ndeny = [\"crate::b\"]\n",
+    );
+    write(
+        root,
+        "src/main.rs",
+        "mod a;\nmod b;\nfn main() {\n    println!(\"{}\", a::f());\n}\n",
+    );
+    write(
+        root,
+        "src/a.rs",
+        "pub(crate) fn f() -> String {\n    format!(\"{}\", crate::b::g())\n}\n",
+    );
+    write(root, "src/b.rs", "pub(crate) fn g() -> u8 {\n    1\n}\n");
+
+    let (code, report) = boundaries(&dir);
+    assert_eq!(code, 0, "{report}");
+    let findings = report["findings"].as_array().expect("findings array");
+    assert_eq!(findings.len(), 1, "{report:#}");
+    assert_eq!(findings[0]["rule"], "a-does-not-use-b");
+    assert_eq!(findings[0]["path"], "src/a.rs");
+    assert_eq!(findings[0]["line"], 2);
+}
+
+#[test]
+fn a_visibility_is_no_use_and_a_raw_name_is_a_plain_name() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let root = dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[[workspace.metadata.fallow.boundaries.modules]]\nrule = \"a-uses-nothing\"\npackage = \"app\"\nfrom = [\"crate::a\"]\ndeny = [\"crate\"]\n\n[[workspace.metadata.fallow.boundaries.modules]]\nrule = \"b-uses-nothing\"\npackage = \"app\"\nfrom = [\"crate::b\"]\ndeny = [\"crate\"]\n",
+    );
+    write(root, "src/lib.rs", "mod a;\npub mod b;\n");
+    write(root, "src/a.rs", "pub(crate) fn one() -> u32 {\n    1\n}\n");
+    write(
+        root,
+        "src/b.rs",
+        "pub fn two() -> u32 {\n    crate::a::one() + 1\n}\n",
+    );
+
+    let (code, report) = boundaries(&dir);
+    assert_eq!(code, 0, "{report}");
+    let findings = report["findings"].as_array().expect("findings array");
+    assert_eq!(findings.len(), 1, "{report:#}");
+    assert_eq!(findings[0]["rule"], "b-uses-nothing");
+
+    let raw_dir = tempfile::tempdir().expect("create a temporary directory");
+    let raw_root = raw_dir.path();
+    let manifest = |deny: &str| {
+        format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[[workspace.metadata.fallow.boundaries.modules]]\nrule = \"no-b-type\"\npackage = \"app\"\nfrom = [\"crate::a\"]\ndeny = [\"{deny}\"]\n"
+        )
+    };
+    write(raw_root, "src/lib.rs", "pub mod a;\npub mod b;\n");
+    write(
+        raw_root,
+        "src/a.rs",
+        "pub fn call() -> u8 {\n    crate::b::r#type()\n}\n",
+    );
+    write(
+        raw_root,
+        "src/b.rs",
+        "pub fn r#type() -> u8 {\n    1\n}\n",
+    );
+
+    for deny in ["crate::b::type", "crate::b::r#type"] {
+        write(raw_root, "Cargo.toml", &manifest(deny));
+        let (code, report) = boundaries(&raw_dir);
+        assert_eq!(code, 0, "{deny}: {report}");
+        let findings = report["findings"].as_array().expect("findings array");
+        assert_eq!(findings.len(), 1, "{deny}: {report:#}");
+        assert_eq!(findings[0]["to"], "crate::b::type", "{deny}: {report:#}");
+    }
+}

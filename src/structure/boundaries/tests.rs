@@ -97,3 +97,43 @@ fn a_text_pattern_is_empty_only_without_text() {
     assert!(sources::is_empty_pattern(Matching::Tokens, "// TODO"));
     assert!(!sources::is_empty_pattern(Matching::Tokens, "a(b)"));
 }
+
+#[test]
+fn paths_in_the_tokens_of_a_macro_call_are_read() {
+    let text = "\
+struct S;
+impl S {
+    fn h(&self, v: u8) {
+        let _ = format!(\"{}\", crate::b::g());
+        let _ = write!(self.out, \"{}\", self::x::y());
+        let _ = matches!(v, super::E::A | crate::c::E::B);
+        let _ = vec![crate::d::make::<u8>(); 2];
+        let _ = other::plain!(not_a::path());
+    }
+}
+";
+    let base = strings(&["crate", "a"]);
+    let used = with_parsed(text, Edition::CURRENT, |file, normalized| {
+        let mut scan = PathScan {
+            text: normalized,
+            used: Vec::new(),
+            decls: Vec::new(),
+            calls: Vec::new(),
+        };
+        scan.items(file.syntax(), &base, &mut Vec::new());
+        scan.used
+    })
+    .expect("the snippet parses");
+    let joined: Vec<String> = used.iter().map(|item| item.path.join("::")).collect();
+    assert_eq!(
+        joined,
+        strings(&[
+            "crate::b::g",
+            "crate::a::x::y",
+            "crate::E::A",
+            "crate::c::E::B",
+            "crate::d::make",
+        ])
+    );
+    assert_eq!((used[0].line, used[0].col), (4, 31));
+}

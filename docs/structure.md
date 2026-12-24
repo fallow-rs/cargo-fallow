@@ -71,7 +71,8 @@ allow = [
 ]
 
 # A module of `from` must not use a module of `deny`. The rule reads `use`
-# items and paths that start with `crate`, `self` or `super`.
+# items and paths that start with `crate`, `self` or `super`, also in the
+# arguments of a macro call.
 [[workspace.metadata.fallow.boundaries.modules]]
 rule = "render-does-not-run"
 package = "app-cli"
@@ -117,6 +118,11 @@ min-lines = 5
 threshold = 0.0           # 0 means no limit
 production = false        # true leaves out test code
 ```
+
+A crate rule, a group and a module rule name packages and modules. A name
+that matches nothing makes the table not valid: a package that is not a
+workspace member, or a module path that the package does not have. The run
+then stops with exit code 2 and the code `CARGO_FALLOW_INVALID_CONFIG`.
 
 A source rule gives one finding for each pattern in a file: the first match
 outside the code that `scope` skips.

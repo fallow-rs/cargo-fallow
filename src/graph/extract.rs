@@ -515,8 +515,8 @@ fn output_path(path: &mut TokenPath, quoted: bool) -> Option<(bool, Option<RefKi
     Some((true, method))
 }
 
-/// The references of one token path: the path, and a member reference for a
-/// name that can be a field or a method.
+/// The references of one token path: the path, a member reference for a name that can
+/// be a field or a method, and a reference to all fields for a struct base.
 ///
 /// In the output tokens of a proc-macro (`output` true), a name in a
 /// `::{..}` group, as in `use a::{b, c}`, is no member. A method call
@@ -546,11 +546,17 @@ fn token_ref_kinds(path: TokenPath, output: bool) -> Vec<RefKind> {
                 RefKind::Member(name)
             }
         });
+    let spread = path.spread.then(|| RefKind::RecordField {
+        segments: path.segments.clone(),
+        global: path.global,
+        field: ALL_FIELDS.to_owned(),
+    });
     let mut kinds = vec![RefKind::Path {
         segments: path.segments,
         global: path.global,
     }];
     kinds.extend(member);
+    kinds.extend(spread);
     kinds
 }
 

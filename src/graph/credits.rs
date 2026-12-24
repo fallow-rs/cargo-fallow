@@ -30,6 +30,8 @@ pub enum NameFilter {
     Field,
     /// The tuple fields of a struct or a variant with the name: a constructor.
     TupleField,
+    /// Each field of a struct with the name: a struct base, `..base`.
+    SpreadField,
     /// A field or a method: a member name in tokens.
     Member,
     /// A `macro_rules!` macro: a macro call.
@@ -62,7 +64,7 @@ impl NameFilter {
                 kind != ItemKind::Field && !(single && kind == ItemKind::Method)
             }
             Self::Method => kind == ItemKind::Method,
-            Self::Field | Self::TupleField => kind == ItemKind::Field,
+            Self::Field | Self::TupleField | Self::SpreadField => kind == ItemKind::Field,
             Self::Member => matches!(kind, ItemKind::Field | ItemKind::Method),
             Self::Macro => kind == ItemKind::Macro,
             Self::Pattern => {

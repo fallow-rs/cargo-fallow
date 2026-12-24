@@ -918,7 +918,7 @@ impl<'g> Resolver<'g> {
             // The struct path resolves in the crate that calls the macro, so
             // any field with the name in the crates of the output can be the
             // one.
-            self.credit_names(credits, base, field, Class::Untyped, NameFilter::Field);
+            self.credit_unknown_field(credits, base, segments, field);
             return;
         }
         let doc = base.origin == Origin::Doc;
@@ -944,12 +944,34 @@ impl<'g> Resolver<'g> {
                 });
             }
             if trail.missed {
-                self.credit_names(credits, base, field, Class::Untyped, NameFilter::Field);
+                self.credit_unknown_field(credits, base, segments, field);
             }
         } else if !outside {
             // The struct is unknown, so any field with the name can be
             // the one.
+            self.credit_unknown_field(credits, base, segments, field);
+        }
+    }
+
+    /// The credits of a field when the graph does not know the struct: each field with
+    /// the name can be the one. A base credits each field of each struct with the last
+    /// name of the path, or with a name behind that alias.
+    fn credit_unknown_field(
+        &self,
+        credits: &mut Credits,
+        base: Credit,
+        segments: &[String],
+        field: &str,
+    ) {
+        if field != ALL_FIELDS {
             self.credit_names(credits, base, field, Class::Untyped, NameFilter::Field);
+            return;
+        }
+        let Some(last) = segments.last() else {
+            return;
+        };
+        for name in self.real_names(last) {
+            self.credit_names(credits, base, name, Class::Untyped, NameFilter::SpreadField);
         }
     }
 
@@ -1031,6 +1053,9 @@ impl<'g> Resolver<'g> {
                 .filter(|&item| visible.contains(&self.graph.items[item].krate));
             match filter {
                 NameFilter::TupleField => items.flat_map(|item| self.tuple_fields(item)).collect(),
+                NameFilter::SpreadField => items
+                    .flat_map(|item| self.fields_of(item, ALL_FIELDS))
+                    .collect(),
                 NameFilter::Pattern => items.filter(|&item| self.is_pattern_item(item)).collect(),
                 _ => items
                     .filter(|&item| filter.keeps(self.graph.items[item].kind))

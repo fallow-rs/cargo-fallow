@@ -29,6 +29,9 @@ pub struct TokenPath {
     /// For a field name in a struct expression `Path { field: .. }`, the path
     /// of the struct.
     pub record: Option<Vec<String>>,
+    /// True for the path of a struct expression with a base, as in
+    /// `Path { field, ..base }`. The base needs each field of the struct.
+    pub spread: bool,
     /// True for a chain after `#`. In `quote!` tokens, `#name` is a variable
     /// of the code that builds the tokens, not a name in the output.
     pub interpolated: bool,
@@ -469,8 +472,10 @@ fn push_chain(
     let (segments, next, resume) = chain_segments(pieces, index, first, joined);
     let unnamed = segments.len() == 1 && head_without_name(pieces, index);
     let member = unnamed || chain_member(pieces, index, next, segments.len());
-    if pieces.get(next) == Some(&Piece::OpenBrace) && starts_upper(&segments) {
-        for field in record_fields(pieces, next) {
+    let brace = turbofish_end(pieces, next).unwrap_or(next);
+    let opens_record = pieces.get(brace) == Some(&Piece::OpenBrace) && starts_upper(&segments);
+    if opens_record {
+        for field in record_fields(pieces, brace) {
             records.insert(field, segments.clone());
         }
     }
@@ -480,6 +485,7 @@ fn push_chain(
         global: chain_global(pieces, index),
         member: member && record.is_none(),
         record,
+        spread: opens_record && has_spread(pieces, brace),
         interpolated: index > 0 && pieces[index - 1] == Piece::Pound,
         quoted: false,
         defined: false,
@@ -624,6 +630,31 @@ fn record_fields(pieces: &[Piece<'_>], open: usize) -> Vec<usize> {
         }
     }
     fields
+}
+
+/// True when the struct expression whose `{` is at `open` has a base, as in
+/// `Config { size: 1, ..base }`. The `..` is at depth one and outside the value of a
+/// field, so the range in `Config { sizes: 0..4 }` is no base. The `..` of a pattern
+/// comes directly before the `}`.
+fn has_spread(pieces: &[Piece<'_>], open: usize) -> bool {
+    let mut depth = 0_u32;
+    let mut in_value = false;
+    for (index, piece) in pieces.iter().enumerate().skip(open) {
+        match piece {
+            Piece::OpenBrace | Piece::Open | Piece::OpenParen => depth += 1,
+            Piece::CloseBrace | Piece::Close => depth = depth.saturating_sub(1),
+            Piece::Colon if depth == 1 => in_value = true,
+            Piece::Comma if depth == 1 => in_value = false,
+            Piece::Dot if depth == 1 && !in_value && pieces.get(index + 1) == Some(&Piece::Dot) => {
+                return pieces.get(index + 2) != Some(&Piece::CloseBrace);
+            }
+            _ => {}
+        }
+        if depth == 0 {
+            break;
+        }
+    }
+    false
 }
 
 /// A path in a string literal, as in `#[serde(with = "a::b")]`.
@@ -800,6 +831,7 @@ fn name_path(segments: Vec<String>) -> TokenPath {
         global: false,
         member: false,
         record: None,
+        spread: false,
         interpolated: false,
         quoted: false,
         defined: false,
@@ -1128,6 +1160,30 @@ mod tests {
                 ("c".to_owned(), false, None),
             ]
         );
+    }
+
+    #[test]
+    fn a_struct_expression_with_a_base_is_marked() {
+        let marked = |code: &str| -> Vec<String> {
+            paths_in_code(code, Edition::Edition2021)
+                .iter()
+                .filter(|path| path.spread)
+                .map(|path| path.segments.join("::"))
+                .collect()
+        };
+        assert_eq!(marked("a::Opt { size: 1, ..base }"), ["a::Opt"]);
+        assert_eq!(marked("Gen::<u8> { n: 1, ..base }"), ["Gen"]);
+        assert_eq!(
+            marked("Opt { n: it.collect::<Result<Vec<_>, _>>().unwrap(), ..base }"),
+            ["Opt"]
+        );
+        assert_eq!(marked("Opt { ..Opt::new() }"), ["Opt"]);
+        assert_eq!(marked("Opt { $($name: $value,)* ..$base }"), ["Opt"]);
+        assert_eq!(
+            marked("Outer { sizes: 0..4, inner: Inner { a, ..b } }"),
+            ["Inner"]
+        );
+        assert!(marked("Opt { size, .. }").is_empty());
     }
 
     #[test]

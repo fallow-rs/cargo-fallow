@@ -112,6 +112,10 @@ expansion:
 
 - each item with the name of a method call or a field access, because the
   type of the receiver is unknown,
+- each field of a struct that the code makes from a base, as in
+  `Config { size: 1, ..base }`, because the base needs each field to be visible.
+  This covers plain code, macro tokens, proc-macro output and documentation code
+  blocks when the expression names the struct,
 - each item with a name in macro tokens, in an attribute or in a
   documentation code block. A string in macro tokens or an attribute can be a
   format string, so its captured names count as uses too. This covers `{name}`

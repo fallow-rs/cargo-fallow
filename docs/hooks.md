@@ -87,6 +87,12 @@ The gate keeps the commit open, with one line on stderr, in these cases:
 
 The gate needs bash. On Windows, use Git Bash or WSL.
 
+The script needs LF line ends. With CRLF line ends, bash can stop with a syntax
+error, and the harness then blocks each shell command. When git writes CRLF
+files in a checkout (`core.autocrlf=true`), add `*.sh text eol=lf` to
+`.gitattributes`. Then run `cargo fallow hooks install --target agent` again: it
+writes the script with LF line ends.
+
 On a workspace of about 1800 `.rs` files, a release build took 34 seconds for
 the first check of a commit (the base commit and the work tree), and 17
 seconds for a retry with the cache. The Claude Code handler has a timeout of
@@ -111,7 +117,8 @@ dirty.
 
 Each generated script holds a checksum. `hooks install` replaces a script
 whose checksum matches. A script that someone edited stays: `install` exits 2,
-and `uninstall` keeps it. Give `--force` to replace or remove it.
+and `uninstall` keeps it. Give `--force` to replace or remove it. CRLF line
+ends are not an edit.
 
 ## The git pre-commit hook
 

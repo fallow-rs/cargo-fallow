@@ -109,7 +109,8 @@ pub fn script_state(path: &Path, marker: &str) -> io::Result<ScriptState> {
     Ok(classify(&text, marker))
 }
 
-/// The state of a script text.
+/// The state of a script text. A checkout can write `\r\n` line ends. That is
+/// no edit, so the checksum reads each `\r\n` as `\n`.
 pub fn classify(text: &str, marker: &str) -> ScriptState {
     let mut recorded = None;
     let mut body = String::with_capacity(text.len());
@@ -123,7 +124,7 @@ pub fn classify(text: &str, marker: &str) -> ScriptState {
         body.push_str(line);
     }
     let generated = text.lines().any(|line| line == marker)
-        && recorded.is_some_and(|sum| sum == checksum(&body));
+        && recorded.is_some_and(|sum| sum == checksum(&body.replace("\r\n", "\n")));
     if !generated {
         return ScriptState::User;
     }
@@ -237,6 +238,10 @@ mod tests {
             classify(&script(), MARKER),
             ScriptState::Generated(Some("1.2.3".to_owned()))
         );
+        assert_eq!(
+            classify(&script().replace('\n', "\r\n"), MARKER),
+            ScriptState::Generated(Some("1.2.3".to_owned()))
+        );
     }
 
     #[test]
@@ -255,6 +260,10 @@ mod tests {
     fn an_edit_or_a_missing_marker_makes_a_user_file() {
         let edited = script().replace("echo hi", "echo bye");
         assert_eq!(classify(&edited, MARKER), ScriptState::User);
+        assert_eq!(
+            classify(&edited.replace('\n', "\r\n"), MARKER),
+            ScriptState::User
+        );
         assert_eq!(classify("#!/bin/sh\necho hi\n", MARKER), ScriptState::User);
     }
 
@@ -276,6 +285,12 @@ mod tests {
             install_script(&path, &script(), MARKER, false, false),
             Ok(Outcome::Unchanged)
         );
+        fs::write(&path, script().replace('\n', "\r\n")).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(
+            install_script(&path, &script(), MARKER, false, false),
+            Ok(Outcome::Updated)
+        );
+        assert_eq!(fs::read_to_string(&path).ok(), Some(script()));
     }
 
     #[test]

@@ -119,10 +119,16 @@ threshold = 0.0           # 0 means no limit
 production = false        # true leaves out test code
 ```
 
-A crate rule, a group and a module rule name packages and modules. A name
-that matches nothing makes the table not valid: a package that is not a
-workspace member, or a module path that the package does not have. The run
-then stops with exit code 2 and the code `CARGO_FALLOW_INVALID_CONFIG`.
+A crate rule, a group, a module rule, an item rule and a glob re-export rule
+name workspace packages or modules. A name that matches nothing makes the
+table not valid: a package that is not a workspace member, or a module path
+that the package does not have. The run then stops with exit code 2 and the
+code `CARGO_FALLOW_INVALID_CONFIG`. For a module rule, the name check skips a
+package when a file in that package fails to parse, and a module with a glob
+import or an item-level macro call counts as open. In macro arguments, a
+module rule reads `crate::`, `self::` and `super::` paths as tokens (also in
+macros such as `stringify!` or `quote!`), and does not expand grouped `use`
+braces.
 
 A source rule gives one finding for each pattern in a file: the first match
 outside the code that `scope` skips.

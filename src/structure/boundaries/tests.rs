@@ -122,6 +122,7 @@ impl S {
             modules: vec![ModuleFacts {
                 path: base.clone(),
                 names: BTreeSet::new(),
+                submodules: BTreeSet::new(),
                 open: false,
             }],
         };

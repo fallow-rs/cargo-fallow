@@ -904,6 +904,8 @@ struct ModuleFacts {
     path: Vec<String>,
     /// The names of the items of the module, also of a `use` item.
     names: BTreeSet<String>,
+    /// The names of child `mod` declarations in this module.
+    submodules: BTreeSet<String>,
     /// True when the module can have a name that the scan does not see.
     open: bool,
 }
@@ -977,7 +979,7 @@ fn validate_module_rule(
         .flat_map(|file| file.modules.iter())
         .collect();
     for (raw, path) in rule.from.iter().zip(&paths.from) {
-        if !modules.iter().any(|facts| starts_with(&facts.path, path)) {
+        if !matches_from_module(&modules, path) {
             no_match(&format!(
                 "rule `{}` names `{raw}`, which the package `{}` does not have",
                 rule.rule, rule.package
@@ -998,6 +1000,26 @@ fn validate_module_rule(
         }
     }
     Ok(())
+}
+
+/// True when `path` is a loaded module, a declared `mod` child of a loaded
+/// module, or inside an `open` module (for example from a macro call).
+fn matches_from_module(modules: &[&ModuleFacts], path: &[String]) -> bool {
+    if modules.iter().any(|facts| starts_with(&facts.path, path)) {
+        return true;
+    }
+    let Some(prefix_len) = (1..path.len())
+        .rev()
+        .find(|&len| modules.iter().any(|facts| facts.path == path[..len]))
+    else {
+        return false;
+    };
+    let prefix = &path[..prefix_len];
+    let next = &path[prefix_len];
+    modules.iter().any(|facts| {
+        facts.path == prefix
+            && (facts.open || (prefix_len + 1 == path.len() && facts.submodules.contains(next)))
+    })
 }
 
 /// True when `path` is a module in `modules`, or an item in its longest
@@ -1071,6 +1093,7 @@ fn used_paths(root: &Path, target: &workspace::Target) -> Walk<FileScan> {
                 modules: vec![ModuleFacts {
                     path: base.clone(),
                     names: BTreeSet::new(),
+                    submodules: BTreeSet::new(),
                     open: false,
                 }],
             };
@@ -1209,50 +1232,46 @@ impl PathScan<'_> {
 
     fn record_item(&mut self, child: &SyntaxNode, facts: usize) {
         match child.kind() {
-            SyntaxKind::MACRO_CALL | SyntaxKind::EXTERN_CRATE => {
+            SyntaxKind::MACRO_CALL => {
                 if let Some(entry) = self.modules.get_mut(facts) {
                     entry.open = true;
                 }
             }
+            SyntaxKind::EXTERN_CRATE => {
+                if let Some(entry) = self.modules.get_mut(facts) {
+                    record_extern_crate(child, entry);
+                }
+            }
             SyntaxKind::USE => {
-                let Some(entry) = self.modules.get_mut(facts) else {
-                    return;
-                };
-                for tree in child
-                    .descendants()
-                    .filter_map(ast::UseTree::cast)
-                    .filter(|tree| tree.use_tree_list().is_none())
+                if let Some(entry) = self.modules.get_mut(facts)
+                    && let Some(tree) =
+                        ast::Use::cast(child.clone()).and_then(|item| item.use_tree())
                 {
-                    if tree.star_token().is_some() {
-                        entry.open = true;
-                    } else if let Some(rename) = tree.rename() {
-                        if let Some(name) = rename.name() {
-                            entry.names.insert(crate::attrs::plain_name(&name));
-                        }
-                    } else if let Some(last) = tree.path().and_then(|path| segments(&path).pop()) {
-                        if last == "self" {
-                            entry.open = true;
-                        } else {
-                            entry.names.insert(last);
-                        }
-                    }
+                    record_use_tree(&tree, None, entry);
                 }
             }
-            _ => {
-                if let Some(name) = child.children().find_map(ast::Name::cast) {
-                    let plain = crate::attrs::plain_name(&name);
-                    if let Some(entry) = self.modules.get_mut(facts) {
-                        entry.names.insert(plain.clone());
-                    }
-                    if child.kind() == SyntaxKind::MACRO_RULES && has_macro_export(child) {
-                        self.modules.push(ModuleFacts {
-                            path: vec!["crate".to_owned()],
-                            names: BTreeSet::from([plain]),
-                            open: false,
-                        });
-                    }
-                }
+            _ => self.record_named_item(child, facts),
+        }
+    }
+
+    fn record_named_item(&mut self, child: &SyntaxNode, facts: usize) {
+        let Some(name) = child.children().find_map(ast::Name::cast) else {
+            return;
+        };
+        let plain = crate::attrs::plain_name(&name);
+        if let Some(entry) = self.modules.get_mut(facts) {
+            entry.names.insert(plain.clone());
+            if child.kind() == SyntaxKind::MODULE {
+                entry.submodules.insert(plain.clone());
             }
+        }
+        if child.kind() == SyntaxKind::MACRO_RULES && has_macro_export(child) {
+            self.modules.push(ModuleFacts {
+                path: vec!["crate".to_owned()],
+                names: BTreeSet::from([plain]),
+                submodules: BTreeSet::new(),
+                open: false,
+            });
         }
     }
 
@@ -1283,6 +1302,7 @@ impl PathScan<'_> {
         self.modules.push(ModuleFacts {
             path: inner.clone(),
             names: BTreeSet::new(),
+            submodules: BTreeSet::new(),
             open: false,
         });
         inline.push(name);
@@ -1339,8 +1359,14 @@ impl PathScan<'_> {
                 )
             })
             .collect();
-        for (path, offset) in token_chains(&tokens) {
-            self.push(module, &path, offset);
+        for (inline_mods, path, offset) in token_chains(&tokens) {
+            if inline_mods.is_empty() {
+                self.push(module, &path, offset);
+            } else {
+                let mut effective = module.to_vec();
+                effective.extend(inline_mods);
+                self.push(&effective, &path, offset);
+            }
         }
     }
 
@@ -1358,6 +1384,60 @@ impl PathScan<'_> {
     }
 }
 
+/// Records the binding name of an `extern crate` item.
+fn record_extern_crate(node: &SyntaxNode, entry: &mut ModuleFacts) {
+    let Some(item) = ast::ExternCrate::cast(node.clone()) else {
+        return;
+    };
+    if let Some(rename) = item.rename() {
+        if let Some(name) = rename.name() {
+            entry.names.insert(crate::attrs::plain_name(&name));
+        }
+    } else if let Some(name_ref) = item.name_ref() {
+        entry.names.insert(strip_raw(name_ref.text()));
+    }
+}
+
+/// Records the names that `tree` binds in `entry`. `prefix_last` is the last
+/// segment of the enclosing `use` prefix, so `use a::b::{self}` binds `b`.
+fn record_use_tree(tree: &ast::UseTree, prefix_last: Option<&str>, entry: &mut ModuleFacts) {
+    let own = tree.path().map_or_default(|path| segments(&path));
+    if let Some(list) = tree.use_tree_list() {
+        let next_prefix = own.last().map(String::as_str).or(prefix_last);
+        for inner in list.use_trees() {
+            record_use_tree(&inner, next_prefix, entry);
+        }
+        return;
+    }
+    if tree.star_token().is_some() {
+        entry.open = true;
+        return;
+    }
+    if let Some(rename) = tree.rename() {
+        if let Some(name) = rename.name() {
+            entry.names.insert(crate::attrs::plain_name(&name));
+        }
+        return;
+    }
+    if let Some(name) = use_tree_binding(&own, prefix_last) {
+        entry.names.insert(name);
+    }
+}
+
+/// The name bound by a `use` leaf without a rename, resolving `self` to its
+/// enclosing segment.
+fn use_tree_binding(own: &[String], prefix_last: Option<&str>) -> Option<String> {
+    let last = own.last()?;
+    if last != "self" {
+        return Some(last.clone());
+    }
+    own.iter()
+        .rev()
+        .nth(1)
+        .cloned()
+        .or_else(|| prefix_last.map(str::to_owned))
+}
+
 /// True when `node` has a `macro_export` attribute, also inside `cfg_attr`.
 fn has_macro_export(node: &SyntaxNode) -> bool {
     ast::AnyHasAttrs::cast(node.clone()).is_some_and(|owner| {
@@ -1370,37 +1450,128 @@ fn has_macro_export(node: &SyntaxNode) -> bool {
 }
 
 /// The `crate::`, `self::` and `super::` paths in a token stream of a macro
-/// call, each with the start offset of its first token.
-fn token_chains(tokens: &[(SyntaxKind, String, usize)]) -> Vec<(Vec<String>, usize)> {
+/// call, with any enclosing inline `mod` names and the start offset of the
+/// first token.
+fn token_chains(tokens: &[(SyntaxKind, String, usize)]) -> Vec<(Vec<String>, Vec<String>, usize)> {
     let mut found = Vec::new();
     let mut index = 0;
+    let mut brace_depth: usize = 0;
+    let mut mod_stack: Vec<(usize, String)> = Vec::new();
     while index < tokens.len() {
-        let (kind, ref text, offset) = tokens[index];
-        let is_root = matches!(kind, T![crate] | T![self] | T![super]);
-        let after_sep = (index >= 1 && tokens[index - 1].0 == T![::])
-            || (index >= 2 && tokens[index - 2].0 == T![:] && tokens[index - 1].0 == T![:]);
-        if !is_root || after_sep {
+        if let Some(next) = skip_visibility_tokens(tokens, index) {
+            index = next;
+            continue;
+        }
+        if let Some((next, name)) = inline_mod_open(tokens, index) {
+            brace_depth += 1;
+            mod_stack.push((brace_depth, name));
+            index = next;
+            continue;
+        }
+        if step_brace(tokens[index].0, &mut brace_depth, &mut mod_stack) {
             index += 1;
             continue;
         }
-        let mut path = vec![text.clone()];
-        let mut cursor = index + 1;
-        while let Some(sep) = separator_len(tokens, cursor) {
-            let Some((next_kind, next_text, _)) = tokens.get(cursor + sep) else {
-                break;
-            };
-            if !matches!(*next_kind, SyntaxKind::IDENT | T![super]) {
-                break;
-            }
-            path.push(strip_raw(next_text));
-            cursor += sep + 1;
+        if !is_path_root(tokens, index) {
+            index += 1;
+            continue;
         }
+        let (path, offset, next) = read_path_chain(tokens, index);
         if path.len() >= 2 {
-            found.push((path, offset));
+            let inline_mods = mod_stack.iter().map(|(_, name)| name.clone()).collect();
+            found.push((inline_mods, path, offset));
         }
-        index = cursor;
+        index = next;
     }
     found
+}
+
+/// Updates `brace_depth` and `mod_stack` when `kind` is `{` or `}`.
+fn step_brace(
+    kind: SyntaxKind,
+    brace_depth: &mut usize,
+    mod_stack: &mut Vec<(usize, String)>,
+) -> bool {
+    match kind {
+        T!['{'] => {
+            *brace_depth += 1;
+            true
+        }
+        T!['}'] => {
+            while mod_stack.last().is_some_and(|(d, _)| *d >= *brace_depth) {
+                mod_stack.pop();
+            }
+            *brace_depth = brace_depth.saturating_sub(1);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Skips `pub(...)` visibility tokens so `pub(in crate::a)` is not read as a
+/// use.
+fn skip_visibility_tokens(tokens: &[(SyntaxKind, String, usize)], at: usize) -> Option<usize> {
+    if tokens.get(at)?.0 != T![pub] || tokens.get(at + 1)?.0 != T!['('] {
+        return None;
+    }
+    let mut depth: usize = 0;
+    let mut cursor = at + 1;
+    while let Some((kind, _, _)) = tokens.get(cursor) {
+        if *kind == T!['('] {
+            depth += 1;
+        } else if *kind == T![')'] {
+            depth -= 1;
+            if depth == 0 {
+                return Some(cursor + 1);
+            }
+        }
+        cursor += 1;
+    }
+    Some(cursor)
+}
+
+/// Matches `mod <ident> {` in a token stream, returning the index after `{`
+/// and the plain module name.
+fn inline_mod_open(tokens: &[(SyntaxKind, String, usize)], at: usize) -> Option<(usize, String)> {
+    if tokens.get(at)?.0 != T![mod] {
+        return None;
+    }
+    let (name_kind, name_text, _) = tokens.get(at + 1)?;
+    if *name_kind != SyntaxKind::IDENT || tokens.get(at + 2)?.0 != T!['{'] {
+        return None;
+    }
+    Some((at + 3, strip_raw(name_text)))
+}
+
+/// True when `tokens[at]` is a `crate`, `self` or `super` root not preceded
+/// by a `::` separator.
+fn is_path_root(tokens: &[(SyntaxKind, String, usize)], at: usize) -> bool {
+    let is_root = matches!(tokens[at].0, T![crate] | T![self] | T![super]);
+    let after_sep = (at >= 1 && tokens[at - 1].0 == T![::])
+        || (at >= 2 && tokens[at - 2].0 == T![:] && tokens[at - 1].0 == T![:]);
+    is_root && !after_sep
+}
+
+/// Reads a `::`-separated path starting at `at`, returning the segments, the
+/// start offset, and the index after the path.
+fn read_path_chain(
+    tokens: &[(SyntaxKind, String, usize)],
+    at: usize,
+) -> (Vec<String>, usize, usize) {
+    let (_, ref text, offset) = tokens[at];
+    let mut path = vec![text.clone()];
+    let mut cursor = at + 1;
+    while let Some(sep) = separator_len(tokens, cursor) {
+        let Some((next_kind, next_text, _)) = tokens.get(cursor + sep) else {
+            break;
+        };
+        if !matches!(*next_kind, SyntaxKind::IDENT | T![super]) {
+            break;
+        }
+        path.push(strip_raw(next_text));
+        cursor += sep + 1;
+    }
+    (path, offset, cursor)
 }
 
 /// The number of tokens that form a `::` separator at `at`, or `None`.

@@ -382,6 +382,64 @@ fn a_module_that_a_macro_call_declares_gives_uses_and_findings() {
     assert_eq!(undecided, set(&[]));
 }
 
+/// A `use` in the tokens of a macro call is an import of the module around the
+/// call. The macro can leave it out, so its name hides no glob import and no
+/// crate.
+#[test]
+fn a_use_in_the_tokens_of_a_macro_call_is_an_import() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        (
+            "mid/src/lib.rs",
+            "feature! { pub(crate) use real::*; }\n#[cfg(not(unix))]\npub(crate) use stub::*;\n\
+             cfg_if! { if #[cfg(unix)] { pub(crate) use unix::net as sys; use shim::base; } }\n\
+             #[cfg(not(unix))]\npub(crate) use other::net as sys;\n\
+             cfg_if! {\n    if #[cfg(windows)] { pub(crate) use old::linux; }\n    \
+             else { pub(crate) use {uapi::*, linux::can::*}; }\n}\n\
+             mod real { pub(crate) fn has() {} pub(crate) fn unused() {} }\n\
+             mod stub { pub(crate) fn has() {} }\n\
+             mod unix { pub(crate) mod net { pub(crate) fn dial() {} } }\n\
+             mod other { pub(crate) mod net { pub(crate) fn dial() {} } }\n\
+             mod old { pub(crate) mod linux { pub(crate) fn id() {} } }\n\
+             mod uapi { pub(crate) mod linux { pub(crate) mod can { pub(crate) fn send() {} } } }\n\
+             mod shim { pub(crate) mod base { pub(crate) fn go() {} } }\n\
+             mod user { pub(crate) fn call() { crate::has(); crate::sys::dial(); crate::linux::id(); crate::send(); } }\n\
+             pub fn run() { user::call(); base::go(); }\n",
+        ),
+        ("base/src/lib.rs", "pub fn go() {}\npub fn idle() {}\n"),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&[
+            "dead-public idle",
+            "unnecessary-restricted-visibility real::unused",
+        ])
+    );
+}
+
+/// A macro-token import does not hide a type that another branch of the macro
+/// defines, so the inherent `impl` members of that type still get credit.
+#[test]
+fn a_macro_import_does_not_hide_a_type_in_another_branch() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        (
+            "mid/src/lib.rs",
+            "mod sync {\n    cfg_if! {\n        if #[cfg(feature = \"std\")] { pub(crate) use std::sync::Mutex; }\n        \
+             else { pub(crate) struct Mutex; }\n    }\n    #[cfg(not(feature = \"std\"))]\n    \
+             impl Mutex { pub(crate) fn create() {} pub(crate) fn unused() {} }\n}\n\
+             mod user { pub(crate) fn go() { crate::sync::Mutex::create(); } }\n\
+             pub fn run() { user::go(); }\n",
+        ),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&["unnecessary-restricted-visibility sync::Mutex::unused"])
+    );
+}
+
 /// The tokens of a macro call can hold a type, so the graph has no item for it.
 /// A path through the name of that type still names the members of its `impl`
 /// block.
@@ -554,7 +612,7 @@ fn an_import_that_does_not_resolve_uses_the_real_name() {
         ),
         (
             "mid/src/sys.rs",
-            "mod unix;\nplatform! { pub(crate) use unix::*; }\n",
+            "mod unix;\nmacro_rules! platform { () => { pub(crate) use unix::*; }; }\nplatform!();\n",
         ),
         (
             "mid/src/sys/unix.rs",
@@ -697,6 +755,39 @@ fn a_name_under_a_cfg_hides_no_glob_import_and_no_crate() {
             "dead-public idle",
             "unnecessary-restricted-visibility sys::plain",
             "unnecessary-restricted-visibility sys::same",
+        ])
+    );
+}
+
+/// With no `$crate`, a name in the body of an exported macro is a name of the code
+/// with the call. Here, `base` cannot see `mid` and `app`.
+#[test]
+fn a_name_in_an_exported_macro_counts_in_the_crates_with_the_call() {
+    let dir = workspace(&[
+        (
+            "app/src/main.rs",
+            "mod util { pub(crate) fn local() {} pub(crate) fn other() {} }\n\
+             fn main() { mid::call!(); }\n",
+        ),
+        (
+            "mid/src/lib.rs",
+            "pub use base::call;\npub struct Wrap(pub u8);\n\
+             impl Wrap { pub fn get(&self) {} }\npub struct Config { pub size: u8 }\n\
+             pub fn answer() {}\npub fn idle() {}\n",
+        ),
+        (
+            "base/src/lib.rs",
+            "#[macro_export]\nmacro_rules! call {\n    () => {{\n        \
+             mid::answer(); crate::util::local();\n        \
+             let _ = mid::Config { size: 1 }; mid::Wrap(1).get()\n    }};\n}\n",
+        ),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&[
+            "dead-public idle",
+            "unnecessary-restricted-visibility util::other",
         ])
     );
 }

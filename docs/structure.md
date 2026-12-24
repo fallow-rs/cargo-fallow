@@ -351,8 +351,8 @@ re-exports and glob imports.
   name of a denied item or of a member of a denied type. The items of a
   denied module or crate do not count here. A high count tells you that the rule cannot see
   some uses.
-- A path in the documentation or in an attribute does not count. A path in
-  the tokens of a macro counts when it resolves. The finding then has
+- A path in the documentation or in an attribute does not count. A path or an
+  import in the tokens of a macro counts when it resolves. The finding then has
   `origin: "macro"`, and its line is the line of the macro.
 - `allow-via` lists modules. A use whose path goes through one of them
   stays allowed. A name that an import through `allow-via` brings in also
@@ -376,6 +376,8 @@ re-exports and glob imports.
 - A glob re-export rule reads each `pub use <path>::*` in the packages of
   `from`, in a module that the crate exports. It matches the module that the glob path resolves to, so
   `use app_types as t; pub use t::extract::*;` matches `deny = ["app_types"]`.
+  The rule also reads `pub use` items in the tokens of a macro call in an
+  exported module. The line is then the line of the macro.
 
 The rules do not check that code uses an item ("must use" rules), and they
 do not infer types.

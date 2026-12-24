@@ -20,7 +20,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::error::CliError;
 use crate::graph::extract::{Binding, ItemKind, Origin, RefKind, Vis};
 use crate::graph::resolve::{PathResolution, Resolver};
-use crate::graph::{self, Graph, ItemId, ModuleId};
+use crate::graph::{self, Graph, ImportScope, ItemId, ModuleId};
 use crate::render::warn;
 use crate::structure::boundaries::{Finding, Kind, Names, Origin as FindingOrigin, fill, invalid};
 use crate::structure::config::{ItemRule, ReexportRule};
@@ -205,7 +205,10 @@ impl Context<'_> {
                     krate: import.krate,
                     file: import.file,
                     line: import.line,
-                    origin: FindingOrigin::Code,
+                    origin: match import.scope {
+                        ImportScope::Macro => FindingOrigin::Macro,
+                        _ => FindingOrigin::Code,
+                    },
                 };
                 self.record(rule, &use_site, to, found);
             }
@@ -561,10 +564,13 @@ impl Context<'_> {
         let mut current = Some(module);
         while let Some(id) = current {
             let entry = &self.graph.modules[id];
-            if entry
-                .item
-                .is_some_and(|item| self.graph.items[item].vis != Vis::Public)
-            {
+            // The graph has no item for a module in macro tokens, and it does not know
+            // the visibility of that module.
+            let public = entry.item.map_or_else(
+                || entry.parent.is_none(),
+                |item| self.graph.items[item].vis == Vis::Public,
+            );
+            if !public {
                 return false;
             }
             current = entry.parent;

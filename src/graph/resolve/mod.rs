@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::graph::credits::{Credits, NameFilter, Scope, Site};
-use crate::graph::expansion::{Expansion, expansions};
+use crate::graph::expansion::{Expansion, expansions, exported_macros};
 use crate::graph::extract::{ALL_FIELDS, Binding, ItemKind, Origin, RefKind, UNKNOWN_CFG};
 use crate::graph::{CrateId, Extern, Graph, ImportScope, Item, ItemId, ModuleId};
 use crate::parse::Edition;
@@ -180,11 +180,16 @@ pub struct Resolver<'g> {
     wide: bool,
     declared: Vec<FxHashMap<&'g str, Vec<ItemId>>>,
     members: FxHashMap<(CrateId, &'g str), Vec<ItemId>>,
+    /// The type names that have at least one entry in [`Self::members`].
+    member_owners: FxHashSet<&'g str>,
     by_name: FxHashMap<&'g str, Vec<ItemId>>,
     /// The traits that declare a member of each name.
     traits: FxHashMap<&'g str, Vec<ItemId>>,
     named: FxHashMap<(ModuleId, &'g str), Vec<usize>>,
     globs: Vec<Vec<usize>>,
+    /// The crates visible to each crate in code and in doc tests.
+    visible_code: Vec<Vec<CrateId>>,
+    visible_doc: Vec<Vec<CrateId>>,
     /// The names of the crates in the code of the other crates.
     crate_names: FxHashSet<&'g str>,
     /// For each name that an import gives with `as`, the names before `as`.
@@ -192,6 +197,8 @@ pub struct Resolver<'g> {
     /// For each proc-macro crate and each helper crate, the crates where its
     /// output can be.
     expansion: FxHashMap<CrateId, Expansion>,
+    /// The crates that can call the exported macros of a crate.
+    exported_macros: FxHashMap<CrateId, Expansion>,
     memo: RefCell<FxHashMap<usize, Vec<Target>>>,
     glob_memo: RefCell<FxHashMap<usize, Vec<Target>>>,
     lookup_memo: RefCell<Vec<FxHashMap<String, Vec<Target>>>>,
@@ -346,16 +353,26 @@ impl<'g> Resolver<'g> {
 
     fn build(graph: &'g Graph, wide: bool) -> Self {
         let (declared, members, by_name) = item_indexes(graph);
+        let member_owners = members.keys().map(|&(_, name)| name).collect();
         let (named, globs) = import_indexes(graph);
+        let visible_code = (0..graph.crates.len())
+            .map(|krate| visible_crates(graph, krate, false))
+            .collect();
+        let visible_doc = (0..graph.crates.len())
+            .map(|krate| visible_crates(graph, krate, true))
+            .collect();
         let resolver = Self {
             graph,
             wide,
             declared,
             members,
+            member_owners,
             by_name,
             traits: trait_index(graph),
             named,
             globs,
+            visible_code,
+            visible_doc,
             crate_names: graph
                 .crates
                 .iter()
@@ -363,6 +380,7 @@ impl<'g> Resolver<'g> {
                 .collect(),
             renames: renames(graph),
             expansion: expansions(graph),
+            exported_macros: exported_macros(graph),
             memo: RefCell::new(FxHashMap::default()),
             glob_memo: RefCell::new(FxHashMap::default()),
             lookup_memo: RefCell::new(vec![FxHashMap::default(); graph.modules.len()]),
@@ -720,9 +738,6 @@ impl<'g> Resolver<'g> {
             Origin::Macro | Origin::PublicMacro | Origin::Attr | Origin::Doc
         );
         let doc = base.origin == Origin::Doc;
-        if segments.len() > 1 && self.in_proc_macro_tokens(base) {
-            self.credit_expansion_path(credits, base, segments, global);
-        }
         if untyped_origin && segments.len() == 1 {
             // A bare name cannot name a field or a method. A `Member`
             // reference covers the names that can.
@@ -737,6 +752,7 @@ impl<'g> Resolver<'g> {
         }
         let (targets, class, trail) =
             self.resolve_path(base.krate, base.module, segments, global, doc);
+        self.credit_callers(credits, base, segments, global, &targets);
         let class = if untyped_origin && class == Class::Fallback {
             Class::Untyped
         } else {
@@ -854,22 +870,42 @@ impl<'g> Resolver<'g> {
         }
     }
 
-    /// The credits of a path in the output tokens of a proc-macro crate or
-    /// of a helper crate. The path resolves in the crate that calls the
-    /// macro, so the resolver resolves it from the root module of each
-    /// caller. When it does not resolve in each caller, for example because
-    /// the output is in a module with other imports, each name of the path
-    /// can name an item: the type and the function of `a::Thing::new`.
-    fn credit_expansion_path(
+    /// The credits of a path in the crates that can call the macro with the path: a
+    /// proc-macro whose output has it, or an exported macro whose body has it. For an
+    /// exported macro, only a path that its own crate does not know needs them.
+    fn credit_callers(
         &self,
         credits: &mut Credits,
         base: Credit,
         segments: &[String],
         global: bool,
+        targets: &[Target],
     ) {
-        let Some(expansion) = self.expansion.get(&base.krate) else {
-            return;
-        };
+        let output = (segments.len() > 1 && self.in_proc_macro_tokens(base))
+            .then(|| self.expansion.get(&base.krate))
+            .flatten();
+        let body = (targets == [Target::Outside])
+            .then(|| self.macro_callers(base))
+            .flatten();
+        for expansion in output.into_iter().chain(body) {
+            self.credit_expansion_path(credits, base, expansion, segments, global);
+        }
+    }
+
+    /// The credits of a path in the output tokens of a proc-macro crate or
+    /// of a helper crate, or in the body of an exported macro. The path resolves
+    /// in the crate that calls the macro, so the resolver resolves it from the
+    /// root module of each caller. When it does not resolve in each caller, for
+    /// example because the output is in a module with other imports, each name of
+    /// the path can name an item: the type and the function of `a::Thing::new`.
+    fn credit_expansion_path(
+        &self,
+        credits: &mut Credits,
+        base: Credit,
+        expansion: &Expansion,
+        segments: &[String],
+        global: bool,
+    ) {
         let mut unresolved = expansion.callers.is_empty();
         for &caller in &expansion.callers {
             let root = self.graph.crates[caller].root_module;
@@ -946,7 +982,7 @@ impl<'g> Resolver<'g> {
             if trail.missed {
                 self.credit_unknown_field(credits, base, segments, field);
             }
-        } else if !outside {
+        } else if !outside || self.macro_callers(base).is_some() {
             // The struct is unknown, so any field with the name can be
             // the one.
             self.credit_unknown_field(credits, base, segments, field);
@@ -1071,14 +1107,27 @@ impl<'g> Resolver<'g> {
         });
     }
 
+    /// The crates visible to `krate` in code or in doc tests.
+    fn visible(&self, krate: CrateId, doc: bool) -> &[CrateId] {
+        if doc {
+            &self.visible_doc[krate]
+        } else {
+            &self.visible_code[krate]
+        }
+    }
+
     /// The crates where the items of a name credit from code in `krate` can
     /// be.
     fn scope_crates(&self, krate: CrateId, scope: Scope) -> Vec<CrateId> {
         match scope {
-            Scope::Code => visible_crates(self.graph, krate, false),
-            Scope::Doc => visible_crates(self.graph, krate, true),
+            Scope::Code => self.visible_code[krate].clone(),
+            Scope::Doc => self.visible_doc[krate].clone(),
             Scope::Expansion => self
                 .expansion
+                .get(&krate)
+                .map_or_default(|expansion| expansion.crates.clone()),
+            Scope::Callers => self
+                .exported_macros
                 .get(&krate)
                 .map_or_default(|expansion| expansion.crates.clone()),
         }
@@ -1086,12 +1135,15 @@ impl<'g> Resolver<'g> {
 
     /// The scope of a name credit. Only an untyped credit from the macro
     /// tokens of a proc-macro crate or of a helper crate gets the crates of
-    /// the macro output.
+    /// the macro output. The body of an exported macro is code of each crate
+    /// that can call the macro.
     fn scope(&self, base: Credit, class: Class) -> Scope {
         if base.origin == Origin::Doc {
             Scope::Doc
         } else if class == Class::Untyped && self.in_proc_macro_tokens(base) {
             Scope::Expansion
+        } else if self.macro_callers(base).is_some() {
+            Scope::Callers
         } else {
             Scope::Code
         }
@@ -1108,6 +1160,16 @@ impl<'g> Resolver<'g> {
         };
         let reference = &self.graph.refs[index];
         reference.output && !reference.test_only && self.expansion.contains_key(&base.krate)
+    }
+
+    /// The crates that can call the exported macro whose body has the code, or
+    /// `None` for other code.
+    fn macro_callers(&self, base: Credit) -> Option<&Expansion> {
+        let in_tokens = matches!(base.origin, Origin::Macro | Origin::PublicMacro);
+        let exported = in_tokens && self.graph.items[base.owner?].flags.macro_export;
+        exported
+            .then(|| self.exported_macros.get(&base.krate))
+            .flatten()
     }
 
     fn externs(&self, krate: CrateId, doc: bool) -> &'g [Extern] {
@@ -1144,6 +1206,7 @@ impl<'g> Resolver<'g> {
         };
         for segment in rest {
             if current.iter().all(|target| *target == Target::Outside) {
+                self.add_hidden_macro_members(krate, segments, doc, &trail, &mut current);
                 return (current, Class::Exact, trail);
             }
             let next = self.step_all(&current, segment, &mut trail);
@@ -1152,7 +1215,64 @@ impl<'g> Resolver<'g> {
             }
             current = next;
         }
+        self.add_hidden_macro_members(krate, segments, doc, &trail, &mut current);
         (current, class, trail)
+    }
+
+    /// In wide mode, a name that only a macro-token import brings into a module
+    /// can also be a type in the tokens of another branch of the macro, whose
+    /// `impl` block has members in the graph.
+    fn add_hidden_macro_members(
+        &self,
+        krate: CrateId,
+        segments: &[String],
+        doc: bool,
+        trail: &Trail<'_>,
+        current: &mut Vec<Target>,
+    ) {
+        if !self.wide {
+            return;
+        }
+        let Some((member, prefix)) = segments.split_last() else {
+            return;
+        };
+        let Some(owner) = prefix.last() else {
+            return;
+        };
+        let macro_only = trail
+            .lookups
+            .iter()
+            .any(|&(module, name)| name == owner.as_str() && self.macro_only_name(module, name));
+        if !macro_only {
+            return;
+        }
+        let names = self.real_names(owner);
+        let extra = self.members_of_hidden_type(krate, &names, member, doc);
+        if extra.is_empty() {
+            return;
+        }
+        current.extend(extra);
+        current.sort_unstable();
+        current.dedup();
+    }
+
+    /// True when `name` in `module` has no declared item and no import outside
+    /// macro tokens, and at least one import in macro tokens can supply it.
+    fn macro_only_name(&self, module: ModuleId, name: &str) -> bool {
+        if self.declared[module].contains_key(name) {
+            return false;
+        }
+        let named = self.named.get(&(module, name));
+        if named.is_some_and(|list| {
+            list.iter()
+                .any(|&index| self.graph.imports[index].scope != ImportScope::Macro)
+        }) {
+            return false;
+        }
+        named.is_some_and(|list| !list.is_empty())
+            || self.globs[module]
+                .iter()
+                .any(|&index| self.graph.imports[index].scope == ImportScope::Macro)
     }
 
     /// The targets of a path whose first name is not in scope, how sure they
@@ -1264,8 +1384,12 @@ impl<'g> Resolver<'g> {
         member: &str,
         doc: bool,
     ) -> Vec<Target> {
-        visible_crates(self.graph, krate, doc)
-            .into_iter()
+        if !names.iter().any(|name| self.member_owners.contains(name)) {
+            return Vec::new();
+        }
+        self.visible(krate, doc)
+            .iter()
+            .copied()
             .flat_map(|visible| names.iter().map(move |&name| (visible, name)))
             .filter_map(|key| self.members.get(&key))
             .flatten()
@@ -1375,11 +1499,12 @@ impl<'g> Resolver<'g> {
 
     /// The types and modules called `name` in the visible crates.
     fn types_named(&self, krate: CrateId, name: &str, doc: bool) -> Vec<Target> {
-        let visible = visible_crates(self.graph, krate, doc);
-        self.by_name
-            .get(name)
-            .into_iter()
-            .flatten()
+        let Some(items) = self.by_name.get(name) else {
+            return Vec::new();
+        };
+        let visible = self.visible(krate, doc);
+        items
+            .iter()
             .filter(|&&item| {
                 let entry = &self.graph.items[item];
                 entry.parent.is_none()

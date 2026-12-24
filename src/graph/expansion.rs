@@ -15,7 +15,7 @@ use crate::graph::resolve::visible_crates;
 use crate::graph::{CrateId, CrateKind, Graph, Import};
 
 /// The crates where the output of a proc-macro crate or of a helper crate
-/// can be.
+/// can be. An exported `macro_rules!` macro has one too.
 #[derive(Debug, Default)]
 pub struct Expansion {
     /// The proc-macro crate and each crate that re-exports the macro. A caller
@@ -212,6 +212,34 @@ pub fn expansions(graph: &Graph) -> FxHashMap<CrateId, Expansion> {
         expansion.crates.sort_unstable();
         expansion.crates.dedup();
         found.insert(helper, expansion);
+    }
+    found
+}
+
+/// The [`Expansion`] of each crate with an exported `macro_rules!` macro. Each crate
+/// that can use the crate can call the macro. `sources` stays empty.
+pub fn exported_macros(graph: &Graph) -> FxHashMap<CrateId, Expansion> {
+    let mut found: FxHashMap<CrateId, Expansion> = graph
+        .items
+        .iter()
+        .filter(|item| item.flags.macro_export)
+        .map(|item| (item.krate, Expansion::default()))
+        .collect();
+    if found.is_empty() {
+        return found;
+    }
+    let visible: Vec<Vec<CrateId>> = (0..graph.crates.len())
+        .map(|krate| visible_crates(graph, krate, false))
+        .collect();
+    for (krate, expansion) in &mut found {
+        for (caller, crates) in visible.iter().enumerate() {
+            if crates.contains(krate) {
+                expansion.callers.push(caller);
+                expansion.crates.extend_from_slice(crates);
+            }
+        }
+        expansion.crates.sort_unstable();
+        expansion.crates.dedup();
     }
     found
 }

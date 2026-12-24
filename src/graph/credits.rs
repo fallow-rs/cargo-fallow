@@ -96,6 +96,9 @@ pub enum Scope {
     /// crate, each crate that can call the macro, and the crates that they
     /// can use.
     Expansion,
+    /// For the body of an exported macro: each crate that can call the macro, and
+    /// the crates that it can use.
+    Callers,
 }
 
 /// The key of a group: the filter, the crate of the code and the scope. The

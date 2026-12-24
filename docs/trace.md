@@ -28,8 +28,8 @@ The `credit` field tells how the code names the item:
 
 | `credit` | Meaning |
 | --- | --- |
-| `import` | A `use` item or an `extern crate` item. |
-| `glob-import` | A `use path::*` item. |
+| `import` | A `use` item or an `extern crate` item. In macro tokens, the line is the line where the call starts. |
+| `glob-import` | A `use path::*` item. In macro tokens, the line is the line where the call starts. |
 | `path` | A path that resolves to the item. |
 | `name-match` | A path that does not resolve, so each item with its last name gets credit. |
 | `method-name` | A method call. The type of the receiver is unknown. |

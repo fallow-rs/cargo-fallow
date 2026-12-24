@@ -16,8 +16,9 @@ use crate::graph::item_attrs::{UnknownAttrs, allows_dead, is_builtin_attribute, 
 use crate::graph::tokens::{
     OUTPUT_MACROS, TokenPath, paths_in_code, paths_in_tree, rust_code_blocks_at,
 };
+use crate::graph::use_tree::{flatten_use, leaf_name_offset};
 use crate::macro_modules::{
-    DefinedModules, automod_visibility, folders, token_declarations, token_modules,
+    DefinedModules, automod_visibility, folders, token_declarations, token_modules, token_uses,
 };
 use crate::modules::ModuleDecl;
 use crate::parse::{Edition, ParseOutcome, with_parsed};
@@ -227,6 +228,7 @@ pub struct RawUse {
     /// The index of the item of a named `pub` re-export.
     pub item: Option<usize>,
     /// The one-based line of the first attribute or keyword of the `use` item.
+    /// In macro tokens, it is the line where the call starts.
     pub line: u32,
     /// The `cfg` conditions on the `use` item and on each enclosing node of
     /// the file.
@@ -1475,6 +1477,7 @@ impl<'a> Walker<'a> {
         };
         if is_item_position(node) && !self.in_local_scope() && self.owner().is_none() {
             self.call_modules(&call);
+            self.call_uses(&call);
         }
         let quoted = self.macro_name_refs(node, &call);
         if let Some(tree) = call.token_tree() {
@@ -1515,6 +1518,31 @@ impl<'a> Walker<'a> {
             }
             self.facts.modules.extend(decls);
         }
+    }
+
+    /// Adds the imports in the tokens of a macro call in the place of an item.
+    /// Such an import is no item, because the macro can need its keyword.
+    fn call_uses(&mut self, call: &ast::MacroCall) {
+        let Some(source) = token_uses(call) else {
+            return;
+        };
+        let facts = extract(&source, self.edition).unwrap_or_default();
+        // The macro can add a `cfg` that the syntax does not show.
+        let mut conditions = self.conditions();
+        conditions.push(UNKNOWN_CFG.to_owned());
+        let uses: Vec<RawUse> = facts
+            .uses
+            .into_iter()
+            .map(|import| RawUse {
+                inline: [self.inline(), import.inline].concat(),
+                item: None,
+                line: self.line_at(self.cursor),
+                cfg: [conditions.clone(), import.cfg].concat(),
+                scope: ImportScope::Macro,
+                ..import
+            })
+            .collect();
+        self.facts.uses.extend(uses);
     }
 
     /// The items of the modules in `source`, in the context of the macro call
@@ -1925,64 +1953,4 @@ fn type_path(ty: &ast::Type) -> Option<Vec<String>> {
         }
         _ => None,
     }
-}
-
-/// The offset of the name that a leaf of a use tree binds: the name after
-/// `as`, else the last segment of the path.
-fn leaf_name_offset(leaf: &ast::UseTree) -> usize {
-    let name = leaf
-        .rename()
-        .and_then(|rename| rename.name())
-        .map(|name| name.syntax().text_range().start())
-        .or_else(|| {
-            leaf.path()
-                .and_then(|path| path.segment())
-                .map(|segment| segment.syntax().text_range().start())
-        });
-    usize::from(name.unwrap_or_else(|| leaf.syntax().text_range().start()))
-}
-
-/// One flat import: the path, the `::` flag, the binding and the leaf tree.
-type FlatUse = (Vec<String>, bool, Binding, ast::UseTree);
-
-fn flatten_use(
-    tree: &ast::UseTree,
-    prefix: &[String],
-    prefix_global: bool,
-    out: &mut Vec<FlatUse>,
-) {
-    let mut path = prefix.to_vec();
-    let mut global = prefix_global;
-    if let Some(own) = tree.path() {
-        let (segments, own_global) = path_segments(&own);
-        global |= prefix.is_empty() && own_global;
-        path.extend(segments);
-    } else if prefix.is_empty() && tree.coloncolon_token().is_some() {
-        global = true;
-    }
-    if let Some(list) = tree.use_tree_list() {
-        for child in list.use_trees() {
-            flatten_use(&child, &path, global, out);
-        }
-        return;
-    }
-    if tree.star_token().is_some() {
-        out.push((path, global, Binding::Glob, tree.clone()));
-        return;
-    }
-    if path.last().is_some_and(|last| last == "self") {
-        path.pop();
-    }
-    let binding = match tree.rename() {
-        Some(rename) if rename.underscore_token().is_some() => Binding::Underscore,
-        Some(rename) => match rename.name() {
-            Some(name) => Binding::Name(plain_name(&name)),
-            None => return,
-        },
-        None => match path.last() {
-            Some(last) => Binding::Name(last.clone()),
-            None => return,
-        },
-    };
-    out.push((path, global, binding, tree.clone()));
 }

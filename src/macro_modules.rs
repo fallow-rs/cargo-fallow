@@ -152,10 +152,26 @@ fn item_end(tokens: &[SyntaxToken], index: usize, keyword: SyntaxKind) -> Option
         (SyntaxKind::USE_KW, next)
             if next != SyntaxKind::L_ANGLE && in_place_of_item(&tokens[index]) =>
         {
-            (index..tokens.len()).find(|&at| ends(at))
+            use_end(tokens, index)
         }
         _ => None,
     }
+}
+
+/// The index of the closing `;` of a `use` item starting at `index`, staying
+/// inside the enclosing group.
+fn use_end(tokens: &[SyntaxToken], index: usize) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (at, token) in tokens.iter().enumerate().skip(index) {
+        match token.kind() {
+            SyntaxKind::L_CURLY => depth += 1,
+            SyntaxKind::R_CURLY if depth == 0 => return None,
+            SyntaxKind::R_CURLY => depth -= 1,
+            SyntaxKind::SEMICOLON if depth == 0 => return Some(at),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// True when each group around `token` holds items, up to the macro call. The body

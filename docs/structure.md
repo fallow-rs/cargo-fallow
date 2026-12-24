@@ -376,8 +376,8 @@ re-exports and glob imports.
 - A glob re-export rule reads each `pub use <path>::*` in the packages of
   `from`, in a module that the crate exports. It matches the module that the glob path resolves to, so
   `use app_types as t; pub use t::extract::*;` matches `deny = ["app_types"]`.
-  The rule also reads the tokens of a macro call. The line is then the line of
-  the macro.
+  The rule also reads `pub use` items in the tokens of a macro call in an
+  exported module. The line is then the line of the macro.
 
 The rules do not check that code uses an item ("must use" rules), and they
 do not infer types.

@@ -180,11 +180,16 @@ pub struct Resolver<'g> {
     wide: bool,
     declared: Vec<FxHashMap<&'g str, Vec<ItemId>>>,
     members: FxHashMap<(CrateId, &'g str), Vec<ItemId>>,
+    /// The type names that have at least one entry in [`Self::members`].
+    member_owners: FxHashSet<&'g str>,
     by_name: FxHashMap<&'g str, Vec<ItemId>>,
     /// The traits that declare a member of each name.
     traits: FxHashMap<&'g str, Vec<ItemId>>,
     named: FxHashMap<(ModuleId, &'g str), Vec<usize>>,
     globs: Vec<Vec<usize>>,
+    /// The crates visible to each crate in code and in doc tests.
+    visible_code: Vec<Vec<CrateId>>,
+    visible_doc: Vec<Vec<CrateId>>,
     /// The names of the crates in the code of the other crates.
     crate_names: FxHashSet<&'g str>,
     /// For each name that an import gives with `as`, the names before `as`.
@@ -348,16 +353,26 @@ impl<'g> Resolver<'g> {
 
     fn build(graph: &'g Graph, wide: bool) -> Self {
         let (declared, members, by_name) = item_indexes(graph);
+        let member_owners = members.keys().map(|&(_, name)| name).collect();
         let (named, globs) = import_indexes(graph);
+        let visible_code = (0..graph.crates.len())
+            .map(|krate| visible_crates(graph, krate, false))
+            .collect();
+        let visible_doc = (0..graph.crates.len())
+            .map(|krate| visible_crates(graph, krate, true))
+            .collect();
         let resolver = Self {
             graph,
             wide,
             declared,
             members,
+            member_owners,
             by_name,
             traits: trait_index(graph),
             named,
             globs,
+            visible_code,
+            visible_doc,
             crate_names: graph
                 .crates
                 .iter()
@@ -1092,12 +1107,21 @@ impl<'g> Resolver<'g> {
         });
     }
 
+    /// The crates visible to `krate` in code or in doc tests.
+    fn visible(&self, krate: CrateId, doc: bool) -> &[CrateId] {
+        if doc {
+            &self.visible_doc[krate]
+        } else {
+            &self.visible_code[krate]
+        }
+    }
+
     /// The crates where the items of a name credit from code in `krate` can
     /// be.
     fn scope_crates(&self, krate: CrateId, scope: Scope) -> Vec<CrateId> {
         match scope {
-            Scope::Code => visible_crates(self.graph, krate, false),
-            Scope::Doc => visible_crates(self.graph, krate, true),
+            Scope::Code => self.visible_code[krate].clone(),
+            Scope::Doc => self.visible_doc[krate].clone(),
             Scope::Expansion => self
                 .expansion
                 .get(&krate)
@@ -1182,6 +1206,7 @@ impl<'g> Resolver<'g> {
         };
         for segment in rest {
             if current.iter().all(|target| *target == Target::Outside) {
+                self.add_hidden_macro_members(krate, segments, doc, &trail, &mut current);
                 return (current, Class::Exact, trail);
             }
             let next = self.step_all(&current, segment, &mut trail);
@@ -1190,7 +1215,64 @@ impl<'g> Resolver<'g> {
             }
             current = next;
         }
+        self.add_hidden_macro_members(krate, segments, doc, &trail, &mut current);
         (current, class, trail)
+    }
+
+    /// In wide mode, a name that only a macro-token import brings into a module
+    /// can also be a type in the tokens of another branch of the macro, whose
+    /// `impl` block has members in the graph.
+    fn add_hidden_macro_members(
+        &self,
+        krate: CrateId,
+        segments: &[String],
+        doc: bool,
+        trail: &Trail<'_>,
+        current: &mut Vec<Target>,
+    ) {
+        if !self.wide {
+            return;
+        }
+        let Some((member, prefix)) = segments.split_last() else {
+            return;
+        };
+        let Some(owner) = prefix.last() else {
+            return;
+        };
+        let macro_only = trail
+            .lookups
+            .iter()
+            .any(|&(module, name)| name == owner.as_str() && self.macro_only_name(module, name));
+        if !macro_only {
+            return;
+        }
+        let names = self.real_names(owner);
+        let extra = self.members_of_hidden_type(krate, &names, member, doc);
+        if extra.is_empty() {
+            return;
+        }
+        current.extend(extra);
+        current.sort_unstable();
+        current.dedup();
+    }
+
+    /// True when `name` in `module` has no declared item and no import outside
+    /// macro tokens, and at least one import in macro tokens can supply it.
+    fn macro_only_name(&self, module: ModuleId, name: &str) -> bool {
+        if self.declared[module].contains_key(name) {
+            return false;
+        }
+        let named = self.named.get(&(module, name));
+        if named.is_some_and(|list| {
+            list.iter()
+                .any(|&index| self.graph.imports[index].scope != ImportScope::Macro)
+        }) {
+            return false;
+        }
+        named.is_some_and(|list| !list.is_empty())
+            || self.globs[module]
+                .iter()
+                .any(|&index| self.graph.imports[index].scope == ImportScope::Macro)
     }
 
     /// The targets of a path whose first name is not in scope, how sure they
@@ -1302,8 +1384,12 @@ impl<'g> Resolver<'g> {
         member: &str,
         doc: bool,
     ) -> Vec<Target> {
-        visible_crates(self.graph, krate, doc)
-            .into_iter()
+        if !names.iter().any(|name| self.member_owners.contains(name)) {
+            return Vec::new();
+        }
+        self.visible(krate, doc)
+            .iter()
+            .copied()
             .flat_map(|visible| names.iter().map(move |&name| (visible, name)))
             .filter_map(|key| self.members.get(&key))
             .flatten()
@@ -1413,11 +1499,12 @@ impl<'g> Resolver<'g> {
 
     /// The types and modules called `name` in the visible crates.
     fn types_named(&self, krate: CrateId, name: &str, doc: bool) -> Vec<Target> {
-        let visible = visible_crates(self.graph, krate, doc);
-        self.by_name
-            .get(name)
-            .into_iter()
-            .flatten()
+        let Some(items) = self.by_name.get(name) else {
+            return Vec::new();
+        };
+        let visible = self.visible(krate, doc);
+        items
+            .iter()
             .filter(|&&item| {
                 let entry = &self.graph.items[item];
                 entry.parent.is_none()

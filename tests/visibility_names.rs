@@ -418,6 +418,28 @@ fn a_use_in_the_tokens_of_a_macro_call_is_an_import() {
     );
 }
 
+/// A macro-token import does not hide a type that another branch of the macro
+/// defines, so the inherent `impl` members of that type still get credit.
+#[test]
+fn a_macro_import_does_not_hide_a_type_in_another_branch() {
+    let dir = workspace(&[
+        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
+        (
+            "mid/src/lib.rs",
+            "mod sync {\n    cfg_if! {\n        if #[cfg(feature = \"std\")] { pub(crate) use std::sync::Mutex; }\n        \
+             else { pub(crate) struct Mutex; }\n    }\n    #[cfg(not(feature = \"std\"))]\n    \
+             impl Mutex { pub(crate) fn create() {} pub(crate) fn unused() {} }\n}\n\
+             mod user { pub(crate) fn go() { crate::sync::Mutex::create(); } }\n\
+             pub fn run() { user::go(); }\n",
+        ),
+    ]);
+    let (found, _) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&["unnecessary-restricted-visibility sync::Mutex::unused"])
+    );
+}
+
 /// The tokens of a macro call can hold a type, so the graph has no item for it.
 /// A path through the name of that type still names the members of its `impl`
 /// block.

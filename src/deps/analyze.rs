@@ -15,9 +15,9 @@ use crate::workspace::{self, Workspace};
 
 /// Why `fix` leaves an entry that turns on features.
 const MANUAL_FEATURES: &str = "The entry turns on features, and another dependency can need them through feature unification.";
-/// Why `fix` leaves a misplaced entry that a feature names.
-const MANUAL_FEATURE_NAMES: &str =
-    "A feature of the package names the dependency, and a feature cannot name a dev-dependency.";
+/// Why `fix` leaves a misplaced entry that a feature names. Cargo accepts the
+/// move, but the feature then does nothing for a crate that uses the package.
+const MANUAL_FEATURE_NAMES: &str = "A feature of the package turns on a feature of the dependency. After the move, it no longer does that for a crate that uses the package.";
 /// Why `fix` leaves an entry with an exact version or an upper bound.
 const MANUAL_PIN: &str = "The entry can pin the version of the crate for other dependencies.";
 /// Why `fix` leaves an entry where a target calls a macro of a crate outside

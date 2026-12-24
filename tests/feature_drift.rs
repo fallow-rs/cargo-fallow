@@ -127,6 +127,15 @@ fn a_feature_that_only_the_workspace_build_turns_on_is_drift() {
     assert_eq!(drift(&again).len(), 1, "{again:#}");
     let after = fs::read_to_string(&lock).expect("read the lock file");
     assert_eq!(after, STALE_LOCK);
+    // `base` is a path crate, so the advice must not give a registry version.
+    let advice = found[0]["actions"][0]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        advice.contains("add `features = [\"fast\"]` to the entry of `base`"),
+        "{advice}"
+    );
+    assert!(!advice.contains("version ="), "{advice}");
 }
 
 /// The rule is opt-in: without `unify-features` it does not run.

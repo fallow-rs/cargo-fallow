@@ -262,10 +262,14 @@ fn literal_include_counts_and_a_dynamic_include_skips_the_package() {
             (
                 "app/src/lib.rs",
                 "include!(\"part.rs\");\nconst T: &str = include_str!(r\"text.rs\");\n\
+                 const H: &str = include_str!(\"templates/header.txt\");\n\
                  include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n",
             ),
             ("app/src/part.rs", ""),
             ("app/src/text.rs", ""),
+            // A text include does not make `templates` a module folder.
+            ("app/src/templates/header.txt", "hello\n"),
+            ("app/src/templates/program.rs", "fn main() { {{ body }} }\n"),
             ("app/src/orphan.rs", ""),
         ],
     );

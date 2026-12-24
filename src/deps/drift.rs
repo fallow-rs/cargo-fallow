@@ -213,9 +213,9 @@ fn finding(member: &str, manifest: &str, difference: Difference) -> Finding {
     if !workspace_only.is_empty() {
         let _ = write!(
             description,
-            " Add a feature-only entry `{name} = {{ version = \"{version}\", features = [{}] }}` \
-             to the [dependencies] of `{member}`, or remove the features from the member that \
-             turns them on.",
+            " In the [dependencies] of `{member}`, add `features = [{}]` to the entry of \
+             `{name}`, or add such an entry. As an alternative, remove the features from the \
+             member that turns them on.",
             quoted(&workspace_only)
         );
     }

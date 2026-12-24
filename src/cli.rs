@@ -1,10 +1,10 @@
 //! The command-line interface.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use clap::error::ErrorKind;
+use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
 
@@ -816,10 +816,12 @@ fn report_usage_error(err: &clap::Error, args: &[OsString]) -> u8 {
         let _ = err.print();
         return EXIT_OK;
     }
-    if wants_json(args) {
+    // These formats have the error on stdout. For each other format, clap
+    // writes its message and the usage line to stderr.
+    if let Some(format) = requested_format(args, rejected_format(err)) {
         CliError::new(ErrorCode::InvalidArgument, first_line(err))
             .with_help("Run `cargo fallow --help` for the list of flags.")
-            .emit(Format::Json);
+            .emit(format);
     } else {
         // The exit code is 2 also when the write to stderr fails.
         let _ = err.print();
@@ -834,13 +836,55 @@ fn first_line(err: &clap::Error) -> String {
     line.strip_prefix("error: ").unwrap_or(line).to_owned()
 }
 
-/// True when the raw arguments ask for JSON output.
-fn wants_json(args: &[OsString]) -> bool {
-    let json = OsStr::new("json");
-    args.iter().enumerate().any(|(index, arg)| {
-        arg == "--format=json"
-            || (arg == "--format" && args.get(index + 1).map(OsString::as_os_str) == Some(json))
-    })
+/// The `--format` value that clap rejected, when the subcommand does not accept
+/// it. The command cannot write the error in that format.
+fn rejected_format(err: &clap::Error) -> Option<&str> {
+    if err.kind() != ErrorKind::InvalidValue {
+        return None;
+    }
+    if !err
+        .get(ContextKind::InvalidArg)?
+        .to_string()
+        .starts_with("--format")
+    {
+        return None;
+    }
+    match err.get(ContextKind::InvalidValue)? {
+        ContextValue::String(value) => Some(value.as_str()),
+        _ => None,
+    }
+}
+
+/// The stdout error format that the raw arguments ask for. The arguments did
+/// not parse, so this reads `--format <value>` and `--format=<value>`. `json`
+/// wins over another format so a wrapper that appends `--format json` still
+/// gets a JSON error document.
+fn requested_format(args: &[OsString], rejected: Option<&str>) -> Option<Format> {
+    let mut github = None;
+    for (index, arg) in args.iter().enumerate() {
+        let Some(rest) = arg.to_str().and_then(|text| text.strip_prefix("--format")) else {
+            continue;
+        };
+        let value = if rest.is_empty() {
+            args.get(index + 1).and_then(|next| next.to_str())
+        } else {
+            rest.strip_prefix('=')
+        };
+        let Some(value) = value else {
+            continue;
+        };
+        if rejected == Some(value) {
+            continue;
+        }
+        match Format::from_str(value, false).ok() {
+            Some(Format::Json) => return Some(Format::Json),
+            Some(format @ (Format::GithubAnnotations | Format::GithubSummary)) => {
+                github.get_or_insert(format);
+            }
+            _ => {}
+        }
+    }
+    github
 }
 
 #[cfg(test)]
@@ -860,11 +904,40 @@ mod tests {
     }
 
     #[test]
-    fn json_request_is_found_in_both_spellings() {
-        assert!(wants_json(&os(&["x", "--format", "json", "--bogus"])));
-        assert!(wants_json(&os(&["x", "--bogus", "--format=json"])));
-        assert!(!wants_json(&os(&["x", "--format", "sarif", "json"])));
-        assert!(!wants_json(&os(&["x", "--format"])));
+    fn the_requested_format_is_found_in_both_spellings() {
+        let requested = |args: &[&str]| requested_format(&os(args), None);
+        assert_eq!(
+            requested(&["x", "--format", "json", "--bogus"]),
+            Some(Format::Json)
+        );
+        assert_eq!(
+            requested(&["x", "--bogus", "--format=github-summary"]),
+            Some(Format::GithubSummary)
+        );
+        assert_eq!(requested(&["x", "--format", "sarif", "json"]), None);
+        // `json` wins when `--format` appears more than once.
+        assert_eq!(
+            requested(&["x", "--format", "human", "--format", "json"]),
+            Some(Format::Json)
+        );
+        assert_eq!(
+            requested(&["x", "--format", "human", "--format=github-annotations"]),
+            Some(Format::GithubAnnotations)
+        );
+        // A value that is no format does not count. The next one decides.
+        assert_eq!(
+            requested(&["x", "--format", "xml", "--format=json"]),
+            Some(Format::Json)
+        );
+        // A value that clap rejected for the subcommand does not count.
+        assert_eq!(
+            requested_format(
+                &os(&["x", "--format", "github-annotations"]),
+                Some("github-annotations"),
+            ),
+            None
+        );
+        assert_eq!(requested(&["x", "--format"]), None);
     }
 
     #[test]

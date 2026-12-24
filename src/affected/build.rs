@@ -241,20 +241,24 @@ fn configured_runner(
     if let Ok(value) = std::env::var(runner_var) {
         return Ok(Some(value.split_whitespace().map(str::to_owned).collect()));
     }
-    let home = std::env::var_os("CARGO_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")));
-    let files = root
-        .ancestors()
-        .map(|dir| dir.join(".cargo"))
-        .chain(home)
-        .flat_map(|dir| [dir.join("config.toml"), dir.join("config")]);
-    for file in files {
+    for file in config_files(root) {
         if let Some(runner) = runner_in_file(&file, runner_var, host)? {
             return Ok(Some(runner));
         }
     }
     Ok(None)
+}
+
+/// Each Cargo config file that cargo reads for `root`: the nearest first, then
+/// the files of the Cargo home.
+fn config_files(root: &Path) -> impl Iterator<Item = PathBuf> {
+    let home = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")));
+    root.ancestors()
+        .map(|dir| dir.join(".cargo"))
+        .chain(home)
+        .flat_map(|dir| [dir.join("config.toml"), dir.join("config")])
 }
 
 /// The runner of `target.<host>` in one Cargo config file.

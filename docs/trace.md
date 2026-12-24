@@ -61,8 +61,8 @@ name. The JSON document has the `kind` `deps-trace`. `declarations` lists each
 declaring package that uses the dependency. An entry has `context` (the names
 of `used_by`) and `via`, which is one of these values:
 `import`, `path`, `macro-tokens`, `attribute`, `doc-code`, `doc-link`,
-`macro-crate` (the
-output of a macro crate such as `serde_derive` uses the dependency) or
+`macro-crate` (the output of a macro crate such as `serde_derive`, or of an
+exported macro of the workspace, uses the dependency) or
 `include` (an `include!` call that cargo-fallow cannot read, or a call of a
 macro with an `include!`). The `used`
 field of a declaration is `true` when the code of its package uses the

@@ -9,7 +9,7 @@ use rustc_hash::FxHashSet;
 use crate::graph::expansion::expansions;
 use crate::graph::extract::{Origin, RefKind};
 use crate::graph::includes::include_macros;
-use crate::graph::resolve::Resolver;
+use crate::graph::resolve::{Resolver, visible_crates};
 use crate::graph::{CrateId, CrateKind, Graph, ModuleId, Ref};
 use crate::modules::list_rust_files;
 
@@ -175,8 +175,8 @@ pub struct Site {
     /// The part of the package.
     pub context: Context,
     /// How the code names the crate: `import`, `path`, `macro-tokens`,
-    /// `attribute`, `doc-code`, or `include` for an `include!` call that the
-    /// graph cannot read or a call of a macro with an `include!`.
+    /// `attribute`, `doc-code`, `macro-crate`, or `include` for an `include!`
+    /// call that the graph cannot read or a call of a macro with an `include!`.
     pub via: &'static str,
     /// The crate name in the code.
     pub name: String,
@@ -192,6 +192,7 @@ pub fn sites(graph: &Graph, package: &str, names: &[String], include: bool) -> V
     } else {
         FxHashSet::default()
     };
+    let macros = macro_names(graph);
     let path_of = |file: crate::graph::FileId| {
         usize::try_from(file)
             .ok()
@@ -231,19 +232,38 @@ pub fn sites(graph: &Graph, package: &str, names: &[String], include: bool) -> V
         let Some(context) = ref_context(graph, krate.kind, reference) else {
             continue;
         };
-        if let Some((name, via)) = ref_site(reference, &includes, &wanted) {
-            found.push(Site {
-                file: path_of(reference.file),
-                line: (reference.line > 0).then_some(reference.line),
-                context,
-                via,
-                name,
-            });
-        }
+        let named = ref_site(reference, &includes, &wanted);
+        let written = macro_site(graph, &macros, reference, names);
+        let both = named
+            .into_iter()
+            .chain(written.map(|name| (name, "macro-crate")));
+        found.extend(both.map(|(name, via)| Site {
+            file: path_of(reference.file),
+            line: (reference.line > 0).then_some(reference.line),
+            context,
+            via,
+            name,
+        }));
     }
     found.sort();
     found.dedup();
     found
+}
+
+/// The crate of an exported macro that writes one of `names` into the crate with
+/// the call, when `reference` calls such a macro.
+fn macro_site(
+    graph: &Graph,
+    macros: &BTreeMap<&str, BTreeSet<(&str, CrateId)>>,
+    reference: &Ref,
+    names: &[String],
+) -> Option<String> {
+    let written = macros.get(called_macro(reference)?)?;
+    let visible = visible_crates(graph, reference.krate, reference.origin == Origin::Doc);
+    written
+        .iter()
+        .find(|(first, owner)| names.iter().any(|name| name == first) && visible.contains(owner))
+        .map(|&(_, owner)| graph.crates[owner].name.clone())
 }
 
 /// The usage context of a reference, or `None` when no rule counts it.
@@ -398,6 +418,7 @@ pub fn collect(graph: &Graph, root: &Path) -> BTreeMap<String, PackageUsage> {
         }
     }
     add_outputs(graph, &mut usage);
+    add_macro_names(graph, &mut usage);
     add_single_invocations(graph, &mut usage);
     usage
 }
@@ -443,6 +464,77 @@ fn output_names(graph: &Graph) -> BTreeMap<CrateId, BTreeSet<String>> {
         }
     }
     written
+}
+
+/// The names that each exported macro of the workspace writes into the crate with
+/// the call: the first name of each path in the tokens of the definition, with the
+/// crate of the definition. The names of a second macro that the tokens call count
+/// too. The match is by name, so it can only give too much credit.
+fn macro_names(graph: &Graph) -> BTreeMap<&str, BTreeSet<(&str, CrateId)>> {
+    let mut names: BTreeMap<&str, BTreeSet<(&str, CrateId)>> = BTreeMap::new();
+    let mut calls = BTreeSet::new();
+    for reference in &graph.refs {
+        if let RefKind::Path { segments, .. } = &reference.kind
+            && let (Some(first), Some(last)) = (segments.first(), segments.last())
+            && let Some(owner) = reference.owner.map(|owner| &graph.items[owner])
+            && owner.flags.macro_export
+        {
+            let written = names.entry(owner.name.as_str()).or_default();
+            written.insert((first.as_str(), owner.krate));
+            calls.insert((owner.name.as_str(), last.as_str()));
+        }
+    }
+    calls.retain(|(_, called)| names.contains_key(called));
+    loop {
+        let before = names.clone();
+        for &(name, called) in &calls {
+            names.entry(name).or_default().extend(&before[called]);
+        }
+        if names == before {
+            return names;
+        }
+    }
+}
+
+/// The name of the macro that a reference can call. In the tokens of another
+/// macro and in documentation code, the graph has a path in place of a call.
+fn called_macro(reference: &Ref) -> Option<&str> {
+    match (&reference.kind, reference.origin) {
+        (RefKind::Macro(name), _) => Some(name),
+        (RefKind::Path { segments, .. }, Origin::Macro | Origin::PublicMacro | Origin::Doc) => {
+            segments.last().map(String::as_str)
+        }
+        _ => None,
+    }
+}
+
+/// Adds the names of [`macro_names`] to each package that calls the macro, in the
+/// context of the call. Without `$crate`, such a name is a crate of the caller. A
+/// macro of a crate that the caller cannot reach is another macro.
+fn add_macro_names(graph: &Graph, usage: &mut BTreeMap<String, PackageUsage>) {
+    let macros = macro_names(graph);
+    let mut calls = BTreeSet::new();
+    for reference in &graph.refs {
+        let krate = &graph.crates[reference.krate];
+        if let Some(name) = called_macro(reference)
+            && macros.contains_key(name)
+            && let Some(context) = ref_context(graph, krate.kind, reference)
+        {
+            let doc = reference.origin == Origin::Doc;
+            calls.insert((reference.krate, doc, name, context));
+        }
+    }
+    let mut visible = BTreeMap::new();
+    for (krate, doc, name, context) in calls {
+        let seen = visible
+            .entry((krate, doc))
+            .or_insert_with(|| visible_crates(graph, krate, doc));
+        for (written, owner) in &macros[name] {
+            if seen.contains(owner) {
+                add(usage, &graph.crates[krate].package, written, context);
+            }
+        }
+    }
 }
 
 /// The names that the build script of each package can write into generated

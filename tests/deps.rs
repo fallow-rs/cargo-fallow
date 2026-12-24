@@ -452,6 +452,55 @@ fn the_output_of_a_workspace_proc_macro_is_code_of_the_caller() {
     }
 }
 
+/// `beta` exports a macro that names `alpha` with no `$crate`. The last case uses
+/// `beta` and calls no macro. `delta` calls its own macro with the same name, and it
+/// does not depend on `beta`.
+#[test]
+fn a_crate_that_an_exported_macro_names_is_used_by_the_caller() {
+    let library = "pub fn f() {}\n#[macro_export]\nmacro_rules! call { () => { alpha::f() }; }\n\
+                   #[macro_export]\nmacro_rules! outer { () => { $crate::call!() }; }\n";
+    let test_only = "#[test]\nfn t() { beta::call!(); }\n";
+    let cases: [(&str, &[&str]); 4] = [
+        ("pub fn g() { beta::call!(); }\n", &["unused gamma"]),
+        (
+            "pub fn g() { assert_eq!(beta::outer!(), ()); }\n",
+            &["unused gamma"],
+        ),
+        (
+            test_only,
+            &["misplaced alpha", "misplaced beta", "unused gamma"],
+        ),
+        (
+            "pub fn g() { beta::f(); }\n",
+            &["unused alpha", "unused gamma"],
+        ),
+    ];
+    let deps = format!(
+        "[dependencies]\n{}",
+        ["alpha", "beta", "gamma"].map(path_dep).concat()
+    );
+    for (code, rows) in cases {
+        let dir = workspace(
+            &deps,
+            &[("app/src/lib.rs", code), ("libs/beta/src/lib.rs", library)],
+        );
+        let alpha = "[dependencies]\nalpha = { path = \"../alpha\" }\n";
+        add_lib(
+            &dir,
+            "delta",
+            alpha,
+            "macro_rules! call { () => {}; }\ncall!();\n",
+        );
+        let (_, report) = run(&dir, &[]);
+        let row = |row: &&str| row.replace(' ', "-dependency app dependencies ");
+        let mut expected: BTreeSet<String> = rows.iter().map(row).collect();
+        expected.insert("unused-dependency delta dependencies alpha".to_owned());
+        assert_eq!(findings(&report), expected, "{code}");
+        let (_, trace) = run(&dir, &["--trace", "alpha"]);
+        assert_eq!(trace["is_used"], !rows.contains(&"unused alpha"), "{trace}");
+    }
+}
+
 #[test]
 fn extern_crate_and_global_allocator_count() {
     let deps = format!("[dependencies]\n{}{}", path_dep("alpha"), path_dep("beta"));

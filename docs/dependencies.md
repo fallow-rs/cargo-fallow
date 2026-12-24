@@ -123,6 +123,9 @@ command counts the dependency as used, or does not report it:
 - If code names a proc-macro crate of the workspace, or a crate that re-exports
   its macro, each name in the `quote!` tokens of that crate counts too. The
   output of the macro is code of the package with the call.
+- If code calls a `#[macro_export]` macro of a workspace crate that it can reach
+  through its dependencies, each name in the definition of the macro counts too.
+  Without `$crate`, such a name is a crate of the package with the call.
 - Two macro crates have a runtime crate with a different name. A use of
   `num-derive` counts as a use of `num-traits`, and a use of `serde_repr`
   counts as a use of `serde`. For a different pair, add the runtime crate to

@@ -15,3 +15,6 @@
 - `cargo fallow deps` counts a crate as used when the output of a workspace
   proc-macro names it, in each package that uses the macro. Before,
   `cargo fallow fix` removed the entry.
+- `cargo fallow deps` counts a crate as used when an exported `macro_rules!` macro
+  of the workspace names it with no `$crate`, in each package that calls the
+  macro. Before, `cargo fallow fix` removed the entry.

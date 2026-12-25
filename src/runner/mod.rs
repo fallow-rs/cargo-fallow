@@ -491,7 +491,8 @@ fn load_file_data(
     needs: SourceNeeds,
 ) -> Result<FileData, ParseOutcome> {
     let lines = source::count_lines(text);
-    let generated = source::is_generated(text) || source::has_generated_marker(text);
+    let generated =
+        crate::source_set::is_generated(text) || crate::source_set::has_generated_marker(text);
     let skip_scan = needs.scan && files::skips_the_parse(text, generated);
     let other_need = needs.parse || needs.graph || needs.source.is_some() || needs.code;
     if skip_scan && !other_need {

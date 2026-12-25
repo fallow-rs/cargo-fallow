@@ -41,10 +41,11 @@ use crate::report::RustGateName as Gate;
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
 use crate::source_set::Failure;
+use crate::source_set::{has_generated_marker, is_generated};
 use crate::structure::CommonArgs;
 use crate::structure::config::{self, matches_prefix};
 use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
-use crate::structure::source::{has_generated_marker, is_generated, parse_reason};
+use crate::structure::source::parse_reason;
 use crate::workspace::parse_edition;
 use crate::workspace::{self, Workspace};
 

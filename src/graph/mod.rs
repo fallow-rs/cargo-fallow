@@ -38,7 +38,7 @@ use crate::modules::{
 };
 use crate::parse::Edition;
 use crate::source_set::Failure;
-use crate::structure::source::{has_generated_marker, is_generated};
+use crate::source_set::{has_generated_marker, is_generated};
 use crate::workspace::parse_edition;
 use crate::workspace::{Link, LinkKind, Member, Target, Workspace};
 

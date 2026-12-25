@@ -40,8 +40,12 @@ two gates can run in one repository.
 For each shell command of the agent, the gate does these steps:
 
 1. It skips each command that is not a `git commit` or a `git push`. A
-   command without the words `git` and `commit` or `push` does not start
-   `cargo-fallow`, unless it has a `\u` escape or a `$` after `git`. The
+   command starts `cargo-fallow` only when it contains `git` followed by
+   `commit`, `push`, `$`, or a backtick, when it contains `$` or a backtick
+   followed by `commit` or `push`, or when it contains a `\u` escape. An
+   indirect command with neither `git` nor a literal `commit` or `push` word
+   (such as `$CMD $SUB`) is skipped by the fast pre-filter so ordinary shell
+   commands stay fast. The
    script looks for these words only after the `command` key of the payload,
    so the name of the session folder does not count. A description after the
    command counts. An

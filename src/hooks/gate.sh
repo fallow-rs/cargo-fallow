@@ -38,21 +38,23 @@ gate_skip() {
   exit 0
 }
 
-# The hook runs on each shell command. A command that holds no `git` word with
-# a later `commit`, `push` or expansion cannot be a git write, so the gate
-# stops here. The payload also holds the session folder, and a folder name such
-# as `github` holds `git`. So the gate reads only the text after the first
-# `"command"` key. The key of the shell command is never before that one, so
-# the text holds the complete command in each order of the fields. The cut is
-# slow for a key far into a large payload. When the first 4096 characters hold
-# no key, the gate reads the complete payload.
+# The hook runs on each shell command. A command without a `git` word and
+# without an expansion before `commit` or `push` does not start the runtime,
+# so the gate stops here. The payload also holds the session folder, and a
+# folder name such as `github` holds `git`. So the gate reads only the text
+# after the first `"command"` key. The key of the shell command is never
+# before that one, so the text holds the complete command in each order of the
+# fields. The cut is slow for a key far into a large payload. When the first
+# 4096 characters hold no key, the gate reads the complete payload.
 #
-# A text without `g`, `i` and `t` starts no process. An unquoted `git` with a
-# later `commit`, `push` or `$` passes directly. When quotes or backslashes
-# appear with `g`, `i` and `t`, `tr` drops the quote and escape characters, so
-# `g''it commit` still goes on. A pattern substitution of bash 3.2 takes
-# minutes on a large payload, so the gate does not use one. A JSON `\u` escape
-# can hide a word, so such a payload always goes on.
+# A text without `g`, `i` and `t` and without an expansion before `commit` or
+# `push` starts no process. An unquoted `git` with a later `commit`, `push`,
+# `$` or backtick, or a `$` or backtick before `commit` or `push`, passes
+# directly. When quotes or backslashes split one of those words, `tr` drops
+# the quote and escape characters, so `g''it commit` and `$CMD com''mit` still
+# go on. A pattern substitution of bash 3.2 takes minutes on a large payload,
+# so the gate does not use one. A JSON `\u` escape can hide a word, so such a
+# payload always goes on.
 KEY='"command"'
 TEXT="$INPUT"
 case "${INPUT:0:4096}" in
@@ -62,12 +64,12 @@ case "$INPUT" in
   *'\u'*) ;;
   *)
     case "$TEXT" in
-      *git*commit* | *git*push* | *git*'$'*) ;;
-      *g*i*t*)
+      *git*commit* | *git*push* | *git*'$'* | *git*'`'* | *'$'*commit* | *'$'*push* | *'`'*commit* | *'`'*push*) ;;
+      *g*i*t* | *'$'*c*o*m*m*i*t* | *'$'*p*u*s*h* | *'`'*c*o*m*m*i*t* | *'`'*p*u*s*h*)
         case "$TEXT" in
-          *"'"* | *'\'*)
+          *"'"* | *\\*)
             case "$(printf '%s' "$TEXT" | tr -d "'\"\\\\")" in
-              *git*commit* | *git*push* | *git*'$'*) ;;
+              *git*commit* | *git*push* | *git*'$'* | *git*'`'* | *'$'*commit* | *'$'*push* | *'`'*commit* | *'`'*push*) ;;
               *) gate_skip ;;
             esac
             ;;
@@ -116,9 +118,114 @@ if [ "$VERSION" = "$PROBE" ]; then
 else
   BELOW=0
 fi
+# Compares two unsigned decimal integers of arbitrary length.
+# Prints -1, 0 or 1 to the variable named by $3.
+cmp_uint() {
+  local a="$1" b="$2"
+  while [ "${#a}" -gt 1 ] && [ "${a#0}" != "$a" ]; do a="${a#0}"; done
+  while [ "${#b}" -gt 1 ] && [ "${b#0}" != "$b" ]; do b="${b#0}"; done
+  if [ "$a" = "$b" ]; then
+    CMP=0
+  elif [ "${#a}" -lt "${#b}" ]; then
+    CMP=-1
+  elif [ "${#a}" -gt "${#b}" ]; then
+    CMP=1
+  elif LC_ALL=C test "$a" '<' "$b"; then
+    CMP=-1
+  else
+    CMP=1
+  fi
+}
+
+# Splits a core version (1 to 3 dot-separated unsigned integers) into
+# CORE_A, CORE_B and CORE_C, filling missing minor or patch parts with 0.
+# Returns 1 when the core version is not valid.
+parse_core() {
+  local core="$1" rest=""
+  CORE_A="${core%%.*}"
+  if [ "$CORE_A" != "$core" ]; then
+    rest="${core#*.}"
+    CORE_B="${rest%%.*}"
+    if [ "$CORE_B" != "$rest" ]; then
+      CORE_C="${rest#*.}"
+    else
+      CORE_C="0"
+    fi
+  else
+    CORE_B="0"
+    CORE_C="0"
+  fi
+  local part
+  for part in "$CORE_A" "$CORE_B" "$CORE_C"; do
+    case "$part" in
+      '' | *[!0-9]*) return 1 ;;
+    esac
+  done
+  return 0
+}
+
+# Compares SemVer $1 against SemVer floor $2.
+# Returns 0 when $1 < $2, 1 when $1 >= $2, and 2 when the floor $2 is invalid.
+version_lt() {
+  local v1="${1%%+*}" v2="${2%%+*}"
+  local core1="${v1%%-*}" core2="${v2%%-*}"
+  local pre1="" pre2=""
+  [ "$core1" != "$v1" ] && pre1="${v1#*-}"
+  [ "$core2" != "$v2" ] && pre2="${v2#*-}"
+
+  local a1 a2 a3 b1 b2 b3
+  parse_core "$core2" || return 2
+  b1="$CORE_A"; b2="$CORE_B"; b3="$CORE_C"
+  parse_core "$core1" || return 0
+  a1="$CORE_A"; a2="$CORE_B"; a3="$CORE_C"
+
+  local i lhs rhs CMP=0
+  for i in 1 2 3; do
+    case "$i" in
+      1) lhs="$a1"; rhs="$b1" ;;
+      2) lhs="$a2"; rhs="$b2" ;;
+      3) lhs="$a3"; rhs="$b3" ;;
+    esac
+    cmp_uint "$lhs" "$rhs"
+    if [ "$CMP" -lt 0 ]; then return 0; fi
+    if [ "$CMP" -gt 0 ]; then return 1; fi
+  done
+
+  if [ -z "$pre1" ]; then return 1; fi
+  if [ -z "$pre2" ]; then return 0; fi
+
+  local p1="$pre1" p2="$pre2" id1 id2 num1 num2
+  while [ -n "$p1" ] && [ -n "$p2" ]; do
+    id1="${p1%%.*}"
+    id2="${p2%%.*}"
+    if [ "$id1" = "$p1" ]; then p1=""; else p1="${p1#*.}"; fi
+    if [ "$id2" = "$p2" ]; then p2=""; else p2="${p2#*.}"; fi
+    [ "$id1" = "$id2" ] && continue
+    num1=1
+    case "$id1" in '' | *[!0-9]*) num1=0 ;; esac
+    num2=1
+    case "$id2" in '' | *[!0-9]*) num2=0 ;; esac
+    if [ "$num1" -eq 1 ] && [ "$num2" -eq 1 ]; then
+      cmp_uint "$id1" "$id2"
+      [ "$CMP" -lt 0 ]
+      return $?
+    fi
+    if [ "$num1" -eq 1 ]; then return 0; fi
+    if [ "$num2" -eq 1 ]; then return 1; fi
+    LC_ALL=C test "$id1" '<' "$id2"
+    return $?
+  done
+  [ -z "$p1" ] && [ -n "$p2" ]
+}
+
 if [ -n "$MIN_VERSION" ] && [ "$BELOW" -eq 0 ] && [ "$VERSION" != "$MIN_VERSION" ]; then
-  LOWER="$(printf '%s\n%s\n' "$MIN_VERSION" "$VERSION" | sort -V | head -n 1)"
-  [ "$LOWER" = "$MIN_VERSION" ] || BELOW=1
+  V_STATUS=0
+  version_lt "$VERSION" "$MIN_VERSION" || V_STATUS=$?
+  if [ "$V_STATUS" -eq 0 ]; then
+    BELOW=1
+  elif [ "$V_STATUS" -eq 2 ]; then
+    echo "cargo-fallow-gate: invalid CARGO_FALLOW_GATE_MIN_VERSION ($MIN_VERSION), skipping the version check." >&2
+  fi
 fi
 if [ "$BELOW" -eq 1 ]; then
   {

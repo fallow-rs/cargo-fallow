@@ -305,9 +305,17 @@ fn boundary_thread(run: &ResolvedRun<'_>, share_graph: bool) -> Result<Boundarie
     } = run;
     let source_reader =
         |path: &str, edition: Edition, take_heavy: bool| read_source_file(run, path, edition, take_heavy);
+    let code_lookup = |path: &str| {
+        let entry = run.files.loaded(path)?;
+        entry.as_ref().as_ref().ok()?.code.as_ref().map(Arc::clone)
+    };
+    let readers = boundaries::SourceReaders {
+        files: &source_reader,
+        code: &code_lookup,
+    };
     if share_graph {
         let settings = boundaries::settings(workspace)?;
-        let text = boundaries::text_part(workspace, &settings, *progress, &source_reader)?;
+        let text = boundaries::text_part(workspace, &settings, *progress, &readers)?;
         Ok(Boundaries::Text(Box::new(settings), text))
     } else {
         let enforced = run.enforces(RustGateName::BoundaryViolations);
@@ -318,7 +326,7 @@ fn boundary_thread(run: &ResolvedRun<'_>, share_graph: bool) -> Result<Boundarie
             scope,
             *progress,
             &|| session.graph(),
-            &source_reader,
+            &readers,
         )
         .map(|section| Boundaries::Done(Box::new(section)))
     }
@@ -435,7 +443,6 @@ pub fn target_roots<'a>(
 }
 
 /// What one parse of one file gives to the checks of a run.
-#[expect(dead_code, reason = "checks read these fields through the source set")]
 pub struct FileData {
     /// The result of the parse. `Parsed` also for a file that got no parse.
     pub outcome: ParseOutcome,

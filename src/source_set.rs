@@ -64,6 +64,30 @@ impl<T> SourceSet<T> {
         Arc::clone(slot.get_or_init(|| Arc::new(self.load(path, edition))))
     }
 
+    /// Returns the loaded data of `path` in any edition when the set already
+    /// loaded it with no failure. Starts no read or parse.
+    pub fn loaded(&self, path: &str) -> Option<Arc<Result<T, Failure>>> {
+        let slots: Vec<Slot<T>> = {
+            let entries = self
+                .entries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            entries
+                .range((path.to_owned(), Edition::Edition2015)..)
+                .take_while(|((entry_path, _), _)| entry_path == path)
+                .map(|(_, slot)| Arc::clone(slot))
+                .collect()
+        };
+        for slot in slots {
+            if let Some(entry) = slot.get()
+                && entry.is_ok()
+            {
+                return Some(Arc::clone(entry));
+            }
+        }
+        None
+    }
+
     fn load(&self, path: &str, edition: Edition) -> Result<T, Failure> {
         work::count(Work::FilesRead);
         let source = fs::read_to_string(self.root.join(path))

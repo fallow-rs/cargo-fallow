@@ -1,0 +1,9 @@
+## cargo fallow dupes: no issues found
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `duplication-findings` | pass | yes |
+
+### dupes (0)
+
+No issues.

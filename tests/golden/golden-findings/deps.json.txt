@@ -1,0 +1,74 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "deps",
+  "language": "rust",
+  "members": 3,
+  "total_issues": 3,
+  "findings": [
+    {
+      "rule": "unused-dependency",
+      "severity": "error",
+      "package": "app",
+      "manifest_path": "crates/app/Cargo.toml",
+      "line": 8,
+      "section": "dependencies",
+      "dependency": "core",
+      "actions": [
+        {
+          "type": "remove-dependency",
+          "auto_fixable": true,
+          "description": "Remove `core` from [dependencies].",
+          "file": "crates/app/Cargo.toml",
+          "line": 8
+        }
+      ]
+    },
+    {
+      "rule": "unused-dev-dependency",
+      "severity": "error",
+      "package": "core",
+      "manifest_path": "crates/core/Cargo.toml",
+      "line": 8,
+      "section": "dev-dependencies",
+      "dependency": "app",
+      "actions": [
+        {
+          "type": "remove-dependency",
+          "auto_fixable": true,
+          "description": "Remove `app` from [dev-dependencies].",
+          "file": "crates/core/Cargo.toml",
+          "line": 8
+        }
+      ]
+    },
+    {
+      "rule": "unused-dependency",
+      "severity": "error",
+      "package": "process",
+      "manifest_path": "crates/process/Cargo.toml",
+      "line": 8,
+      "section": "dependencies",
+      "dependency": "core",
+      "actions": [
+        {
+          "type": "remove-dependency",
+          "auto_fixable": true,
+          "description": "Remove `core` from [dependencies].",
+          "file": "crates/process/Cargo.toml",
+          "line": 8
+        }
+      ]
+    }
+  ],
+  "gate_outcomes": {
+    "error-severity-findings": {
+      "status": "fail",
+      "enforced": true,
+      "observed": 3.0,
+      "threshold_label": "error"
+    }
+  },
+  "suppressed": 0
+}

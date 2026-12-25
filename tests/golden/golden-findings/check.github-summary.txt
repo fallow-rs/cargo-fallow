@@ -1,0 +1,37 @@
+### cargo fallow check
+
+18 issues, exit code 1.
+
+| Gate | Status | Enforced | Observed |
+| --- | --- | --- | --- |
+| `boundary-violations` | fail | yes | 4 |
+| `duplication-findings` | fail | yes | 2 |
+| `error-severity-findings` | fail | yes | 3 |
+| `file-growth` | skipped | no |  |
+| `health-findings` | fail | yes | 1 |
+| `parse-error` | pass | yes | 0 |
+| `unused-files` | fail | yes | 1 |
+| `visibility-findings` | fail | yes | 5 |
+
+#### Findings
+
+| Location | Rule | Message |
+| --- | --- | --- |
+| `crates/app/Cargo.toml:8` | `unused-dependency` | Remove `core` from \[dependencies\]. |
+| `crates/core/Cargo.toml:8` | `unused-dev-dependency` | Remove `app` from \[dev-dependencies\]. |
+| `crates/process/Cargo.toml:8` | `unused-dependency` | Remove `core` from \[dependencies\]. |
+| `crates/app/src/orphan.rs:1` | `unused-file` | No target compiles this file. No `mod` item, `#[path]` attribute or `include!` call reaches it. |
+| `crates/app/src/lib.rs:7` | `dead-public` | No code reaches the function `spawn`. Remove it when no code needs it. |
+| `crates/core/src/lib.rs:4` | `dead-public` | No code reaches the function `branchy`. Remove it when no code needs it. |
+| `crates/core/src/lib.rs:22` | `dead-public` | No code reaches the function `quiet`. Remove it when no code needs it. |
+| `crates/core/src/lib.rs:40` | `dead-public` | No code reaches the function `shared_sum`. Remove it when no code needs it. |
+| `crates/process/src/lib.rs:4` | `dead-public` | No code reaches the function `shared_sum`. Remove it when no code needs it. |
+| `crates/process/Cargo.toml:8` | `process-stays-a-leaf` | process must not depend on workspace crate core |
+| `crates/app/src/lib.rs:9` | `process-tree-in-process` | crates/app/src/lib.rs contains process\_group(0), which belongs to process |
+| `crates/app/src/render.rs:1` | `render-does-not-run` | crate::render must not use crate::engine::run |
+| `crates/app/src/render.rs:6` | `render-does-not-run` | crate::render must not use crate::engine::stop |
+| `crates/core/src/lib.rs:4` | `complexity` | `branchy` has cyclomatic complexity 7 and cognitive complexity 10. |
+| `crates/core/src/lib.rs:4` | `code-duplication` | Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances. |
+| `crates/core/src/lib.rs:22` | `code-duplication` | Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances. |
+| `crates/core/src/lib.rs:40` | `code-duplication` | Clone dup:547bc167: 9 lines, 57 tokens, 2 instances. |
+| `crates/process/src/lib.rs:4` | `code-duplication` | Clone dup:547bc167: 9 lines, 57 tokens, 2 instances. |

@@ -1,0 +1,14 @@
+## cargo fallow dupes: 4 issues
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `duplication-findings` | **fail** | yes |
+
+### dupes (4)
+
+| Location | Rule | Message |
+| --- | --- | --- |
+| `crates/core/src/lib.rs:4` | `code-duplication` | Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances. |
+| `crates/core/src/lib.rs:22` | `code-duplication` | Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances. |
+| `crates/core/src/lib.rs:40` | `code-duplication` | Clone dup:547bc167: 9 lines, 57 tokens, 2 instances. |
+| `crates/process/src/lib.rs:4` | `code-duplication` | Clone dup:547bc167: 9 lines, 57 tokens, 2 instances. |

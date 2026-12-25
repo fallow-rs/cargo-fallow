@@ -1,0 +1,6 @@
+Baseline: `fallow-baseline.json`, 2 findings left out, 0 stale
+cargo fallow dupes: 5 files, 0 clone groups, 54 of 88 lines duplicated (61.36%)
+No clone group to report: the scope, the baseline or an `off` rule hides each group
+Gates:
+  duplication-findings: pass, not enforced
+  stale-baseline: pass

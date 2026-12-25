@@ -1,0 +1,27 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "complexity",
+  "language": "rust",
+  "summary": {
+    "files": 3,
+    "functions": 3,
+    "max_cyclomatic": 20,
+    "max_cognitive": 15,
+    "suppressed": 0,
+    "generated_files": 0,
+    "skipped_files": []
+  },
+  "total_issues": 0,
+  "findings": [],
+  "gate_outcomes": {
+    "health-findings": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
+      "threshold": 0.0
+    }
+  },
+  "suppressed": 0
+}

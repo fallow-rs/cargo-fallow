@@ -1,0 +1,4 @@
+cargo fallow files: 3 packages, 6 files in the target folders, 1 unused
+  unused-file: crates/app/src/orphan.rs
+Gates:
+  unused-files: fail

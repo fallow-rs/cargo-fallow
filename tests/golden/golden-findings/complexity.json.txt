@@ -1,0 +1,54 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "complexity",
+  "language": "rust",
+  "summary": {
+    "files": 5,
+    "functions": 9,
+    "max_cyclomatic": 5,
+    "max_cognitive": 5,
+    "suppressed": 1,
+    "generated_files": 0,
+    "skipped_files": []
+  },
+  "total_issues": 1,
+  "findings": [
+    {
+      "path": "crates/core/src/lib.rs",
+      "name": "branchy",
+      "line": 4,
+      "col": 8,
+      "cyclomatic": 7,
+      "cognitive": 10,
+      "line_count": 16,
+      "param_count": 2,
+      "exceeded": "both",
+      "severity": "moderate",
+      "actions": [
+        {
+          "type": "refactor-function",
+          "auto_fixable": false,
+          "description": "Split `branchy` into smaller functions (cyclomatic 7, cognitive 10)"
+        },
+        {
+          "type": "suppress-line",
+          "auto_fixable": false,
+          "description": "Suppress with an inline comment",
+          "comment": "// fallow-ignore-next-line complexity",
+          "placement": "above-function-declaration"
+        }
+      ]
+    }
+  ],
+  "gate_outcomes": {
+    "health-findings": {
+      "status": "fail",
+      "enforced": true,
+      "observed": 1.0,
+      "threshold": 0.0
+    }
+  },
+  "suppressed": 1
+}

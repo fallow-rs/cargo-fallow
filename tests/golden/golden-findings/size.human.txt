@@ -1,0 +1,10 @@
+cargo fallow size: 5 files, limits 40 lines for a file and 10 for a function
+Growth rule: 6 changed files against HEAD
+  crates/core/src/lib.rs: new file with 48 lines. The limit for a new file is 40 lines.
+Files over the limit: 1
+  crates/core/src/lib.rs (48 lines)
+Functions over the limit: 2
+  crates/core/src/lib.rs:4 branchy (16 lines)
+  crates/core/src/lib.rs:22 quiet (16 lines)
+Gates:
+  file-growth: fail

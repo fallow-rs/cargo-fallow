@@ -1,0 +1,2 @@
+::error file=crates/process/src/lib.rs,line=14,col=8,title=cargo-fallow dead-public::No code reaches the function `fresh`. Remove it when no code needs it.
+::warning file=crates/app/src/engine.rs,line=1,col=1,title=cargo-fallow stale-suppression::The suppression of `visibility` hides no finding.

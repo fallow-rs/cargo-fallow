@@ -1,0 +1,53 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "size",
+  "language": "rust",
+  "summary": {
+    "max_file_lines": 40,
+    "max_function_lines": 10,
+    "compared_with": null,
+    "checked_changes": 0,
+    "files": 5,
+    "large_files": [
+      {
+        "path": "crates/core/src/lib.rs",
+        "lines": 48
+      }
+    ],
+    "large_functions": [
+      {
+        "path": "crates/core/src/lib.rs",
+        "name": "branchy",
+        "line": 4,
+        "line_count": 16
+      },
+      {
+        "path": "crates/core/src/lib.rs",
+        "name": "quiet",
+        "line": 22,
+        "line_count": 16
+      }
+    ],
+    "skipped_files": []
+  },
+  "total_issues": 0,
+  "findings": [],
+  "gate_outcomes": {
+    "file-growth": {
+      "status": "skipped",
+      "enforced": false
+    },
+    "stale-baseline": {
+      "status": "skipped",
+      "enforced": true
+    }
+  },
+  "suppressed": 0,
+  "baseline": {
+    "path": "fallow-baseline.json",
+    "matched": 0,
+    "stale": []
+  }
+}

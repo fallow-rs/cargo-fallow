@@ -1,0 +1,35 @@
+[
+  {
+    "type": "issue",
+    "check_name": "fallow/dead-public",
+    "description": "No code reaches the function `fresh`. Remove it when no code needs it.",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "minor",
+    "fingerprint": "faa1828b939013b7",
+    "location": {
+      "path": "crates/process/src/lib.rs",
+      "lines": {
+        "begin": 14,
+        "end": 14
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/stale-suppression",
+    "description": "The suppression of `visibility` hides no finding.",
+    "categories": [
+      "Clarity"
+    ],
+    "severity": "minor",
+    "fingerprint": "bb808c20d986882d",
+    "location": {
+      "path": "crates/app/src/engine.rs",
+      "lines": {
+        "begin": 1
+      }
+    }
+  }
+]

@@ -1,0 +1,11 @@
+Baseline: `fallow-baseline.json`, 0 findings left out, 0 stale
+cargo fallow size: 5 files, limits 40 lines for a file and 10 for a function
+Growth rule: not run. Add `--base <ref>` or `--staged` to `cargo fallow size` or `cargo fallow check`.
+Files over the limit: 1
+  crates/core/src/lib.rs (48 lines)
+Functions over the limit: 2
+  crates/core/src/lib.rs:4 branchy (16 lines)
+  crates/core/src/lib.rs:22 quiet (16 lines)
+Gates:
+  file-growth: skipped, not enforced
+  stale-baseline: skipped

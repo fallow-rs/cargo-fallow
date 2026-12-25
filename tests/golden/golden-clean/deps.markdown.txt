@@ -1,0 +1,9 @@
+## cargo fallow deps: no issues found
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `error-severity-findings` | pass | yes |
+
+### deps (0)
+
+No issues.

@@ -1,0 +1,6 @@
+Baseline: `fallow-baseline.json`, 1 finding left out, 0 stale
+cargo fallow complexity: 5 files, 10 functions, limits cyclomatic 5 and cognitive 5
+No function is over a limit
+Gates:
+  health-findings: pass, not enforced
+  stale-baseline: pass

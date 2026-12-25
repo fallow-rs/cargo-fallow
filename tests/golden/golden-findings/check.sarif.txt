@@ -1,0 +1,555 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "cargo-fallow",
+          "version": "[VERSION]",
+          "informationUri": "https://github.com/fallow-rs/cargo-fallow",
+          "rules": [
+            {
+              "id": "unused-dependency",
+              "shortDescription": {
+                "text": "A [dependencies] entry that no code of the package uses."
+              }
+            },
+            {
+              "id": "unused-dev-dependency",
+              "shortDescription": {
+                "text": "A [dev-dependencies] entry that no test, bench or example uses."
+              }
+            },
+            {
+              "id": "unused-file",
+              "shortDescription": {
+                "text": "No target compiles the file."
+              }
+            },
+            {
+              "id": "dead-public",
+              "shortDescription": {
+                "text": "A `pub` item that no code reaches."
+              }
+            },
+            {
+              "id": "process-stays-a-leaf",
+              "shortDescription": {
+                "text": "A workspace crate depends on a crate that a rule denies."
+              }
+            },
+            {
+              "id": "process-tree-in-process",
+              "shortDescription": {
+                "text": "A file contains a pattern that a rule denies."
+              }
+            },
+            {
+              "id": "render-does-not-run",
+              "shortDescription": {
+                "text": "A module uses a module that a rule denies."
+              }
+            },
+            {
+              "id": "complexity",
+              "shortDescription": {
+                "text": "A function is over the cyclomatic or the cognitive complexity limit."
+              }
+            },
+            {
+              "id": "code-duplication",
+              "shortDescription": {
+                "text": "A block of code has a copy in the workspace."
+              }
+            }
+          ]
+        }
+      },
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": [
+            {
+              "level": "error",
+              "message": {
+                "text": "The `error-severity-findings` gate failed (enforced)."
+              },
+              "descriptor": {
+                "id": "error-severity-findings"
+              }
+            },
+            {
+              "level": "error",
+              "message": {
+                "text": "The `unused-files` gate failed (enforced)."
+              },
+              "descriptor": {
+                "id": "unused-files"
+              }
+            },
+            {
+              "level": "error",
+              "message": {
+                "text": "The `visibility-findings` gate failed (enforced)."
+              },
+              "descriptor": {
+                "id": "visibility-findings"
+              }
+            },
+            {
+              "level": "error",
+              "message": {
+                "text": "The `boundary-violations` gate failed (enforced)."
+              },
+              "descriptor": {
+                "id": "boundary-violations"
+              }
+            },
+            {
+              "level": "error",
+              "message": {
+                "text": "The `health-findings` gate failed (enforced)."
+              },
+              "descriptor": {
+                "id": "health-findings"
+              }
+            },
+            {
+              "level": "error",
+              "message": {
+                "text": "The `duplication-findings` gate failed (enforced)."
+              },
+              "descriptor": {
+                "id": "duplication-findings"
+              }
+            }
+          ]
+        }
+      ],
+      "results": [
+        {
+          "ruleId": "unused-dependency",
+          "level": "error",
+          "message": {
+            "text": "Remove `core` from [dependencies]."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/app/Cargo.toml"
+                },
+                "region": {
+                  "startLine": 8
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "unused-dev-dependency",
+          "level": "error",
+          "message": {
+            "text": "Remove `app` from [dev-dependencies]."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/core/Cargo.toml"
+                },
+                "region": {
+                  "startLine": 8
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "unused-dependency",
+          "level": "error",
+          "message": {
+            "text": "Remove `core` from [dependencies]."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/process/Cargo.toml"
+                },
+                "region": {
+                  "startLine": 8
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "unused-file",
+          "level": "error",
+          "message": {
+            "text": "No target compiles this file. No `mod` item, `#[path]` attribute or `include!` call reaches it."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/app/src/orphan.rs"
+                },
+                "region": {
+                  "startLine": 1,
+                  "startColumn": 1
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "dead-public",
+          "level": "error",
+          "message": {
+            "text": "No code reaches the function `spawn`. Remove it when no code needs it."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/app/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 7,
+                  "startColumn": 8
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "dead-public",
+          "level": "error",
+          "message": {
+            "text": "No code reaches the function `branchy`. Remove it when no code needs it."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/core/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 4,
+                  "startColumn": 8
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "dead-public",
+          "level": "error",
+          "message": {
+            "text": "No code reaches the function `quiet`. Remove it when no code needs it."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/core/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 22,
+                  "startColumn": 8
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "dead-public",
+          "level": "error",
+          "message": {
+            "text": "No code reaches the function `shared_sum`. Remove it when no code needs it."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/core/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 40,
+                  "startColumn": 8
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "dead-public",
+          "level": "error",
+          "message": {
+            "text": "No code reaches the function `shared_sum`. Remove it when no code needs it."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/process/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 4,
+                  "startColumn": 8
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "process-stays-a-leaf",
+          "level": "error",
+          "message": {
+            "text": "process must not depend on workspace crate core"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/process/Cargo.toml"
+                },
+                "region": {
+                  "startLine": 8,
+                  "startColumn": 1
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "process-tree-in-process",
+          "level": "error",
+          "message": {
+            "text": "crates/app/src/lib.rs contains process_group(0), which belongs to process"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/app/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 9,
+                  "startColumn": 13
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "render-does-not-run",
+          "level": "error",
+          "message": {
+            "text": "crate::render must not use crate::engine::run"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/app/src/render.rs"
+                },
+                "region": {
+                  "startLine": 1,
+                  "startColumn": 5
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "render-does-not-run",
+          "level": "error",
+          "message": {
+            "text": "crate::render must not use crate::engine::stop"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/app/src/render.rs"
+                },
+                "region": {
+                  "startLine": 6,
+                  "startColumn": 5
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "complexity",
+          "level": "error",
+          "message": {
+            "text": "`branchy` has cyclomatic complexity 7 and cognitive complexity 10."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/core/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 4,
+                  "startColumn": 8
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "code-duplication",
+          "level": "error",
+          "message": {
+            "text": "Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/core/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 4,
+                  "startColumn": 15,
+                  "endLine": 22
+                }
+              }
+            }
+          ],
+          "relatedLocations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/core/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 22,
+                  "startColumn": 13,
+                  "endLine": 40
+                }
+              },
+              "id": 0
+            }
+          ]
+        },
+        {
+          "ruleId": "code-duplication",
+          "level": "error",
+          "message": {
+            "text": "Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/core/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 22,
+                  "startColumn": 13,
+                  "endLine": 40
+                }
+              }
+            }
+          ],
+          "relatedLocations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/core/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 4,
+                  "startColumn": 15,
+                  "endLine": 22
+                }
+              },
+              "id": 0
+            }
+          ]
+        },
+        {
+          "ruleId": "code-duplication",
+          "level": "error",
+          "message": {
+            "text": "Clone dup:547bc167: 9 lines, 57 tokens, 2 instances."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/core/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 40,
+                  "startColumn": 1,
+                  "endLine": 48
+                }
+              }
+            }
+          ],
+          "relatedLocations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/process/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 4,
+                  "startColumn": 1,
+                  "endLine": 12
+                }
+              },
+              "id": 0
+            }
+          ]
+        },
+        {
+          "ruleId": "code-duplication",
+          "level": "error",
+          "message": {
+            "text": "Clone dup:547bc167: 9 lines, 57 tokens, 2 instances."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/process/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 4,
+                  "startColumn": 1,
+                  "endLine": 12
+                }
+              }
+            }
+          ],
+          "relatedLocations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/core/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 40,
+                  "startColumn": 1,
+                  "endLine": 48
+                }
+              },
+              "id": 0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

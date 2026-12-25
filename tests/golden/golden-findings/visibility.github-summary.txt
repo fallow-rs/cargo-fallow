@@ -1,0 +1,17 @@
+### cargo fallow visibility
+
+5 issues, exit code 1.
+
+| Gate | Status | Enforced | Observed |
+| --- | --- | --- | --- |
+| `visibility-findings` | fail | yes | 5 |
+
+#### Findings
+
+| Location | Rule | Message |
+| --- | --- | --- |
+| `crates/app/src/lib.rs:7` | `dead-public` | No code reaches the function `spawn`. Remove it when no code needs it. |
+| `crates/core/src/lib.rs:4` | `dead-public` | No code reaches the function `branchy`. Remove it when no code needs it. |
+| `crates/core/src/lib.rs:22` | `dead-public` | No code reaches the function `quiet`. Remove it when no code needs it. |
+| `crates/core/src/lib.rs:40` | `dead-public` | No code reaches the function `shared_sum`. Remove it when no code needs it. |
+| `crates/process/src/lib.rs:4` | `dead-public` | No code reaches the function `shared_sum`. Remove it when no code needs it. |

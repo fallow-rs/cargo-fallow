@@ -1,0 +1,80 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "visibility",
+  "language": "rust",
+  "mode": "fast",
+  "total_issues": 0,
+  "summary": {
+    "dead_public": 0,
+    "unnecessary_public": 0,
+    "unnecessary_restricted_visibility": 0,
+    "undecided": 0,
+    "held": 0
+  },
+  "gate_outcomes": {
+    "visibility-findings": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
+      "threshold": 0.0
+    }
+  },
+  "precise": null,
+  "graph": {
+    "crates": 3,
+    "modules": 3,
+    "items": 3,
+    "files": 3,
+    "skipped_files": [],
+    "gaps": [],
+    "unreached_files": 0
+  },
+  "crates": [
+    {
+      "package": "alpha-lib",
+      "name": "alpha_lib",
+      "kind": "lib",
+      "production": false,
+      "features": [],
+      "required_features": [],
+      "externs": []
+    },
+    {
+      "package": "zeta-cli",
+      "name": "zeta_cli",
+      "kind": "bin",
+      "production": true,
+      "features": [],
+      "required_features": [],
+      "externs": [
+        {
+          "name": "alpha_lib",
+          "workspace_crate": "alpha_lib",
+          "platform": null,
+          "optional": false
+        }
+      ]
+    },
+    {
+      "package": "zeta-cli",
+      "name": "smoke",
+      "kind": "test",
+      "production": false,
+      "features": [],
+      "required_features": [],
+      "externs": [
+        {
+          "name": "alpha_lib",
+          "workspace_crate": "alpha_lib",
+          "platform": null,
+          "optional": false
+        }
+      ]
+    }
+  ],
+  "findings": [],
+  "undecided": [],
+  "suppressed": 0
+}

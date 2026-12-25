@@ -6,4 +6,6 @@ extend-exclude = [
     "tests/fixtures/",
     # Finding ids and paths of other projects.
     "tests/corpus/verdicts.json",
+    # Finding ids in the expected output of the golden test.
+    "tests/golden/",
 ]

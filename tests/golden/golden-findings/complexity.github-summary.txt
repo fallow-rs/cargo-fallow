@@ -1,0 +1,13 @@
+### cargo fallow complexity
+
+1 issue, exit code 1.
+
+| Gate | Status | Enforced | Observed |
+| --- | --- | --- | --- |
+| `health-findings` | fail | yes | 1 |
+
+#### Findings
+
+| Location | Rule | Message |
+| --- | --- | --- |
+| `crates/core/src/lib.rs:4` | `complexity` | `branchy` has cyclomatic complexity 7 and cognitive complexity 10. |

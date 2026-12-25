@@ -1,0 +1,13 @@
+### cargo fallow size
+
+1 issue, exit code 1.
+
+| Gate | Status | Enforced | Observed |
+| --- | --- | --- | --- |
+| `file-growth` | fail | yes | 1 |
+
+#### Findings
+
+| Location | Rule | Message |
+| --- | --- | --- |
+| `crates/core/src/lib.rs:1` | `new-large-file` | crates/core/src/lib.rs: new file with 48 lines. The limit for a new file is 40 lines. |

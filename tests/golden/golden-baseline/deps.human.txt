@@ -1,0 +1,7 @@
+Baseline: `fallow-baseline.json`, 3 findings left out, 0 stale
+cargo fallow deps: 3 members
+No issues found
+
+Gates:
+  error-severity-findings: pass, not enforced
+  stale-baseline: pass

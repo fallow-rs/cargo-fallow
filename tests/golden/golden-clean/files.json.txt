@@ -1,0 +1,24 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "files",
+  "language": "rust",
+  "summary": {
+    "packages": 2,
+    "files": 3,
+    "reached_files": 3,
+    "skipped_packages": []
+  },
+  "total_issues": 0,
+  "findings": [],
+  "gate_outcomes": {
+    "unused-files": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
+      "threshold": 0.0
+    }
+  },
+  "suppressed": 0
+}

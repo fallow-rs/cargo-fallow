@@ -1,0 +1,18 @@
+::error file=crates/app/Cargo.toml,line=8,title=cargo-fallow unused-dependency::Remove `core` from [dependencies].
+::error file=crates/core/Cargo.toml,line=8,title=cargo-fallow unused-dev-dependency::Remove `app` from [dev-dependencies].
+::error file=crates/process/Cargo.toml,line=8,title=cargo-fallow unused-dependency::Remove `core` from [dependencies].
+::error file=crates/app/src/orphan.rs,line=1,col=1,title=cargo-fallow unused-file::No target compiles this file. No `mod` item, `#[path]` attribute or `include!` call reaches it.
+::error file=crates/app/src/lib.rs,line=7,col=8,title=cargo-fallow dead-public::No code reaches the function `spawn`. Remove it when no code needs it.
+::error file=crates/core/src/lib.rs,line=4,col=8,title=cargo-fallow dead-public::No code reaches the function `branchy`. Remove it when no code needs it.
+::error file=crates/core/src/lib.rs,line=22,col=8,title=cargo-fallow dead-public::No code reaches the function `quiet`. Remove it when no code needs it.
+::error file=crates/core/src/lib.rs,line=40,col=8,title=cargo-fallow dead-public::No code reaches the function `shared_sum`. Remove it when no code needs it.
+::error file=crates/process/src/lib.rs,line=4,col=8,title=cargo-fallow dead-public::No code reaches the function `shared_sum`. Remove it when no code needs it.
+::error file=crates/process/Cargo.toml,line=8,col=1,title=cargo-fallow process-stays-a-leaf::process must not depend on workspace crate core
+::error file=crates/app/src/lib.rs,line=9,col=13,title=cargo-fallow process-tree-in-process::crates/app/src/lib.rs contains process_group(0), which belongs to process
+::error file=crates/app/src/render.rs,line=1,col=5,title=cargo-fallow render-does-not-run::crate::render must not use crate::engine::run
+::error file=crates/app/src/render.rs,line=6,col=5,title=cargo-fallow render-does-not-run::crate::render must not use crate::engine::stop
+::error file=crates/core/src/lib.rs,line=4,col=8,title=cargo-fallow complexity::`branchy` has cyclomatic complexity 7 and cognitive complexity 10.
+::error file=crates/core/src/lib.rs,line=4,col=15,endLine=22,title=cargo-fallow code-duplication::Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances.
+::error file=crates/core/src/lib.rs,line=22,col=13,endLine=40,title=cargo-fallow code-duplication::Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances.
+::error file=crates/core/src/lib.rs,line=40,col=1,endLine=48,title=cargo-fallow code-duplication::Clone dup:547bc167: 9 lines, 57 tokens, 2 instances.
+::error file=crates/process/src/lib.rs,line=4,col=1,endLine=12,title=cargo-fallow code-duplication::Clone dup:547bc167: 9 lines, 57 tokens, 2 instances.

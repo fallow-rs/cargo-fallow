@@ -1,0 +1,9 @@
+## cargo fallow files: no issues found
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `unused-files` | pass | yes |
+
+### files (0)
+
+No issues.

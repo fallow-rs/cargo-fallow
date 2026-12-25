@@ -1,0 +1,13 @@
+### cargo fallow files
+
+1 issue, exit code 1.
+
+| Gate | Status | Enforced | Observed |
+| --- | --- | --- | --- |
+| `unused-files` | fail | yes | 1 |
+
+#### Findings
+
+| Location | Rule | Message |
+| --- | --- | --- |
+| `crates/app/src/orphan.rs:1` | `unused-file` | No target compiles this file. No `mod` item, `#[path]` attribute or `include!` call reaches it. |

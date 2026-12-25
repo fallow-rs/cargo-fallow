@@ -1,0 +1,7 @@
+Baseline: `fallow-baseline.json`, 0 findings left out, 1 stale
+The `stale-baseline` gate fails: remove the stale entries with `--save-baseline`.
+cargo fallow files: 3 packages, 5 files in the target folders, 0 unused
+No unused files
+Gates:
+  unused-files: pass, not enforced
+  stale-baseline: fail

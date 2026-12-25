@@ -1,0 +1,8 @@
+### cargo fallow complexity
+
+0 issues, exit code 0.
+
+| Gate | Status | Enforced | Observed |
+| --- | --- | --- | --- |
+| `health-findings` | pass | no | 0 |
+| `stale-baseline` | pass | yes | 0 |

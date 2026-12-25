@@ -1,0 +1,9 @@
+## cargo fallow visibility: no issues found
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `visibility-findings` | pass | yes |
+
+### visibility (0)
+
+No issues.

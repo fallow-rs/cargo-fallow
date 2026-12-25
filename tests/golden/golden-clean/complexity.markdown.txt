@@ -1,0 +1,9 @@
+## cargo fallow complexity: no issues found
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `health-findings` | pass | yes |
+
+### complexity (0)
+
+No issues.

@@ -1,0 +1,87 @@
+[
+  {
+    "type": "issue",
+    "check_name": "fallow/dead-public",
+    "description": "No code reaches the function `spawn`. Remove it when no code needs it.",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "minor",
+    "fingerprint": "66b3425eedffedea",
+    "location": {
+      "path": "crates/app/src/lib.rs",
+      "lines": {
+        "begin": 7,
+        "end": 10
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/dead-public",
+    "description": "No code reaches the function `branchy`. Remove it when no code needs it.",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "minor",
+    "fingerprint": "3421ce2da3156908",
+    "location": {
+      "path": "crates/core/src/lib.rs",
+      "lines": {
+        "begin": 4,
+        "end": 19
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/dead-public",
+    "description": "No code reaches the function `quiet`. Remove it when no code needs it.",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "minor",
+    "fingerprint": "68badde6f4cd1cef",
+    "location": {
+      "path": "crates/core/src/lib.rs",
+      "lines": {
+        "begin": 22,
+        "end": 37
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/dead-public",
+    "description": "No code reaches the function `shared_sum`. Remove it when no code needs it.",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "minor",
+    "fingerprint": "071cb6e4a9d4f9c4",
+    "location": {
+      "path": "crates/core/src/lib.rs",
+      "lines": {
+        "begin": 40,
+        "end": 48
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/dead-public",
+    "description": "No code reaches the function `shared_sum`. Remove it when no code needs it.",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "minor",
+    "fingerprint": "de48ac716e8f4f70",
+    "location": {
+      "path": "crates/process/src/lib.rs",
+      "lines": {
+        "begin": 4,
+        "end": 12
+      }
+    }
+  }
+]

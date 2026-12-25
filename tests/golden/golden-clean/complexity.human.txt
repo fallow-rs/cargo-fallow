@@ -1,0 +1,4 @@
+cargo fallow complexity: 3 files, 3 functions, limits cyclomatic 20 and cognitive 15
+No function is over a limit
+Gates:
+  health-findings: pass

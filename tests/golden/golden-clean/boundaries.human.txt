@@ -1,0 +1,4 @@
+cargo fallow boundaries: 0 rules, 1 workspace edge, 0 source files
+No rules. Add them to `[workspace.metadata.fallow.boundaries]`.
+Gates:
+  boundary-violations: pass

@@ -1,0 +1,15 @@
+### cargo fallow visibility
+
+1 issue, exit code 0.
+
+| Gate | Status | Enforced | Observed |
+| --- | --- | --- | --- |
+| `stale-baseline` | pass | yes | 0 |
+| `visibility-findings` | fail | no | 1 |
+
+#### Findings
+
+| Location | Rule | Message |
+| --- | --- | --- |
+| `crates/process/src/lib.rs:14` | `dead-public` | No code reaches the function `fresh`. Remove it when no code needs it. |
+| `crates/app/src/engine.rs:1` | `stale-suppression` | The suppression of `visibility` hides no finding. |

@@ -1,0 +1,106 @@
+[
+  {
+    "type": "issue",
+    "check_name": "fallow/code-duplication",
+    "description": "Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances.",
+    "categories": [
+      "Duplication"
+    ],
+    "severity": "minor",
+    "fingerprint": "4c9d46d02a52ded9",
+    "location": {
+      "path": "crates/core/src/lib.rs",
+      "lines": {
+        "begin": 4,
+        "end": 22
+      }
+    },
+    "other_locations": [
+      {
+        "path": "crates/core/src/lib.rs",
+        "lines": {
+          "begin": 22,
+          "end": 40
+        }
+      }
+    ]
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/code-duplication",
+    "description": "Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances.",
+    "categories": [
+      "Duplication"
+    ],
+    "severity": "minor",
+    "fingerprint": "729527b7e2850749",
+    "location": {
+      "path": "crates/core/src/lib.rs",
+      "lines": {
+        "begin": 22,
+        "end": 40
+      }
+    },
+    "other_locations": [
+      {
+        "path": "crates/core/src/lib.rs",
+        "lines": {
+          "begin": 4,
+          "end": 22
+        }
+      }
+    ]
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/code-duplication",
+    "description": "Clone dup:547bc167: 9 lines, 57 tokens, 2 instances.",
+    "categories": [
+      "Duplication"
+    ],
+    "severity": "minor",
+    "fingerprint": "09905f9b70c71bf5",
+    "location": {
+      "path": "crates/core/src/lib.rs",
+      "lines": {
+        "begin": 40,
+        "end": 48
+      }
+    },
+    "other_locations": [
+      {
+        "path": "crates/process/src/lib.rs",
+        "lines": {
+          "begin": 4,
+          "end": 12
+        }
+      }
+    ]
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/code-duplication",
+    "description": "Clone dup:547bc167: 9 lines, 57 tokens, 2 instances.",
+    "categories": [
+      "Duplication"
+    ],
+    "severity": "minor",
+    "fingerprint": "66f19a1ed89fa157",
+    "location": {
+      "path": "crates/process/src/lib.rs",
+      "lines": {
+        "begin": 4,
+        "end": 12
+      }
+    },
+    "other_locations": [
+      {
+        "path": "crates/core/src/lib.rs",
+        "lines": {
+          "begin": 40,
+          "end": 48
+        }
+      }
+    ]
+  }
+]

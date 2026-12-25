@@ -1,0 +1,7 @@
+### cargo fallow boundaries
+
+0 issues, exit code 0.
+
+| Gate | Status | Enforced | Observed |
+| --- | --- | --- | --- |
+| `boundary-violations` | pass | yes | 0 |

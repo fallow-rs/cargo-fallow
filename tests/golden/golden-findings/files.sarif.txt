@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "cargo-fallow",
+          "version": "[VERSION]",
+          "informationUri": "https://github.com/fallow-rs/cargo-fallow",
+          "rules": [
+            {
+              "id": "unused-file",
+              "shortDescription": {
+                "text": "No target compiles the file."
+              }
+            }
+          ]
+        }
+      },
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": [
+            {
+              "level": "error",
+              "message": {
+                "text": "The `unused-files` gate failed (enforced)."
+              },
+              "descriptor": {
+                "id": "unused-files"
+              }
+            }
+          ]
+        }
+      ],
+      "results": [
+        {
+          "ruleId": "unused-file",
+          "level": "error",
+          "message": {
+            "text": "No target compiles this file. No `mod` item, `#[path]` attribute or `include!` call reaches it."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/app/src/orphan.rs"
+                },
+                "region": {
+                  "startLine": 1,
+                  "startColumn": 1
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

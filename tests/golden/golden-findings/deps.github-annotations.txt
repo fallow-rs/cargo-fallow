@@ -1,0 +1,3 @@
+::error file=crates/app/Cargo.toml,line=8,title=cargo-fallow unused-dependency::Remove `core` from [dependencies].
+::error file=crates/core/Cargo.toml,line=8,title=cargo-fallow unused-dev-dependency::Remove `app` from [dev-dependencies].
+::error file=crates/process/Cargo.toml,line=8,title=cargo-fallow unused-dependency::Remove `core` from [dependencies].

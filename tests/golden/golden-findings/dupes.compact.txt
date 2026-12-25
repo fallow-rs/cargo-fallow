@@ -1,0 +1,4 @@
+crates/core/src/lib.rs:4:15: code-duplication: Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances.
+crates/core/src/lib.rs:22:13: code-duplication: Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances.
+crates/core/src/lib.rs:40:1: code-duplication: Clone dup:547bc167: 9 lines, 57 tokens, 2 instances.
+crates/process/src/lib.rs:4:1: code-duplication: Clone dup:547bc167: 9 lines, 57 tokens, 2 instances.

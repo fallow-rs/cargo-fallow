@@ -1,0 +1,38 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "files",
+  "language": "rust",
+  "summary": {
+    "packages": 3,
+    "files": 6,
+    "reached_files": 5,
+    "skipped_packages": []
+  },
+  "total_issues": 1,
+  "findings": [
+    {
+      "rule": "unused-file",
+      "package": "app",
+      "path": "crates/app/src/orphan.rs",
+      "message": "No target compiles this file. No `mod` item, `#[path]` attribute or `include!` call reaches it.",
+      "actions": [
+        {
+          "type": "delete-file",
+          "auto_fixable": false,
+          "description": "Delete the file, or declare it with a `mod` item"
+        }
+      ]
+    }
+  ],
+  "gate_outcomes": {
+    "unused-files": {
+      "status": "fail",
+      "enforced": true,
+      "observed": 1.0,
+      "threshold": 0.0
+    }
+  },
+  "suppressed": 0
+}

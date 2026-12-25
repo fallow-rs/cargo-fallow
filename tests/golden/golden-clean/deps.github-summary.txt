@@ -1,0 +1,7 @@
+### cargo fallow deps
+
+0 issues, exit code 0.
+
+| Gate | Status | Enforced | Observed |
+| --- | --- | --- | --- |
+| `error-severity-findings` | pass | yes | 0 |

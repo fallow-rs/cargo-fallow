@@ -1,0 +1,48 @@
+## cargo fallow check: 2 issues
+
+Baseline: `fallow-baseline.json`, 15 findings left out, 1 stale
+
+Health (rust): no score. A run with `--baseline` sees only part of the findings.
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `boundary-violations` | pass | no |
+| `duplication-findings` | pass | no |
+| `error-severity-findings` | pass | no |
+| `file-growth` | skipped | no |
+| `health-findings` | pass | no |
+| `parse-error` | pass | no |
+| `stale-baseline` | **fail** | yes |
+| `unused-files` | pass | no |
+| `visibility-findings` | **fail** | no |
+
+### deps (0)
+
+No issues.
+
+### files (0)
+
+No issues.
+
+### visibility (2)
+
+| Location | Rule | Message |
+| --- | --- | --- |
+| `crates/process/src/lib.rs:14` | `dead-public` | No code reaches the function `fresh`. Remove it when no code needs it. |
+| `crates/app/src/engine.rs:1` | `stale-suppression` | The suppression of `visibility` hides no finding. |
+
+### boundaries (0)
+
+No issues.
+
+### size (0)
+
+No issues.
+
+### complexity (0)
+
+No issues.
+
+### dupes (0)
+
+No issues.

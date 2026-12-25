@@ -1,0 +1,3 @@
+crates/app/Cargo.toml:8: unused-dependency: Remove `core` from [dependencies].
+crates/core/Cargo.toml:8: unused-dev-dependency: Remove `app` from [dev-dependencies].
+crates/process/Cargo.toml:8: unused-dependency: Remove `core` from [dependencies].

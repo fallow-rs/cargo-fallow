@@ -1,0 +1,4 @@
+::error file=crates/core/src/lib.rs,line=4,col=15,endLine=22,title=cargo-fallow code-duplication::Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances.
+::error file=crates/core/src/lib.rs,line=22,col=13,endLine=40,title=cargo-fallow code-duplication::Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances.
+::error file=crates/core/src/lib.rs,line=40,col=1,endLine=48,title=cargo-fallow code-duplication::Clone dup:547bc167: 9 lines, 57 tokens, 2 instances.
+::error file=crates/process/src/lib.rs,line=4,col=1,endLine=12,title=cargo-fallow code-duplication::Clone dup:547bc167: 9 lines, 57 tokens, 2 instances.

@@ -1,0 +1,5 @@
+cargo fallow visibility (fast mode)
+0 findings: 0 dead-public, 0 unnecessary-public, 0 unnecessary-restricted-visibility
+
+Gates:
+  visibility-findings: pass

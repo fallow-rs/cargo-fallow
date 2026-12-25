@@ -1,0 +1,50 @@
+[
+  {
+    "type": "issue",
+    "check_name": "fallow/unused-dependency",
+    "description": "Remove `core` from [dependencies].",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "major",
+    "fingerprint": "e5f3a4ba715f5916",
+    "location": {
+      "path": "crates/app/Cargo.toml",
+      "lines": {
+        "begin": 8
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/unused-dev-dependency",
+    "description": "Remove `app` from [dev-dependencies].",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "major",
+    "fingerprint": "77e8b11f584f2ae0",
+    "location": {
+      "path": "crates/core/Cargo.toml",
+      "lines": {
+        "begin": 8
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/unused-dependency",
+    "description": "Remove `core` from [dependencies].",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "major",
+    "fingerprint": "52da15b37e037c52",
+    "location": {
+      "path": "crates/process/Cargo.toml",
+      "lines": {
+        "begin": 8
+      }
+    }
+  }
+]

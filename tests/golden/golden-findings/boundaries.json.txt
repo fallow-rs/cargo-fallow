@@ -1,0 +1,102 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "boundaries",
+  "language": "rust",
+  "summary": {
+    "crate_rules": 2,
+    "source_rules": 1,
+    "module_rules": 1,
+    "item_rules": 0,
+    "reexport_rules": 0,
+    "cfg_rules": 0,
+    "unresolved": 0,
+    "workspace_edges": 3,
+    "source_files": 4
+  },
+  "total_issues": 4,
+  "findings": [
+    {
+      "rule": "process-stays-a-leaf",
+      "kind": "crate-dependency",
+      "from": "process",
+      "to": "core",
+      "path": "crates/process/Cargo.toml",
+      "line": 8,
+      "col": 1,
+      "dependency_kinds": [
+        "normal"
+      ],
+      "message": "process must not depend on workspace crate core",
+      "actions": [
+        {
+          "type": "remove-dependency",
+          "auto_fixable": false,
+          "description": "Remove the dependency of process on core, or move the shared code to a crate that the rule allows"
+        }
+      ]
+    },
+    {
+      "rule": "process-tree-in-process",
+      "kind": "source-pattern",
+      "from": "app",
+      "to": "process",
+      "path": "crates/app/src/lib.rs",
+      "line": 9,
+      "col": 13,
+      "pattern": "process_group(0)",
+      "message": "crates/app/src/lib.rs contains process_group(0), which belongs to process",
+      "actions": [
+        {
+          "type": "move-code",
+          "auto_fixable": false,
+          "description": "Move the code with `process_group(0)` to process, and call it from here"
+        }
+      ]
+    },
+    {
+      "rule": "render-does-not-run",
+      "kind": "module-path",
+      "from": "crate::render",
+      "to": "crate::engine::run",
+      "path": "crates/app/src/render.rs",
+      "line": 1,
+      "col": 5,
+      "message": "crate::render must not use crate::engine::run",
+      "actions": [
+        {
+          "type": "move-code",
+          "auto_fixable": false,
+          "description": "Remove the use of crate::engine from crate::render, or move the shared code to a module that the rule allows"
+        }
+      ]
+    },
+    {
+      "rule": "render-does-not-run",
+      "kind": "module-path",
+      "from": "crate::render",
+      "to": "crate::engine::stop",
+      "path": "crates/app/src/render.rs",
+      "line": 6,
+      "col": 5,
+      "message": "crate::render must not use crate::engine::stop",
+      "actions": [
+        {
+          "type": "move-code",
+          "auto_fixable": false,
+          "description": "Remove the use of crate::engine from crate::render, or move the shared code to a module that the rule allows"
+        }
+      ]
+    }
+  ],
+  "gate_outcomes": {
+    "boundary-violations": {
+      "status": "fail",
+      "enforced": true,
+      "observed": 4.0,
+      "threshold": 0.0
+    }
+  },
+  "suppressed": 0
+}

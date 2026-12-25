@@ -1,0 +1,290 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "visibility",
+  "language": "rust",
+  "mode": "fast",
+  "total_issues": 5,
+  "summary": {
+    "dead_public": 5,
+    "unnecessary_public": 0,
+    "unnecessary_restricted_visibility": 0,
+    "undecided": 0,
+    "held": 0
+  },
+  "gate_outcomes": {
+    "visibility-findings": {
+      "status": "fail",
+      "enforced": true,
+      "observed": 5.0,
+      "threshold": 0.0,
+      "files": [
+        {
+          "path": "crates/app/src/lib.rs",
+          "error_count": 1,
+          "panicked": false
+        },
+        {
+          "path": "crates/core/src/lib.rs",
+          "error_count": 3,
+          "panicked": false
+        },
+        {
+          "path": "crates/process/src/lib.rs",
+          "error_count": 1,
+          "panicked": false
+        }
+      ]
+    }
+  },
+  "precise": null,
+  "graph": {
+    "crates": 3,
+    "modules": 6,
+    "items": 12,
+    "files": 5,
+    "skipped_files": [],
+    "gaps": [],
+    "unreached_files": 1
+  },
+  "crates": [
+    {
+      "package": "app",
+      "name": "app",
+      "kind": "lib",
+      "production": false,
+      "features": [],
+      "required_features": [],
+      "externs": [
+        {
+          "name": "core",
+          "workspace_crate": "core",
+          "platform": null,
+          "optional": false
+        }
+      ]
+    },
+    {
+      "package": "core",
+      "name": "core",
+      "kind": "lib",
+      "production": false,
+      "features": [],
+      "required_features": [],
+      "externs": [
+        {
+          "name": "app",
+          "workspace_crate": "app",
+          "platform": null,
+          "optional": false
+        }
+      ]
+    },
+    {
+      "package": "process",
+      "name": "process",
+      "kind": "lib",
+      "production": false,
+      "features": [],
+      "required_features": [],
+      "externs": [
+        {
+          "name": "core",
+          "workspace_crate": "core",
+          "platform": null,
+          "optional": false
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "kind": "dead-public",
+      "package": "app",
+      "crate": "app",
+      "item": "spawn",
+      "item_kind": "function",
+      "file": "crates/app/src/lib.rs",
+      "line": 7,
+      "column": 8,
+      "end_line": 10,
+      "visibility": "pub",
+      "suggested": "pub(crate)",
+      "test_only": false,
+      "actions": [
+        {
+          "type": "change-visibility",
+          "auto_fixable": false,
+          "description": "Make the item `pub(crate)` to let the compiler confirm the dead code. `fix` does not apply this step, because the dead code warning breaks a `-D warnings` build.",
+          "from": "pub",
+          "to": "pub(crate)",
+          "range": {
+            "line": 7,
+            "column": 1,
+            "end_line": 7,
+            "end_column": 4
+          }
+        },
+        {
+          "type": "remove-item",
+          "auto_fixable": false,
+          "description": "Remove the item when no code needs it.",
+          "from": "",
+          "to": "",
+          "range": null
+        }
+      ]
+    },
+    {
+      "kind": "dead-public",
+      "package": "core",
+      "crate": "core",
+      "item": "branchy",
+      "item_kind": "function",
+      "file": "crates/core/src/lib.rs",
+      "line": 4,
+      "column": 8,
+      "end_line": 19,
+      "visibility": "pub",
+      "suggested": "pub(crate)",
+      "test_only": false,
+      "actions": [
+        {
+          "type": "change-visibility",
+          "auto_fixable": false,
+          "description": "Make the item `pub(crate)` to let the compiler confirm the dead code. `fix` does not apply this step, because the dead code warning breaks a `-D warnings` build.",
+          "from": "pub",
+          "to": "pub(crate)",
+          "range": {
+            "line": 4,
+            "column": 1,
+            "end_line": 4,
+            "end_column": 4
+          }
+        },
+        {
+          "type": "remove-item",
+          "auto_fixable": false,
+          "description": "Remove the item when no code needs it.",
+          "from": "",
+          "to": "",
+          "range": null
+        }
+      ]
+    },
+    {
+      "kind": "dead-public",
+      "package": "core",
+      "crate": "core",
+      "item": "quiet",
+      "item_kind": "function",
+      "file": "crates/core/src/lib.rs",
+      "line": 22,
+      "column": 8,
+      "end_line": 37,
+      "visibility": "pub",
+      "suggested": "pub(crate)",
+      "test_only": false,
+      "actions": [
+        {
+          "type": "change-visibility",
+          "auto_fixable": false,
+          "description": "Make the item `pub(crate)` to let the compiler confirm the dead code. `fix` does not apply this step, because the dead code warning breaks a `-D warnings` build.",
+          "from": "pub",
+          "to": "pub(crate)",
+          "range": {
+            "line": 22,
+            "column": 1,
+            "end_line": 22,
+            "end_column": 4
+          }
+        },
+        {
+          "type": "remove-item",
+          "auto_fixable": false,
+          "description": "Remove the item when no code needs it.",
+          "from": "",
+          "to": "",
+          "range": null
+        }
+      ]
+    },
+    {
+      "kind": "dead-public",
+      "package": "core",
+      "crate": "core",
+      "item": "shared_sum",
+      "item_kind": "function",
+      "file": "crates/core/src/lib.rs",
+      "line": 40,
+      "column": 8,
+      "end_line": 48,
+      "visibility": "pub",
+      "suggested": "pub(crate)",
+      "test_only": false,
+      "actions": [
+        {
+          "type": "change-visibility",
+          "auto_fixable": false,
+          "description": "Make the item `pub(crate)` to let the compiler confirm the dead code. `fix` does not apply this step, because the dead code warning breaks a `-D warnings` build.",
+          "from": "pub",
+          "to": "pub(crate)",
+          "range": {
+            "line": 40,
+            "column": 1,
+            "end_line": 40,
+            "end_column": 4
+          }
+        },
+        {
+          "type": "remove-item",
+          "auto_fixable": false,
+          "description": "Remove the item when no code needs it.",
+          "from": "",
+          "to": "",
+          "range": null
+        }
+      ]
+    },
+    {
+      "kind": "dead-public",
+      "package": "process",
+      "crate": "process",
+      "item": "shared_sum",
+      "item_kind": "function",
+      "file": "crates/process/src/lib.rs",
+      "line": 4,
+      "column": 8,
+      "end_line": 12,
+      "visibility": "pub",
+      "suggested": "pub(crate)",
+      "test_only": false,
+      "actions": [
+        {
+          "type": "change-visibility",
+          "auto_fixable": false,
+          "description": "Make the item `pub(crate)` to let the compiler confirm the dead code. `fix` does not apply this step, because the dead code warning breaks a `-D warnings` build.",
+          "from": "pub",
+          "to": "pub(crate)",
+          "range": {
+            "line": 4,
+            "column": 1,
+            "end_line": 4,
+            "end_column": 4
+          }
+        },
+        {
+          "type": "remove-item",
+          "auto_fixable": false,
+          "description": "Remove the item when no code needs it.",
+          "from": "",
+          "to": "",
+          "range": null
+        }
+      ]
+    }
+  ],
+  "undecided": [],
+  "suppressed": 0
+}

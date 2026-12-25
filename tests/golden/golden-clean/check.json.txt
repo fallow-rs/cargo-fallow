@@ -1,0 +1,382 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "check",
+  "language": "rust",
+  "workspace": {
+    "members": [
+      {
+        "name": "alpha-lib",
+        "version": "0.1.0",
+        "manifest_path": "crates/alpha-lib/Cargo.toml",
+        "targets": [
+          {
+            "name": "alpha_lib",
+            "kind": [
+              "lib"
+            ],
+            "src_path": "crates/alpha-lib/src/lib.rs",
+            "edition": "2024"
+          }
+        ]
+      },
+      {
+        "name": "zeta-cli",
+        "version": "0.2.0",
+        "manifest_path": "crates/zeta-cli/Cargo.toml",
+        "targets": [
+          {
+            "name": "zeta-cli",
+            "kind": [
+              "bin"
+            ],
+            "src_path": "crates/zeta-cli/src/main.rs",
+            "edition": "2021"
+          },
+          {
+            "name": "smoke",
+            "kind": [
+              "test"
+            ],
+            "src_path": "crates/zeta-cli/tests/smoke.rs",
+            "edition": "2021"
+          }
+        ]
+      }
+    ]
+  },
+  "checks": [
+    "parse",
+    "deps",
+    "files",
+    "visibility",
+    "boundaries",
+    "size",
+    "complexity",
+    "dupes"
+  ],
+  "total_issues": 0,
+  "health": {
+    "language": "rust",
+    "formula_version": 2,
+    "score": 100.0,
+    "grade": "A",
+    "penalties": {
+      "dead_public": 0.0,
+      "complexity": 0.0,
+      "unit_size": 0.0,
+      "unused_deps": 0.0,
+      "boundary_violations": 0.0,
+      "duplication": 0.0
+    },
+    "metrics": {
+      "total_files": 3,
+      "complexity_functions": 3,
+      "critical_functions": 0,
+      "size_functions": 3,
+      "large_functions": 0,
+      "public_items": 1,
+      "dead_public": 0,
+      "declared_dependencies": 1,
+      "unused_deps": 0,
+      "boundary_violations": 0,
+      "duplication_percentage": 0.0
+    }
+  },
+  "findings": [],
+  "gate_outcomes": {
+    "boundary-violations": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
+      "threshold": 0.0
+    },
+    "duplication-findings": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
+      "threshold": 0.0
+    },
+    "error-severity-findings": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
+      "threshold_label": "error"
+    },
+    "file-growth": {
+      "status": "skipped",
+      "enforced": false
+    },
+    "health-findings": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
+      "threshold": 0.0
+    },
+    "parse-error": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0
+    },
+    "unused-files": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
+      "threshold": 0.0
+    },
+    "visibility-findings": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
+      "threshold": 0.0
+    }
+  },
+  "sections": {
+    "deps": {
+      "protocol_version": 1,
+      "schema_version": 1,
+      "version": "[VERSION]",
+      "kind": "deps",
+      "language": "rust",
+      "members": 2,
+      "total_issues": 0,
+      "findings": [],
+      "gate_outcomes": {
+        "error-severity-findings": {
+          "status": "pass",
+          "enforced": true,
+          "observed": 0.0,
+          "threshold_label": "error"
+        }
+      },
+      "suppressed": 0
+    },
+    "files": {
+      "protocol_version": 1,
+      "schema_version": 1,
+      "version": "[VERSION]",
+      "kind": "files",
+      "language": "rust",
+      "summary": {
+        "packages": 2,
+        "files": 3,
+        "reached_files": 3,
+        "skipped_packages": []
+      },
+      "total_issues": 0,
+      "findings": [],
+      "gate_outcomes": {
+        "unused-files": {
+          "status": "pass",
+          "enforced": true,
+          "observed": 0.0,
+          "threshold": 0.0
+        }
+      },
+      "suppressed": 0
+    },
+    "visibility": {
+      "protocol_version": 1,
+      "schema_version": 1,
+      "version": "[VERSION]",
+      "kind": "visibility",
+      "language": "rust",
+      "mode": "fast",
+      "total_issues": 0,
+      "summary": {
+        "dead_public": 0,
+        "unnecessary_public": 0,
+        "unnecessary_restricted_visibility": 0,
+        "undecided": 0,
+        "held": 0
+      },
+      "gate_outcomes": {
+        "visibility-findings": {
+          "status": "pass",
+          "enforced": true,
+          "observed": 0.0,
+          "threshold": 0.0
+        }
+      },
+      "precise": null,
+      "graph": {
+        "crates": 3,
+        "modules": 3,
+        "items": 3,
+        "files": 3,
+        "skipped_files": [],
+        "gaps": [],
+        "unreached_files": 0
+      },
+      "crates": [
+        {
+          "package": "alpha-lib",
+          "name": "alpha_lib",
+          "kind": "lib",
+          "production": false,
+          "features": [],
+          "required_features": [],
+          "externs": []
+        },
+        {
+          "package": "zeta-cli",
+          "name": "zeta_cli",
+          "kind": "bin",
+          "production": true,
+          "features": [],
+          "required_features": [],
+          "externs": [
+            {
+              "name": "alpha_lib",
+              "workspace_crate": "alpha_lib",
+              "platform": null,
+              "optional": false
+            }
+          ]
+        },
+        {
+          "package": "zeta-cli",
+          "name": "smoke",
+          "kind": "test",
+          "production": false,
+          "features": [],
+          "required_features": [],
+          "externs": [
+            {
+              "name": "alpha_lib",
+              "workspace_crate": "alpha_lib",
+              "platform": null,
+              "optional": false
+            }
+          ]
+        }
+      ],
+      "findings": [],
+      "undecided": [],
+      "suppressed": 0
+    },
+    "boundaries": {
+      "protocol_version": 1,
+      "schema_version": 1,
+      "version": "[VERSION]",
+      "kind": "boundaries",
+      "language": "rust",
+      "summary": {
+        "crate_rules": 0,
+        "source_rules": 0,
+        "module_rules": 0,
+        "item_rules": 0,
+        "reexport_rules": 0,
+        "cfg_rules": 0,
+        "unresolved": 0,
+        "workspace_edges": 1,
+        "source_files": 0
+      },
+      "total_issues": 0,
+      "findings": [],
+      "gate_outcomes": {
+        "boundary-violations": {
+          "status": "pass",
+          "enforced": true,
+          "observed": 0.0,
+          "threshold": 0.0
+        }
+      },
+      "suppressed": 0
+    },
+    "size": {
+      "protocol_version": 1,
+      "schema_version": 1,
+      "version": "[VERSION]",
+      "kind": "size",
+      "language": "rust",
+      "summary": {
+        "max_file_lines": 2000,
+        "max_function_lines": 60,
+        "compared_with": null,
+        "checked_changes": 0,
+        "files": 3,
+        "large_files": [],
+        "large_functions": [],
+        "skipped_files": []
+      },
+      "total_issues": 0,
+      "findings": [],
+      "gate_outcomes": {
+        "file-growth": {
+          "status": "skipped",
+          "enforced": false
+        }
+      },
+      "suppressed": 0
+    },
+    "complexity": {
+      "protocol_version": 1,
+      "schema_version": 1,
+      "version": "[VERSION]",
+      "kind": "complexity",
+      "language": "rust",
+      "summary": {
+        "files": 3,
+        "functions": 3,
+        "max_cyclomatic": 20,
+        "max_cognitive": 15,
+        "suppressed": 0,
+        "generated_files": 0,
+        "skipped_files": []
+      },
+      "total_issues": 0,
+      "findings": [],
+      "gate_outcomes": {
+        "health-findings": {
+          "status": "pass",
+          "enforced": true,
+          "observed": 0.0,
+          "threshold": 0.0
+        }
+      },
+      "suppressed": 0
+    },
+    "dupes": {
+      "protocol_version": 1,
+      "schema_version": 1,
+      "version": "[VERSION]",
+      "kind": "dupes",
+      "language": "rust",
+      "summary": {
+        "mode": "mild",
+        "min_tokens": 50,
+        "min_lines": 5,
+        "production": false,
+        "stats": {
+          "total_files": 3,
+          "files_with_clones": 0,
+          "total_lines": 14,
+          "duplicated_lines": 0,
+          "total_tokens": 65,
+          "duplicated_tokens": 0,
+          "clone_groups": 0,
+          "clone_families": 0,
+          "clone_instances": 0,
+          "duplication_percentage": 0.0,
+          "clone_groups_below_min_occurrences": 0
+        },
+        "generated_files": 0,
+        "clone_families": [],
+        "skipped_files": []
+      },
+      "total_issues": 0,
+      "findings": [],
+      "gate_outcomes": {
+        "duplication-findings": {
+          "status": "pass",
+          "enforced": true,
+          "observed": 0.0,
+          "threshold": 0.0
+        }
+      },
+      "suppressed": 0
+    }
+  }
+}

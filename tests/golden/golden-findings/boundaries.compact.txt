@@ -1,0 +1,4 @@
+crates/process/Cargo.toml:8:1: process-stays-a-leaf: process must not depend on workspace crate core
+crates/app/src/lib.rs:9:13: process-tree-in-process: crates/app/src/lib.rs contains process_group(0), which belongs to process
+crates/app/src/render.rs:1:5: render-does-not-run: crate::render must not use crate::engine::run
+crates/app/src/render.rs:6:5: render-does-not-run: crate::render must not use crate::engine::stop

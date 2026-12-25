@@ -1,0 +1,4 @@
+cargo fallow dupes: 3 files, 0 clone groups, 0 of 14 lines duplicated (0.00%)
+No clones found
+Gates:
+  duplication-findings: pass

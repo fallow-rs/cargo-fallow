@@ -1,0 +1,10 @@
+## cargo fallow size: no issues found
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `file-growth` | skipped | no |
+| `stale-baseline` | skipped | yes |
+
+### size (0)
+
+No issues.

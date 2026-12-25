@@ -1,0 +1,26 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "size",
+  "language": "rust",
+  "summary": {
+    "max_file_lines": 2000,
+    "max_function_lines": 60,
+    "compared_with": null,
+    "checked_changes": 0,
+    "files": 3,
+    "large_files": [],
+    "large_functions": [],
+    "skipped_files": []
+  },
+  "total_issues": 0,
+  "findings": [],
+  "gate_outcomes": {
+    "file-growth": {
+      "status": "skipped",
+      "enforced": false
+    }
+  },
+  "suppressed": 0
+}

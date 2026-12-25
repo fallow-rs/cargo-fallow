@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "cargo-fallow",
+          "version": "[VERSION]",
+          "informationUri": "https://github.com/fallow-rs/cargo-fallow",
+          "rules": [
+            {
+              "id": "unused-dependency",
+              "shortDescription": {
+                "text": "A [dependencies] entry that no code of the package uses."
+              }
+            },
+            {
+              "id": "unused-dev-dependency",
+              "shortDescription": {
+                "text": "A [dev-dependencies] entry that no test, bench or example uses."
+              }
+            }
+          ]
+        }
+      },
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": [
+            {
+              "level": "error",
+              "message": {
+                "text": "The `error-severity-findings` gate failed (enforced)."
+              },
+              "descriptor": {
+                "id": "error-severity-findings"
+              }
+            }
+          ]
+        }
+      ],
+      "results": [
+        {
+          "ruleId": "unused-dependency",
+          "level": "error",
+          "message": {
+            "text": "Remove `core` from [dependencies]."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/app/Cargo.toml"
+                },
+                "region": {
+                  "startLine": 8
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "unused-dev-dependency",
+          "level": "error",
+          "message": {
+            "text": "Remove `app` from [dev-dependencies]."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/core/Cargo.toml"
+                },
+                "region": {
+                  "startLine": 8
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "unused-dependency",
+          "level": "error",
+          "message": {
+            "text": "Remove `core` from [dependencies]."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/process/Cargo.toml"
+                },
+                "region": {
+                  "startLine": 8
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

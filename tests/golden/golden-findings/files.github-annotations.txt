@@ -1,0 +1,1 @@
+::error file=crates/app/src/orphan.rs,line=1,col=1,title=cargo-fallow unused-file::No target compiles this file. No `mod` item, `#[path]` attribute or `include!` call reaches it.

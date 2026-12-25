@@ -165,9 +165,7 @@ fn rust_files_skips_git_and_root_targets_but_keeps_source_target_modules() {
         }
         fs::write(&full, "pub fn f() {}\n").unwrap_or_else(|err| panic!("write: {err}"));
     }
-    let pruned: FxHashSet<String> = ["target".to_owned(), "crates/app/target".to_owned()]
-        .into_iter()
-        .collect();
+    let pruned = pruned_target_dirs_for(["Cargo.toml", "crates/app/Cargo.toml"]);
     let mut found = BTreeSet::new();
     rust_files_in_dir(root, &root.join("."), &pruned, &mut found);
     assert_eq!(

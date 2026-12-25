@@ -49,7 +49,8 @@ rule = "core-must-not-depend-on-protocol"
 from = ["app-core"]
 deny = ["@protocol"]
 
-# A file below `paths` must not contain a pattern of `deny`. A pattern matches
+# A file below `paths` must not contain a pattern of `deny`. The walk skips
+# `.git` and workspace or package root `target` directories. A pattern matches
 # the same tokens, so a comment or a string does not match. Use
 # `match = "text"` to match the plain text.
 [[workspace.metadata.fallow.boundaries.sources]]

@@ -812,10 +812,21 @@ fn package_of(workspace: &Workspace, path: &str) -> String {
 /// Relative paths of build output `target` directories at the workspace root
 /// and each workspace package root.
 fn pruned_target_dirs(workspace: &Workspace) -> FxHashSet<String> {
+    pruned_target_dirs_for(
+        workspace
+            .members
+            .iter()
+            .map(|member| member.manifest_path.as_str()),
+    )
+}
+
+fn pruned_target_dirs_for<'a>(
+    manifest_paths: impl IntoIterator<Item = &'a str>,
+) -> FxHashSet<String> {
     let mut dirs = FxHashSet::default();
     dirs.insert("target".to_owned());
-    for member in &workspace.members {
-        if let Some(parent) = Path::new(&member.manifest_path)
+    for manifest_path in manifest_paths {
+        if let Some(parent) = Path::new(manifest_path)
             .parent()
             .and_then(Path::to_str)
             .filter(|dir| !dir.is_empty())
@@ -867,12 +878,18 @@ fn rust_files_in_dir(
             continue;
         }
         let entry_path = entry.path();
-        if !kind.is_dir() {
-            add_rust_file(root, &entry_path, found);
+        if kind.is_dir() {
+            if !should_skip_dir(root, &entry_path, &entry.file_name(), pruned_targets) {
+                rust_files_in_dir(root, &entry_path, pruned_targets, found);
+            }
             continue;
         }
-        if !should_skip_dir(root, &entry_path, &entry.file_name(), pruned_targets) {
-            rust_files_in_dir(root, &entry_path, pruned_targets, found);
+        #[allow(
+            clippy::filetype_is_file,
+            reason = "read only regular files; skip FIFOs, sockets, and devices"
+        )]
+        if kind.is_file() {
+            add_rust_file(root, &entry_path, found);
         }
     }
 }

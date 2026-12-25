@@ -406,6 +406,27 @@ fn human_and_sarif_forms_name_the_file() {
     );
 }
 
+/// A SARIF `uri` is a URI, so a reader decodes it. An annotation has the plain
+/// path, because GitHub compares it with the path in the repository.
+#[cfg(unix)]
+#[test]
+fn a_sarif_uri_is_encoded_and_an_annotation_has_the_plain_path() {
+    let dir = workspace("", &[("app/src/old #1 50%.rs", "")]);
+    let (_, sarif) = run_args(&dir, &["files", "--format", "sarif", "--quiet"]);
+    assert_eq!(
+        sarif["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+        "app/src/old%20%231%2050%25.rs"
+    );
+    let output = Command::cargo_bin("cargo-fallow")
+        .expect("the binary exists")
+        .current_dir(dir.path())
+        .args(["files", "--format", "github-annotations", "--quiet"])
+        .output()
+        .expect("run the binary");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("file=app/src/old #1 50%25.rs,"), "{text}");
+}
+
 /// A file name can hold a line break. The human text keeps the finding on
 /// one line, so the name cannot start a line, for example a workflow command.
 #[cfg(unix)]

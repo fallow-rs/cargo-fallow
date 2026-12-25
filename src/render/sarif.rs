@@ -6,6 +6,7 @@
 //! `executionSuccessful` stays true.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use fallow_report_protocol::{GateFile, GateFileReason, GateOutcome, GateStatus};
 use serde_json::{Value, json};
@@ -241,10 +242,26 @@ fn row_value(row: &Row) -> Value {
     value
 }
 
+/// A path as a URI: each byte outside the unreserved set is percent-encoded,
+/// and each `/` stays. Without this, a `#` or a `%` in a path gives a wrong
+/// location in each reader that decodes the `uri`.
+fn uri(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            // A write to a `String` cannot fail.
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
 /// Serializes one typed place into a SARIF location object.
 fn location(place: &Place) -> Value {
     let mut physical = json!({
-        "artifactLocation": { "uri": place.path },
+        "artifactLocation": { "uri": uri(&place.path) },
     });
     if place.start_line.is_some() || place.start_column.is_some() || place.end_line.is_some() {
         let mut region = serde_json::Map::new();

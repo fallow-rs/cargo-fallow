@@ -15,6 +15,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use rustc_hash::{FxHashMap, FxHashSet};
+
 use super::{Finding, Kind, invalid, package_of};
 use crate::attrs::split_list;
 use crate::error::CliError;
@@ -130,8 +132,13 @@ pub fn check_rules(rules: &[CfgRule]) -> Result<(), CliError> {
 
 /// The findings of the cfg rules on the module graph. `check_rules` must
 /// accept the rules first.
-pub fn findings(workspace: &Workspace, graph: &Graph, rules: &[CfgRule]) -> Vec<Finding> {
-    let sites = sites(graph);
+pub fn findings(
+    workspace: &Workspace,
+    graph: &Graph,
+    resolver: &Resolver<'_>,
+    rules: &[CfgRule],
+) -> Vec<Finding> {
+    let sites = sites(graph, resolver);
     let mut found = Vec::new();
     for rule in rules {
         let named: BTreeSet<String> = rule.builds.iter().flatten().map(|o| option(o)).collect();
@@ -177,22 +184,27 @@ struct Site {
 }
 
 /// The paths whose credits are all exact, with their conditions.
-fn sites(graph: &Graph) -> Vec<Site> {
-    let resolver = Resolver::new(graph);
-    let doubt = Doubt::new(graph, &resolver);
+fn sites(graph: &Graph, resolver: &Resolver<'_>) -> Vec<Site> {
+    let doubt = Doubt::new(graph, resolver);
     let mut modules = vec![None; graph.modules.len()];
     let mut sites = Vec::new();
-    for ((source, index), (exact, krate, mut items)) in credit_groups(&resolver) {
+    for ((source, index), (exact, krate, mut items)) in credit_groups(graph, resolver) {
         items.sort_unstable();
         items.dedup();
-        if !exact || items.is_empty() || !doubt.sure(graph, krate, &items) {
+        if !exact
+            || items.is_empty()
+            || !items
+                .iter()
+                .all(|&item| target_has_cfg(graph, item, &doubt.shared, &mut modules))
+            || !doubt.sure(graph, krate, &items)
+        {
             continue;
         }
         let Some((module, own, path, line)) = place(graph, source, index) else {
             continue;
         };
         let mut conditions = own.clone();
-        conditions.extend(module_conditions(
+        conditions.extend_from_slice(module_conditions(
             graph,
             module,
             &doubt.shared,
@@ -203,7 +215,7 @@ fn sites(graph: &Graph) -> Vec<Site> {
             .map(|&item| {
                 let mut list = graph.items[item].cfg.clone();
                 let around = graph.items[item].module;
-                list.extend(module_conditions(
+                list.extend_from_slice(module_conditions(
                     graph,
                     around,
                     &doubt.shared,
@@ -229,13 +241,50 @@ fn sites(graph: &Graph) -> Vec<Site> {
     sites
 }
 
+/// True when `item` or an enclosing module carries a `cfg` condition.
+fn target_has_cfg(
+    graph: &Graph,
+    item: ItemId,
+    shared: &FxHashSet<ModuleId>,
+    memo: &mut [Option<Vec<String>>],
+) -> bool {
+    !graph.items[item].cfg.is_empty()
+        || !module_conditions(graph, graph.items[item].module, shared, memo).is_empty()
+}
+
 /// The credits of each import (`0`) and each reference (`1`): true when each
 /// credit is exact, in a body or a signature and inside the workspace, the
 /// crate of the code, and the items.
 type Groups = BTreeMap<(u8, usize), (bool, CrateId, Vec<ItemId>)>;
 
-fn credit_groups(resolver: &Resolver<'_>) -> Groups {
-    let credits = resolver.credits();
+fn credit_groups(graph: &Graph, resolver: &Resolver<'_>) -> Groups {
+    let imports: Vec<usize> = graph
+        .imports
+        .iter()
+        .enumerate()
+        .filter_map(|(index, import)| {
+            (anchored(&import.path, import.global)
+                && import.line > 0
+                && graph.paths.get(import.file as usize).is_some())
+            .then_some(index)
+        })
+        .collect();
+    let refs: Vec<usize> = graph
+        .refs
+        .iter()
+        .enumerate()
+        .filter_map(|(index, reference)| {
+            let RefKind::Path { segments, global } = &reference.kind else {
+                return None;
+            };
+            (matches!(reference.origin, Origin::Body | Origin::Signature)
+                && anchored(segments, *global)
+                && reference.line > 0
+                && graph.paths.get(reference.file as usize).is_some())
+            .then_some(index)
+        })
+        .collect();
+    let credits = resolver.credits_for(&imports, &refs);
     let mut groups = Groups::new();
     let named = credits.sites.iter().map(|site| (&site.credit, None));
     let direct = credits
@@ -308,54 +357,46 @@ enum Glob {
 }
 
 /// The modules where the graph can miss an item or a declaration.
-struct Doubt {
+struct Doubt<'g> {
     /// A macro call or an `include!` call at the level of the items can make
     /// items that the graph does not see.
-    macros: BTreeSet<ModuleId>,
+    macros: &'g BTreeSet<ModuleId>,
     /// Two `mod` declarations, for example under two exclusive `cfg`s, share
     /// one module of the graph.
-    shared: BTreeSet<ModuleId>,
+    shared: FxHashSet<ModuleId>,
     /// The glob imports of each module. An item of the module hides a name of
     /// a glob, so the glob can give the name in a build without the item. A
     /// glob of a crate outside the workspace counts as a glob that gives no
     /// name of the workspace: the syntax cannot read that crate.
-    globs: BTreeMap<ModuleId, Vec<Glob>>,
-    /// The names of the items of each module.
-    names: BTreeMap<ModuleId, BTreeSet<String>>,
+    globs: FxHashMap<ModuleId, Vec<Glob>>,
+    /// The names of the items of each module, indexed by [`ModuleId`].
+    names: Vec<FxHashSet<&'g str>>,
+    /// The variant names of each enum targeted by a glob import.
+    variants_by_owner: FxHashMap<ItemId, FxHashSet<&'g str>>,
 }
 
-impl Doubt {
-    fn new(graph: &Graph, resolver: &Resolver<'_>) -> Self {
-        let mut globs: BTreeMap<ModuleId, Vec<Glob>> = BTreeMap::new();
-        for (index, import) in graph.imports.iter().enumerate() {
-            if import.binding != Binding::Glob {
-                continue;
-            }
-            let (modules, items) = resolver.glob_sources(index);
-            let glob = if !modules.is_empty() || !items.is_empty() {
-                Glob::Sources(modules, items)
-            } else if in_workspace(graph, import) {
-                Glob::Unknown
-            } else {
-                continue;
-            };
-            globs.entry(import.module).or_default().push(glob);
-        }
-        let mut declared: BTreeMap<ModuleId, usize> = BTreeMap::new();
-        let mut names: BTreeMap<ModuleId, BTreeSet<String>> = BTreeMap::new();
+impl<'g> Doubt<'g> {
+    fn new(graph: &'g Graph, resolver: &Resolver<'_>) -> Self {
+        let (globs, mut variants_by_owner) = collect_globs(graph, resolver);
+        let mut declared: FxHashMap<ModuleId, usize> = FxHashMap::default();
+        let mut names: Vec<FxHashSet<&'g str>> = vec![FxHashSet::default(); graph.modules.len()];
         for item in &graph.items {
             if let Some(child) = item.child_module {
                 *declared.entry(child).or_default() += 1;
             }
-            if item.parent.is_none() {
-                names
-                    .entry(item.module)
-                    .or_default()
-                    .insert(item.name.clone());
+            match item.parent {
+                Some(parent) => {
+                    if let Some(variants) = variants_by_owner.get_mut(&parent) {
+                        variants.insert(item.name.as_str());
+                    }
+                }
+                None => {
+                    names[item.module].insert(item.name.as_str());
+                }
             }
         }
         Self {
-            macros: graph.macro_modules.clone(),
+            macros: &graph.macro_modules,
             shared: declared
                 .into_iter()
                 .filter(|(_, count)| *count > 1)
@@ -363,6 +404,7 @@ impl Doubt {
                 .collect(),
             globs,
             names,
+            variants_by_owner,
         }
     }
 
@@ -380,7 +422,7 @@ impl Doubt {
     }
 
     /// True when a glob import of the module can give one of the names.
-    fn glob_gives(&self, graph: &Graph, module: ModuleId, names: &BTreeSet<&str>) -> bool {
+    fn glob_gives(&self, graph: &Graph, module: ModuleId, names: &[&str]) -> bool {
         self.globs
             .get(&module)
             .into_iter()
@@ -391,12 +433,10 @@ impl Doubt {
                     modules.iter().any(|&source| {
                         self.globs.contains_key(&source)
                             || self.in_chain(graph, source)
-                            || self.names.get(&source).is_some_and(|declared| {
-                                names.iter().any(|name| declared.contains(*name))
-                            })
+                            || names.iter().any(|name| self.names[source].contains(*name))
                     }) || items.iter().any(|&owner| {
-                        graph.items.iter().any(|item| {
-                            item.parent == Some(owner) && names.contains(item.name.as_str())
+                        self.variants_by_owner.get(&owner).is_some_and(|variants| {
+                            names.iter().any(|name| variants.contains(*name))
                         })
                     })
                 }
@@ -409,20 +449,55 @@ impl Doubt {
     /// features are options of one crate and one package, so a target in
     /// another crate gives credit.
     fn sure(&self, graph: &Graph, krate: CrateId, items: &[ItemId]) -> bool {
-        let names: BTreeSet<&str> = items
+        if !items.iter().all(|&item| {
+            let target = &graph.items[item];
+            target.krate == krate && target.parent.is_none()
+        }) {
+            return false;
+        }
+        let names: Vec<&str> = items
             .iter()
             .map(|&item| graph.items[item].name.as_str())
             .collect();
         items.iter().all(|&item| {
             let target = &graph.items[item];
             let lookups = std::iter::once(target.module).chain(target.child_module);
-            target.krate == krate
-                && target.parent.is_none()
-                && lookups.into_iter().all(|module| {
-                    !self.in_chain(graph, module) && !self.glob_gives(graph, module, &names)
-                })
+            lookups.into_iter().all(|module| {
+                !self.in_chain(graph, module) && !self.glob_gives(graph, module, &names)
+            })
         })
     }
+}
+
+/// The glob imports of each module and the enum owners they target.
+type GlobIndex<'g> = (
+    FxHashMap<ModuleId, Vec<Glob>>,
+    FxHashMap<ItemId, FxHashSet<&'g str>>,
+);
+
+/// Collects each workspace glob import and prepares variant sets for its enum
+/// owners.
+fn collect_globs<'g>(graph: &'g Graph, resolver: &Resolver<'_>) -> GlobIndex<'g> {
+    let mut globs: FxHashMap<ModuleId, Vec<Glob>> = FxHashMap::default();
+    let mut variants_by_owner: FxHashMap<ItemId, FxHashSet<&'g str>> = FxHashMap::default();
+    for (index, import) in graph.imports.iter().enumerate() {
+        if import.binding != Binding::Glob {
+            continue;
+        }
+        let (modules, items) = resolver.glob_sources(index);
+        let glob = if !modules.is_empty() || !items.is_empty() {
+            for &owner in &items {
+                variants_by_owner.entry(owner).or_default();
+            }
+            Glob::Sources(modules, items)
+        } else if in_workspace(graph, import) {
+            Glob::Unknown
+        } else {
+            continue;
+        };
+        globs.entry(import.module).or_default().push(glob);
+    }
+    (globs, variants_by_owner)
 }
 
 /// True for a glob import of a workspace path: it starts with `crate`,
@@ -440,37 +515,32 @@ fn in_workspace(graph: &Graph, import: &crate::graph::Import) -> bool {
 
 /// The conditions of a module: those of its `mod` item and of the modules
 /// around it.
-fn module_conditions(
+fn module_conditions<'m>(
     graph: &Graph,
     module: ModuleId,
-    shared: &BTreeSet<ModuleId>,
-    memo: &mut Vec<Option<Vec<String>>>,
-) -> Vec<String> {
-    if let Some(known) = &memo[module] {
-        return known.clone();
-    }
-    let conditions = match graph.modules[module].item {
-        Some(item) => {
+    shared: &FxHashSet<ModuleId>,
+    memo: &'m mut [Option<Vec<String>>],
+) -> &'m [String] {
+    if memo[module].is_none() {
+        // A module of two declarations keeps the item of one of them, so its
+        // conditions are not known.
+        let conditions = if shared.contains(&module) {
+            vec![UNKNOWN_CFG.to_owned()]
+        } else if let Some(item) = graph.modules[module].item {
             let mut list = graph.items[item].cfg.clone();
-            list.extend(module_conditions(
+            list.extend_from_slice(module_conditions(
                 graph,
                 graph.items[item].module,
                 shared,
                 memo,
             ));
             list
-        }
-        None => Vec::new(),
-    };
-    // A module of two declarations keeps the item of one of them, so its
-    // conditions are not known.
-    let conditions = if shared.contains(&module) {
-        vec![UNKNOWN_CFG.to_owned()]
-    } else {
-        conditions
-    };
-    memo[module] = Some(conditions.clone());
-    conditions
+        } else {
+            Vec::new()
+        };
+        memo[module] = Some(conditions);
+    }
+    memo[module].as_deref().unwrap_or_default()
 }
 
 fn finding(workspace: &Workspace, rule: &CfgRule, site: &Site, builds: &[&str]) -> Finding {

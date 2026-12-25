@@ -35,6 +35,7 @@ use crate::console::{Progress, printable, warn};
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::graph::Graph;
+use crate::graph::resolve::Resolver;
 use crate::macro_modules;
 use crate::modules::{ModuleDecl, TargetRoot, Walk, walk};
 use crate::parse::{Edition, with_parsed};
@@ -283,16 +284,29 @@ pub fn graph_rules(
 ) -> Result<GraphRules, CliError> {
     let resolver = Names::new(workspace, &settings.groups)?;
     let _phase = progress.phase("Checking the boundary rules on the module graph");
-    let resolved = items::check(
-        module_graph,
-        &settings.items,
-        &settings.reexports,
-        &resolver,
-    )?;
+    let mut graph_resolver = None;
+    let resolved = if settings.items.is_empty() && settings.reexports.is_empty() {
+        items::Outcome::default()
+    } else {
+        let graph_resolver = graph_resolver.get_or_insert_with(|| Resolver::new(module_graph));
+        items::check(
+            module_graph,
+            graph_resolver,
+            &settings.items,
+            &settings.reexports,
+            &resolver,
+        )?
+    };
     let mut findings = resolved.findings;
     cfg::check_rules(&settings.cfg)?;
     if !settings.cfg.is_empty() {
-        findings.extend(cfg::findings(workspace, module_graph, &settings.cfg));
+        let graph_resolver = graph_resolver.get_or_insert_with(|| Resolver::new(module_graph));
+        findings.extend(cfg::findings(
+            workspace,
+            module_graph,
+            graph_resolver,
+            &settings.cfg,
+        ));
     }
     Ok(GraphRules {
         findings,

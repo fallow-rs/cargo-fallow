@@ -296,3 +296,28 @@ fn a_module_file_that_a_macro_declares_gives_credit() {
     let (_, report) = boundaries(&workspace(TWO_BUILDS, &files));
     assert_eq!(places(&report), Vec::<String>::new(), "{report:#}");
 }
+
+#[test]
+fn an_enum_glob_import_gives_credit_only_for_its_variant_names() {
+    let lib = "\
+enum Kind {
+    Matched,
+}
+#[cfg(test)]
+const Matched: u8 = 1;
+#[cfg(test)]
+const Other: u8 = 2;
+use crate::Kind::*;
+pub fn run() -> u8 {
+    let _ = crate::Matched;
+    crate::Other
+}
+";
+    let (_, report) = boundaries(&workspace(TWO_BUILDS, &[("src/lib.rs", lib)]));
+    let line = line_of(lib, "crate::Other");
+    assert_eq!(
+        places(&report),
+        [format!("src/lib.rs:{line}")],
+        "{report:#}"
+    );
+}

@@ -295,3 +295,28 @@ fn a_failed_run_removes_the_lock_file_that_the_consumer_check_made() {
     assert_eq!(code, Some(2), "{stdout} {stderr}");
     assert!(!lock.exists(), "the consumer lock file stays");
 }
+
+fn check_with_work(dir: &TempDir) -> (i32, Value) {
+    let output = Command::cargo_bin("cargo-fallow")
+        .expect("the binary exists")
+        .current_dir(dir.path())
+        .env("CARGO_FALLOW_WORK_COUNTERS", "1")
+        .args(["check", "--format", "json", "--quiet"])
+        .output()
+        .expect("run the binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|err| panic!("stdout is JSON ({err}): {stdout}"));
+    (output.status.code().unwrap_or(-1), value)
+}
+
+#[test]
+fn a_check_run_with_a_consumer_parses_each_file_one_time() {
+    const RULES: &str = "\n[[workspace.metadata.fallow.boundaries.sources]]\nrule = \"no-todo\"\npaths = [\"core\", \"app\"]\nscope = \"production\"\ndeny = [\"todo!\"]\n\n[[workspace.metadata.fallow.boundaries.sources]]\nrule = \"no-dbg\"\npaths = [\"core\", \"app\"]\nscope = \"production\"\ndeny = [\"dbg!\"]\n";
+    let dir = workspace("fuzz", RULES);
+    let (code, report) = check_with_work(&dir);
+    assert_eq!(code, 0, "{report:#}");
+    let work = &report["_meta"]["work"];
+    assert_eq!(work["files_read"], 3, "{work:#}");
+    assert_eq!(work["parses"], 3, "{work:#}");
+}

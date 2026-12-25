@@ -395,7 +395,17 @@ pub fn report_section(report: &Report) -> Result<crate::section::Section, crate:
         json: crate::section::to_value(report)?,
         sarif: sarif(report),
         findings: findings(report),
-        facts: crate::section::Facts::new(report.kind, report.total_issues),
+        facts: crate::section::Facts {
+            detail: crate::section::Detail::Mutants {
+                score: report.summary.score,
+                killed: report.summary.killed,
+                survived: report.summary.survived,
+                no_coverage: report.summary.no_coverage,
+                timeout: report.summary.timeout,
+                pending: report.summary.pending,
+            },
+            ..crate::section::Facts::new(report.kind, report.total_issues)
+        },
         gates: report.gate_outcomes.clone(),
     })
 }

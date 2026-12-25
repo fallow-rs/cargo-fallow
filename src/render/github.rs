@@ -226,21 +226,22 @@ fn number(value: f64) -> String {
 }
 
 /// The mutation score line of a `mutants` report.
-pub fn mutants_line(json: &Value) -> Option<String> {
-    if json["kind"] != "mutants" {
+pub fn mutants_line(detail: &crate::section::Detail) -> Option<String> {
+    let crate::section::Detail::Mutants {
+        score: Some(score),
+        killed,
+        survived,
+        no_coverage,
+        timeout,
+        pending,
+    } = *detail
+    else {
         return None;
-    }
-    let summary = &json["summary"];
-    let score = summary["score"].as_f64()?;
+    };
     let percent = (score * 10.0).round() / 10.0;
     Some(format!(
-        "Mutation score {}%: {} killed, {} survived, {} no coverage, {} timeout, {} pending.",
+        "Mutation score {}%: {killed} killed, {survived} survived, {no_coverage} no coverage, {timeout} timeout, {pending} pending.",
         number(percent),
-        summary["killed"],
-        summary["survived"],
-        summary["no_coverage"],
-        summary["timeout"],
-        summary["pending"]
     ))
 }
 
@@ -293,5 +294,31 @@ mod tests {
     fn a_number_is_whole_or_has_its_fraction() {
         assert_eq!(number(4.0), "4");
         assert_eq!(number(20.69), "20.69");
+    }
+
+    #[test]
+    fn mutants_line_formats_score_and_counts_from_detail() {
+        let detail = crate::section::Detail::Mutants {
+            score: Some(80.04),
+            killed: 8,
+            survived: 2,
+            no_coverage: 1,
+            timeout: 0,
+            pending: 3,
+        };
+        assert_eq!(
+            mutants_line(&detail).as_deref(),
+            Some("Mutation score 80%: 8 killed, 2 survived, 1 no coverage, 0 timeout, 3 pending.")
+        );
+        let no_score = crate::section::Detail::Mutants {
+            score: None,
+            killed: 0,
+            survived: 0,
+            no_coverage: 0,
+            timeout: 0,
+            pending: 0,
+        };
+        assert_eq!(mutants_line(&no_score), None);
+        assert_eq!(mutants_line(&crate::section::Detail::None), None);
     }
 }

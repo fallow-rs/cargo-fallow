@@ -35,6 +35,21 @@ pub enum Detail {
         /// The duplicated lines as a percentage of all lines.
         duplication_percentage: f64,
     },
+    /// The extra facts of `mutants`.
+    Mutants {
+        /// The mutation score, or `None` when no mutant decided the score.
+        score: Option<f64>,
+        /// The killed mutants.
+        killed: usize,
+        /// The surviving mutants.
+        survived: usize,
+        /// The mutants with no coverage.
+        no_coverage: usize,
+        /// The mutants that timed out.
+        timeout: usize,
+        /// The mutants that did not run.
+        pending: usize,
+    },
 }
 
 /// The facts of a check that code outside the check reads.
@@ -102,7 +117,7 @@ impl Section {
                     kind: self.facts.kind,
                     total_issues: self.facts.total_issues,
                     exit_code: self.exit_code(),
-                    mutants_line: render::github::mutants_line(&self.json),
+                    mutants_line: render::github::mutants_line(&self.facts.detail),
                     gates: &self.gates,
                     sarif: &self.sarif,
                 },

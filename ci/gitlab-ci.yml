@@ -94,14 +94,16 @@
           command -v cargo-fallow > /dev/null 2>&1 || { echo "ERROR: CARGO_FALLOW_INSTALL is path, but no cargo-fallow is on the PATH."; exit 1; }
           ;;
         cargo)
+          # The build runs the build scripts of crates from crates.io, so it
+          # gets no GITLAB_TOKEN. Only comment.sh needs that token.
           CARGO_FALLOW_ROOT="${CI_PROJECT_DIR:-.}/.cargo-fallow-install"
           if [ -n "$CARGO_FALLOW_VERSION" ]; then
             # A cached binary of the pinned version needs no build.
             if ! "${CARGO_FALLOW_ROOT}/bin/cargo-fallow" --version 2> /dev/null | grep -qF " ${CARGO_FALLOW_VERSION}"; then
-              cargo install --locked --force --root "$CARGO_FALLOW_ROOT" --version "$CARGO_FALLOW_VERSION" cargo-fallow
+              env -u GITLAB_TOKEN cargo install --locked --force --root "$CARGO_FALLOW_ROOT" --version "$CARGO_FALLOW_VERSION" cargo-fallow
             fi
           else
-            cargo install --locked --root "$CARGO_FALLOW_ROOT" cargo-fallow
+            env -u GITLAB_TOKEN cargo install --locked --root "$CARGO_FALLOW_ROOT" cargo-fallow
           fi
           ;;
         *)

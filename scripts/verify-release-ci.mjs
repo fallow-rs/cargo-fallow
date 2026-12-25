@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 
 // Release gate: a release does not start until each workflow passed on the
-// release commit. A pull request runs only part of CI, and the push to main
-// runs the rest. This script reads the workflow runs of the release SHA. It
-// waits until each required workflow has a successful run, and it fails when
-// a required run is missing or when any run on that SHA failed.
+// release commit. A pull request run tests a merge ref, and the push to main
+// runs only two jobs of CI. This script reads the workflow runs of the release
+// SHA. It waits until each required workflow has a successful run, and it
+// fails when a required run is missing or when any run on that SHA failed.
 //
 // Usage: node scripts/verify-release-ci.mjs --sha <sha> [--repo owner/name]
 //        [--timeout-minutes 90] [--poll-seconds 30]
@@ -32,11 +32,16 @@ import { parseArgs } from "node:util";
  * `corpus.yml` checks the findings on the corpus workspaces. A weekly run does
  * not count, so a release commit gets its own run.
  *
+ * `fullRunEvent` names the one event whose run satisfies the gate. A push to
+ * main runs only two jobs of `ci.yml`, and a `workflow_dispatch` run runs each
+ * job, also on macOS and Windows. A run of another event cannot satisfy the
+ * gate, but its failure still fails the gate.
+ *
  * Update this list when a workflow gets or loses the push trigger on main.
  * `scripts/verify-release-ci.test.mjs` compares it with the workflow files.
  */
 export const REQUIRED_WORKFLOWS = Object.freeze([
-  { name: "CI", file: "ci.yml" },
+  { name: "CI", file: "ci.yml", fullRunEvent: "workflow_dispatch" },
   { name: "Commitlint", file: "commitlint.yml", dispatchable: false },
   { name: "Corpus", file: "corpus.yml", onPush: false },
   { name: "Fuzz Smoke", file: "fuzz-smoke.yml" },
@@ -76,15 +81,28 @@ const workflowFile = (run) => {
   return path.startsWith(WORKFLOW_DIR) ? path.slice(WORKFLOW_DIR.length) : path;
 };
 
-// The newest run of each workflow file. A re-run keeps its run ID, and the
-// API gives the state of its last attempt, so a re-run counts.
-const latestRunPerWorkflow = (runs) => {
+// The key of a run in the gate: the workflow file, or the file with the event
+// for a run that cannot satisfy the `fullRunEvent` of its workflow.
+const runKey = (run, fullRunEvents) => {
+  const file = workflowFile(run);
+  const event = fullRunEvents.get(file);
+  return event === undefined || run.event === event ? file : `${file} (${run.event})`;
+};
+
+// The newest run of each key. A re-run keeps its run ID, and the API gives
+// the state of its last attempt, so a re-run counts.
+const latestRunPerWorkflow = (runs, required) => {
+  const fullRunEvents = new Map(
+    required
+      .filter((workflow) => workflow.fullRunEvent !== undefined)
+      .map((workflow) => [workflow.file, workflow.fullRunEvent]),
+  );
   const latest = new Map();
   for (const run of runs) {
-    const file = workflowFile(run);
-    if (IGNORED_EVENTS.has(run.event) || IGNORED_FILES.has(file)) continue;
-    const current = latest.get(file);
-    if (current === undefined || run.id > current.id) latest.set(file, run);
+    if (IGNORED_EVENTS.has(run.event) || IGNORED_FILES.has(workflowFile(run))) continue;
+    const key = runKey(run, fullRunEvents);
+    const current = latest.get(key);
+    if (current === undefined || run.id > current.id) latest.set(key, run);
   }
   return latest;
 };
@@ -103,7 +121,7 @@ export const evaluateRuns = (
   runs,
   { required = REQUIRED_WORKFLOWS, allowMissing = false } = {},
 ) => {
-  const latest = latestRunPerWorkflow(runs);
+  const latest = latestRunPerWorkflow(runs, required);
   const requiredFiles = new Set(required.map((workflow) => workflow.file));
   const result = {
     passed: [],
@@ -111,10 +129,11 @@ export const evaluateRuns = (
     failed: [],
     missing: required.filter((workflow) => !latest.has(workflow.file)),
   };
-  for (const [file, run] of latest) {
-    const state = classifyRun(run, requiredFiles.has(file));
+  for (const [key, run] of latest) {
+    const file = workflowFile(run);
+    const state = classifyRun(run, requiredFiles.has(key));
     const list = { pass: result.passed, pending: result.pending, fail: result.failed }[state];
-    list.push({ file, name: run.name, run });
+    list.push({ file, name: key === file ? run.name : `${run.name} (${run.event})`, run });
   }
   let state = "pass";
   if (result.failed.length > 0) state = "fail";
@@ -122,6 +141,15 @@ export const evaluateRuns = (
   else if (result.missing.length > 0) state = allowMissing ? "wait" : "fail";
   return { state, ...result };
 };
+
+// True when a push to main gives no run that satisfies the gate.
+const needsDispatch = (workflow) =>
+  workflow.onPush === false || workflow.fullRunEvent !== undefined;
+
+const missingRunText = (workflow, sha) =>
+  workflow.fullRunEvent === undefined
+    ? `has no run for ${sha}.`
+    : `has no ${workflow.fullRunEvent} run for ${sha}. A run of another event runs only part of its jobs.`;
 
 const missingRunHint = (workflow) =>
   workflow.dispatchable === false
@@ -132,7 +160,7 @@ const missingRunHint = (workflow) =>
 export const errorLines = (evaluation, sha) => [
   ...evaluation.missing.map(
     (workflow) =>
-      `::error title=Missing CI run::${workflow.name} (${workflow.file}) has no run for ${sha}. ${missingRunHint(workflow)}`,
+      `::error title=Missing CI run::${workflow.name} (${workflow.file}) ${missingRunText(workflow, sha)} ${missingRunHint(workflow)}`,
   ),
   ...evaluation.failed.map(
     (entry) =>
@@ -338,12 +366,12 @@ export const verifyReleaseCi = async (
       apiErrors = 0;
       const allowMissing = now() - graceStart < options.missingGraceMinutes * 60_000;
       evaluation = evaluateRuns(runs, { required, allowMissing });
-      // A workflow with no push trigger never gets a run without a dispatch,
-      // so it starts at once. Each other missing workflow first gets the grace
-      // time, because its push run can still appear.
+      // A workflow that a push cannot satisfy never gets its run without a
+      // dispatch, so it starts at once. Each other missing workflow first gets
+      // the grace time, because its push run can still appear.
       const graceOver = evaluation.state === "fail" && evaluation.failed.length === 0;
       const dispatchOnly = evaluation.missing.some(
-        (workflow) => workflow.onPush === false && !dispatched.has(workflow.file),
+        (workflow) => needsDispatch(workflow) && !dispatched.has(workflow.file),
       );
       if (
         options.dispatchMissing &&
@@ -356,7 +384,7 @@ export const verifyReleaseCi = async (
           readMainSha,
           dispatch,
           log,
-          select: graceOver ? undefined : (workflow) => workflow.onPush === false,
+          select: graceOver ? undefined : needsDispatch,
         });
         if (!result.ok) return 1;
         if (result.started > 0) {

@@ -147,11 +147,12 @@ jobs:
             git checkout -- Cargo.toml
           fi
 
-      # A pull request runs only part of CI. The push to main runs the rest,
-      # so a green pull request does not prove a green release commit. This
-      # gate waits for each push run on the release commit. It fails when a
-      # required run is missing or when a run failed. It is the last step of
-      # this job, so the fast checks above fail first.
+      # A push to main runs only the Clippy and Test jobs of CI, and a pull
+      # request run tests a merge ref. This gate needs a workflow_dispatch run
+      # of CI on the release commit, and a run of each other required
+      # workflow. It fails when a required run is missing or when a run
+      # failed. It is the last step of this job, so the fast checks above
+      # fail first.
       - name: Check CI on the release commit
         if: ${{ steps.mode.outputs.publish == 'true' }}
         env:
@@ -236,6 +237,53 @@ jobs:
           fi
           cat "${archive}.sha256"
           echo "archive=${archive}" >> "$GITHUB_OUTPUT"
+
+      # The next jobs attest, sign and publish the archive, so this step runs
+      # the binary from the archive. A binary that does not start, or that
+      # reports another version, stops the job before the upload. The step
+      # reads the version from Cargo.toml, because a dry run can have another
+      # version as its input. The x86_64 macOS leg runs on an arm64 runner and
+      # needs Rosetta. Without Rosetta, a release stops.
+      - name: Run the packed binary
+        shell: bash
+        env:
+          ARCHIVE: ${{ steps.archive.outputs.archive }}
+          PUBLISH_MODE: ${{ needs.plan.outputs.publish }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          unpacked="${RUNNER_TEMP}/smoke"
+          mkdir -p "$unpacked"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            7z x "-o${unpacked}" "dist/${ARCHIVE}" > /dev/null
+            binary="${unpacked}/${ARCHIVE%.zip}/cargo-fallow.exe"
+          else
+            tar -C "$unpacked" -xzf "dist/${ARCHIVE}"
+            binary="${unpacked}/${ARCHIVE%.tar.gz}/cargo-fallow"
+          fi
+          if [ "${TARGET}" = "x86_64-apple-darwin" ] && [ "$(uname -m)" = "arm64" ] \
+            && ! arch -x86_64 /usr/bin/true 2> /dev/null; then
+            sudo softwareupdate --install-rosetta --agree-to-license || true
+            if ! arch -x86_64 /usr/bin/true 2> /dev/null; then
+              if [ "$PUBLISH_MODE" = "true" ]; then
+                echo "::error::This runner cannot run the binary of ${TARGET}, so the release stops."
+                exit 1
+              fi
+              echo "::notice::This runner cannot run the binary of ${TARGET}. The step did not run it."
+              exit 0
+            fi
+          fi
+          version="$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)"
+          reported="$("$binary" --version | tr -d '\r')"
+          if [ "$reported" != "cargo-fallow ${version}" ]; then
+            echo "::error::The binary reports '${reported}', not 'cargo-fallow ${version}'."
+            exit 1
+          fi
+          "$binary" fallow check --quiet --offline --format json \
+            --manifest-path tests/fixtures/ws-ok/Cargo.toml > "${RUNNER_TEMP}/smoke.json"
+          grep -q '"kind": "check"' "${RUNNER_TEMP}/smoke.json"
+          grep -q "\"version\": \"${version}\"" "${RUNNER_TEMP}/smoke.json"
+          echo "The binary runs: ${reported}"
 
       - name: Upload the archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -366,6 +414,7 @@ jobs:
         shell: bash
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates_io_auth.outputs.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -uo pipefail
           if out=$(cargo publish --locked --no-verify 2>&1); then
@@ -373,12 +422,25 @@ jobs:
             exit 0
           fi
           printf '%s\n' "$out"
-          # A run again after a partial failure finds the version published.
-          if printf '%s' "$out" | grep -qiE 'cargo-fallow.* already exists on crates\.io index|version .* is already uploaded'; then
-            echo "::notice::cargo-fallow is already published, skipping"
-            exit 0
+          if ! printf '%s' "$out" | grep -qiE 'cargo-fallow.* already exists on crates\.io index|version .* is already uploaded'; then
+            exit 1
           fi
-          exit 1
+          # A run again after a partial failure finds the version published. The
+          # crate and the binaries of this run must have one commit. cargo
+          # writes the commit to `.cargo_vcs_info.json` in the crate.
+          crate="cargo-fallow-${VERSION}"
+          if ! curl --fail --silent --show-error --location --retry 3 \
+            --output "${RUNNER_TEMP}/published.crate" \
+            "https://static.crates.io/crates/cargo-fallow/${crate}.crate"; then
+            echo "::error::Could not download ${crate} from crates.io, so its commit is unknown. Run this job again."
+            exit 1
+          fi
+          published="$(tar -xzOf "${RUNNER_TEMP}/published.crate" "${crate}/.cargo_vcs_info.json" | jq -r '.git.sha1')"
+          if [ "$published" != "$GITHUB_SHA" ]; then
+            echo "::error::crates.io has ${crate} from commit ${published}, and this run is on ${GITHUB_SHA}. Release a new version."
+            exit 1
+          fi
+          echo "::notice::${crate} is already published from this commit, skipping"
 
   # The complete flat asset set of the GitHub release, as one artifact. The
   # owner downloads it with scripts/publish-github-release.mjs.

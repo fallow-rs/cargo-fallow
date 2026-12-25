@@ -343,6 +343,10 @@ assert_contains "$(cat "$TEMPLATE")" "codequality: gl-code-quality-report.json" 
 assert_contains "$(cat "$SCRIPTS/run.sh")" "CARGO_FALLOW_CODE_QUALITY_FILE:=gl-code-quality-report.json" "run.sh writes the file of the template"
 assert_not_contains "$(cat "$TEMPLATE")" "$(printf '\t')" "the template has no tab"
 assert_contains "$(cat "$TEMPLATE")" 'CARGO_FALLOW_REF: ""' "the template downloads no script of an unpinned ref by default"
+# `cargo install` builds crates from crates.io and runs their build scripts.
+# The note token must not be in the environment of that build.
+assert_equals "$(grep -c '^ *cargo install ' "$TEMPLATE")" "0" "no cargo install runs with the note token"
+assert_equals "$(grep -c '^ *env -u GITLAB_TOKEN cargo install ' "$TEMPLATE")" "2" "each cargo install unsets the note token"
 
 # A second run gives each script a jq that writes CRLF, as jq on Windows does.
 CRLF_FAILED=0

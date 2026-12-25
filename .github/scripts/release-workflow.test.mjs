@@ -6,7 +6,15 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -341,4 +349,55 @@ test("a release signs each archive and checks the signature with the action key"
   );
   assert.doesNotMatch(sign, /CARGO_FALLOW_SIGNING_PUBLIC_KEY/u);
   assert.doesNotMatch(RELEASE.replace(job("sign"), ""), /ED25519_BINARY_SIGNING_PRIVATE_KEY/u);
+});
+
+test("each build runs the packed binary before the upload", () => {
+  const build = job("build");
+  const smoke = build.indexOf("      - name: Run the packed binary");
+  assert.notEqual(smoke, -1, "the build job runs the packed binary");
+  assert.ok(build.indexOf("      - name: Package the binary and its checksum") < smoke);
+  assert.ok(smoke < build.indexOf("      - name: Upload the archive"));
+  const step = build.slice(smoke, build.indexOf("      - name: Upload the archive"));
+  assert.match(step, /ARCHIVE: \$\{\{ steps\.archive\.outputs\.archive \}\}/u);
+  assert.match(step, /"\$binary" --version/u);
+  assert.match(step, /"\$binary" fallow check --quiet --offline --format json/u);
+});
+
+// crates.io never replaces a version. A second run must not publish binaries of
+// another commit beside the crate.
+test("a published version stops the release when it has another commit", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "release-publish-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const crate = "cargo-fallow-0.2.0";
+  const commit = "a".repeat(40);
+  mkdirSync(join(dir, crate));
+  writeFileSync(
+    join(dir, crate, ".cargo_vcs_info.json"),
+    JSON.stringify({ git: { sha1: commit } }),
+  );
+  assert.equal(spawnSync("tar", ["-czf", "stub.crate", crate], { cwd: dir }).status, 0);
+  const stubs = {
+    cargo: 'echo "error: crate version $VERSION is already uploaded" >&2; exit 101',
+    curl: 'while [ "$1" != "--output" ]; do shift; done; cp "$RUNNER_TEMP/stub.crate" "$2"',
+  };
+  for (const [name, line] of Object.entries(stubs)) {
+    writeFileSync(join(dir, name), `#!/bin/sh\n${line}\n`);
+    chmodSync(join(dir, name), 0o755);
+  }
+  const script = stepScript(job("publish-crate"), "Publish the crate");
+  for (const [sha, expected] of [
+    [commit, 0],
+    ["b".repeat(40), 1],
+  ]) {
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
+      encoding: "utf8",
+      env: {
+        PATH: `${dir}:${process.env.PATH}`,
+        GITHUB_SHA: sha,
+        RUNNER_TEMP: dir,
+        VERSION: "0.2.0",
+      },
+    });
+    assert.equal(result.status, expected, `${sha}: ${result.stdout}${result.stderr}`);
+  }
 });

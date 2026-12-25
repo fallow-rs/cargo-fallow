@@ -6,7 +6,7 @@ use std::fmt::Write;
 use super::human::plural;
 use super::sarif::{Place, Row};
 use crate::console::printable;
-use crate::deps::report::{DepsReport, Finding, Rule, Severity};
+use crate::deps::report::{DepsReport, Finding, Rule, Severity, detail, message};
 
 /// The sections of the human form, in output order.
 const SECTIONS: [(&str, &[Rule]); 5] = [
@@ -80,52 +80,6 @@ pub fn human_body(report: &DepsReport) -> String {
     out
 }
 
-/// The text after the line number of one finding.
-fn detail(row: &Finding) -> String {
-    let mut text = row.dependency.clone();
-    if let Some(package) = &row.package_name {
-        let _ = write!(text, " (package `{package}`)");
-    }
-    match &row.platform {
-        Some(platform) => {
-            let _ = write!(text, " [target.'{platform}'.{}]", row.section);
-        }
-        None => {
-            let _ = write!(text, " [{}]", row.section);
-        }
-    }
-    match row.rule {
-        Rule::MisplacedDependency => {
-            let _ = write!(text, ", used only by {}", row.used_by.join(", "));
-        }
-        Rule::UnusedOptionalDependency => text.push_str(", optional, no code uses it"),
-        Rule::FeatureOnlyDependency => {
-            text.push_str(", no code uses it, a feature sets its features");
-        }
-        Rule::UnusedFeature => text.push_str(", turns on nothing, no code names it"),
-        Rule::FeatureUnificationDrift => {
-            let version = row.version.as_deref().unwrap_or_default();
-            let _ = write!(text, " {version}");
-            if !row.workspace_only_features.is_empty() {
-                let _ = write!(
-                    text,
-                    ", only the workspace build turns on {}",
-                    row.workspace_only_features.join(", ")
-                );
-            }
-            if !row.member_only_features.is_empty() {
-                let _ = write!(
-                    text,
-                    ", only the member build turns on {}",
-                    row.member_only_features.join(", ")
-                );
-            }
-        }
-        _ => {}
-    }
-    text
-}
-
 /// The SARIF rule descriptions of the findings in `report`.
 pub fn rules(report: &DepsReport) -> Vec<(String, String)> {
     report
@@ -141,67 +95,6 @@ pub fn rules(report: &DepsReport) -> Vec<(String, String)> {
 /// The typed SARIF rows of the findings in `report`.
 pub fn rows(report: &DepsReport) -> Vec<Row> {
     report.findings.iter().map(row).collect()
-}
-
-/// The findings in the shared shape. The id uses the manifest, the table, the
-/// platform and the key, not the line.
-pub fn findings(report: &DepsReport) -> Vec<crate::finding::Finding> {
-    report.findings.iter().map(shared_finding).collect()
-}
-
-/// The parts of the finding id. A drift finding adds the version, because
-/// two versions of one crate can drift for one member.
-fn identity<'a>(finding: &'a Finding, package: &'a str, platform: &'a str) -> Vec<&'a str> {
-    let mut parts = vec![
-        finding.manifest_path.as_str(),
-        package,
-        finding.section.as_str(),
-        platform,
-        finding.dependency.as_str(),
-    ];
-    parts.extend(finding.version.as_deref());
-    parts
-}
-
-/// One finding in the shared shape.
-pub fn shared_finding(finding: &Finding) -> crate::finding::Finding {
-    use crate::finding::{Action, Category, Draft, Finding as Shared, Impact, Location};
-    let (severity, impact) = match finding.severity {
-        Severity::Error => (crate::finding::Severity::Error, Impact::Major),
-        Severity::Warning => (crate::finding::Severity::Warning, Impact::Minor),
-    };
-    let platform = finding.platform.as_deref().unwrap_or_default();
-    let package = finding.package.as_deref().unwrap_or_default();
-    Shared::new(Draft {
-        check: "deps",
-        rule: finding.rule.as_str(),
-        severity,
-        message: message(finding),
-        location: Location {
-            path: finding.manifest_path.clone(),
-            line: finding.line,
-            column: None,
-            end_line: None,
-        },
-        identity: &identity(finding, package, platform),
-        category: Category::BugRisk,
-        impact,
-    })
-    .with_actions(
-        finding
-            .actions
-            .iter()
-            .map(|action| Action::new(action.kind, action.auto_fixable, &action.description))
-            .collect(),
-    )
-}
-
-/// The message of a finding: its first step, or the detail line.
-fn message(finding: &Finding) -> String {
-    finding
-        .actions
-        .first()
-        .map_or_else(|| detail(finding), |action| action.description.clone())
 }
 
 fn row(finding: &Finding) -> Row {

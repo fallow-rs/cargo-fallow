@@ -43,7 +43,6 @@ use crate::baseline::Entry;
 use crate::error::CliError;
 use crate::format::Format;
 use crate::graph;
-use crate::render;
 use crate::scope::Scope;
 use crate::workspace;
 use report::{DepsReport, Severity};
@@ -150,9 +149,9 @@ pub fn report_with(
             .cloned(),
     );
     analysis.skipped.extend(drift.skipped.iter().cloned());
-    analysis.findings.retain(|finding| {
-        scope.keeps_entry_of(|| Entry::of(&render::deps::shared_finding(finding)))
-    });
+    analysis
+        .findings
+        .retain(|finding| scope.keeps_entry_of(|| Entry::of(&report::shared_finding(finding))));
     // A configured level sets the severity, so the gate counts it.
     for finding in &mut analysis.findings {
         match scope.rules().level(&[finding.rule.as_str()]) {
@@ -188,7 +187,7 @@ pub fn report_with(
 
 /// The section of a report.
 pub fn section(report: DepsReport) -> crate::section::Checked<DepsReport> {
-    let findings = render::deps::findings(&report);
+    let findings = report::findings(&report);
     let facts = crate::section::Facts {
         skipped_packages: report
             .skipped

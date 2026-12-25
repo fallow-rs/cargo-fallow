@@ -5,9 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # This repository is private, so macOS minutes cost 10 times the Linux
-  # price. Pull requests and pushes to main run on Linux only. The weekly run
-  # and a manual run also test macOS and Windows.
+  # Pull requests and pushes to main run on Linux only. The weekly run and a
+  # manual run also test macOS and Windows.
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:
@@ -62,7 +61,7 @@ jobs:
           actions_security=false
           while IFS= read -r file; do
             case "$file" in
-              src/*|tests/*|skills/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|.config/nextest.toml|.clippy.toml|build.rs|deny.toml|docs/output-schema.json|.github/workflows/ci.yml|.github/actions/setup-rust/*)
+              src/*|tests/*|skills/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|.config/nextest.toml|.clippy.toml|build.rs|deny.toml|docs/output-schema.json|.github/workflows/ci.yml|.github/actions/setup-rust/*|scripts/budgets.json|scripts/check-budgets.mjs|scripts/cli-main.mjs)
                 rust=true
                 ;;
             esac
@@ -563,7 +562,8 @@ jobs:
   # allocator (C code), because the allocator of musl is slow when the checks
   # run in parallel threads (#147). This job builds the release target with
   # the C compiler of `musl-tools`, as release.yml does. It then checks that
-  # the binary links mimalloc and runs `check` on this repository.
+  # the binary links mimalloc and runs `check` on this repository. The last
+  # step checks the budgets of scripts/budgets.json.
   musl:
     name: Linux musl build
     needs: changes
@@ -598,6 +598,20 @@ jobs:
       # lines show the time of each phase.
       - name: Run check on this repository
         run: target/x86_64-unknown-linux-musl/ci-release/cargo-fallow fallow check
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      # Each command runs, so one log shows each budget that does not hold.
+      - name: Budgets
+        run: |
+          binary=target/x86_64-unknown-linux-musl/ci-release/cargo-fallow
+          status=0
+          node scripts/check-budgets.mjs closure || status=1
+          node scripts/check-budgets.mjs binary-size --binary "$binary" \
+            --key x86_64-unknown-linux-musl/ci-release || status=1
+          node scripts/check-budgets.mjs equal-runs --binary "$binary" || status=1
+          exit "$status"
 
   ci-ok:
     name: CI

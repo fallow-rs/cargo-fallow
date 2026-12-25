@@ -325,6 +325,14 @@ fn parallel_map<T: Sync, R: Send>(items: &[T], map: impl Fn(&T) -> R + Sync) -> 
     results.into_iter().map(|(_, result)| result).collect()
 }
 
+/// Extracts the normalized text and test item byte ranges from a parsed tree.
+pub fn code_of(file: &ra_ap_syntax::ast::SourceFile, text: &str) -> Code {
+    Code {
+        text: text.to_owned(),
+        tests: test_ranges(file.syntax()),
+    }
+}
+
 /// Reads one file for the rule. Returns the warning when the rule cannot
 /// judge the file: the file cannot be read, or the production scope needs a
 /// parse and the file does not parse.
@@ -345,22 +353,18 @@ fn read(root: &Path, path: &str, rule: &SourceRule) -> Result<Code, String> {
     // try. The test attributes do not depend on the edition.
     let mut parsed = Err(crate::parse::ParseOutcome::Parsed);
     for edition in EDITIONS {
-        parsed = with_parsed(&text, edition, |file, normalized| {
-            (normalized.to_owned(), test_ranges(file.syntax()))
-        });
+        parsed = with_parsed(&text, edition, code_of);
         if parsed.is_ok() {
             break;
         }
     }
-    parsed
-        .map(|(text, tests)| Code { text, tests })
-        .map_err(|outcome| {
-            format!(
-                "the rule `{}` does not judge `{path}`: {}",
-                rule.rule,
-                source::parse_reason(outcome)
-            )
-        })
+    parsed.map_err(|outcome| {
+        format!(
+            "the rule `{}` does not judge `{path}`: {}",
+            rule.rule,
+            source::parse_reason(outcome)
+        )
+    })
 }
 
 /// The byte ranges of the outermost items with a test attribute.

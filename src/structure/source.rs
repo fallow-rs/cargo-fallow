@@ -17,7 +17,7 @@ use crate::attrs::{AttrClass, attributes_of, plain_name};
 use crate::gates::parse_edition;
 use crate::macro_modules;
 use crate::modules::{ModuleDecl, SkippedFile, TargetRoot, Visit, walk};
-use crate::parse::{ParseOutcome, with_parsed};
+use crate::parse::{Edition, ParseOutcome, with_parsed};
 use crate::structure::complexity::{Function, functions};
 use crate::structure::config::Mode;
 use crate::structure::dupes::tokens::{Token, is_test_item, test_lines, tokens};
@@ -64,6 +64,64 @@ pub struct Loaded {
     pub skipped: Vec<SkippedFile>,
 }
 
+/// The lightweight facts of one source file for the source walk.
+#[derive(Debug, Clone)]
+pub struct SourceFacts {
+    /// The lines of the test items in the file, when the load asked for tokens.
+    pub test_lines: u32,
+    /// True when the file has an inner `#![cfg(test)]` attribute.
+    pub test_item: bool,
+    /// The `mod name;` declarations of the file, including macro token calls.
+    pub modules: Vec<ModuleDecl>,
+    /// The folders declared by `automod::dir!` calls.
+    pub module_folders: Vec<ModuleDecl>,
+}
+
+/// The per-file functions and tokens of the source walk.
+#[derive(Debug, Clone, Default)]
+pub struct Heavy {
+    /// The functions, when the load asked for them.
+    pub functions: Vec<Function>,
+    /// The tokens, when the load asked for them.
+    pub tokens: Vec<Token>,
+}
+
+/// Extracts the source walk facts and heavy metrics from one parsed tree.
+pub fn source_facts_of(
+    file: &ast::SourceFile,
+    text: &str,
+    edition: Edition,
+    needs: Needs,
+    skip_metrics: bool,
+) -> (SourceFacts, Heavy) {
+    let index = LineIndex::new(text);
+    let functions = if needs.functions && !skip_metrics {
+        functions(file.syntax(), &index)
+    } else {
+        Vec::new()
+    };
+    let (tokens, test_lines) = needs
+        .tokens
+        .filter(|_| !skip_metrics)
+        .map_or_default(|(mode, ignore_imports)| {
+            (
+                tokens(file.syntax(), &index, mode, ignore_imports),
+                test_lines(file.syntax(), &index),
+            )
+        });
+    let test_item = is_test_item(file.syntax());
+    let (modules, module_folders) = declarations(file, edition);
+    (
+        SourceFacts {
+            test_lines,
+            test_item,
+            modules,
+            module_folders,
+        },
+        Heavy { functions, tokens },
+    )
+}
+
 /// Walks the module tree of each target of each member.
 pub fn load(workspace: &Workspace, needs: Needs) -> Loaded {
     let root = workspace.root.as_std_path();
@@ -92,42 +150,30 @@ fn load_file(root: &Path, visit: &Visit, needs: Needs) -> Result<(File, Vec<Modu
         .map_err(|err| format!("cannot read the file: {err}"))?;
     let lines = count_lines(&source);
     let skip_metrics = is_generated(&source) || has_generated_marker(&source);
-    let (functions, (tokens, test_lines), (test_only, modules)) =
-        with_parsed(&source, edition, |file, text| {
-            let index = LineIndex::new(text);
-            let functions = if needs.functions && !skip_metrics {
-                functions(file.syntax(), &index)
-            } else {
-                Vec::new()
-            };
-            let tokens =
-                needs
-                    .tokens
-                    .filter(|_| !skip_metrics)
-                    .map_or_default(|(mode, ignore_imports)| {
-                        (
-                            tokens(file.syntax(), &index, mode, ignore_imports),
-                            test_lines(file.syntax(), &index),
-                        )
-                    });
-            // An inner `#![cfg(test)]` makes the whole file test code.
-            let test_only = visit.test_only || is_test_item(file.syntax());
-            (
-                functions,
-                tokens,
-                (test_only, declarations(root, visit, file, test_only)),
-            )
-        })
-        .map_err(parse_reason)?;
+    let (facts, heavy) = with_parsed(&source, edition, |file, text| {
+        source_facts_of(file, text, edition, needs, skip_metrics)
+    })
+    .map_err(parse_reason)?;
+    // An inner `#![cfg(test)]` makes the whole file test code.
+    let test_only = visit.test_only || facts.test_item;
+    let mut modules = facts.modules;
+    for folder in &facts.module_folders {
+        modules.extend(macro_modules::folder_files(root, visit, folder));
+    }
+    if test_only {
+        for decl in &mut modules {
+            decl.test_only = true;
+        }
+    }
     Ok((
         File {
             path: path.to_owned(),
             lines,
             skip_metrics,
             test_only,
-            functions,
-            tokens,
-            test_lines,
+            functions: heavy.functions,
+            tokens: heavy.tokens,
+            test_lines: facts.test_lines,
         },
         modules,
     ))
@@ -350,44 +396,53 @@ impl<'a> LineIndex<'a> {
     }
 }
 
-/// The `mod name;` declarations of a file, also in inline modules and in macro
-/// calls.
-fn declarations(
-    root: &Path,
-    visit: &Visit,
-    file: &ast::SourceFile,
-    test_only: bool,
-) -> Vec<ModuleDecl> {
-    let mut found = Vec::new();
+/// The `mod name;` declarations and `automod::dir!` folders of a file, also
+/// in inline modules and in macro calls.
+fn declarations(file: &ast::SourceFile, edition: Edition) -> (Vec<ModuleDecl>, Vec<ModuleDecl>) {
+    let mut modules = Vec::new();
+    let mut folders = Vec::new();
     let in_call = |call: &ast::MacroCall, inline: &[String], test_only: bool| {
-        macro_modules::declarations(root, visit, call, inline, test_only)
+        let mut decls = macro_modules::token_declarations(call, inline, edition);
+        let mut dirs = macro_modules::folders(call, inline);
+        if test_only {
+            for decl in &mut decls {
+                decl.test_only = true;
+            }
+            for dir in &mut dirs {
+                dir.test_only = true;
+            }
+        }
+        (decls, dirs)
     };
     collect_declarations(
         file.items(),
         &in_call,
         &mut Vec::new(),
-        test_only,
-        &mut found,
+        false,
+        &mut modules,
+        &mut folders,
     );
-    found
+    (modules, folders)
 }
 
-/// Collects the `mod name;` declarations. `test_only` is true inside an
-/// inline module that exists only in a test build. `in_call` gives the
-/// declarations in a macro call, for its inline modules and test state.
+/// Collects the `mod name;` declarations and macro folders. `test_only` is
+/// true inside an inline module that exists only in a test build.
 fn collect_declarations(
     items: impl Iterator<Item = ast::Item>,
-    in_call: &impl Fn(&ast::MacroCall, &[String], bool) -> Vec<ModuleDecl>,
+    in_call: &impl Fn(&ast::MacroCall, &[String], bool) -> (Vec<ModuleDecl>, Vec<ModuleDecl>),
     inline: &mut Vec<String>,
     test_only: bool,
     found: &mut Vec<ModuleDecl>,
+    folders: &mut Vec<ModuleDecl>,
 ) {
     for item in items {
         let module = match item {
             ast::Item::Module(module) => module,
             ast::Item::MacroCall(call) => {
                 let test_only = test_only || attributes_of(call.syntax()) == AttrClass::Test;
-                found.extend(in_call(&call, inline, test_only));
+                let (decls, dirs) = in_call(&call, inline, test_only);
+                found.extend(decls);
+                folders.extend(dirs);
                 continue;
             }
             _ => continue,
@@ -401,7 +456,7 @@ fn collect_declarations(
             // An inner `#![cfg(test)]` of an inline module is on its item list.
             let test_only = test_only || is_test_item(list.syntax());
             inline.push(name);
-            collect_declarations(list.items(), in_call, inline, test_only, found);
+            collect_declarations(list.items(), in_call, inline, test_only, found, folders);
             inline.pop();
             continue;
         }
@@ -535,18 +590,8 @@ mod tests {
     fn a_macro_call_declares_modules_with_the_test_state_of_its_place() {
         let text = "cfg_x! { mod plain; }\n#[cfg(test)]\nmod tests { cfg_x! { mod inner; } }\n\
                     fn f() { call! { mod local; } }\n";
-        let visit = Visit {
-            path: "src/lib.rs".to_owned(),
-            edition: Edition::CURRENT,
-            is_root: true,
-            is_mod_rs: true,
-            under_cfg: false,
-            cfg_off: false,
-            module_path: Vec::new(),
-            test_only: false,
-        };
         let found = with_parsed(text, Edition::CURRENT, |file, _| {
-            declarations(Path::new("."), &visit, file, false)
+            declarations(file, Edition::CURRENT).0
         });
         let Ok(found) = found else {
             panic!("the text parses");

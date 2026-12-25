@@ -42,7 +42,7 @@ use crate::parse::{Edition, with_parsed};
 use crate::render::{Progress, printable, warn};
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
-mod sources;
+pub mod sources;
 
 use crate::structure::config::{
     self, CrateRule, DependencyKind, ModuleRule, SourceRule, SourceScope, matches_prefix,

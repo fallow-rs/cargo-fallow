@@ -432,6 +432,15 @@ pub fn extract(source: &str, edition: Edition) -> Result<FileFacts, ParseOutcome
     extract_and(source, edition, |_| ()).map(|(facts, ())| facts)
 }
 
+/// Reads the facts of one parsed syntax tree.
+pub fn facts_of(file: &ast::SourceFile, text: &str, edition: Edition) -> FileFacts {
+    let mut walker = Walker::new(text, edition);
+    walker.walk(file.syntax());
+    walker.docs(file.syntax());
+    walker.facts.allow_dead = inner_allows_dead(file.syntax());
+    walker.facts
+}
+
 /// The facts of a file, and the result of `also` on the same syntax tree. A
 /// second reader of the file then needs no second parse.
 pub fn extract_and<T: Send>(
@@ -440,12 +449,9 @@ pub fn extract_and<T: Send>(
     also: impl FnOnce(&ast::SourceFile) -> T + Send,
 ) -> Result<(FileFacts, T), ParseOutcome> {
     with_parsed(source, edition, |file, text| {
-        let mut walker = Walker::new(text, edition);
-        walker.walk(file.syntax());
-        walker.docs(file.syntax());
-        walker.facts.allow_dead = inner_allows_dead(file.syntax());
+        let facts = facts_of(file, text, edition);
         let other = also(file);
-        (walker.facts, other)
+        (facts, other)
     })
 }
 

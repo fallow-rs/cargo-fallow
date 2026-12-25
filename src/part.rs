@@ -13,6 +13,7 @@ use crate::gates::RustGateName;
 use crate::policy::{self, CheckPolicy, RunPolicy};
 use crate::scope::Scope;
 use crate::section::{Checked, Legacy, Section, to_value};
+use crate::structure::boundaries;
 use crate::structure::complexity;
 use crate::structure::dupes;
 use crate::structure::report::Report;
@@ -35,6 +36,8 @@ pub enum Body {
     Complexity(Report<complexity::Summary, complexity::Finding>),
     /// The report of `dupes`.
     Dupes(Box<Report<dupes::Summary, dupes::CloneGroup>>),
+    /// The report of `boundaries`.
+    Boundaries(Report<boundaries::Summary, boundaries::Finding>),
 }
 
 impl From<Legacy> for Body {
@@ -73,6 +76,12 @@ impl From<Report<dupes::Summary, dupes::CloneGroup>> for Body {
     }
 }
 
+impl From<Report<boundaries::Summary, boundaries::Finding>> for Body {
+    fn from(report: Report<boundaries::Summary, boundaries::Finding>) -> Self {
+        Self::Boundaries(report)
+    }
+}
+
 /// One check part with its shared section and per-check policy.
 #[derive(Debug, Clone)]
 pub struct Part {
@@ -105,6 +114,7 @@ impl Part {
             Body::Size(report) => to_value(report)?,
             Body::Complexity(report) => to_value(report)?,
             Body::Dupes(report) => to_value(report.as_ref())?,
+            Body::Boundaries(report) => to_value(report)?,
         };
         if let Some(meta) = meta {
             insert(&mut value, "_meta", meta.clone());

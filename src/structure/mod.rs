@@ -2,8 +2,8 @@
 //! complexity per function, and duplicated code.
 //!
 //! Each check is a subcommand with its own report. The four reports share the
-//! envelope in [`report`], the SARIF form in [`sarif`] and the configuration
-//! root `[workspace.metadata.fallow]` in [`config`]. [`source`] walks the module
+//! envelope in [`report`] and the configuration root
+//! `[workspace.metadata.fallow]` in [`config`]. [`source`] walks the module
 //! tree once and parses each file once through the bounded parse.
 
 pub mod boundaries;
@@ -13,7 +13,6 @@ pub mod crap;
 pub mod dupes;
 pub mod git;
 pub mod report;
-pub mod sarif;
 pub mod size;
 pub mod source;
 

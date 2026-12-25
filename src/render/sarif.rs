@@ -370,6 +370,11 @@ pub(super) const fn rule_description(name: RustGateName) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::finding::{Category, Draft, Impact, Severity};
+    use crate::part::{Body, Part};
+    use crate::policy::CheckPolicy;
+    use crate::section::{Facts, Section};
+    use crate::structure::report::count_gate;
 
     #[test]
     fn parse_error_message_names_the_reason() {
@@ -387,6 +392,75 @@ mod tests {
         assert_eq!(
             file_message(RustGateName::ParseError, &file),
             "The file nests too deep to parse."
+        );
+    }
+
+    #[test]
+    fn a_failed_gate_becomes_a_notification_and_rules_list_only_used_ids() {
+        let rules = BTreeMap::from([
+            ("a".to_owned(), "Rule a.".to_owned()),
+            ("b".to_owned(), "Rule b.".to_owned()),
+        ]);
+        let items = vec![
+            Finding::new(Draft {
+                check: "size",
+                rule: "a",
+                severity: Severity::Warning,
+                message: "m".to_owned(),
+                location: Location::at("x.rs", 3, 1),
+                identity: &[],
+                category: Category::Complexity,
+                impact: Impact::Minor,
+            })
+            .with_related(vec![Location::at("y.rs", 4, 1)]),
+        ];
+        let gates = BTreeMap::from([(RustGateName::FileGrowth, count_gate(1, true))]);
+        let part = Part {
+            body: Body::Parse,
+            section: Section {
+                findings: items,
+                facts: Facts::default(),
+                gates,
+            },
+            policy: CheckPolicy::default(),
+        };
+        let log = crate::render::part::of_findings(&rules, &part, &Rules::default()).to_value();
+        let run = &log["runs"][0];
+        assert_eq!(
+            run["tool"]["driver"]["rules"].as_array().map(Vec::len),
+            Some(1)
+        );
+        assert_eq!(
+            run["results"][0]["locations"][0]["physicalLocation"]["region"]["startLine"],
+            3
+        );
+        assert_eq!(run["results"][0]["relatedLocations"][0]["id"], 0);
+        // A warning stays a warning, also when its gate is enforced.
+        assert_eq!(run["results"][0]["level"], "warning");
+        let notes = &run["invocations"][0]["toolExecutionNotifications"];
+        assert_eq!(notes[0]["descriptor"]["id"], "file-growth");
+        assert_eq!(notes[0]["level"], "error");
+        assert_eq!(run["invocations"][0]["executionSuccessful"], true);
+    }
+
+    #[test]
+    fn a_passed_gate_has_no_notification() {
+        let gates = BTreeMap::from([(RustGateName::FileGrowth, count_gate(0, true))]);
+        let part = Part {
+            body: Body::Parse,
+            section: Section {
+                findings: Vec::new(),
+                facts: Facts::default(),
+                gates,
+            },
+            policy: CheckPolicy::default(),
+        };
+        let log =
+            crate::render::part::of_findings(&BTreeMap::new(), &part, &Rules::default()).to_value();
+        assert!(
+            log["runs"][0]["invocations"][0]
+                .get("toolExecutionNotifications")
+                .is_none()
         );
     }
 }

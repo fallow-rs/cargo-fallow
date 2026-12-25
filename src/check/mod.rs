@@ -255,13 +255,16 @@ struct GraphPart {
     boundary_rules: Option<Result<boundaries::GraphRules, CliError>>,
 }
 
+/// The checked report of `boundaries`.
+type BoundariesChecked = Checked<Report<boundaries::Summary, boundaries::Finding>>;
+
 /// What the boundary thread gives back.
 enum Boundaries {
     /// The settings and the text rules. The graph thread runs the rules on the
     /// module graph.
     Text(Box<boundaries::Settings>, boundaries::TextPart),
     /// The whole section.
-    Done(Box<Checked<Legacy>>),
+    Done(Box<BoundariesChecked>),
 }
 
 impl Boundaries {
@@ -270,7 +273,7 @@ impl Boundaries {
         self,
         inputs: &GraphInputs<'_>,
         graph_part: Option<&mut GraphPart>,
-    ) -> Result<Checked<Legacy>, CliError> {
+    ) -> Result<BoundariesChecked, CliError> {
         match self {
             Self::Text(settings, text) => {
                 // `share_graph` makes the graph thread run these rules.
@@ -520,7 +523,7 @@ fn run_metrics(
     workspace: &Workspace,
     mut metrics: Metrics,
     graph_part: &GraphPart,
-    boundaries: Option<&Checked<Legacy>>,
+    boundaries: Option<&BoundariesChecked>,
 ) -> Metrics {
     metrics.public_items = graph_part.public_items;
     metrics.dead_public = graph_part.dead_public;

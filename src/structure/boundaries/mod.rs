@@ -40,17 +40,15 @@ use crate::macro_modules;
 use crate::modules::{ModuleDecl, TargetRoot, Walk, walk};
 use crate::parse::{Edition, with_parsed};
 use crate::render::{Progress, warn};
-use crate::rules::Level;
 use crate::scope::Scope;
-use crate::section::{Facts, Section, to_value};
+use crate::section::{Checked, Facts, Section};
 use crate::structure::BoundariesArgs;
 mod sources;
 
 use crate::structure::config::{
     self, CrateRule, DependencyKind, ModuleRule, SourceRule, SourceScope, matches_prefix,
 };
-use crate::structure::report::{Action, Report, count_gate, gates_text, plural, shared_actions};
-use crate::structure::sarif;
+use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
 use crate::structure::source::is_space_or_comment;
 use crate::workspace::{self, LinkKind, Member, Workspace};
 
@@ -212,7 +210,7 @@ pub fn section(
     enforced: bool,
     scope: &Scope,
     progress: Progress,
-) -> Result<crate::section::Checked<crate::section::Legacy>, CliError> {
+) -> Result<Checked<Report<Summary, Finding>>, CliError> {
     let settings = settings(workspace)?;
     // The graph build runs on its own thread while the text rules read the
     // source files. The rules on the graph run after the text rules, so their
@@ -318,7 +316,7 @@ pub fn finish(
     graph: Result<GraphRules, CliError>,
     enforced: bool,
     scope: &Scope,
-) -> Result<crate::section::Checked<crate::section::Legacy>, CliError> {
+) -> Result<Checked<Report<Summary, Finding>>, CliError> {
     let TextPart {
         edges,
         mut findings,
@@ -363,27 +361,14 @@ pub fn finish(
     report
         .gate_outcomes
         .insert(Gate::BoundaryViolations, count_gate(counted, enforced));
-    let mut sarif = sarif_log(&report, &findings);
-    // The structure log has one result for each finding, in the same order.
-    if let Some(results) = sarif["runs"][0]["results"].as_array_mut() {
-        for (finding, result) in report.findings.iter().zip(results) {
-            match rules.level(&level_names(finding)) {
-                Some(Level::Error) => result["level"] = "error".into(),
-                Some(Level::Warn) => result["level"] = "warning".into(),
-                _ => {}
-            }
-        }
-    }
-    Ok(crate::section::Checked {
-        report: crate::section::Legacy {
-            human: human(&report),
-            json: to_value(&report)?,
-            sarif,
-        },
+    let facts = Facts::new(report.kind, report.total_issues);
+    let gates = report.gate_outcomes.clone();
+    Ok(Checked {
+        report,
         section: Section {
             findings,
-            facts: Facts::new(report.kind, report.total_issues),
-            gates: report.gate_outcomes,
+            facts,
+            gates,
         },
     })
 }
@@ -1638,7 +1623,8 @@ fn absolute(module: &[String], path: &[String]) -> Option<Vec<String>> {
     }
 }
 
-fn human(report: &Report<Summary, Finding>) -> String {
+/// The human body of the `boundaries` report without its gate block.
+pub fn human_body(report: &Report<Summary, Finding>) -> String {
     let summary = &report.summary;
     let rules = summary.crate_rules
         + summary.source_rules
@@ -1674,11 +1660,11 @@ fn human(report: &Report<Summary, Finding>) -> String {
             plural(summary.unresolved, "use", "uses")
         );
     }
-    text.push_str(&gates_text(&report.gate_outcomes));
     text
 }
 
-fn sarif_log(report: &Report<Summary, Finding>, findings: &[shared::Finding]) -> serde_json::Value {
+/// The SARIF rule descriptions of the `boundaries` report.
+pub fn sarif_rules(report: &Report<Summary, Finding>) -> BTreeMap<String, String> {
     // A source rule can give `source-pattern` and `allow-entry` findings. The
     // rule text comes from a `source-pattern` finding when the rule has one,
     // so it does not depend on the order of the findings.
@@ -1706,7 +1692,7 @@ fn sarif_log(report: &Report<Summary, Finding>, findings: &[shared::Finding]) ->
             rules.insert(finding.rule.clone(), text.to_owned());
         }
     }
-    sarif::log(&rules, findings, &report.gate_outcomes)
+    rules
 }
 
 #[cfg(test)]

@@ -1388,6 +1388,60 @@ fn check_sarif_reports_the_stale_baseline_gate() {
 }
 
 #[test]
+fn save_baseline_reports_gates_as_not_enforced_in_human_and_sarif() {
+    let fixture = Fixture::new();
+    let path = fixture.root().join("baseline.json");
+    let path = path.to_str().expect("UTF-8 path");
+
+    let human = fixture.run(&[
+        "complexity",
+        "--fail-on-complexity",
+        "--save-baseline",
+        path,
+    ]);
+    assert_eq!(human.code, 0, "{}", human.stdout);
+    assert!(
+        human.stdout.contains("health-findings: fail, not enforced"),
+        "{}",
+        human.stdout
+    );
+
+    let sarif = fixture.run(&[
+        "complexity",
+        "--fail-on-complexity",
+        "--save-baseline",
+        path,
+        "--format",
+        "sarif",
+    ]);
+    assert_eq!(sarif.code, 0, "{}", sarif.stdout);
+    assert!(sarif.stdout.contains("(not enforced)"), "{}", sarif.stdout);
+    assert!(!sarif.stdout.contains("(enforced)"), "{}", sarif.stdout);
+
+    let check_sarif = fixture.run(&[
+        "check",
+        "--only",
+        "complexity",
+        "--fail-on-issues",
+        "--save-baseline",
+        path,
+        "--format",
+        "sarif",
+    ]);
+    assert_eq!(check_sarif.code, 0, "{}", check_sarif.stdout);
+    assert!(
+        check_sarif.stdout.contains("(not enforced)"),
+        "{}",
+        check_sarif.stdout
+    );
+    assert!(
+        !check_sarif.stdout.contains("(enforced)"),
+        "{}",
+        check_sarif.stdout
+    );
+}
+
+#[test]
 fn package_keeps_only_the_findings_of_the_named_members() {
     let fixture = Fixture::new();
     let (code, report) = fixture.json(&["boundaries", "-p", "process", "--fail-on-issues"]);

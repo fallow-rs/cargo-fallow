@@ -618,6 +618,12 @@ impl Scope {
         self.recorder.is_some()
     }
 
+    /// True when a gate with `flag` fails the run. A run with `--save-baseline`
+    /// enforces no gate.
+    pub const fn enforces(&self, flag: bool) -> bool {
+        flag && !self.saves()
+    }
+
     /// Writes the baseline file of `--save-baseline`. `kind` is the command.
     pub fn save(&self, kind: &str) -> Result<(), CliError> {
         self.recorder
@@ -673,10 +679,6 @@ impl Scope {
         section.human.insert_str(0, &lines);
         if self.saves() {
             self.save(check)?;
-            for gate in section.gates.values_mut() {
-                gate.enforced = false;
-            }
-            unenforce(&mut section.json);
         }
         Ok(section)
     }
@@ -728,18 +730,6 @@ fn marked_files(workspace: &Workspace) -> Vec<String> {
     files.sort();
     files.dedup();
     files
-}
-
-/// Sets `enforced` to false in each gate of a JSON report. A run that saves a
-/// baseline exits 0.
-pub fn unenforce(json: &mut Value) {
-    if let Some(map) = json.get_mut("gate_outcomes").and_then(Value::as_object_mut) {
-        for gate in map.values_mut() {
-            if let Some(gate) = gate.as_object_mut() {
-                gate.insert("enforced".to_owned(), Value::Bool(false));
-            }
-        }
-    }
 }
 
 /// Adds a gate notification to the first run of a SARIF log.

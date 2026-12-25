@@ -361,10 +361,10 @@ fn load_workspace(
 pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
     let selected = selected_checks(options)?;
     let runs = |name: CheckName| selected.contains(&name);
-    let enforced = options.fail_on_issues;
     let progress = Progress::new(options.quiet);
     let (workspace, metadata) = load_workspace(options, runs(CheckName::Deps), progress)?;
     let scope = Scope::load(&workspace, &options.scope)?.narrowed(options.growth_run());
+    let enforced = scope.enforces(options.fail_on_issues);
     // Read each configuration table before the work starts, so an invalid
     // table stops the run at once.
     let visibility_options = if runs(CheckName::Visibility) {
@@ -387,7 +387,10 @@ pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
         let _phase = progress.phase("Parsing target root files");
         sections.push((
             CheckName::Parse,
-            parse_section(&workspace, enforced || options.fail_on_parse_error),
+            parse_section(
+                &workspace,
+                scope.enforces(options.fail_on_issues || options.fail_on_parse_error),
+            ),
         ));
     }
     let needs_graph = runs(CheckName::Deps) || runs(CheckName::Visibility);

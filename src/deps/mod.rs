@@ -90,7 +90,7 @@ pub fn run(options: &Options) -> Result<crate::section::Section, CliError> {
         &workspace,
         &metadata,
         &module_graph,
-        options.fail_on_issues,
+        scope.enforces(options.fail_on_issues),
         &scope,
         &drift,
     );

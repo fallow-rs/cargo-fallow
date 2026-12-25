@@ -153,7 +153,7 @@ pub fn run(args: &FilesArgs) -> Result<Section, CliError> {
     let scope = Scope::load(&workspace, &args.common.scope)?;
     scope.annotate(section(
         &workspace,
-        args.fail_on_issues,
+        scope.enforces(args.fail_on_issues),
         &scope,
         progress,
         None,

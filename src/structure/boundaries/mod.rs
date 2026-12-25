@@ -196,7 +196,7 @@ pub fn run(args: &BoundariesArgs) -> Result<Section, CliError> {
     let scope = Scope::load(&workspace, &args.common.scope)?;
     scope.annotate(section(
         &workspace,
-        args.fail_on_violations,
+        scope.enforces(args.fail_on_violations),
         &scope,
         progress,
     )?)

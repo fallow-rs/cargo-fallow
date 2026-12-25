@@ -180,7 +180,7 @@ pub fn run(args: &SizeArgs) -> Result<Section, CliError> {
         loaded: &loaded,
         settings: &settings,
         changes: changes.as_ref(),
-        enforced: args.fail_on_growth || args.fail_on_issues,
+        enforced: scope.enforces(args.fail_on_growth || args.fail_on_issues),
         scope: &scope,
     })?)
 }

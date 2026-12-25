@@ -252,7 +252,12 @@ pub fn run(args: &ApiArgs) -> Result<Section, CliError> {
             .filter(|f| f.change == Change::Changed)
             .count(),
     };
-    scope.annotate(section(summary, findings, args.fail_on_issues, &scope)?)
+    scope.annotate(section(
+        summary,
+        findings,
+        scope.enforces(args.fail_on_issues),
+        &scope,
+    )?)
 }
 
 /// Stops a run with a flag that judges one tree: `--baseline`,

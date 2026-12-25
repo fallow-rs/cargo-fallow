@@ -219,12 +219,6 @@ impl CheckReport {
         if scope.saves() {
             scope.save("check")?;
             self.saved = true;
-            for gate in self.gate_outcomes.values_mut() {
-                gate.enforced = false;
-            }
-            for section in self.sections.values_mut() {
-                crate::scope::unenforce(section);
-            }
         }
         Ok(self)
     }

@@ -182,9 +182,12 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
     }
     progress.step("Checking the visibility");
     let Some(limits) = options.precise else {
+        let mut fast_options = options.clone();
+        fast_options.fail_on_issues = scope.enforces(options.fail_on_issues);
         return scope
             .annotate(
-                visibility::fast_report(&module_graph, options, &workspace, &scope).section()?,
+                visibility::fast_report(&module_graph, &fast_options, &workspace, &scope)
+                    .section()?,
             )?
             .write(options.format);
     };
@@ -225,7 +228,7 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
         graph: &module_graph,
         analysis: &analysis,
         precise,
-        enforced: options.fail_on_issues,
+        enforced: scope.enforces(options.fail_on_issues),
     });
     report.regate(scope.rules());
     scope.annotate(report.section()?)?.write(options.format)

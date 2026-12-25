@@ -646,7 +646,7 @@ pub fn run(args: &ComplexityArgs) -> Result<Section, CliError> {
     scope.annotate(section(
         &loaded,
         &settings,
-        args.fail_on_complexity,
+        scope.enforces(args.fail_on_complexity),
         &scope,
         coverage.as_ref(),
     )?)

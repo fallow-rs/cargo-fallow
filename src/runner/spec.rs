@@ -281,7 +281,7 @@ impl CloneSearch {
 }
 
 /// The counts for the health score that a run makes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HealthCounts {
     /// No count. The run then makes only the work of its checks.
     Off,
@@ -289,4 +289,30 @@ pub enum HealthCounts {
     Score,
     /// The counts of the workspace, and the scores of each file.
     Files,
+    /// The counts of the workspace, the file scores, and the git churn since
+    /// this `--since` value.
+    Hotspots {
+        /// The `--since` duration or ISO date.
+        since: String,
+    },
+}
+
+impl HealthCounts {
+    /// True when the run makes the counts for the health score.
+    pub const fn counts(&self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    /// True when the run computes per-file scores.
+    pub const fn scores(&self) -> bool {
+        matches!(self, Self::Files | Self::Hotspots { .. })
+    }
+
+    /// The `--since` value when the run preloads git churn for `--hotspots`.
+    pub fn hotspots_since(&self) -> Option<&str> {
+        match self {
+            Self::Hotspots { since } => Some(since),
+            _ => None,
+        }
+    }
 }

@@ -20,9 +20,11 @@ pub fn attach(
     root: &Path,
     args: &HealthArgs,
     scores: Option<Vec<FileScore>>,
+    churn: Option<hotspots::PreloadedChurn>,
 ) -> Result<CheckReport, CliError> {
     if args.hotspots {
-        let (ranked, summary) = hotspots::rank(root, args, scores.as_deref().unwrap_or_default())?;
+        let (ranked, summary) =
+            hotspots::rank(root, args, scores.as_deref().unwrap_or_default(), churn)?;
         report.hotspots = Some(ranked);
         report.hotspot_summary = Some(summary);
     }

@@ -242,17 +242,36 @@ fn sort_scores(scores: &mut [FileScore]) {
     });
 }
 
+/// Git churn read concurrently with the static checks.
+#[derive(Debug)]
+pub struct PreloadedChurn {
+    /// The run timestamp used to compute recency weights.
+    pub now: u64,
+    /// The window start timestamp used to split recent and older commits.
+    pub start: u64,
+    /// The churn read result, kept so warnings print in report order.
+    pub result: Result<churn::Churn, String>,
+}
+
+/// Reads the workspace git churn for `since` so a check run can overlap it
+/// with parsing and analysis.
+pub fn preload_churn(root: &std::path::Path, since: &str) -> Result<PreloadedChurn, CliError> {
+    let git_since = churn::git_since(since)?;
+    let now = now();
+    let start = churn::window_start(since, now).unwrap_or(0);
+    let result = churn::read(root, &git_since, now, start);
+    Ok(PreloadedChurn { now, start, result })
+}
+
 /// The hotspots of the scored files, sorted by score, the highest first, then
 /// by path. A file needs `min_commits` commits in the window, and some
 /// complexity: a file with no function is not a hotspot. A file with no branch
 /// can be a hotspot, because each function has a cyclomatic complexity of at
-/// least 1. `window` is the start and the end of the history window, in seconds
-/// since the Unix epoch.
+/// least 1.
 pub fn hotspots(
     scores: &[FileScore],
     churn: &churn::Churn,
     min_commits: u32,
-    window: (u64, u64),
 ) -> (Vec<Hotspot>, usize) {
     let mut excluded = 0;
     let eligible: Vec<(&FileScore, &churn::FileChurn)> = scores
@@ -289,7 +308,7 @@ pub fn hotspots(
             lines_added: churn.lines_added,
             lines_deleted: churn.lines_deleted,
             complexity_density: score.complexity_density,
-            trend: churn::trend(&churn.timestamps, window.0, window.1),
+            trend: churn::trend(churn.recent_commits, churn.older_commits),
         })
         .collect();
     ranked.sort_by(|a, b| {
@@ -300,22 +319,59 @@ pub fn hotspots(
     (ranked, excluded)
 }
 
-/// The hotspots of a run with `--hotspots`, and their summary. A shallow
+/// The hotspots of a run with `--hotspots`, and their summary. Uses
+/// `preloaded` when the runner read the git history concurrently. A shallow
 /// clone and a failed git read give a warning and no hotspot.
 pub fn rank(
     root: &std::path::Path,
     args: &HealthArgs,
     scores: &[FileScore],
+    preloaded: Option<PreloadedChurn>,
 ) -> Result<(Vec<Hotspot>, HotspotSummary), CliError> {
     let since = args
         .since
         .clone()
         .unwrap_or_else(|| DEFAULT_SINCE.to_owned());
     let min_commits = args.min_commits.unwrap_or(DEFAULT_MIN_COMMITS);
-    let now = now();
-    let start = churn::window_start(&since, now).unwrap_or(0);
-    let churn = match churn::read(root, &churn::git_since(&since)?, now) {
-        Ok(churn) => churn,
+    let git_since = churn::git_since(&since)?;
+    let loaded = match preloaded {
+        Some(loaded) => loaded,
+        None => {
+            let now = now();
+            let start = churn::window_start(&since, now).unwrap_or(0);
+            PreloadedChurn {
+                now,
+                start,
+                result: churn::read(root, &git_since, now, start),
+            }
+        }
+    };
+    let churn = match loaded.result {
+        Ok(mut churn) => {
+            if !churn.shallow_clone {
+                let extra_paths: Vec<&str> = scores
+                    .iter()
+                    .map(|score| score.path.as_str())
+                    .filter(|path| !path.as_bytes().ends_with(b".rs"))
+                    .collect();
+                if !extra_paths.is_empty() {
+                    match churn::read_paths(
+                        root,
+                        &git_since,
+                        loaded.now,
+                        loaded.start,
+                        &extra_paths,
+                    ) {
+                        Ok(extra) => churn.files.extend(extra),
+                        Err(detail) => console::warn(&format!(
+                            "cannot read the git history for non-Rust source files: {}",
+                            detail.trim()
+                        )),
+                    }
+                }
+            }
+            churn
+        }
         Err(detail) => {
             console::warn(&format!(
                 "cannot read the git history, so the run ranks no hotspot: {}",
@@ -330,7 +386,7 @@ pub fn rank(
              history, for example with `fetch-depth: 0`.",
         );
     }
-    let (ranked, files_excluded) = hotspots(scores, &churn, min_commits, (start, now));
+    let (ranked, files_excluded) = hotspots(scores, &churn, min_commits);
     let summary = HotspotSummary {
         since,
         min_commits,
@@ -394,7 +450,7 @@ mod tests {
     fn the_score_multiplies_the_normalized_churn_and_density() {
         let scores = [score("a.rs", 0.5), score("b.rs", 0.25), score("c.rs", 1.0)];
         let churn = churn_of(&[("a.rs", 4, 4.0), ("b.rs", 4, 2.0), ("c.rs", 1, 1.0)]);
-        let (ranked, excluded) = hotspots(&scores, &churn, 3, (0, 1));
+        let (ranked, excluded) = hotspots(&scores, &churn, 3);
         assert_eq!(excluded, 1);
         let rows: Vec<(&str, f64)> = ranked
             .iter()
@@ -406,12 +462,7 @@ mod tests {
     #[test]
     fn a_file_with_no_complexity_is_not_a_hotspot() {
         let churn = churn_of(&[("a.rs", 4, 4.0), ("flat.rs", 9, 9.0)]);
-        let (ranked, _) = hotspots(
-            &[score("a.rs", 0.5), score("flat.rs", 0.0)],
-            &churn,
-            1,
-            (0, 1),
-        );
+        let (ranked, _) = hotspots(&[score("a.rs", 0.5), score("flat.rs", 0.0)], &churn, 1);
         let paths: Vec<&str> = ranked.iter().map(|hotspot| hotspot.path.as_str()).collect();
         assert_eq!(paths, ["a.rs"]);
         assert_eq!(ranked[0].score, 100.0);
@@ -419,8 +470,7 @@ mod tests {
 
     #[test]
     fn no_churn_gives_no_hotspot() {
-        let (ranked, excluded) =
-            hotspots(&[score("a.rs", 1.0)], &churn::Churn::default(), 1, (0, 1));
+        let (ranked, excluded) = hotspots(&[score("a.rs", 1.0)], &churn::Churn::default(), 1);
         assert!(ranked.is_empty());
         assert_eq!(excluded, 0);
     }

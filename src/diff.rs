@@ -17,7 +17,7 @@ use crate::workspace::Workspace;
 
 /// The variables that move git to another repository, index or object store.
 /// A hook or a parent process can set them, so each command removes them.
-pub const SCRUBBED_VARIABLES: [&str; 9] = [
+pub const SCRUBBED_VARIABLES: [&str; 13] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",
@@ -27,6 +27,10 @@ pub const SCRUBBED_VARIABLES: [&str; 9] = [
     "GIT_NAMESPACE",
     "GIT_CEILING_DIRECTORIES",
     "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
 ];
 
 /// The name of the manifest file of a package.
@@ -254,6 +258,64 @@ pub fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         return Err(String::from_utf8_lossy(&output.stderr).into_owned());
     }
     Ok(output.stdout)
+}
+
+/// Runs git in `root` and streams its stdout to `read`.
+///
+/// Drains stderr on a scoped thread so a full stderr pipe cannot block git.
+/// The error is the stderr text, a spawn error, or a read error.
+pub fn stream_git<T>(
+    root: &Path,
+    args: &[&str],
+    read: impl FnOnce(&mut BufReader<std::process::ChildStdout>) -> io::Result<T>,
+) -> Result<T, String> {
+    let mut child = git_command(root)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| format!("git does not run: {err}"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "git has no stdout pipe".to_owned())?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "git has no stderr pipe".to_owned())?;
+
+    let (read_result, stderr_bytes) = std::thread::scope(|scope| {
+        let err_reader = scope.spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stderr.read_to_end(&mut bytes);
+            bytes
+        });
+        let mut reader = BufReader::with_capacity(64 * 1024, stdout);
+        let read_result = read(&mut reader);
+        drop(reader);
+        if read_result.is_err() {
+            let _ = child.kill();
+        }
+        let stderr_bytes = err_reader.join().unwrap_or_default();
+        (read_result, stderr_bytes)
+    });
+
+    let status = child
+        .wait()
+        .map_err(|err| format!("git wait failed: {err}"))?;
+    let stderr_text = String::from_utf8_lossy(&stderr_bytes);
+    match read_result {
+        Err(err) => {
+            if stderr_text.trim().is_empty() {
+                Err(format!("cannot read git output: {err}"))
+            } else {
+                Err(stderr_text.into_owned())
+            }
+        }
+        Ok(_) if !status.success() => Err(stderr_text.into_owned()),
+        Ok(value) => Ok(value),
+    }
 }
 
 /// Reads each blob in `oids` from git in one `git cat-file --batch` process.

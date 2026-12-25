@@ -45,6 +45,7 @@ mod runner;
 mod schema;
 mod scope;
 mod section;
+mod source_set;
 mod structure;
 mod suppress;
 mod trace;

@@ -9,7 +9,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Work {
     /// One source file read into the source set.
-    #[expect(dead_code, reason = "the source set adds the file read counter")]
     FilesRead,
     /// One module graph build.
     GraphBuilds,

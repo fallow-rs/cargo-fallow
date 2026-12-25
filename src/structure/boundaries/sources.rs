@@ -294,7 +294,7 @@ pub fn judge_files(
 fn parallel_map<T: Sync, R: Send>(items: &[T], map: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let workers = thread::available_parallelism()
         .map_or(1, usize::from)
-        .clamp(1, crate::graph::MAX_WORKERS)
+        .clamp(1, crate::source_set::MAX_WORKERS)
         .min(items.len().max(1));
     let next = AtomicUsize::new(0);
     let mut results: Vec<(usize, R)> = thread::scope(|scope| {

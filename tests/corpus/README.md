@@ -54,4 +54,8 @@ table. A finding that both runs report has one verdict, in `findings`.
    the internal run, and its verdict goes in `internal`.
 
 A finding that is gone gives a note and does not fail the job. `--write`
-removes it from the file.
+removes it from the file. A `true-positive` finding is the exception: when it
+is gone, the job fails, and `--write` keeps its entry and exits 1. With the
+same commit and toolchain, only a change of the tool can lose such a finding.
+If the loss is correct, remove the entry by hand and give the reason in the
+pull request.

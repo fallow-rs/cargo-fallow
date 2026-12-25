@@ -25,32 +25,20 @@ pub enum Failure {
 }
 
 /// Makes the data of one file from its path, its edition and its text.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the runner builds a loader for each run")
-)]
 pub type Loader<T> = Box<dyn Fn(&str, Edition, &str) -> Result<T, ParseOutcome> + Send + Sync>;
 
 type Slot<T> = Arc<OnceLock<Arc<Result<T, Failure>>>>;
 
 /// The files of one run: one read and one load for each path and edition.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the runner owns the source set of a run")
-)]
 pub struct SourceSet<T> {
+    #[cfg_attr(not(test), expect(dead_code, reason = "load reads root"))]
     root: PathBuf,
+    #[cfg_attr(not(test), expect(dead_code, reason = "load calls loader"))]
     loader: Loader<T>,
+    #[cfg_attr(not(test), expect(dead_code, reason = "get reads entries"))]
     entries: Mutex<BTreeMap<(String, Edition), Slot<T>>>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the runner constructs and reads the source set"
-    )
-)]
 impl<T> SourceSet<T> {
     /// Creates an empty source set rooted at `root`.
     pub fn new(root: &Path, loader: Loader<T>) -> Self {
@@ -63,6 +51,7 @@ impl<T> SourceSet<T> {
 
     /// The data of one file. The first call for a key reads and loads the
     /// file. A call on another thread for the same key waits for that load.
+    #[cfg_attr(not(test), expect(dead_code, reason = "checks call get"))]
     pub fn get(&self, path: &str, edition: Edition) -> Arc<Result<T, Failure>> {
         let slot = {
             let mut entries = self

@@ -12,6 +12,7 @@ pub mod session;
 pub mod spec;
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use cargo_metadata::Metadata;
@@ -21,21 +22,26 @@ use serde::Serialize;
 use crate::cli::VisibilityOptions;
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{Action, Category, Draft, Finding, Impact, Location, Severity};
+use crate::files::{self, Scan};
 use crate::gates::{self, RustGateName};
-use crate::graph::{self, Graph, extract::Vis};
+use crate::graph::extract::{FileFacts, Vis};
+use crate::graph::{self, Graph};
 use crate::health::{CRITICAL_CYCLOMATIC, LARGE_FUNCTION_LINES, Metrics};
+use crate::parse::{Edition, ParseOutcome, with_parsed};
 use crate::part::{Body, Part, Single};
 use crate::policy::{CheckPolicy, RunPolicy};
 use crate::render::{self, Progress};
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
+use crate::source_set::SourceSet;
+use crate::structure::boundaries::sources::Code;
 use crate::structure::complexity::Function;
-use crate::structure::config::{self, matches_prefix};
+use crate::structure::config::{self, SourceScope, matches_prefix};
 use crate::structure::report::Report as StructureReport;
-use crate::structure::source::{self, Loaded, Needs};
+use crate::structure::source::{self, Heavy, Loaded, Needs, SourceFacts};
 use crate::structure::{boundaries, complexity, crap, dupes, size};
 use crate::workspace::{self, Workspace};
-use crate::{deps, files, visibility};
+use crate::{deps, visibility};
 use session::Session;
 use spec::{CloneSearch, HealthCounts, Limits, RunSpec, Staleness};
 
@@ -358,6 +364,167 @@ pub fn load_resolved(
     workspace::load_resolved(manifest_path, cargo_flags)
 }
 
+/// What the checks of one run need of each file.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SourceNeeds {
+    /// The parse gate runs.
+    pub parse: bool,
+    /// The module graph runs.
+    pub graph: bool,
+    /// The `files` check runs.
+    pub scan: bool,
+    /// The source walk runs, or a boundary source rule needs test files.
+    pub source: Option<Needs>,
+    /// A boundary source rule with `scope = "production"` runs.
+    pub code: bool,
+}
+
+/// What one parse of one file gives to the checks of a run.
+#[expect(dead_code, reason = "checks read these fields through the source set")]
+pub struct FileData {
+    /// The result of the parse. `Parsed` also for a file that got no parse.
+    pub outcome: ParseOutcome,
+    /// The line count of the file.
+    pub lines: u32,
+    /// True when the text has a generator header or an `@generated` marker.
+    pub generated: bool,
+    /// The module graph facts, when `graph` is needed.
+    pub facts: Option<Arc<FileFacts>>,
+    /// The `files` check scan, when `scan` is needed.
+    pub scan: Option<Scan>,
+    /// The facts of the source walk, with no functions and no tokens.
+    pub source: Option<SourceFacts>,
+    /// The functions and the tokens. The one reader takes them out.
+    pub heavy: Mutex<Option<Heavy>>,
+    /// The text and the test ranges for the source rules.
+    pub code: Option<Arc<Code>>,
+}
+
+/// Builds a source set for `root` with one shared parse loader for `needs`.
+pub fn make_source_set(root: &Path, needs: SourceNeeds) -> SourceSet<FileData> {
+    SourceSet::new(
+        root,
+        Box::new(move |path, edition, text| load_file_data(path, edition, text, needs)),
+    )
+}
+
+/// Parses `text` at most one time and extracts every fact requested by `needs`.
+fn load_file_data(
+    path: &str,
+    edition: Edition,
+    text: &str,
+    needs: SourceNeeds,
+) -> Result<FileData, ParseOutcome> {
+    let lines = source::count_lines(text);
+    let generated = source::is_generated(text) || source::has_generated_marker(text);
+    let skip_scan = needs.scan && files::skips_the_parse(text, generated);
+    let other_need = needs.parse || needs.graph || needs.source.is_some() || needs.code;
+    if skip_scan && !other_need {
+        return Ok(skipped_file_data(ParseOutcome::Parsed, lines, generated));
+    }
+    let parsed = with_parsed(text, edition, |file, normalized| {
+        let facts = needs
+            .graph
+            .then(|| Arc::new(graph::extract::facts_of(file, normalized, edition)));
+        let scan = if skip_scan {
+            Some(Scan::default())
+        } else if needs.scan {
+            Some(files::scan_file(file, path))
+        } else {
+            None
+        };
+        let (source, heavy) = match needs.source {
+            Some(source_needs) => {
+                let (facts, heavy) =
+                    source::source_facts_of(file, normalized, edition, source_needs, generated);
+                (Some(facts), Some(heavy))
+            }
+            None => (None, None),
+        };
+        let code = needs
+            .code
+            .then(|| Arc::new(boundaries::sources::code_of(file, normalized)));
+        FileData {
+            outcome: ParseOutcome::Parsed,
+            lines,
+            generated,
+            facts,
+            scan,
+            source,
+            heavy: Mutex::new(heavy),
+            code,
+        }
+    });
+    match parsed {
+        Ok(data) => Ok(data),
+        Err(outcome) if skip_scan => Ok(skipped_file_data(outcome, lines, generated)),
+        Err(outcome) => Err(outcome),
+    }
+}
+
+fn skipped_file_data(outcome: ParseOutcome, lines: u32, generated: bool) -> FileData {
+    FileData {
+        outcome,
+        lines,
+        generated,
+        facts: None,
+        scan: Some(Scan::default()),
+        source: None,
+        heavy: Mutex::new(None),
+        code: None,
+    }
+}
+
+/// Computes the per-file parse needs of one run from its checks and settings.
+fn source_needs(
+    workspace: &Workspace,
+    spec: &RunSpec,
+    scope: &Scope,
+    source: &SourceSettings,
+) -> SourceNeeds {
+    let runs = |check: CheckName| spec.checks.contains(&check);
+    let boundary_table = runs(CheckName::Boundaries)
+        .then(|| boundaries::settings(workspace).ok())
+        .flatten();
+    let boundary_graph = boundary_table
+        .as_ref()
+        .is_some_and(boundaries::needs_graph);
+    let code = boundary_table.as_ref().is_some_and(|table| {
+        table
+            .sources
+            .iter()
+            .any(|rule| rule.scope == SourceScope::Production)
+    });
+    let counts_health = spec.health != HealthCounts::Off;
+    let needs_source_walk = [CheckName::Size, CheckName::Complexity, CheckName::Dupes]
+        .into_iter()
+        .any(runs)
+        || (counts_health && (runs(CheckName::Deps) || runs(CheckName::Boundaries)));
+    let source_need = if needs_source_walk {
+        let measures = source.size.is_some()
+            || source.complexity.is_some()
+            || (source.dupes.is_some() && scope.uses_baseline());
+        Some(Needs {
+            functions: measures,
+            tokens: source
+                .dupes
+                .as_ref()
+                .map(|dupes| (dupes.mode, dupes.ignore_imports)),
+        })
+    } else if code {
+        Some(Needs::default())
+    } else {
+        None
+    };
+    SourceNeeds {
+        parse: runs(CheckName::Parse),
+        graph: runs(CheckName::Deps) || runs(CheckName::Visibility) || boundary_graph,
+        scan: runs(CheckName::Files),
+        source: source_need,
+        code,
+    }
+}
+
 /// The values of a run that each check reads. It owns them, so the threads
 /// share them.
 pub struct ResolvedRun<'s> {
@@ -372,6 +539,9 @@ pub struct ResolvedRun<'s> {
     /// The options of the visibility check: the flags and the table. A run
     /// without that check does not read the table.
     pub visibility: VisibilityOptions,
+    /// The shared source file cache for the run.
+    #[expect(dead_code, reason = "checks read files through the shared source set")]
+    pub files: SourceSet<FileData>,
     source: SourceSettings,
     progress: Progress,
 }
@@ -464,12 +634,15 @@ pub fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, Cl
         coverage: read_coverage(spec, &workspace)?,
         ..SourceSettings::read(&workspace, spec)?
     };
+    let needs = source_needs(&workspace, spec, &scope, &source);
+    let files = make_source_set(workspace.root.as_std_path(), needs);
     Ok(ResolvedRun {
         spec,
         workspace,
         metadata,
         scope,
         visibility,
+        files,
         source,
         progress,
     })

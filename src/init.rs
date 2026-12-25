@@ -22,8 +22,10 @@ use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
 use crate::render::{self, Progress, printable, printable_lines};
 use crate::report::TOOL_VERSION;
+use crate::runner::spec::RunSpec;
+use crate::runner::{self, CheckName};
+use crate::scope::ScopeArgs;
 use crate::section::pretty;
-use crate::workspace;
 
 /// The name of the baseline file in the workspace root.
 pub const BASELINE_FILE: &str = "fallow-baseline.json";
@@ -114,13 +116,12 @@ pub fn run(args: &InitArgs) -> Result<u8, CliError> {
         render::write_stdout(github_workflow().trim_end()).map_err(|err| CliError::output(&err))?;
         return Ok(EXIT_OK);
     }
-    let workspace = workspace::load(args.manifest_path.as_deref(), &args.cargo.flags())?;
-    let root = workspace.root.as_std_path();
     let progress = Progress::new(args.quiet);
     progress.step("Running each static check");
     let scratch = temp_dir()?;
     let probe = scratch.path().join("probe.json");
     let first = run_check(args, &probe)?;
+    let root = first.workspace.root.as_std_path();
     let limits = limits(&first);
     let merged = merge(root, &limits)?;
     let tables = fallow_tables(&merged.doc);
@@ -162,11 +163,10 @@ pub fn run(args: &InitArgs) -> Result<u8, CliError> {
     Ok(EXIT_OK)
 }
 
-/// The limits at the current maximum of the `check` report, never under the
-/// defaults.
-fn limits(report: &crate::check::report::CheckReport) -> Limits {
+/// The limits at the current maximum of the run, never under the defaults.
+fn limits(report: &runner::Report) -> Limits {
     let (cyclomatic, cognitive) = match report
-        .facts(crate::runner::CheckName::Complexity)
+        .facts(CheckName::Complexity)
         .map(|facts| &facts.detail)
     {
         Some(crate::section::Detail::Complexity {
@@ -176,10 +176,7 @@ fn limits(report: &crate::check::report::CheckReport) -> Limits {
         }) => (*worst_cyclomatic, *worst_cognitive),
         _ => (None, None),
     };
-    let percentage = match report
-        .facts(crate::runner::CheckName::Dupes)
-        .map(|facts| &facts.detail)
-    {
+    let percentage = match report.facts(CheckName::Dupes).map(|facts| &facts.detail) {
         Some(crate::section::Detail::Dupes {
             duplication_percentage,
         }) => *duplication_percentage,
@@ -235,30 +232,19 @@ fn temp_dir() -> Result<tempfile::TempDir, CliError> {
     })
 }
 
-/// Runs `check` with no gate and saves its findings to `save_to`. The
-/// `--save-baseline` flag also keeps the run from reading a configured
-/// baseline.
-fn run_check(
-    args: &InitArgs,
-    save_to: &Path,
-) -> Result<crate::check::report::CheckReport, CliError> {
-    crate::check::execute(&crate::check::Options {
+/// Runs each check with no gate and saves the findings to `save_to`, as a
+/// baseline of `check`. The `--save-baseline` flag also keeps the run from
+/// reading a configured baseline.
+fn run_check(args: &InitArgs, save_to: &Path) -> Result<runner::Report, CliError> {
+    runner::run(&RunSpec {
         manifest_path: args.manifest_path.clone(),
-        format: Format::Json,
-        quiet: true,
-        only: Vec::new(),
-        skip: Vec::new(),
-        fail_on_issues: false,
-        fail_on_parse_error: false,
-        base: None,
-        staged: false,
-        health: crate::hotspots::HealthArgs::default(),
-        coverage: crate::structure::crap::CoverageArgs::default(),
         cargo_flags: args.cargo.flags(),
-        scope: crate::scope::ScopeArgs {
+        quiet: true,
+        scope: ScopeArgs {
             save_baseline: Some(save_to.to_path_buf()),
-            ..crate::scope::ScopeArgs::default()
+            ..ScopeArgs::default()
         },
+        ..RunSpec::new("check", CheckName::ALL.to_vec())
     })
 }
 

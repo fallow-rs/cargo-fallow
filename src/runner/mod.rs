@@ -415,6 +415,14 @@ pub struct Report {
 }
 
 impl Report {
+    /// The facts of `check`, or `None` when `check` did not run.
+    pub fn facts(&self, check: CheckName) -> Option<&Facts> {
+        self.parts
+            .iter()
+            .find(|(name, _)| *name == check)
+            .map(|(_, part)| &part.section.facts)
+    }
+
     /// The run of a command with one check.
     pub fn single(self) -> Result<Single, CliError> {
         let Some((_, part)) = self.parts.into_iter().next() else {

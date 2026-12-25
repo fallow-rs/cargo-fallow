@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use fallow_report_protocol::{GateOutcome, GateStatus};
 use serde::Serialize;
 
-use crate::gates::RustGateName as Gate;
+use crate::report::RustGateName as Gate;
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::scope::Scope;
 

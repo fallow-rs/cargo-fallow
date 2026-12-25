@@ -8,7 +8,7 @@ use schemars::generate::SchemaSettings;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde_json::{Map, Value, json};
 
-use crate::gates::RustGateName;
+use crate::report::RustGateName;
 use crate::structure::report::Report;
 
 /// The `$id` of the schema.

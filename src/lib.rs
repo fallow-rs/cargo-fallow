@@ -234,7 +234,7 @@ fn visibility_report(options: &visibility::config::VisibilityOptions) -> Result<
         graph: module_graph,
         analysis: &analysis,
         precise,
-        enforced: run.enforces(gates::RustGateName::VisibilityFindings),
+        enforced: run.enforces(report::RustGateName::VisibilityFindings),
     });
     report.regate(run.scope.rules());
     let single = crate::part::Single::new(&run.scope, report.checked())?;

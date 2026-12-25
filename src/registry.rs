@@ -399,7 +399,7 @@ mod tests {
         names.extend(
             [
                 crate::files::RULE,
-                crate::gates::RustGateName::ParseError.as_str(),
+                crate::report::RustGateName::ParseError.as_str(),
                 crate::structure::complexity::RULE,
                 crate::api::REMOVAL_RULE,
                 crate::api::CHANGE_RULE,

@@ -68,7 +68,6 @@ allow = [
     "crate::api", # Debt.
     "crate::deps", # Debt.
     "crate::files", # Debt.
-    "crate::gates", # Debt.
     "crate::render", # Debt.
     "crate::runner", # Debt.
     "crate::structure", # Debt.
@@ -195,7 +194,6 @@ allow = [
     "crate::mutation", "crate::affected",
     "crate::structure::complexity",
     "crate::structure::source",
-    "crate::gates", # Debt.
 ]
 
 # The package installs only `cargo-fallow`. It never installs a binary named

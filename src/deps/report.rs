@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use fallow_report_protocol::GateOutcome;
 use serde::Serialize;
 
-use crate::gates::RustGateName;
+use crate::report::RustGateName;
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 
 /// The version of the report shape. A change that removes a member or

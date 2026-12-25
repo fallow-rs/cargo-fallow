@@ -16,8 +16,8 @@ use fallow_report_protocol::exit_code::EXIT_INVALID_INPUT;
 
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
-use crate::gates::RustGateName;
 use crate::health::{self, Health, Metrics, ScopedHealth};
+use crate::report::RustGateName;
 use crate::runner::spec::{Growth, HealthCounts, RunSpec, Staleness};
 use crate::runner::{self, CheckName};
 use crate::scope::Scope;

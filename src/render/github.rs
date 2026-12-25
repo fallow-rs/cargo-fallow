@@ -13,7 +13,7 @@ use fallow_report_protocol::GateOutcome;
 
 use super::markdown::{code, escape};
 use super::sarif::Row;
-use crate::gates::RustGateName;
+use crate::report::RustGateName;
 
 /// The most annotations of one run. GitHub shows at most 10 of each level
 /// for a step, so the errors come first.

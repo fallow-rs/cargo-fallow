@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::error::CliError;
 use crate::finding::Finding;
-use crate::gates::RustGateName;
+use crate::report::RustGateName;
 
 /// The facts of a check that only that check has.
 #[derive(Debug, Clone, Default)]

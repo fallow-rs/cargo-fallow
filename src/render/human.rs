@@ -9,8 +9,8 @@ use fallow_report_protocol::{GateFileReason, GateOutcome, GateStatus};
 use crate::baseline;
 use crate::console::printable;
 use crate::diff::ChangedFiles;
-use crate::gates::RustGateName;
 use crate::policy::RunPolicy;
+use crate::report::RustGateName;
 
 /// The gate block of a `check` run, with the files of each gate.
 pub fn gates_block(gates: &BTreeMap<RustGateName, GateOutcome>) -> String {

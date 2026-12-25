@@ -51,7 +51,7 @@ use crate::baseline::{Entry, Region};
 use crate::console::{Progress, printable};
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
-use crate::gates::RustGateName as Gate;
+use crate::report::RustGateName as Gate;
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
 pub use crate::structure::config::Mode;

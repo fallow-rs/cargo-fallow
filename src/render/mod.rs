@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 use fallow_report_protocol::{GateFile, GateOutcome};
 
-use crate::gates::RustGateName;
+use crate::report::RustGateName;
 
 /// The human gate block of the parse gate, with the files that do not parse.
 pub fn parse_human(gates: &BTreeMap<RustGateName, GateOutcome>) -> String {

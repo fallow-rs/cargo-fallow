@@ -21,7 +21,7 @@ use serde::Serialize;
 use crate::console::printable;
 use crate::error::CliError;
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
-use crate::gates::RustGateName as Gate;
+use crate::report::RustGateName as Gate;
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
 use crate::structure::config::{self, matches_prefix};

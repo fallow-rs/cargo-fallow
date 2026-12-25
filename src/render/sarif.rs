@@ -12,7 +12,7 @@ use fallow_report_protocol::{GateFile, GateFileReason, GateOutcome, GateStatus};
 use serde_json::{Value, json};
 
 use crate::finding::{Finding, Location};
-use crate::gates::RustGateName;
+use crate::report::RustGateName;
 use crate::report::TOOL_VERSION;
 use crate::rules::{Level, Rules};
 

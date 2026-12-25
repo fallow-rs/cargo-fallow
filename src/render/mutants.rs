@@ -8,7 +8,6 @@ use serde_json::Value;
 use super::human::plural;
 use super::sarif::{Place, Row, rule_description};
 use crate::console::printable;
-use crate::gates::RustGateName;
 use crate::mutation::kill_matrix::proposal::{Proposal, Weight};
 use crate::mutation::kill_matrix::replay::Replay;
 use crate::mutation::kill_matrix::{KillMatrix, MatrixStatus};
@@ -16,6 +15,7 @@ use crate::mutation::report::{
     CoverageState, InspectReport, MapSource, MutantRow, Report, StopReason, survivor_message,
 };
 use crate::mutation::status::{Status, Tier};
+use crate::report::RustGateName;
 use crate::section::{Checked, Detail, Facts, Section};
 
 /// The rule of each mutant that survived.

@@ -34,7 +34,7 @@ use serde::Serialize;
 
 use crate::console::printable;
 use crate::finding::{self as shared, Category, Draft, Impact, Location};
-use crate::gates::RustGateName as Gate;
+use crate::report::RustGateName as Gate;
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
 use crate::structure::config::{self, CyclomaticPolicy, matches_prefix};

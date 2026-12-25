@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crate::deps;
 use crate::error::{CliError, ErrorCode};
 use crate::files::FilesArgs;
-use crate::gates::RustGateName;
+use crate::report::RustGateName;
 use crate::runner::CheckName;
 use crate::scope::ScopeArgs;
 use crate::structure::config::Mode;

@@ -99,10 +99,13 @@ The gates of `check` are the gates of the checks that ran: `parse-error`,
 `error-severity-findings` (deps), `unused-files` (files),
 `visibility-findings`, `boundary-violations`, `file-growth` (size),
 `health-findings` (complexity), `duplication-findings` and
-`duplication-threshold` (dupes). Each gate except `unused-files` has the same
-name as a gate of the JavaScript CLI. A run with a baseline also has the
-`stale-baseline` gate. The run fails when the `status` of a gate is `fail` and
-its `enforced` value is `true`.
+`duplication-threshold` (dupes). The gates `parse-error`,
+`error-severity-findings`, `health-findings`, `duplication-findings`,
+`duplication-threshold` and `stale-baseline` have the same name as a gate of
+the JavaScript CLI. The gates `unused-files`, `visibility-findings`,
+`boundary-violations` and `file-growth` exist only in `cargo fallow`. A run
+with a baseline also has the `stale-baseline` gate. The run fails when the
+`status` of a gate is `fail` and its `enforced` value is `true`.
 
 Each finding counts for the gate of its own check. `error-severity-findings`
 is the gate of `deps`, so it counts the `error` findings of `deps` only. For

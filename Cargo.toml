@@ -2,7 +2,7 @@
 name = "cargo-fallow"
 version = "0.7.3"
 edition = "2024"
-# The floor of fallow-report-protocol.
+# The floor of the pinned ra_ap_parser and ra_ap_syntax crates.
 rust-version = "1.98"
 license = "MIT"
 description = "Keep Rust workspaces clean: unused dependencies, visibility leaks, duplication, boundaries, complexity, and mutation testing"

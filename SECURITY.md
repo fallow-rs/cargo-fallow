@@ -16,15 +16,15 @@ Only the latest minor release of cargo-fallow receives security fixes. A securit
 
 ## Scope
 
-The static checks (`check`, `deps`, `visibility`, `boundaries`, `size`, `complexity`, `dupes` and `files`) run `cargo metadata --no-deps` and parse the source with `ra_ap_syntax`. They do not compile the workspace, they do not run build scripts or procedural macros, and they do not use the network. `--changed-since` and `--hotspots` also run `git` on the workspace.
+The static checks (`check`, `deps`, `visibility`, `boundaries`, `size`, `complexity`, `dupes` and `files`) run `cargo metadata --no-deps` and parse the source with `ra_ap_syntax`. Without `--precise`, they do not compile the workspace, and they do not run build scripts or procedural macros. `deps`, `check`, `fix` and `init` also resolve the dependencies with `cargo metadata`, and Cargo can use the network for that. Give `--offline` or `--frozen` to prevent network access. A run that needs the changed files, the history or a base commit also runs `git` on the workspace. Examples are `--changed-since`, `--hotspots`, `size --base`, `api` and `mutants --in-diff`.
 
 Some commands and flags write files. `fix --yes` edits the source and the manifests. `init` writes the configuration. `--save-baseline` and `--save-snapshot` write the file that you name.
 
-`cargo fallow mutants` is different. It copies the workspace to a temporary folder, then builds it and runs its tests in that copy. That runs the build scripts, the procedural macros and the tests of the workspace, and Cargo can use the network to fetch dependencies. Run `mutants` only on code that you would build and test yourself.
+Four commands run code of the workspace. `cargo fallow mutants` copies the workspace to a temporary folder, then builds it and runs its tests in that copy. `cargo fallow tests map` runs the tests of the workspace one time with coverage. `cargo fallow visibility --precise` loads the workspace into rust-analyzer, with its build scripts and procedural macros. Only a build with the `precise` feature has that mode. `cargo fallow fix` runs `cargo check --workspace --all-targets` before and after a visibility edit or a guarded dependency edit. Each of these commands runs the build scripts and the procedural macros of the workspace, and Cargo can use the network to fetch dependencies. Run them only on code that you would build and test yourself.
 
 `cargo metadata` reads the Cargo configuration of the workspace, for example `.cargo/config.toml`. Run cargo-fallow only on a workspace whose Cargo configuration you trust, the same as for `cargo build`.
 
-The crate root uses `#![cfg_attr(not(test), deny(clippy::disallowed_methods))]` to prohibit `std::process::Command::new`. Only the workspace loader (`src/workspace.rs`), the git diff reader (`src/diff.rs`) and the mutation process runner (`src/mutation/process.rs`) are allowed to spawn a process.
+The crate root uses `#![cfg_attr(not(test), deny(clippy::disallowed_methods))]` to prohibit `std::process::Command::new` and `cargo_metadata::MetadataCommand::exec`. Four modules have an exception at each call site. The workspace loader (`src/workspace.rs`) runs `cargo metadata`, `cargo check`, `cargo tree` and `rustfmt`. The git layer (`src/diff.rs`) runs `git`. The base export of the hook gate (`src/hooks/base.rs`) runs `git` with its own index file. The process runner (`src/mutation/process.rs`) starts the builds, tests and tools of `mutants` and `tests map`, and the worker of `visibility --precise`. The rust-analyzer crates in that worker start their own processes.
 
 ## Release binaries
 
@@ -48,10 +48,10 @@ Each archive also has a build provenance attestation. Run
 
 The analyzed workspace controls the source files that cargo-fallow parses. A source file must not crash the run:
 
-- syn parses with recursion and has no depth limit. `parse::parse_source` runs each parse on a thread with a stack that is sized from the source length, so deep nesting cannot overflow the stack. A file that needs more stack than the cap counts for the `parse-error` gate with the `nesting-too-deep` reason.
+- `ra_ap_syntax` parses with recursion and has no depth limit. `parse::parse_source` first refuses a source that nests deeper than its limit. It then runs the parse on a thread with a stack that is sized from the nesting depth, so deep nesting cannot overflow the stack. A file over the limit counts for the `parse-error` gate with the `nesting-too-deep` reason.
 - A panic in the parser gives a failed parse of that file, not a crash.
-- `.clippy.toml` forbids a direct call of the syn parse functions outside `parse::parse_source`.
-- The `fuzz_parse` target in `fuzz/` sends arbitrary input through the bounded parse. The Fuzz Smoke workflow runs it on `main` and every week.
+- `.clippy.toml` forbids a direct call of `ra_ap_syntax::SourceFile::parse` outside `parse::parse_source`.
+- The `fuzz_parse` target in `fuzz/` sends arbitrary input through the bounded parse. The Fuzz Smoke workflow runs it every week. It also runs on a push to `main` that changes the parser, the fuzz crate, `Cargo.toml`, `Cargo.lock` or the toolchain file.
 
 ## Agent-instruction surface
 

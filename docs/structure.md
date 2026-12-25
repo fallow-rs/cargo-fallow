@@ -104,19 +104,25 @@ builds = [["test"], ["test", "miri"]]
 [workspace.metadata.fallow.size]
 max-file-lines = 2000     # a file over this must not grow
 max-function-lines = 60
+exclude = []              # folders and files that the check skips
 
 [workspace.metadata.fallow.complexity]
 max-cyclomatic = 20
 max-cognitive = 15
 cyclomatic-policy = "standard"  # or "flat-match"
 max-crap = 30.0           # only with --coverage; 0 turns the CRAP check off
+exclude = []              # folders and files that the check skips
 
 [workspace.metadata.fallow.dupes]
 mode = "mild"             # strict, mild, weak or semantic
 min-tokens = 50
 min-lines = 5
+min-occurrences = 2       # the smallest number of places of a clone group
 threshold = 0.0           # 0 means no limit
+skip-local = false        # true skips a group with all places in one folder
+ignore-imports = true     # false keeps `use` and `extern crate` items
 production = false        # true leaves out test code
+exclude = []              # folders and files that the check skips
 ```
 
 A crate rule, a group, a module rule, an item rule and a glob re-export rule
@@ -174,6 +180,14 @@ path, for example `#[tokio::test]`. The built-in `#[bench]` and
 for example `#[gpui::bench]`, is not. Code in a macro call, for example
 a test in `proptest! { ... }`, stays production code, because the parser keeps
 a macro call as tokens.
+
+`exclude` lists folders and files, relative to the workspace root, with `/`
+separators. An entry matches the path itself and each path below it. An entry
+is not a glob pattern. A `min-occurrences` value under 2 counts as 2, and the
+summary has the count of the groups under the value. With `skip-local = true`,
+the check leaves out a clone group when each place is in the same folder.
+`exclude`, `min-occurrences`, `skip-local` and `ignore-imports` have no
+command-line flag.
 
 A `cfg` rule reads each `use` item and each path in a function body or a
 signature, when the path starts with `crate`, `self`, `super` or `::`. For

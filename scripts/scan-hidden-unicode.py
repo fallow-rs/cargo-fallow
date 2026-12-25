@@ -89,12 +89,8 @@ def codepoint_hits(text: str) -> list[tuple[int, int, str]]:
     return hits
 
 
-def read_text(path: Path) -> str | None:
-    """Return the UTF-8 text of `path`, or None for a binary or unreadable file."""
-    try:
-        data = path.read_bytes()
-    except (OSError, ValueError):
-        return None
+def decode_text(data: bytes) -> str | None:
+    """Return UTF-8 text from `data`, or None for binary or non-UTF-8 bytes."""
     if b"\x00" in data[:4096]:
         return None
     try:
@@ -103,33 +99,62 @@ def read_text(path: Path) -> str | None:
         return None
 
 
-def git_lines(args: list[str]) -> list[Path]:
-    """Run git in the repository root and return each output line as a path."""
+def read_text(path: Path) -> str | None:
+    """Return the UTF-8 text of `path`, or None for a binary or unreadable file."""
+    try:
+        data = path.read_bytes()
+    except (OSError, ValueError):
+        return None
+    return decode_text(data)
+
+
+def read_staged_text(rel: str) -> str | None:
+    """Return the UTF-8 text of staged blob `rel`, or None if binary or unreadable."""
+    proc = subprocess.run(
+        ["git", "cat-file", "blob", f":{rel}"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        return None
+    return decode_text(proc.stdout)
+
+
+def git_paths(args: list[str]) -> list[str]:
+    """Run git in the repository root and return each NUL-terminated path."""
     out = subprocess.run(
-        ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=True
+        ["git", *args],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
     ).stdout
-    return [REPO_ROOT / line for line in out.splitlines() if line]
+    return [entry for entry in out.split("\0") if entry]
 
 
-def committed_surface(staged_only: bool) -> list[Path]:
-    """Return the tracked or staged text files that the scanner reads."""
+def committed_surface(staged_only: bool) -> list[str]:
+    """Return the repository-relative paths of tracked or staged text files."""
     if staged_only:
-        files = git_lines(["diff", "--cached", "--name-only", "--diff-filter=ACMR"])
-    else:
-        files = git_lines(["ls-files"])
-    return [p for p in files if p.suffix in COMMITTED_EXTS and p.is_file()]
+        paths = git_paths(["diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"])
+        return [rel for rel in paths if Path(rel).suffix in COMMITTED_EXTS]
+    paths = git_paths(["ls-files", "-z"])
+    return [
+        rel
+        for rel in paths
+        if Path(rel).suffix in COMMITTED_EXTS and (REPO_ROOT / rel).is_file()
+    ]
 
 
 def scan_committed(staged_only: bool) -> int:
     """Print each hit and return the exit code."""
     errors = 0
-    for path in committed_surface(staged_only):
-        text = read_text(path)
+    for rel in committed_surface(staged_only):
+        text = read_staged_text(rel) if staged_only else read_text(REPO_ROOT / rel)
         if text is None:
             continue
         for line, col, label in codepoint_hits(text):
             errors += 1
-            rel = path.relative_to(REPO_ROOT).as_posix()
             print(f"error: {rel}:{line}:{col}: hidden code point ({label})", file=sys.stderr)
     if errors:
         print(

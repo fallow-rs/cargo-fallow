@@ -54,5 +54,29 @@ git rm -q --cached emoji.md >/dev/null 2>&1; rm -f emoji.md
 python3 scripts/scan-hidden-unicode.py --mode agent >/dev/null 2>&1
 check "unknown mode is a usage error" 2 $?
 
+# 6. staged zero-width with clean working tree -> exit 1 (must scan index blob)
+printf 'hidden\xe2\x80\x8bzwsp\n' > partial.md
+git add partial.md
+printf 'clean working tree\n' > partial.md
+python3 scripts/scan-hidden-unicode.py --mode committed --staged >/dev/null 2>&1
+check "staged zero-width blocks even when working tree is clean" 1 $?
+git rm -q -f --cached partial.md >/dev/null 2>&1; rm -f partial.md
+
+# 7. staged zero-width with deleted working tree file -> exit 1
+printf 'hidden\xe2\x80\x8bzwsp\n' > removed.md
+git add removed.md
+rm -f removed.md
+python3 scripts/scan-hidden-unicode.py --mode committed --staged >/dev/null 2>&1
+check "staged zero-width blocks even when working tree file is deleted" 1 $?
+git rm -q -f --cached removed.md >/dev/null 2>&1
+
+# 8. staged clean with zero-width only in working tree -> exit 0
+printf 'clean staged\n' > unstaged.md
+git add unstaged.md
+printf 'hidden\xe2\x80\x8bzwsp\n' > unstaged.md
+python3 scripts/scan-hidden-unicode.py --mode committed --staged >/dev/null 2>&1
+check "staged clean passes when zero-width is unstaged" 0 $?
+git rm -q -f --cached unstaged.md >/dev/null 2>&1; rm -f unstaged.md
+
 echo "scan-hidden-unicode self-test: $pass passed, $fail failed"
 [ "$fail" = 0 ]

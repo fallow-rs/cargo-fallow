@@ -205,6 +205,9 @@ pub struct Resolver<'g> {
     /// The results of [`Resolver::seen_through`] by module and name.
     seen_memo: RefCell<Vec<FxHashMap<String, Seen>>>,
     active: RefCell<FxHashSet<usize>>,
+    /// True when a cycle cut an [`Self::import_targets`] walk that runs now
+    /// short.
+    import_cut: Cell<bool>,
     /// For each lookup at depth 0 that runs now, the modules that its glob walk
     /// expanded, with the smallest depth. A nested lookup gets its own map.
     expanded: RefCell<Vec<FxHashMap<ModuleId, usize>>>,
@@ -386,6 +389,7 @@ impl<'g> Resolver<'g> {
             lookup_memo: RefCell::new(vec![FxHashMap::default(); graph.modules.len()]),
             seen_memo: RefCell::new(vec![FxHashMap::default(); graph.modules.len()]),
             active: RefCell::new(FxHashSet::default()),
+            import_cut: Cell::new(false),
             expanded: RefCell::new(Vec::new()),
             origin_memo: RefCell::new(FxHashMap::default()),
             origin_active: RefCell::new(FxHashSet::default()),
@@ -437,36 +441,44 @@ impl<'g> Resolver<'g> {
     /// The credits of every import and every reference of the graph.
     pub fn credits(&self) -> Credits {
         let mut credits = Credits::default();
-        for (index, import) in self.graph.imports.iter().enumerate() {
-            let base = Credit {
-                item: 0,
-                krate: import.krate,
-                module: import.module,
-                owner: None,
-                class: Class::Exact,
-                origin: Origin::Body,
-                import: true,
-                test_only: false,
-                under_cfg: false,
-                source: Source::Import(index),
-                outside: false,
-            };
-            if import.binding == Binding::Glob {
-                let (targets, class, trail) = self.resolve_path(
-                    import.krate,
-                    import.module,
-                    &import.path,
-                    import.global,
-                    false,
-                );
-                self.push_targets(&mut credits.direct, base, class, &targets, &trail);
-                if class != Class::Exact || trail.missed {
-                    self.credit_import_name(&mut credits, base, &import.path);
-                }
-                continue;
-            }
-            let targets = self.import_targets(index);
-            let (_, class, trail) = self.resolve_path(
+        for index in 0..self.graph.imports.len() {
+            self.credit_import(&mut credits, index);
+        }
+        for index in 0..self.graph.refs.len() {
+            self.credit_ref_at(&mut credits, index);
+        }
+        credits
+    }
+
+    /// The credits of the selected imports and references of the graph.
+    pub fn credits_for(&self, imports: &[usize], refs: &[usize]) -> Credits {
+        let mut credits = Credits::default();
+        for &index in imports {
+            self.credit_import(&mut credits, index);
+        }
+        for &index in refs {
+            self.credit_ref_at(&mut credits, index);
+        }
+        credits
+    }
+
+    fn credit_import(&self, credits: &mut Credits, index: usize) {
+        let import = &self.graph.imports[index];
+        let base = Credit {
+            item: 0,
+            krate: import.krate,
+            module: import.module,
+            owner: None,
+            class: Class::Exact,
+            origin: Origin::Body,
+            import: true,
+            test_only: false,
+            under_cfg: false,
+            source: Source::Import(index),
+            outside: false,
+        };
+        if import.binding == Binding::Glob {
+            let (targets, class, trail) = self.resolve_path(
                 import.krate,
                 import.module,
                 &import.path,
@@ -474,28 +486,42 @@ impl<'g> Resolver<'g> {
                 false,
             );
             self.push_targets(&mut credits.direct, base, class, &targets, &trail);
-            let own = import.item.map(Target::Item);
-            if targets.iter().all(|target| Some(*target) == own) || trail.missed {
-                self.credit_import_name(&mut credits, base, &import.path);
+            if class != Class::Exact || trail.missed {
+                self.credit_import_name(credits, base, &import.path);
             }
+            return;
         }
-        for (index, reference) in self.graph.refs.iter().enumerate() {
-            let base = Credit {
-                item: 0,
-                krate: reference.krate,
-                module: reference.module,
-                owner: reference.owner,
-                class: Class::Exact,
-                origin: reference.origin,
-                import: false,
-                test_only: reference.test_only,
-                under_cfg: reference.under_cfg,
-                source: Source::Ref(index),
-                outside: false,
-            };
-            self.credit_ref(&mut credits, base, &reference.kind);
+        let targets = self.import_targets(index);
+        let (_, class, trail) = self.resolve_path(
+            import.krate,
+            import.module,
+            &import.path,
+            import.global,
+            false,
+        );
+        self.push_targets(&mut credits.direct, base, class, &targets, &trail);
+        let own = import.item.map(Target::Item);
+        if targets.iter().all(|target| Some(*target) == own) || trail.missed {
+            self.credit_import_name(credits, base, &import.path);
         }
-        credits
+    }
+
+    fn credit_ref_at(&self, credits: &mut Credits, index: usize) {
+        let reference = &self.graph.refs[index];
+        let base = Credit {
+            item: 0,
+            krate: reference.krate,
+            module: reference.module,
+            owner: reference.owner,
+            class: Class::Exact,
+            origin: reference.origin,
+            import: false,
+            test_only: reference.test_only,
+            under_cfg: reference.under_cfg,
+            source: Source::Ref(index),
+            outside: false,
+        };
+        self.credit_ref(credits, base, &reference.kind);
     }
 
     /// The credit of an import that does not resolve: each item with the last
@@ -1854,8 +1880,10 @@ impl<'g> Resolver<'g> {
             return found.clone();
         }
         if !self.active.borrow_mut().insert(index) {
+            self.import_cut.set(true);
             return Vec::new();
         }
+        let outer_cut = self.import_cut.replace(false);
         let import = &self.graph.imports[index];
         let path = self.edition_path(import.krate, import.global, &import.path);
         let (mut targets, class, _) =
@@ -1867,7 +1895,11 @@ impl<'g> Resolver<'g> {
             targets.push(Target::Item(item));
         }
         self.active.borrow_mut().remove(&index);
-        self.memo.borrow_mut().insert(index, targets.clone());
+        let cut = self.import_cut.get();
+        self.import_cut.set(outer_cut || cut);
+        if !cut || self.active.borrow().is_empty() {
+            self.memo.borrow_mut().insert(index, targets.clone());
+        }
         targets
     }
 

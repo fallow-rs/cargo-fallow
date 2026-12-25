@@ -296,3 +296,70 @@ fn a_module_file_that_a_macro_declares_gives_credit() {
     let (_, report) = boundaries(&workspace(TWO_BUILDS, &files));
     assert_eq!(places(&report), Vec::<String>::new(), "{report:#}");
 }
+
+#[test]
+fn an_enum_glob_import_gives_credit_only_for_its_variant_names() {
+    let lib = "\
+enum Kind {
+    Matched,
+}
+#[cfg(test)]
+const Matched: u8 = 1;
+#[cfg(test)]
+const Other: u8 = 2;
+use crate::Kind::*;
+pub fn run() -> u8 {
+    let _ = crate::Matched;
+    crate::Other
+}
+";
+    let (_, report) = boundaries(&workspace(TWO_BUILDS, &[("src/lib.rs", lib)]));
+    let line = line_of(lib, "crate::Other");
+    assert_eq!(
+        places(&report),
+        [format!("src/lib.rs:{line}")],
+        "{report:#}"
+    );
+}
+
+#[test]
+fn an_item_rule_does_not_change_cfg_findings_on_an_import_cycle() {
+    let lib = "\
+#[cfg(not(miri))]
+pub use crate::b::X;
+#[cfg(not(miri))]
+mod b {
+    pub use crate::c::X;
+}
+mod c {
+    pub struct X;
+    #[cfg(miri)]
+    pub use crate::X;
+}
+#[cfg(test)]
+fn t() {
+    let _ = crate::X;
+}
+";
+    let with_item_rule = format!(
+        "{RULE}\n[[workspace.metadata.fallow.boundaries.items]]\nrule = \"deny-b\"\nfrom = [\"app\"]\ndeny = [\"app::b::X\"]\n"
+    );
+    let (_, without_items) = boundaries(&workspace(RULE, &[("src/lib.rs", lib)]));
+    let (_, with_items) = boundaries(&workspace(&with_item_rule, &[("src/lib.rs", lib)]));
+    let cfg_places = |report: &Value| -> Vec<String> {
+        report["findings"]
+            .as_array()
+            .expect("the report has findings")
+            .iter()
+            .filter(|finding| finding["kind"] == "cfg-path")
+            .map(|finding| {
+                format!(
+                    "{}:{}",
+                    finding["path"].as_str().unwrap_or_default(),
+                    finding["line"]
+                )
+            })
+            .collect()
+    };
+    assert_eq!(cfg_places(&without_items), cfg_places(&with_items));
+}

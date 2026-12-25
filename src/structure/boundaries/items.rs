@@ -40,17 +40,14 @@ pub struct Outcome {
 /// Checks the item rules and the glob re-export rules on the module graph.
 pub fn check(
     module_graph: &Graph,
+    resolver: &Resolver<'_>,
     items: &[ItemRule],
     reexports: &[ReexportRule],
     names: &Names<'_>,
 ) -> Result<Outcome, CliError> {
-    if items.is_empty() && reexports.is_empty() {
-        return Ok(Outcome::default());
-    }
-    let resolver = Resolver::new(module_graph);
     let context = Context {
         graph: module_graph,
-        resolver: &resolver,
+        resolver,
         index: ImportIndex::new(module_graph),
     };
     let mut outcome = Outcome::default();

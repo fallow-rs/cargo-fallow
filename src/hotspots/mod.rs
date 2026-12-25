@@ -346,8 +346,32 @@ pub fn rank(
             }
         }
     };
-    let mut churn = match loaded.result {
-        Ok(churn) => churn,
+    let churn = match loaded.result {
+        Ok(mut churn) => {
+            if !churn.shallow_clone {
+                let extra_paths: Vec<&str> = scores
+                    .iter()
+                    .map(|score| score.path.as_str())
+                    .filter(|path| !path.as_bytes().ends_with(b".rs"))
+                    .collect();
+                if !extra_paths.is_empty() {
+                    match churn::read_paths(
+                        root,
+                        &git_since,
+                        loaded.now,
+                        loaded.start,
+                        &extra_paths,
+                    ) {
+                        Ok(extra) => churn.files.extend(extra),
+                        Err(detail) => console::warn(&format!(
+                            "cannot read the git history for non-Rust source files: {}",
+                            detail.trim()
+                        )),
+                    }
+                }
+            }
+            churn
+        }
         Err(detail) => {
             console::warn(&format!(
                 "cannot read the git history, so the run ranks no hotspot: {}",
@@ -356,22 +380,6 @@ pub fn rank(
             churn::Churn::default()
         }
     };
-    if !churn.shallow_clone {
-        let extra_paths: Vec<&str> = scores
-            .iter()
-            .map(|score| score.path.as_str())
-            .filter(|path| !path.as_bytes().ends_with(b".rs"))
-            .collect();
-        if !extra_paths.is_empty() {
-            match churn::read_paths(root, &git_since, loaded.now, loaded.start, &extra_paths) {
-                Ok(extra) => churn.files.extend(extra),
-                Err(detail) => console::warn(&format!(
-                    "cannot read the git history for non-Rust source files: {}",
-                    detail.trim()
-                )),
-            }
-        }
-    }
     if churn.shallow_clone {
         console::warn(
             "the repository is a shallow clone, so the run ranks no hotspot. Fetch the full \

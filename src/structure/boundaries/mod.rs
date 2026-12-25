@@ -225,9 +225,7 @@ pub fn section<'g>(
         (module_graph, text)
     });
     let text = text?;
-    let total_files = module_graph
-        .map(Graph::unique_file_count)
-        .or(text.walked_files);
+    let total_files = text.walked_files;
     let graph = module_graph.map_or_else(
         || Ok(GraphRules::default()),
         |module_graph| graph_rules(workspace, &settings, module_graph, progress),
@@ -447,16 +445,49 @@ fn text_rules(
         findings.extend(module_rule(workspace, rule, &mut walks)?);
     }
     let walked_files = (!workspace.members.is_empty() && walks.len() == workspace.members.len())
-        .then(|| {
-            let unique: rustc_hash::FxHashSet<&str> = walks
-                .values()
-                .flatten()
-                .flat_map(|walked| walked.files.iter())
-                .map(|file| file.path.as_str())
-                .collect();
-            unique.len()
-        });
+        .then(|| count_walked_files(workspace, &walks));
     Ok((findings, source_files, walked_files))
+}
+
+/// Counts reachable source files across all workspace targets with the same
+/// single-walk rules as [`source::load_from`], reusing declarations already
+/// parsed during [`module_rule`].
+fn count_walked_files(
+    workspace: &Workspace,
+    walks: &BTreeMap<String, Vec<Walk<FileScan>>>,
+) -> usize {
+    let root = workspace.root.as_std_path();
+    let mut by_file: rustc_hash::FxHashMap<(&str, Edition), &FileScan> =
+        rustc_hash::FxHashMap::default();
+    for walked in walks.values().flatten() {
+        for file in &walked.files {
+            by_file
+                .entry((file.path.as_str(), file.edition))
+                .or_insert(file);
+        }
+    }
+    let roots: Vec<TargetRoot> = workspace
+        .members
+        .iter()
+        .flat_map(|member| &member.targets)
+        .map(|target| TargetRoot {
+            path: target.src_path.clone(),
+            edition: parse_edition(&target.edition),
+            test_only: target.kind.iter().any(|kind| kind == "test"),
+        })
+        .collect();
+    walk(root, &roots, |visit| {
+        let Some(file) = by_file.get(&(visit.path.as_str(), visit.edition)) else {
+            return Err("skipped".to_owned());
+        };
+        let mut modules = file.source_modules.clone();
+        for folder in &file.source_folders {
+            modules.extend(macro_modules::folder_files(root, visit, folder));
+        }
+        Ok(((), modules))
+    })
+    .files
+    .len()
 }
 
 /// The names of a finding in `[workspace.metadata.fallow.rules]`: the rule
@@ -1037,8 +1068,14 @@ struct UsedPath {
 /// What the module rules read from one file.
 struct FileScan {
     path: String,
+    edition: Edition,
     used: Vec<UsedPath>,
     modules: Vec<ModuleFacts>,
+    /// Module-level `mod` declarations (excluding function-body modules),
+    /// matching [`source::load_from`].
+    source_modules: Vec<ModuleDecl>,
+    /// Module-level `automod::dir!` folders, matching [`source::load_from`].
+    source_folders: Vec<ModuleDecl>,
 }
 
 /// One module of a file with the names that its items declare.
@@ -1237,6 +1274,7 @@ fn used_paths(root: &Path, target: &workspace::Target) -> Walk<FileScan> {
                 lines: None,
                 used: Vec::new(),
                 decls: Vec::new(),
+                source_modules: Vec::new(),
                 calls: Vec::new(),
                 modules: vec![ModuleFacts {
                     path: base.clone(),
@@ -1245,17 +1283,34 @@ fn used_paths(root: &Path, target: &workspace::Target) -> Walk<FileScan> {
                     open: false,
                 }],
             };
-            scan.items(file.syntax(), &base, 0, &mut Vec::new());
-            for (call, inline) in &scan.calls {
-                scan.decls.extend(macro_modules::declarations(
-                    root, visit, call, inline, false,
-                ));
+            scan.items(file.syntax(), &base, 0, &mut Vec::new(), true);
+            let mut source_folders = Vec::new();
+            for (call, inline, in_module_scope) in &scan.calls {
+                if *in_module_scope {
+                    let token_decls =
+                        macro_modules::token_declarations(call, inline, visit.edition);
+                    let dirs = macro_modules::folders(call, inline);
+                    scan.source_modules.extend(token_decls.iter().cloned());
+                    source_folders.extend(dirs.iter().cloned());
+                    scan.decls.extend(token_decls);
+                    for dir in &dirs {
+                        scan.decls
+                            .extend(macro_modules::folder_files(root, visit, dir));
+                    }
+                } else {
+                    scan.decls.extend(macro_modules::declarations(
+                        root, visit, call, inline, false,
+                    ));
+                }
             }
             (
                 FileScan {
                     path: visit.path.clone(),
+                    edition: visit.edition,
                     used: scan.used,
                     modules: scan.modules,
+                    source_modules: scan.source_modules,
+                    source_folders,
                 },
                 scan.decls,
             )
@@ -1326,9 +1381,10 @@ struct PathScan<'a> {
     lines: Option<LineIndex<'a>>,
     used: Vec<UsedPath>,
     decls: Vec<ModuleDecl>,
+    source_modules: Vec<ModuleDecl>,
     /// The macro calls in the place of an item, with the inline modules around
-    /// each call.
-    calls: Vec<(ast::MacroCall, Vec<String>)>,
+    /// each call and whether the call is at module scope.
+    calls: Vec<(ast::MacroCall, Vec<String>, bool)>,
     modules: Vec<ModuleFacts>,
 }
 
@@ -1341,17 +1397,20 @@ impl PathScan<'_> {
         module: &[String],
         facts: usize,
         inline: &mut Vec<String>,
+        in_module_scope: bool,
     ) {
         let is_item_container = matches!(
             node.kind(),
             SyntaxKind::SOURCE_FILE | SyntaxKind::ITEM_LIST | SyntaxKind::EXTERN_ITEM_LIST
         );
+        let at_module_level = in_module_scope
+            && matches!(node.kind(), SyntaxKind::SOURCE_FILE | SyntaxKind::ITEM_LIST);
         for child in node.children() {
             if is_item_container {
                 self.record_item(&child, facts);
             }
             match child.kind() {
-                SyntaxKind::MODULE => self.module(&child, module, inline),
+                SyntaxKind::MODULE => self.module(&child, module, inline, at_module_level),
                 SyntaxKind::USE => {
                     if let Some(tree) =
                         ast::Use::cast(child.clone()).and_then(|item| item.use_tree())
@@ -1363,9 +1422,10 @@ impl PathScan<'_> {
                 SyntaxKind::MACRO_CALL => {
                     if matches!(node.kind(), SyntaxKind::SOURCE_FILE | SyntaxKind::ITEM_LIST) {
                         let call = ast::MacroCall::cast(child.clone());
-                        self.calls.extend(call.map(|call| (call, inline.clone())));
+                        self.calls
+                            .extend(call.map(|call| (call, inline.clone(), at_module_level)));
                     }
-                    self.items(&child, module, facts, inline);
+                    self.items(&child, module, facts, inline, false);
                 }
                 // The path in `pub(in crate::a)` is a place, not a use.
                 SyntaxKind::VISIBILITY => {}
@@ -1374,7 +1434,7 @@ impl PathScan<'_> {
                 SyntaxKind::TOKEN_TREE if node.kind() == SyntaxKind::MACRO_CALL => {
                     self.token_paths(&child, module);
                 }
-                _ => self.items(&child, module, facts, inline),
+                _ => self.items(&child, module, facts, inline, false),
             }
         }
     }
@@ -1424,7 +1484,13 @@ impl PathScan<'_> {
         }
     }
 
-    fn module(&mut self, node: &SyntaxNode, module: &[String], inline: &mut Vec<String>) {
+    fn module(
+        &mut self,
+        node: &SyntaxNode,
+        module: &[String],
+        inline: &mut Vec<String>,
+        in_module_scope: bool,
+    ) {
         let Some(item) = ast::Module::cast(node.clone()) else {
             return;
         };
@@ -1442,7 +1508,11 @@ impl PathScan<'_> {
                 cfg_off: false,
                 test_only: false,
             };
-            self.decls.extend(decl.for_module(&item));
+            let resolved = decl.for_module(&item);
+            if in_module_scope {
+                self.source_modules.extend(resolved.clone());
+            }
+            self.decls.extend(resolved);
             return;
         };
         let mut inner = module.to_vec();
@@ -1455,7 +1525,7 @@ impl PathScan<'_> {
             open: false,
         });
         inline.push(name);
-        self.items(list.syntax(), &inner, facts, inline);
+        self.items(list.syntax(), &inner, facts, inline, in_module_scope);
         inline.pop();
     }
 

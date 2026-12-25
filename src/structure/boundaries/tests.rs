@@ -120,6 +120,7 @@ impl S {
             lines: None,
             used: Vec::new(),
             decls: Vec::new(),
+            source_modules: Vec::new(),
             calls: Vec::new(),
             modules: vec![ModuleFacts {
                 path: base.clone(),
@@ -128,7 +129,7 @@ impl S {
                 open: false,
             }],
         };
-        scan.items(file.syntax(), &base, 0, &mut Vec::new());
+        scan.items(file.syntax(), &base, 0, &mut Vec::new(), true);
         scan.used
     }) {
         Ok(used) => used,

@@ -1530,12 +1530,6 @@ impl Graph {
             .iter()
             .filter(|gap| gap.kind == GapKind::UnreadFile)
     }
-
-    /// The count of unique parsed source file paths in the graph.
-    pub fn unique_file_count(&self) -> usize {
-        let unique: rustc_hash::FxHashSet<&str> = self.paths.iter().map(String::as_str).collect();
-        unique.len()
-    }
 }
 
 #[cfg(test)]

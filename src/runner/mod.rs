@@ -244,8 +244,6 @@ struct GraphPart {
     public_items: Option<usize>,
     dead_public: Option<usize>,
     unused_deps: Option<usize>,
-    /// Unique parsed source files from the workspace module graph.
-    total_files: Option<usize>,
     /// The boundary rules on the module graph, with `share_graph`. The result
     /// stays apart, so an error keeps its place after the errors of the text
     /// rules.
@@ -763,6 +761,9 @@ pub fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, Cl
         visibility.kinds.iter().map(|kind| kind.label()).collect()
     };
     let scope = scope.with_visibility_kinds(visibility_kinds);
+    if spec.checks.contains(&CheckName::Boundaries) {
+        let _ = boundaries::settings(&workspace)?;
+    }
     let source = SourceSettings {
         scores: spec.health.scores(),
         changes: growth_changes(spec, &workspace)?,
@@ -785,12 +786,39 @@ pub fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, Cl
     })
 }
 
+/// Counts reachable source files across all workspace targets using the
+/// already-warmed [`SourceSet`] cache, with the same single-walk rules as
+/// [`source::load_from`].
+fn count_source_files(run: &ResolvedRun<'_>) -> usize {
+    let root = run.workspace.root.as_std_path();
+    let roots: Vec<TargetRoot> = run
+        .workspace
+        .members
+        .iter()
+        .flat_map(|member| &member.targets)
+        .map(|target| TargetRoot {
+            path: target.src_path.clone(),
+            edition: crate::workspace::parse_edition(&target.edition),
+            test_only: target.kind.iter().any(|kind| kind == "test"),
+        })
+        .collect();
+    crate::modules::walk(root, &roots, |visit| {
+        let entry = run.files.get(&visit.path, visit.edition);
+        match entry.as_ref() {
+            Ok(data) => Ok(((), warm_modules(root, visit, data))),
+            Err(failure) => Err(format!("{failure:?}")),
+        }
+    })
+    .files
+    .len()
+}
+
 /// Runs the checks of `spec` and applies the policy one time.
 pub fn run(spec: &RunSpec) -> Result<Report, CliError> {
     let run = resolve(spec, Progress::new(spec.quiet))?;
     let root = run.workspace.root.as_std_path();
     let mut parts: Vec<(CheckName, Part)> = Vec::new();
-    let (results, churn) = thread::scope(|threads| {
+    let (results, cached_total_files, churn) = thread::scope(|threads| {
         let churn_thread = run
             .spec
             .health
@@ -802,6 +830,13 @@ pub fn run(spec: &RunSpec) -> Result<Report, CliError> {
             run.files
                 .warm(&roots, |visit, data| warm_modules(root, visit, data));
         }
+        // Count workspace files from the warmed graph cache before the graph
+        // session releases `FileData::facts`.
+        let cached_total_files = (run.needs.graph
+            && !run.needs_source
+            && run.counts_health()
+            && (run.runs(CheckName::Deps) || run.runs(CheckName::Boundaries)))
+        .then(|| count_source_files(&run));
         if run.runs(CheckName::Parse) {
             let _phase = run.progress.phase("Parsing target root files");
             let checked = parse_section(&run, run.enforces(RustGateName::ParseError));
@@ -809,9 +844,9 @@ pub fn run(spec: &RunSpec) -> Result<Report, CliError> {
         }
         let results = run_threads(&run)?;
         let churn = join(churn_thread)?;
-        Ok::<_, CliError>((results, churn))
+        Ok::<_, CliError>((results, cached_total_files, churn))
     })?;
-    let metrics = run_metrics(&run, &results);
+    let metrics = run_metrics(&run, &results, cached_total_files);
     drop(run.files);
     let scores = join_parts(results, &mut parts);
     let (policy, checks) = crate::policy::apply(
@@ -975,17 +1010,18 @@ fn scan_file(
 
 /// The inputs of the health score: the source counts with the counts of the
 /// graph checks and the boundaries check.
-fn run_metrics(run: &ResolvedRun<'_>, results: &Results) -> Metrics {
+fn run_metrics(
+    run: &ResolvedRun<'_>,
+    results: &Results,
+    cached_total_files: Option<usize>,
+) -> Metrics {
     if !run.counts_health() {
         return Metrics::default();
     }
     let graph_part = &results.graph;
     let mut metrics = results.source.metrics.clone();
     if !run.needs_source {
-        metrics.total_files = graph_part
-            .total_files
-            .or(results.boundary_files)
-            .unwrap_or(0);
+        metrics.total_files = cached_total_files.or(results.boundary_files).unwrap_or(0);
     }
     metrics.public_items = graph_part.public_items;
     metrics.dead_public = graph_part.dead_public;
@@ -1039,15 +1075,10 @@ fn graph_checks(
     let mut part = graph_sections(inputs, &mut session, drift_thread)?;
     // The boundary rules run after `visibility`, so their memory does not
     // add to its peak.
-    if inputs.share_graph {
-        let module_graph = session.graph();
-        if run.counts_health() && part.total_files.is_none() {
-            part.total_files = Some(module_graph.unique_file_count());
-        }
-        part.boundary_rules = Some(boundaries::settings(&run.workspace).and_then(|settings| {
-            boundaries::graph_rules(&run.workspace, &settings, module_graph, run.progress)
-        }));
-    }
+    part.boundary_rules = inputs.share_graph.then(|| {
+        let settings = boundaries::settings(&run.workspace)?;
+        boundaries::graph_rules(&run.workspace, &settings, session.graph(), run.progress)
+    });
     Ok(part)
 }
 
@@ -1071,9 +1102,6 @@ fn graph_sections(
     {
         let module_graph = session.graph();
         let drift = join(drift_thread)?.unwrap_or_default();
-        if run.counts_health() {
-            part.total_files = Some(module_graph.unique_file_count());
-        }
         let _phase = progress.phase("Checking the dependencies");
         let enforced = run.enforces(RustGateName::ErrorSeverityFindings);
         let report = deps::report_with(workspace, metadata, module_graph, enforced, scope, &drift);

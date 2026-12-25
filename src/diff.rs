@@ -17,7 +17,7 @@ use crate::workspace::Workspace;
 
 /// The variables that move git to another repository, index or object store.
 /// A hook or a parent process can set them, so each command removes them.
-pub const SCRUBBED_VARIABLES: [&str; 9] = [
+pub const SCRUBBED_VARIABLES: [&str; 13] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",
@@ -27,6 +27,10 @@ pub const SCRUBBED_VARIABLES: [&str; 9] = [
     "GIT_NAMESPACE",
     "GIT_CEILING_DIRECTORIES",
     "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
 ];
 
 /// The name of the manifest file of a package.
@@ -300,10 +304,18 @@ pub fn stream_git<T>(
     let status = child
         .wait()
         .map_err(|err| format!("git wait failed: {err}"))?;
-    if !status.success() {
-        return Err(String::from_utf8_lossy(&stderr_bytes).into_owned());
+    let stderr_text = String::from_utf8_lossy(&stderr_bytes);
+    match read_result {
+        Err(err) => {
+            if stderr_text.trim().is_empty() {
+                Err(format!("cannot read git output: {err}"))
+            } else {
+                Err(stderr_text.into_owned())
+            }
+        }
+        Ok(_) if !status.success() => Err(stderr_text.into_owned()),
+        Ok(value) => Ok(value),
     }
-    read_result.map_err(|err| format!("cannot read git output: {err}"))
 }
 
 /// Reads each blob in `oids` from git in one `git cat-file --batch` process.

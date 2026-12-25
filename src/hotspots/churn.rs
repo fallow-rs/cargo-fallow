@@ -95,7 +95,7 @@ pub fn read(root: &Path, since: &str, now: u64, start: u64) -> Result<Churn, Str
             shallow_clone: true,
         });
     }
-    let files = read_with_pathspecs(root, since, now, start, &["*.rs"])?;
+    let files = read_with_pathspecs(root, since, now, start, &[":(glob)**/*.rs"])?;
     Ok(Churn {
         files,
         shallow_clone: false,
@@ -135,6 +135,7 @@ fn read_with_pathspecs(
         "core.quotePath=false",
         "log",
         since_arg.as_str(),
+        "--full-history",
         "--no-merges",
         "--no-renames",
         "--relative",
@@ -338,5 +339,57 @@ mod tests {
         assert_eq!(trend(1, 1), "stable");
         assert_eq!(trend(2, 2), "stable");
         assert_eq!(trend(1, 0), "stable");
+    }
+
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        clippy::expect_used,
+        reason = "the test builds a temporary git repository with a reverted merge branch"
+    )]
+    fn full_history_keeps_reverted_branch_commits() {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let root = dir.path();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(["-C"])
+                .arg(root)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .status()
+                .expect("run git");
+            assert!(status.success(), "git {args:?} failed");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::create_dir_all(root.join("src")).expect("create src");
+        std::fs::write(root.join("src/lib.rs"), "pub fn f() -> u32 { 1 }\n").expect("write lib");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "init"]);
+
+        // Side branch edits src/lib.rs, reverts the edit, and adds a doc file.
+        git(&["checkout", "-q", "-b", "side"]);
+        std::fs::write(root.join("src/lib.rs"), "pub fn f() -> u32 { 2 }\n").expect("edit 1");
+        git(&["commit", "-q", "-am", "edit 1"]);
+        std::fs::write(root.join("src/lib.rs"), "pub fn f() -> u32 { 1 }\n").expect("revert");
+        git(&["commit", "-q", "-am", "revert"]);
+        std::fs::write(root.join("side.md"), "note\n").expect("write side.md");
+        git(&["add", "side.md"]);
+        git(&["commit", "-q", "-m", "side doc"]);
+
+        // Main adds a doc file and merges side with --no-ff so HEAD matches
+        // main's src/lib.rs (TREESAME with first parent).
+        git(&["checkout", "-q", "main"]);
+        std::fs::write(root.join("main.md"), "note\n").expect("write main.md");
+        git(&["add", "main.md"]);
+        git(&["commit", "-q", "-m", "main doc"]);
+        git(&["merge", "-q", "--no-ff", "side", "-m", "merge side"]);
+
+        let now = crate::hotspots::now();
+        let start = window_start("1y", now).unwrap_or(0);
+        let churn = read(root, "1.years.ago", now, start).expect("read churn");
+        assert_eq!(churn.files["src/lib.rs"].commits, 3);
     }
 }

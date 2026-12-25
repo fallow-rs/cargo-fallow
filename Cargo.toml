@@ -65,14 +65,6 @@ from = ["crate::error", "crate::finding", "crate::report", "crate::registry", "c
 deny = ["crate"]
 allow = [
     "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format", "crate::console",
-    "crate::api", # Debt.
-    "crate::deps", # Debt.
-    "crate::files", # Debt.
-    "crate::render", # Debt.
-    "crate::runner", # Debt.
-    "crate::structure", # Debt.
-    "crate::suppress", # Debt.
-    "crate::visibility", # Debt.
 ]
 
 [[workspace.metadata.fallow.boundaries.modules]]
@@ -120,7 +112,6 @@ allow = [
     "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section", "crate::rule_texts",
     "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace",
     "crate::mutation", # Debt.
-    "crate::runner", # Debt.
 ]
 
 [[workspace.metadata.fallow.boundaries.modules]]

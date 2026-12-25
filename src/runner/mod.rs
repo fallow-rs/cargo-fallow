@@ -1351,4 +1351,14 @@ mod tests {
         assert!(data.source.is_none());
         assert!(data.code.is_none());
     }
+
+    #[test]
+    fn the_penalty_checks_are_check_names_in_run_order() {
+        let names: Vec<&str> = CheckName::ALL
+            .iter()
+            .map(|name| name.as_str())
+            .filter(|name| crate::health::Penalties::CHECKS.contains(name))
+            .collect();
+        assert_eq!(names, crate::health::Penalties::CHECKS);
+    }
 }

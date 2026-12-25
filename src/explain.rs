@@ -54,3 +54,190 @@ fn human(rule: &Explanation) -> String {
     let _ = writeln!(text, "Docs: {}", rule.docs);
     text
 }
+
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "a test fails loudly")]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use crate::registry::*;
+
+    #[test]
+    fn each_rule_of_each_check_has_one_row() {
+        let mut names: Vec<String> = crate::deps::report::Rule::ALL
+            .iter()
+            .map(|rule| rule.as_str().to_owned())
+            .collect();
+        names.extend(
+            crate::visibility::FindingKind::ALL
+                .iter()
+                .map(|kind| kind.label().to_owned()),
+        );
+        names.extend(
+            crate::structure::size::Kind::ALL
+                .iter()
+                .map(|kind| crate::structure::size::rule(*kind).to_owned()),
+        );
+        names.extend(
+            crate::structure::boundaries::Kind::ALL
+                .iter()
+                .map(|kind| kind.as_str().to_owned()),
+        );
+        names.extend(
+            [
+                crate::files::RULE,
+                crate::report::RustGateName::ParseError.as_str(),
+                crate::structure::complexity::RULE,
+                crate::api::REMOVAL_RULE,
+                crate::api::CHANGE_RULE,
+                crate::api::ADDITION_RULE,
+                crate::structure::crap::RULE,
+                crate::structure::dupes::DUPES_RULE,
+                crate::render::mutants::SURVIVING_RULE,
+                crate::suppress::STALE_RULE,
+                "boundaries",
+            ]
+            .map(str::to_owned),
+        );
+        for name in &names {
+            assert!(find(name).is_some(), "`{name}` has no row");
+        }
+        let mut seen = BTreeSet::new();
+        for rule in RULES {
+            assert!(seen.insert(rule.id), "duplicate rule `{}`", rule.id);
+            assert!(
+                !rule.id.contains('_'),
+                "`{}` must use `-`, not `_`",
+                rule.id
+            );
+            assert!(
+                names.iter().any(|name| name == rule.id),
+                "`{}` names no rule",
+                rule.id
+            );
+            assert!(rule.docs.starts_with(DOCS), "{}", rule.id);
+        }
+        assert_eq!(RULES.len(), names.len());
+    }
+
+    /// A new variant of a rule enum breaks this match, so the `ALL` lists
+    /// above get the variant.
+    #[expect(
+        dead_code,
+        reason = "the match only checks that each variant is listed"
+    )]
+    const fn exhaustive(
+        deps: crate::deps::report::Rule,
+        kind: crate::visibility::FindingKind,
+        size: crate::structure::size::Kind,
+        boundary: crate::structure::boundaries::Kind,
+    ) -> usize {
+        use crate::deps::report::Rule as D;
+        use crate::structure::boundaries::Kind as B;
+        use crate::structure::size::Kind as S;
+        use crate::visibility::FindingKind as V;
+        let deps = match deps {
+            D::UnusedDependency
+            | D::UnusedDevDependency
+            | D::UnusedBuildDependency
+            | D::UnusedWorkspaceDependency
+            | D::MisplacedDependency
+            | D::UnusedOptionalDependency
+            | D::FeatureOnlyDependency
+            | D::RedundantIgnore
+            | D::UnusedFeature
+            | D::FeatureUnificationDrift => crate::deps::report::Rule::ALL.len(),
+        };
+        let kind = match kind {
+            V::DeadPublic | V::UnnecessaryPublic | V::UnnecessaryRestricted => V::ALL.len(),
+        };
+        let size = match size {
+            S::GrownFile | S::NewLargeFile => S::ALL.len(),
+        };
+        let boundary = match boundary {
+            B::CrateDependency
+            | B::SourcePattern
+            | B::ModulePath
+            | B::ItemPath
+            | B::GlobReexport
+            | B::CfgPath
+            | B::AllowEntry => B::ALL.len(),
+        };
+        deps + kind + size + boundary
+    }
+
+    #[test]
+    fn the_level_of_each_deps_rule_agrees() {
+        for rule in crate::deps::report::Rule::ALL {
+            let row = find(rule.as_str()).expect("each deps rule has a row");
+            let expected = match rule.severity() {
+                crate::deps::report::Severity::Error => DefaultLevel::Error,
+                crate::deps::report::Severity::Warning => DefaultLevel::Warn,
+            };
+            assert_eq!(row.level, expected, "{}", rule.as_str());
+        }
+    }
+
+    #[test]
+    fn the_suppressible_checks_are_the_static_checks() {
+        let checks: Vec<&str> = crate::runner::CheckName::ALL
+            .iter()
+            .filter(|check| **check != crate::runner::CheckName::Parse)
+            .map(|check| check.as_str())
+            .collect();
+        assert_eq!(SUPPRESSIBLE_CHECKS.as_slice(), checks.as_slice());
+    }
+
+    #[test]
+    fn registry_invariants_hold() {
+        for rule in RULES {
+            if rule.suppress_kind {
+                assert!(
+                    SUPPRESSIBLE_CHECKS.contains(&rule.check),
+                    "`{}` marks suppress_kind on non-suppressible check `{}`",
+                    rule.id,
+                    rule.check
+                );
+            }
+        }
+        for rule in crate::deps::report::Rule::ALL {
+            let row = find(rule.as_str()).expect("deps rule");
+            assert_eq!(row.check, "deps", "{}", row.id);
+            assert!(row.suppress_kind, "{}", row.id);
+        }
+        for kind in crate::visibility::FindingKind::ALL {
+            let row = find(kind.label()).expect("visibility rule");
+            assert_eq!(row.check, "visibility", "{}", row.id);
+            assert!(row.suppress_kind, "{}", row.id);
+        }
+        for kind in crate::structure::size::Kind::ALL {
+            let row = find(crate::structure::size::rule(kind)).expect("size rule");
+            assert_eq!(row.check, "size", "{}", row.id);
+            assert!(row.suppress_kind, "{}", row.id);
+        }
+        let fixed: Vec<&str> = RULES
+            .iter()
+            .filter(|rule| rule.fixed)
+            .map(|rule| rule.id)
+            .collect();
+        assert_eq!(
+            fixed,
+            ["parse-error", "surviving-mutant", "stale-suppression"]
+        );
+        let legacy: Vec<(&str, &str)> = RULES
+            .iter()
+            .filter_map(|rule| rule.legacy_id.map(|id| (rule.id, id)))
+            .collect();
+        assert_eq!(
+            legacy,
+            [
+                ("dead-public", "dead_public"),
+                ("unnecessary-public", "unnecessary_public"),
+                (
+                    "unnecessary-restricted-visibility",
+                    "unnecessary_restricted_visibility"
+                ),
+            ]
+        );
+    }
+}

@@ -502,16 +502,6 @@ mod tests {
     }
 
     #[test]
-    fn the_penalty_checks_are_check_names_in_run_order() {
-        let names: Vec<&str> = crate::runner::CheckName::ALL
-            .iter()
-            .map(|name| name.as_str())
-            .filter(|name| Penalties::CHECKS.contains(name))
-            .collect();
-        assert_eq!(names, Penalties::CHECKS);
-    }
-
-    #[test]
     fn zero_inputs_give_no_division_by_zero() {
         let metrics = Metrics {
             total_files: 0,

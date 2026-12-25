@@ -119,8 +119,9 @@ pub fn run(args: &InitArgs) -> Result<u8, CliError> {
     let root = workspace.root.as_std_path();
     let progress = Progress::new(args.quiet);
     progress.step("Running each static check");
-    let probe = temp_file()?;
-    let first = run_check(args, probe.path())?;
+    let scratch = temp_dir()?;
+    let probe = scratch.path().join("probe.json");
+    let first = run_check(args, &probe)?;
     let json = serde_json::to_value(&first)
         .map_err(|err| CliError::output(&std::io::Error::other(err)))?;
     let limits = limits(&json);
@@ -141,10 +142,10 @@ pub fn run(args: &InitArgs) -> Result<u8, CliError> {
             // The baseline comes from a run with the new limits, so it holds
             // no entry that the new limits make stale.
             progress.step("Saving the findings with the new limits");
-            let saved = temp_file()?;
-            run_check(args, saved.path())?;
-            findings = Some(baseline_entries(saved.path())?);
-            write_baseline(&path, saved.path())?;
+            let saved = scratch.path().join("saved.json");
+            run_check(args, &saved)?;
+            findings = Some(baseline_entries(&saved)?);
+            write_baseline(&path, &saved)?;
             written = true;
         }
     }
@@ -210,12 +211,16 @@ fn fallow_tables(doc: &DocumentMut) -> String {
     text
 }
 
-/// A new temporary file.
-fn temp_file() -> Result<tempfile::NamedTempFile, CliError> {
-    tempfile::NamedTempFile::new().map_err(|err| {
+/// A temporary directory for scratch baseline files.
+///
+/// `check --save-baseline` replaces the target path with a rename, which fails
+/// with `Access is denied` on Windows when an open `NamedTempFile` handle holds
+/// the target path.
+fn temp_dir() -> Result<tempfile::TempDir, CliError> {
+    tempfile::tempdir().map_err(|err| {
         CliError::new(
             ErrorCode::OutputFailed,
-            format!("cannot make a file: {err}"),
+            format!("cannot make a temporary directory: {err}"),
         )
     })
 }

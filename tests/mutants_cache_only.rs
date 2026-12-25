@@ -217,12 +217,10 @@ fn list_gives_the_mutants_of_one_package_without_a_build() {
     assert_eq!(other.code, Some(0), "{}", other.stderr);
     let other = other.json();
     assert_eq!(other["package"], "a", "{other}");
+    let other_rows = other["mutants"].as_array().expect("the mutants");
+    assert!(!other_rows.is_empty(), "{other}");
     assert!(
-        other["mutants"]
-            .as_array()
-            .expect("the mutants")
-            .iter()
-            .all(|row| row["file"] == "a/src/lib.rs"),
+        other_rows.iter().all(|row| row["file"] == "a/src/lib.rs"),
         "{other}"
     );
     assert_eq!(fake.calls(), "", "the list ran cargo");

@@ -1729,7 +1729,8 @@ fn compact_writes_one_line_for_each_finding() {
     // A run with no finding writes nothing.
     let empty = fixture.run(&["size", "--format", "compact"]);
     assert_eq!((empty.code, empty.stdout.as_str()), (0, ""));
-    // Each command has the format.
+    // Each command has the format. An unreferenced file gives `files` a finding.
+    fixture.write("crates/app/src/orphan.rs", "pub fn orphan() {}\n");
     for command in [
         "check",
         "deps",
@@ -1740,6 +1741,7 @@ fn compact_writes_one_line_for_each_finding() {
     ] {
         let run = fixture.run(&[command, "--format", "compact"]);
         assert_eq!(run.code, 0, "{command}");
+        assert!(!run.stdout.trim().is_empty(), "{command}");
         for line in run.stdout.lines() {
             assert!(line.contains(": "), "{command}: {line}");
         }
@@ -1832,7 +1834,7 @@ fn action_jq(filter: &str, input: &str, args: &[(&str, &str)]) -> Option<String>
     for (name, value) in args {
         command.args(["--arg", name, value]);
     }
-    let output = command
+    let output = match command
         .arg("-f")
         .arg(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1841,12 +1843,18 @@ fn action_jq(filter: &str, input: &str, args: &[(&str, &str)]) -> Option<String>
         )
         .arg(input)
         .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        // jq on Windows writes CRLF line ends. The annotations use LF.
-        .then(|| String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"))
+    {
+        Ok(output) => output,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(err) => panic!("run jq: {err}"),
+    };
+    assert!(
+        output.status.success(),
+        "jq {filter} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // jq on Windows writes CRLF line ends. The annotations use LF.
+    Some(String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"))
 }
 
 #[test]
@@ -1854,20 +1862,21 @@ fn github_annotations_equal_the_filter_of_the_action() {
     let fixture = committed();
     for command in ["check", "boundaries", "complexity", "dupes", "visibility"] {
         let sarif = fixture.run(&[command, "--format", "sarif"]);
+        assert_eq!(sarif.code, 0, "{command}");
         let path = fixture.root().join("../log.sarif");
         fs::write(&path, &sarif.stdout).expect("write the log");
         let annotations = fixture.run(&[command, "--format", "github-annotations"]);
         assert_eq!(annotations.code, 0, "{command}");
+        assert!(!annotations.stdout.is_empty(), "{command}");
         let Some(expected) = action_jq(
             "annotations.jq",
             path.to_str().expect("UTF-8"),
             &[("max", "50"), ("prefix", "")],
         ) else {
             // A machine without jq cannot run the filter. The CI runners have it.
-            return;
+            continue;
         };
         assert_eq!(annotations.stdout, expected, "{command}");
-        assert!(!annotations.stdout.is_empty(), "{command}");
     }
 }
 
@@ -1892,7 +1901,13 @@ fn github_annotations_start_at_the_repository_root() {
         ])
         .output()
         .expect("run cargo-fallow");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let text = String::from_utf8_lossy(&output.stdout);
+    assert!(!text.trim().is_empty(), "{text}");
     assert!(
         text.lines()
             .all(|line| line.contains("file=tools/ws/crates/")),
@@ -1907,6 +1922,11 @@ fn github_annotations_start_at_the_repository_root() {
         .args(["fallow", "boundaries", "--format", "sarif", "--quiet"])
         .output()
         .expect("run cargo-fallow");
+    assert!(
+        sarif.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sarif.stderr)
+    );
     let path = repo.join("log.sarif");
     fs::write(&path, &sarif.stdout).expect("write the log");
     if let Some(expected) = action_jq(
@@ -2089,13 +2109,12 @@ fn a_rule_level_turns_a_rule_off_or_changes_its_gate() {
         2.0
     );
     let sarif = fixture.run(&["visibility", "--format", "sarif"]);
+    assert_eq!(sarif.code, 0, "{}", sarif.stdout);
     let log: Value = serde_json::from_str(&sarif.stdout).expect("SARIF");
+    let results = log["runs"][0]["results"].as_array().expect("results");
+    assert!(!results.is_empty(), "{log:#}");
     assert!(
-        log["runs"][0]["results"]
-            .as_array()
-            .expect("results")
-            .iter()
-            .all(|result| result["level"] == "error"),
+        results.iter().all(|result| result["level"] == "error"),
         "{log:#}"
     );
 }

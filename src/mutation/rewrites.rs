@@ -1450,14 +1450,12 @@ mod tests {
 
     #[test]
     fn a_cfg_marks_the_mutant() {
-        let source = "#[cfg(any())] fn f() { let _ = 1 + 2; }";
-        assert!(found(source).rewrites.iter().all(|r| r.under_cfg));
-        assert!(
-            found("fn f() { let _ = 1 + 2; }")
-                .rewrites
-                .iter()
-                .all(|r| !r.under_cfg)
-        );
+        let under_cfg = found("#[cfg(any())] fn f() { let _ = 1 + 2; }").rewrites;
+        assert!(!under_cfg.is_empty());
+        assert!(under_cfg.iter().all(|r| r.under_cfg));
+        let plain = found("fn f() { let _ = 1 + 2; }").rewrites;
+        assert!(!plain.is_empty());
+        assert!(plain.iter().all(|r| !r.under_cfg));
     }
 
     #[test]

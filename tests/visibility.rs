@@ -733,11 +733,17 @@ fn the_members_of_an_item_with_an_attribute_macro_get_credit() {
     let dir = workspace(&[(
         "mid/src/lib.rs",
         "#[napi(object)]\n#[derive(Default, Clone)]\npub struct Options {\n    pub root: Option<String>,\n}\n\
+         #[napi(object)]\n#[derive(serde::Deserialize)]\npub struct ParsedOptions {\n    pub path: String,\n}\n\
          #[bindgen]\nimpl Options {\n    pub fn method(&self) {}\n}\n\
          #[serde(rename_all = \"camelCase\")]\n#[derive(serde::Deserialize)]\npub struct Helped {\n    pub field: u8,\n}\n",
     )]);
     let (found, _) = findings(&dir, &[]);
     assert!(!found.contains("dead-public Options::root"), "{found:?}");
+    assert!(!found.contains("dead-public ParsedOptions"), "{found:?}");
+    assert!(
+        !found.contains("unnecessary-public ParsedOptions::path"),
+        "{found:?}"
+    );
     assert!(!found.contains("dead-public Options::method"), "{found:?}");
     assert!(
         found.contains("unnecessary-public Helped::field"),

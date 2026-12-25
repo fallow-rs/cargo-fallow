@@ -15,11 +15,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 use crate::error::{CliError, ErrorCode};
 use crate::workspace::Workspace;
 
 use super::report::{Action, Finding, Rule, SkippedPackage};
+
+/// The most parallel `cargo tree` subprocesses for one drift check.
+const MAX_WORKERS: usize = 8;
 
 /// The findings and the members that the rule could not judge.
 #[derive(Debug, Default)]
@@ -64,31 +70,75 @@ pub fn members(
     Ok(names)
 }
 
+/// Marks every member in `members` as skipped with `reason`.
+pub fn skipped_all(members: &[String], reason: &str) -> Drift {
+    Drift {
+        findings: Vec::new(),
+        skipped: members
+            .iter()
+            .map(|member| skipped(member, reason))
+            .collect(),
+    }
+}
+
 /// Compares the tree of each member with the tree of the workspace. `tree`
 /// runs `cargo tree` with the scope arguments and returns its output.
 pub fn check(
     workspace: &Workspace,
     members: &[String],
-    tree: impl Fn(&[&str]) -> Result<String, String>,
+    tree: impl Fn(&[&str]) -> Result<String, String> + Sync,
 ) -> Drift {
-    let mut drift = Drift::default();
     if members.is_empty() {
-        return drift;
+        return Drift::default();
     }
-    let whole = match tree(&["--workspace"]) {
-        Ok(text) => parse_tree(&text),
-        Err(reason) => {
-            drift
-                .skipped
-                .extend(members.iter().map(|member| skipped(member, &reason)));
-            return drift;
+    let total = 1 + members.len();
+    let workers = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .clamp(1, MAX_WORKERS)
+        .min(total);
+    let results: Mutex<Vec<Option<Result<Tree, String>>>> = Mutex::new(vec![None; total]);
+    let next = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= total {
+                        break;
+                    }
+                    let outcome = if index == 0 {
+                        tree(&["--workspace"])
+                    } else {
+                        tree(&["--package", &members[index - 1]])
+                    }
+                    .map(|text| parse_tree(&text));
+                    results
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)[index] = Some(outcome);
+                }
+            });
         }
+    });
+    let mut slots = results
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let whole = match slots[0].take() {
+        Some(Ok(parsed)) => parsed,
+        Some(Err(reason)) => return skipped_all(members, &reason),
+        None => return skipped_all(members, "the workspace tree did not run"),
     };
-    for member in members {
-        let own = match tree(&["--package", member]) {
-            Ok(text) => parse_tree(&text),
-            Err(reason) => {
+    let mut drift = Drift::default();
+    for (member, slot) in members.iter().zip(slots.into_iter().skip(1)) {
+        let own = match slot {
+            Some(Ok(parsed)) => parsed,
+            Some(Err(reason)) => {
                 drift.skipped.push(skipped(member, &reason));
+                continue;
+            }
+            None => {
+                drift
+                    .skipped
+                    .push(skipped(member, "the member tree did not run"));
                 continue;
             }
         };

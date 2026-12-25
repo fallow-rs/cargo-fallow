@@ -40,7 +40,6 @@ use std::path::PathBuf;
 use fallow_report_protocol::{GateOutcome, GateStatus};
 
 use crate::baseline::Entry;
-use crate::error::CliError;
 use crate::format::Format;
 use crate::graph;
 use crate::scope::Scope;
@@ -69,19 +68,24 @@ pub struct Options {
     pub trace: Option<String>,
 }
 
-/// Runs the `feature-unification-drift` rule for the members that
-/// `unify-features` names. An invalid list is an error.
-pub fn feature_drift(
+/// Runs the `feature-unification-drift` rule for validated `members` under
+/// one shared `Cargo.lock` guard.
+pub fn run_feature_drift(
     workspace: &workspace::Workspace,
-    metadata: &cargo_metadata::Metadata,
+    members: &[String],
     manifest_path: Option<&std::path::Path>,
     cargo_flags: &[String],
-) -> Result<drift::Drift, CliError> {
-    let members = drift::members(workspace, &metadata.workspace_metadata)?;
+) -> drift::Drift {
+    if members.is_empty() {
+        return drift::Drift::default();
+    }
     let root = workspace.root.as_std_path();
-    Ok(drift::check(workspace, &members, |scope| {
-        workspace::cargo_tree(manifest_path, root, cargo_flags, scope)
-    }))
+    workspace::with_lock_guard(root, || {
+        drift::check(workspace, members, |scope| {
+            workspace::cargo_tree(manifest_path, root, cargo_flags, scope)
+        })
+    })
+    .unwrap_or_else(|reason| drift::skipped_all(members, &reason))
 }
 
 /// Checks the dependencies of a resolved workspace. The graph can have any

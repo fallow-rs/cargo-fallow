@@ -169,6 +169,7 @@ const LOCK_FILE: &str = "Cargo.lock";
 struct LockGuard {
     path: PathBuf,
     before: Option<Vec<u8>>,
+    restored: bool,
 }
 
 impl LockGuard {
@@ -178,11 +179,20 @@ impl LockGuard {
             Err(err) if err.kind() == io::ErrorKind::NotFound => None,
             Err(err) => return Err(lock_error("read", &path, &err)),
         };
-        Ok(Self { path, before })
+        Ok(Self {
+            path,
+            before,
+            restored: false,
+        })
     }
 
     /// Puts the lock file back in its state before the call.
-    fn restore(self) -> Result<(), CliError> {
+    fn restore(mut self) -> Result<(), CliError> {
+        self.restored = true;
+        self.restore_inner()
+    }
+
+    fn restore_inner(&self) -> Result<(), CliError> {
         let after = match fs::read(&self.path) {
             Ok(bytes) => Some(bytes),
             Err(err) if err.kind() == io::ErrorKind::NotFound => None,
@@ -200,6 +210,14 @@ impl LockGuard {
                 Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
                 removed => removed.map_err(|err| lock_error("remove", &self.path, &err)),
             },
+        }
+    }
+}
+
+impl Drop for LockGuard {
+    fn drop(&mut self) {
+        if !self.restored {
+            let _ = self.restore_inner();
         }
     }
 }
@@ -496,11 +514,21 @@ const TREE_ARGS: [&str; 6] = [
     "{p} [{f}]",
 ];
 
+/// Runs `work` while keeping `Cargo.lock` in its initial state.
+///
+/// Multiple `cargo` subprocesses inside `work` can run concurrently without
+/// racing to restore the lock file.
+pub fn with_lock_guard<T>(root: &Path, work: impl FnOnce() -> T) -> Result<T, String> {
+    let lock = LockGuard::new(root.join(LOCK_FILE)).map_err(|err| err.message)?;
+    let result = work();
+    lock.restore().map_err(|err| err.message)?;
+    Ok(result)
+}
+
 /// Runs `cargo tree` with the scope arguments, for example `--workspace`, and
 /// the arguments of the `feature-unification-drift` rule. Returns the output,
-/// or the first error line of cargo. `cargo tree` resolves the dependencies,
-/// so it can write `Cargo.lock`. The lock file stays as it was before the
-/// call.
+/// or the first error line of cargo. Callers wrap one or more calls in
+/// [`with_lock_guard`] so `Cargo.lock` stays as it was before the run.
 pub fn cargo_tree(
     manifest_path: Option<&Path>,
     root: &Path,
@@ -520,11 +548,10 @@ pub fn cargo_tree(
     if let Some(path) = manifest_path {
         command.arg("--manifest-path").arg(path);
     }
-    let lock = LockGuard::new(root.join(LOCK_FILE)).map_err(|err| err.message)?;
     crate::work::count(crate::work::Work::CargoSpawns);
-    let output = command.output();
-    lock.restore().map_err(|err| err.message)?;
-    let output = output.map_err(|err| format!("cannot run `cargo tree`: {err}"))?;
+    let output = command
+        .output()
+        .map_err(|err| format!("cannot run `cargo tree`: {err}"))?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }

@@ -2,7 +2,8 @@
 
 // Compare the findings of `cargo fallow check` on the corpus workspaces with
 // the verdict file. A finding with no verdict fails the check, so a new false
-// positive cannot come back unseen. See tests/corpus/README.md.
+// positive cannot come back unseen. A true positive that is gone also fails
+// the check. See tests/corpus/README.md.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -11,13 +12,22 @@ import { pathToFileURL } from "node:url";
 /** The verdicts that a finding can have. */
 export const VERDICTS = new Set(["true-positive", "false-positive", "baseline"]);
 
+/**
+ * The verdict whose loss fails the check. A person found such a finding
+ * correct. With the same commit and toolchain, only a change of the tool can
+ * lose it.
+ */
+const LOSS_FAILS = "true-positive";
+
 const USAGE = `Usage: node scripts/corpus-check.mjs --verdicts <file> --results <dir> [--write]
 
   --verdicts <file>  The verdict file, tests/corpus/verdicts.json.
   --results <dir>    A folder with <workspace>.json, the output of
                      \`cargo fallow check --format json\` in each workspace.
   --write            Add each new finding with the verdict "baseline", and
-                     remove each finding that the run no longer reports.
+                     remove each finding that the run no longer reports. A
+                     true positive stays, and the command exits 1 when one is
+                     gone.
 
 The folder can also hold <workspace>.internal.json, the output of the run with
 each library internal. Its findings that the default run does not report are
@@ -141,11 +151,10 @@ export const RUNS = Object.freeze([
 ]);
 
 /**
- * Judges one result file against its verdicts, without the ids in `skip`.
- * Returns `broken` when the result cannot be judged, the judged ids, the count
- * of new findings, and the verdicts that `--write` keeps.
+ * Loads and validates one result file. Returns `broken: true` when the result
+ * cannot be judged, or the judged findings map.
  */
-const judgeRun = ({ name, resultPath, verdicts, checks, skip = new Set(), write, log }) => {
+const loadRun = ({ name, resultPath, checks, log }) => {
   if (!existsSync(resultPath)) {
     log(`error: ${name}: no result file ${resultPath}`);
     return { broken: true };
@@ -159,41 +168,58 @@ const judgeRun = ({ name, resultPath, verdicts, checks, skip = new Set(), write,
     }
     return { broken: true };
   }
-  const found = judgedFindings(report, checks);
-  for (const id of skip) {
-    found.delete(id);
-  }
+  return { broken: false, found: judgedFindings(report, checks) };
+};
+
+/**
+ * Judges the findings of one run against its verdicts. `workspaceFound` holds
+ * every finding id reported by any run of the workspace, so a finding that
+ * moved between runs is not reported as lost. `existingVerdicts` maps each id
+ * of the workspace to its prior verdict so `--write` keeps it on a move.
+ */
+const judgeRun = ({ name, found, verdicts, workspaceFound, existingVerdicts, write, log }) => {
   const { added, removed, knownFalse } = compare(found, verdicts);
   for (const finding of added) {
     log(
       `error: ${name}: new finding ${finding.id} ${finding.check}/${finding.rule} at ${place(finding)}: ${finding.message}`,
     );
   }
+  const isLost = (finding) => finding.verdict === LOSS_FAILS && !workspaceFound.has(finding.id);
+  const lost = removed.filter(isLost);
   for (const finding of removed) {
+    const lostFinding = isLost(finding);
+    const prefix = lostFinding ? "error" : "note";
+    const kind = lostFinding ? "the true positive " : "";
     log(
-      `note: ${name}: ${finding.id} ${finding.check}/${finding.rule} at ${place(finding)} is gone`,
+      `${prefix}: ${name}: ${kind}${finding.id} ${finding.check}/${finding.rule} at ${place(finding)} is gone`,
     );
   }
   for (const finding of knownFalse) {
     log(`note: ${name}: known false positive ${finding.id} at ${place(finding)}`);
   }
   log(
-    `${name}: ${found.size} findings, ${added.length} new, ${removed.length} gone, ${knownFalse.length} known false positives`,
+    `${name}: ${found.size} findings, ${added.length} new, ${removed.length} gone, ${lost.length} lost true positives, ${knownFalse.length} known false positives`,
   );
   if (!write) {
-    return { broken: false, ids: new Set(found.keys()), added: added.length };
+    return { added: added.length, lost: lost.length };
   }
   const kept = { ...verdicts };
   for (const finding of added) {
-    kept[finding.id] = baselineEntry(finding);
+    const entry = baselineEntry(finding);
+    const prior = existingVerdicts.get(finding.id);
+    if (prior !== undefined) {
+      entry.verdict = prior;
+    }
+    kept[finding.id] = entry;
   }
   for (const finding of removed) {
-    delete kept[finding.id];
+    if (!isLost(finding)) {
+      delete kept[finding.id];
+    }
   }
   return {
-    broken: false,
-    ids: new Set(found.keys()),
     added: added.length,
+    lost: lost.length,
     verdicts: Object.fromEntries(Object.entries(kept).toSorted(([a], [b]) => a.localeCompare(b))),
   };
 };
@@ -212,11 +238,14 @@ export const run = ({ verdictsPath, resultsDir, write, log = console.log }) => {
     return 2;
   }
   let failed = false;
+  let lostTruePositive = false;
   let broken = false;
   for (const [name, workspace] of Object.entries(file.workspaces)) {
     // A finding of the default run has its verdict there, so the internal run
     // judges only the findings that the default run does not report.
-    let judged = new Set();
+    const judged = new Set();
+    const loaded = [];
+    let workspaceBroken = false;
     for (const mode of RUNS) {
       const resultPath = join(resultsDir, `${name}${mode.suffix}.json`);
       // The default run is always judged. The internal run is judged when the
@@ -224,24 +253,53 @@ export const run = ({ verdictsPath, resultsDir, write, log = console.log }) => {
       if (mode.optional && workspace[mode.key] === undefined && !existsSync(resultPath)) {
         continue;
       }
-      const state = judgeRun({
+      const state = loadRun({
         name: `${name}${mode.label}`,
         resultPath,
-        verdicts: workspace[mode.key] ?? {},
         checks: file.checks,
-        skip: judged,
-        write,
         log,
       });
       if (state.broken) {
         broken = true;
+        workspaceBroken = true;
         continue;
       }
-      judged = new Set([...judged, ...state.ids]);
+      for (const id of judged) {
+        state.found.delete(id);
+      }
+      for (const id of state.found.keys()) {
+        judged.add(id);
+      }
+      loaded.push({ mode, name: `${name}${mode.label}`, found: state.found });
+    }
+    if (workspaceBroken) {
+      continue;
+    }
+    const existingVerdicts = new Map();
+    for (const mode of RUNS) {
+      for (const [id, entry] of Object.entries(workspace[mode.key] ?? {})) {
+        if (!existingVerdicts.has(id)) {
+          existingVerdicts.set(id, entry.verdict);
+        }
+      }
+    }
+    for (const entry of loaded) {
+      const state = judgeRun({
+        name: entry.name,
+        found: entry.found,
+        verdicts: workspace[entry.mode.key] ?? {},
+        workspaceFound: judged,
+        existingVerdicts,
+        write,
+        log,
+      });
       if (write) {
-        workspace[mode.key] = state.verdicts;
+        workspace[entry.mode.key] = state.verdicts;
       } else if (state.added > 0) {
         failed = true;
+      }
+      if (state.lost > 0) {
+        lostTruePositive = true;
       }
     }
   }
@@ -252,14 +310,18 @@ export const run = ({ verdictsPath, resultsDir, write, log = console.log }) => {
   if (write) {
     writeFileSync(verdictsPath, `${JSON.stringify(file, null, 2)}\n`);
     log(`wrote ${verdictsPath}`);
-    return 0;
   }
   if (failed) {
     log(
       "Each new finding needs a verdict. Check it by hand, then add it to tests/corpus/verdicts.json.",
     );
   }
-  return failed ? 1 : 0;
+  if (lostTruePositive) {
+    log(
+      "A true positive is gone. Find the change that lost it. If the loss is correct, remove its entry from tests/corpus/verdicts.json by hand.",
+    );
+  }
+  return failed || lostTruePositive ? 1 : 0;
 };
 
 /** The JSON of a file, or null with an error line when it does not parse. */

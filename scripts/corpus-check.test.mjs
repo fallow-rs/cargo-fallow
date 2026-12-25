@@ -257,3 +257,98 @@ test("validate rejects an unknown verdict and a non-object map in internal", () 
   const notMap = withInternal({}, 5);
   assert.ok(validate(notMap).some((problem) => /`internal` must be an object/u.test(problem)));
 });
+
+const truePositive = { ...baseline, verdict: "true-positive" };
+
+test("a removed true positive fails", () => {
+  const { code, lines } = runCase(verdictFile({ a: baseline, b: truePositive }), [finding("a")]);
+  assert.equal(code, 1, lines.join("\n"));
+  assert.ok(
+    lines.some(
+      (line) => line.startsWith("error: demo: the true positive b ") && line.endsWith("is gone"),
+    ),
+    lines.join("\n"),
+  );
+});
+
+test("a removed false positive gives a note and passes", () => {
+  const falsePositive = { ...baseline, verdict: "false-positive" };
+  const { code, lines } = runCase(verdictFile({ a: baseline, b: falsePositive }), [finding("a")]);
+  assert.equal(code, 0, lines.join("\n"));
+  assert.ok(lines.some((line) => line.startsWith("note: demo: b ") && line.endsWith("is gone")));
+});
+
+test("--write keeps a removed true positive and fails", () => {
+  const { code, saved } = runCase(
+    verdictFile({ a: baseline, b: truePositive, gone: baseline }),
+    [finding("a")],
+    true,
+  );
+  assert.equal(code, 1);
+  assert.deepEqual(Object.keys(saved.workspaces.demo.findings), ["a", "b"]);
+  assert.equal(saved.workspaces.demo.findings.b.verdict, "true-positive");
+});
+
+test("a removed true positive in the internal run fails", () => {
+  const { code, lines } = runInternalCase(
+    withInternal({ a: baseline }, { b: truePositive }),
+    [finding("a")],
+    [],
+  );
+  assert.equal(code, 1, lines.join("\n"));
+  assert.ok(
+    lines.some(
+      (line) =>
+        line.startsWith("error: demo (internal): the true positive b ") && line.endsWith("is gone"),
+    ),
+    lines.join("\n"),
+  );
+});
+
+test("a true positive that moves from internal to default keeps its verdict on --write", () => {
+  const checked = runInternalCase(
+    withInternal({ a: baseline }, { b: truePositive }),
+    [finding("a"), finding("b")],
+    [finding("b")],
+  );
+  assert.equal(checked.code, 1, checked.lines.join("\n"));
+  assert.ok(
+    !checked.lines.some((line) => line.includes("the true positive b")),
+    checked.lines.join("\n"),
+  );
+
+  const written = runInternalCase(
+    withInternal({ a: baseline }, { b: truePositive }),
+    [finding("a"), finding("b")],
+    [finding("b")],
+    true,
+  );
+  assert.equal(written.code, 0, written.lines.join("\n"));
+  assert.deepEqual(Object.keys(written.saved.workspaces.demo.findings), ["a", "b"]);
+  assert.equal(written.saved.workspaces.demo.findings.b.verdict, "true-positive");
+  assert.deepEqual(Object.keys(written.saved.workspaces.demo.internal), []);
+});
+
+test("a true positive that moves from default to internal keeps its verdict on --write", () => {
+  const checked = runInternalCase(
+    withInternal({ a: baseline, b: truePositive }, {}),
+    [finding("a")],
+    [finding("b")],
+  );
+  assert.equal(checked.code, 1, checked.lines.join("\n"));
+  assert.ok(
+    !checked.lines.some((line) => line.includes("the true positive b")),
+    checked.lines.join("\n"),
+  );
+
+  const written = runInternalCase(
+    withInternal({ a: baseline, b: truePositive }, {}),
+    [finding("a")],
+    [finding("b")],
+    true,
+  );
+  assert.equal(written.code, 0, written.lines.join("\n"));
+  assert.deepEqual(Object.keys(written.saved.workspaces.demo.findings), ["a"]);
+  assert.deepEqual(Object.keys(written.saved.workspaces.demo.internal), ["b"]);
+  assert.equal(written.saved.workspaces.demo.internal.b.verdict, "true-positive");
+});

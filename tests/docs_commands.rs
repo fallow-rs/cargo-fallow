@@ -32,51 +32,63 @@ fn documents() -> Vec<PathBuf> {
     files
 }
 
+fn push_command(found: &mut Vec<(usize, Vec<String>)>, line_no: usize, line: &str) {
+    if let Some(args) = parse_command_line(line) {
+        found.push((line_no, args));
+    }
+}
+
+fn flush_pending(found: &mut Vec<(usize, Vec<String>)>, pending: &mut Option<(usize, String)>) {
+    if let Some((start, buf)) = pending.take() {
+        push_command(found, start, &buf);
+    }
+}
+
+fn consume_shell_line(
+    found: &mut Vec<(usize, Vec<String>)>,
+    pending: &mut Option<(usize, String)>,
+    line_no: usize,
+    trimmed: &str,
+) {
+    if let Some((start, mut buf)) = pending.take() {
+        buf.push(' ');
+        if let Some(rest) = trimmed.strip_suffix('\\') {
+            buf.push_str(rest.trim_end());
+            *pending = Some((start, buf));
+        } else {
+            buf.push_str(trimmed);
+            push_command(found, start, &buf);
+        }
+        return;
+    }
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return;
+    }
+    if let Some(rest) = trimmed.strip_suffix('\\') {
+        *pending = Some((line_no, rest.trim_end().to_owned()));
+    } else {
+        push_command(found, line_no, trimmed);
+    }
+}
+
 fn commands(text: &str) -> Vec<(usize, Vec<String>)> {
     let mut found = Vec::new();
     let mut in_shell_block = false;
     let mut pending: Option<(usize, String)> = None;
 
     for (index, raw_line) in text.lines().enumerate() {
-        let line_no = index + 1;
         let trimmed = raw_line.trim();
         if let Some(fence) = trimmed.strip_prefix("```") {
             if in_shell_block {
-                if let Some((start, buf)) = pending.take()
-                    && let Some(args) = parse_command_line(&buf)
-                {
-                    found.push((start, args));
-                }
+                flush_pending(&mut found, &mut pending);
                 in_shell_block = false;
             } else {
-                let lang = fence.trim();
-                in_shell_block = matches!(lang, "bash" | "sh");
+                in_shell_block = matches!(fence.trim(), "bash" | "sh");
             }
             continue;
         }
-        if !in_shell_block {
-            continue;
-        }
-        if let Some((start, mut buf)) = pending.take() {
-            buf.push(' ');
-            if let Some(rest) = trimmed.strip_suffix('\\') {
-                buf.push_str(rest.trim_end());
-                pending = Some((start, buf));
-            } else {
-                buf.push_str(trimmed);
-                if let Some(args) = parse_command_line(&buf) {
-                    found.push((start, args));
-                }
-            }
-            continue;
-        }
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        if let Some(rest) = trimmed.strip_suffix('\\') {
-            pending = Some((line_no, rest.trim_end().to_owned()));
-        } else if let Some(args) = parse_command_line(trimmed) {
-            found.push((line_no, args));
+        if in_shell_block {
+            consume_shell_line(&mut found, &mut pending, index + 1, trimmed);
         }
     }
 
@@ -93,28 +105,30 @@ fn parse_command_line(line: &str) -> Option<Vec<String>> {
     Some(tokens[1..].to_vec())
 }
 
+fn read_quoted(chars: &mut std::str::Chars<'_>, quote: char, current: &mut String) {
+    while let Some(ch) = chars.next() {
+        if ch == quote {
+            return;
+        }
+        if quote == '"'
+            && ch == '\\'
+            && let Some(next) = chars.next()
+        {
+            current.push(next);
+        } else {
+            current.push(ch);
+        }
+    }
+}
+
 fn tokenize_shell(line: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut chars = line.chars();
-    let mut quote: Option<char> = None;
 
     while let Some(ch) = chars.next() {
-        if let Some(q) = quote {
-            if ch == q {
-                quote = None;
-            } else if q == '"'
-                && ch == '\\'
-                && let Some(next) = chars.next()
-            {
-                current.push(next);
-            } else {
-                current.push(ch);
-            }
-            continue;
-        }
         match ch {
-            '\'' | '"' => quote = Some(ch),
+            '\'' | '"' => read_quoted(&mut chars, ch, &mut current),
             '#' if current.is_empty() => break,
             '|' | '>' | '<' | ';' | '&' => break,
             c if c.is_whitespace() => {

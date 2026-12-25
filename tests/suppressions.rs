@@ -132,6 +132,11 @@ fn comment_that_hides_nothing_is_a_stale_suppression() {
         .collect();
     assert_eq!(rules, ["stale-suppression"], "{check}");
     assert_eq!(check["findings"][0]["severity"], "warn");
+    let (explained, _) = run(&dir, &["visibility", "--explain"]);
+    assert_eq!(
+        explained["_meta"]["rules"]["stale-suppression"]["check"], "any",
+        "{explained}"
+    );
 }
 
 #[test]

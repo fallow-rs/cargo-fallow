@@ -635,10 +635,13 @@ impl Scope {
     /// output. `section.facts.kind` names the check.
     pub fn annotate(&self, mut section: Section) -> Result<Section, CliError> {
         self.apply_rules(&mut section);
+        if self.explain {
+            insert(&mut section.json, "_meta", Value::Null);
+        }
+        self.attach_suppressions(&mut section);
         if let Some(meta) = self.meta(&section.findings)? {
             insert(&mut section.json, "_meta", meta);
         }
-        self.attach_suppressions(&mut section);
         let check = section.facts.kind;
         let mut lines = String::new();
         if let Some(changed) = &self.changed {

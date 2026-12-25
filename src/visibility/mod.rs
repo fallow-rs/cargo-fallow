@@ -197,7 +197,10 @@ pub fn name_matches(pattern: &str, name: &str) -> bool {
 }
 
 /// The options of the analysis for the resolved command options.
-pub fn check_options(options: &crate::cli::VisibilityOptions, root: PathBuf) -> Options {
+pub fn check_options(
+    options: &crate::visibility::config::VisibilityOptions,
+    root: PathBuf,
+) -> Options {
     Options {
         exclude: options.exclude.clone(),
         public: options.public.clone(),
@@ -209,7 +212,7 @@ pub fn check_options(options: &crate::cli::VisibilityOptions, root: PathBuf) -> 
 /// The report of a fast-mode run with the resolved command options.
 pub fn fast_report(
     graph: &Graph,
-    options: &crate::cli::VisibilityOptions,
+    options: &crate::visibility::config::VisibilityOptions,
     workspace: &crate::workspace::Workspace,
     scope: &crate::scope::Scope,
 ) -> report::VisibilityReport {

@@ -65,7 +65,7 @@ pub struct InitArgs {
     #[arg(long, conflicts_with_all = ["write", "ci"])]
     agents: bool,
     #[command(flatten)]
-    cargo: crate::cli::CargoArgs,
+    cargo: crate::workspace::CargoArgs,
 }
 
 impl InitArgs {

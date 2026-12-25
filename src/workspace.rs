@@ -7,9 +7,40 @@ use std::sync::OnceLock;
 
 use cargo_metadata::camino::{Utf8Path, Utf8PathBuf};
 use cargo_metadata::{DependencyKind, MetadataCommand, Package, Target as CargoTarget};
+use clap::Args;
 use serde::Serialize;
 
 use crate::error::{CliError, ErrorCode};
+
+/// The flags that the command gives to each of its cargo calls.
+#[derive(Debug, Clone, Copy, Default, Args)]
+pub struct CargoArgs {
+    /// Give `--locked` to each cargo call: fail when `Cargo.lock` must change.
+    #[arg(long)]
+    pub locked: bool,
+    /// Give `--offline` to each cargo call: do not use the network.
+    #[arg(long)]
+    pub offline: bool,
+    /// Give `--frozen` to each cargo call: the same as `--locked` and
+    /// `--offline`.
+    #[arg(long)]
+    pub frozen: bool,
+}
+
+impl CargoArgs {
+    /// The cargo flags that are on.
+    pub fn flags(self) -> Vec<String> {
+        [
+            (self.locked, "--locked"),
+            (self.offline, "--offline"),
+            (self.frozen, "--frozen"),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, flag)| flag.to_owned())
+        .collect()
+    }
+}
 
 /// The workspace that one run analyzes.
 #[derive(Debug, Clone)]

@@ -13,68 +13,11 @@ use crate::format::Format;
 use crate::mutation::guard::{DEFAULT_LIMIT_MIB, DEFAULT_LOW_PERCENT};
 use crate::mutation::kill_matrix::proposal::Weight;
 use crate::mutation::run::{TierChoice, safe_jobs};
+use crate::visibility::config::{VisibilityOptions, parse_production};
+use crate::workspace::CargoArgs;
 
 /// The name that Cargo passes as the first argument to a subcommand binary.
 const CARGO_SUBCOMMAND: &str = "fallow";
-
-/// The options of the `visibility` command.
-#[derive(Debug, Clone)]
-pub struct VisibilityOptions {
-    /// The `Cargo.toml` of the workspace, when the user gave one.
-    pub manifest_path: Option<PathBuf>,
-    /// The output format.
-    pub format: Format,
-    /// True when progress lines stay hidden.
-    pub quiet: bool,
-    /// The production binaries, as `(package, bin)`. Empty means every binary.
-    pub production: Vec<(String, String)>,
-    /// The library crates whose public items are an external API.
-    pub exclude: Vec<String>,
-    /// The libraries whose exported items are an external API, as crate or
-    /// package names with `*` globs. `None` means each library that a
-    /// registry can publish.
-    pub public: Option<Vec<String>>,
-    /// True when the fields of one struct change visibility as a group.
-    pub uniform_fields: bool,
-    /// The manifests of the consumer workspaces, relative to the workspace
-    /// root. `None` means `fuzz/Cargo.toml` when it exists.
-    pub consumers: Option<Vec<String>>,
-    /// The finding kinds to report. Empty means each kind.
-    pub kinds: Vec<crate::visibility::FindingKind>,
-    /// True when a finding fails the run.
-    pub fail_on_issues: bool,
-    /// The scope flags: `--changed-since` and the baseline flags.
-    pub scope: crate::scope::ScopeArgs,
-    /// The limits of `--precise` mode, or `None` for the fast mode.
-    pub precise: Option<crate::visibility::precise::Limits>,
-    /// The flags for each `cargo metadata` call, for example `--offline`.
-    pub cargo_flags: Vec<String>,
-    /// The item path of `--trace`, as `crate::path`.
-    pub trace: Option<String>,
-}
-
-impl VisibilityOptions {
-    /// The options of a run with no `visibility` flag: only the table sets a
-    /// value.
-    pub fn table_only() -> Self {
-        Self {
-            manifest_path: None,
-            format: Format::Human,
-            quiet: false,
-            production: Vec::new(),
-            exclude: Vec::new(),
-            public: None,
-            uniform_fields: false,
-            consumers: None,
-            kinds: Vec::new(),
-            fail_on_issues: false,
-            scope: crate::scope::ScopeArgs::default(),
-            precise: None,
-            cargo_flags: Vec::new(),
-            trace: None,
-        }
-    }
-}
 
 /// The result of argument parsing.
 #[derive(Debug)]
@@ -560,15 +503,6 @@ pub fn mutant_id_arg(value: &str) -> Result<String, String> {
     }
 }
 
-pub fn parse_production(value: &str) -> Result<(String, String), String> {
-    match value.split_once(':') {
-        Some((package, bin)) if !package.is_empty() && !bin.is_empty() => {
-            Ok((package.to_owned(), bin.to_owned()))
-        }
-        _ => Err(format!("`{value}` is not in the form PACKAGE:BIN")),
-    }
-}
-
 impl From<VisibilityArgs> for VisibilityOptions {
     fn from(args: VisibilityArgs) -> Self {
         Self {
@@ -696,36 +630,6 @@ struct CheckArgs {
     health: crate::hotspots::HealthArgs,
     #[command(flatten)]
     coverage: crate::structure::crap::CoverageArgs,
-}
-
-/// The flags that the command gives to each of its cargo calls.
-#[derive(Debug, Clone, Copy, Default, Args)]
-pub struct CargoArgs {
-    /// Give `--locked` to each cargo call: fail when `Cargo.lock` must change.
-    #[arg(long)]
-    pub locked: bool,
-    /// Give `--offline` to each cargo call: do not use the network.
-    #[arg(long)]
-    pub offline: bool,
-    /// Give `--frozen` to each cargo call: the same as `--locked` and
-    /// `--offline`.
-    #[arg(long)]
-    pub frozen: bool,
-}
-
-impl CargoArgs {
-    /// The cargo flags that are on.
-    pub fn flags(self) -> Vec<String> {
-        [
-            (self.locked, "--locked"),
-            (self.offline, "--offline"),
-            (self.frozen, "--frozen"),
-        ]
-        .into_iter()
-        .filter(|(on, _)| *on)
-        .map(|(_, flag)| flag.to_owned())
-        .collect()
-    }
 }
 
 impl From<CheckArgs> for crate::check::Options {
@@ -1105,6 +1009,41 @@ mod tests {
                 matches!(parse(&os(invalid)), Parsed::Exit(EXIT_INVALID_INPUT)),
                 "{invalid:?}"
             );
+        }
+    }
+
+    #[test]
+    fn only_flag_accepts_comma_and_repeated_values() {
+        use crate::fix::FixCheck;
+        for valid in [
+            &[
+                "cargo-fallow",
+                "fix",
+                "--dry-run",
+                "--only",
+                "deps,visibility",
+            ][..],
+            &[
+                "cargo-fallow",
+                "fix",
+                "--dry-run",
+                "--only",
+                "deps",
+                "--only",
+                "visibility",
+            ],
+        ] {
+            let args: Vec<OsString> = valid.iter().map(Into::into).collect();
+            let Parsed::Fix(options) = parse(&args) else {
+                panic!("expected valid fix args: {valid:?}");
+            };
+            assert_eq!(
+                options.only,
+                [FixCheck::Deps, FixCheck::Visibility],
+                "{valid:?}"
+            );
+            assert!(options.selects(FixCheck::Deps), "{valid:?}");
+            assert!(options.selects(FixCheck::Visibility), "{valid:?}");
         }
     }
 }

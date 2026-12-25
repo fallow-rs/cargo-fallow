@@ -129,7 +129,6 @@ allow = [
     "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section",
     "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace",
     "crate::check", # Debt.
-    "crate::cli", # Debt.
     "crate::fix", # Debt.
     "crate::mutation", # Debt.
     "crate::render", # Debt.
@@ -149,7 +148,6 @@ allow = [
     "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace",
     "crate::runner", "crate::part",
     "crate::mutation", "crate::affected",
-    "crate::cli", # Debt.
     "crate::render", # Debt.
 ]
 
@@ -184,7 +182,6 @@ allow = [
     "crate::render",
     "crate::check", "crate::fix", "crate::init", "crate::hooks", "crate::agent",
     "crate::mutation", "crate::affected",
-    "crate::cli", # Debt.
 ]
 
 [[workspace.metadata.fallow.boundaries.modules]]
@@ -199,7 +196,6 @@ allow = [
     "crate::mutation", "crate::affected",
     "crate::structure::complexity",
     "crate::structure::source",
-    "crate::cli", # Debt.
     "crate::gates", # Debt.
 ]
 

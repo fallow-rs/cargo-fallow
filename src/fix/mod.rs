@@ -28,7 +28,6 @@ use fallow_report_protocol::exit_code::EXIT_OK;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 
-use crate::cli::VisibilityOptions;
 use crate::console::{self, Progress, printable, printable_lines};
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
@@ -37,6 +36,7 @@ use crate::runner::spec::RunSpec;
 use crate::runner::{self, CheckName, ResolvedRun};
 use crate::scope::{Scope, ScopeArgs};
 use crate::section::pretty;
+use crate::visibility::config::VisibilityOptions;
 use crate::workspace::{self, Workspace};
 
 /// The version of the report shape of `fix`.
@@ -85,7 +85,7 @@ pub struct FixArgs {
         value_delimiter = ',',
         conflicts_with = "skip"
     )]
-    only: Vec<FixCheck>,
+    pub only: Vec<FixCheck>,
     /// Apply no edits of these checks. The flag takes a list with commas and
     /// can repeat.
     #[arg(long, value_enum, value_name = "CHECK", value_delimiter = ',')]
@@ -122,7 +122,7 @@ impl FixArgs {
     }
 
     /// True when `--only` and `--skip` select the check.
-    fn selects(&self, check: FixCheck) -> bool {
+    pub fn selects(&self, check: FixCheck) -> bool {
         (self.only.is_empty() || self.only.contains(&check)) && !self.skip.contains(&check)
     }
 
@@ -1417,40 +1417,6 @@ mod tests {
         );
         let items: Vec<&str> = kept.iter().map(|edit| edit.item.as_str()).collect();
         assert_eq!(items, ["b::x", "c::other"]);
-    }
-
-    #[test]
-    fn only_flag_accepts_comma_and_repeated_values() {
-        for valid in [
-            &[
-                "cargo-fallow",
-                "fix",
-                "--dry-run",
-                "--only",
-                "deps,visibility",
-            ][..],
-            &[
-                "cargo-fallow",
-                "fix",
-                "--dry-run",
-                "--only",
-                "deps",
-                "--only",
-                "visibility",
-            ],
-        ] {
-            let args: Vec<std::ffi::OsString> = valid.iter().map(Into::into).collect();
-            let crate::cli::Parsed::Fix(options) = crate::cli::parse(&args) else {
-                panic!("expected valid fix args: {valid:?}");
-            };
-            assert_eq!(
-                options.only,
-                [FixCheck::Deps, FixCheck::Visibility],
-                "{valid:?}"
-            );
-            assert!(options.selects(FixCheck::Deps), "{valid:?}");
-            assert!(options.selects(FixCheck::Visibility), "{valid:?}");
-        }
     }
 
     #[test]

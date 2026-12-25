@@ -182,7 +182,7 @@ fn run_structure(command: &structure::Command) -> Result<u8, CliError> {
 }
 
 /// Runs the `visibility` command.
-fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
+fn visibility_report(options: &visibility::config::VisibilityOptions) -> Result<u8, CliError> {
     let spec = RunSpec::visibility(options);
     if let Some(target) = &options.trace {
         return visibility_trace(&spec, options.format, target);
@@ -276,7 +276,7 @@ fn deps_trace(options: &deps::Options, target: &str) -> Result<u8, CliError> {
         &options.cargo_flags,
         progress,
     )?;
-    let no_flags = cli::VisibilityOptions::table_only();
+    let no_flags = visibility::config::VisibilityOptions::table_only();
     let files = runner::make_source_set(
         workspace.root.as_std_path(),
         runner::SourceNeeds {

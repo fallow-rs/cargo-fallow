@@ -56,7 +56,7 @@ pub struct CommonArgs {
     #[command(flatten)]
     pub scope: crate::scope::ScopeArgs,
     #[command(flatten)]
-    pub cargo: crate::cli::CargoArgs,
+    pub cargo: crate::workspace::CargoArgs,
 }
 
 /// The flags of `boundaries`.

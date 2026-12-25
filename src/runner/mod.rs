@@ -19,7 +19,6 @@ use cargo_metadata::Metadata;
 use clap::ValueEnum;
 use serde::Serialize;
 
-use crate::cli::VisibilityOptions;
 use crate::console::{self, Progress};
 use crate::error::{CliError, ErrorCode};
 use crate::files::{self, Scan};
@@ -43,6 +42,7 @@ use crate::structure::config::{self, SourceScope, matches_prefix};
 use crate::structure::report::Report as StructureReport;
 use crate::structure::source::{self, Heavy, Loaded, Needs, SourceFacts};
 use crate::structure::{boundaries, complexity, crap, dupes, size};
+use crate::visibility::config::VisibilityOptions;
 use crate::workspace::{self, Workspace};
 use crate::{deps, visibility};
 use session::Session;

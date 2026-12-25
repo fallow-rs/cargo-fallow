@@ -27,13 +27,13 @@ use clap::{Args, Subcommand};
 use fallow_report_protocol::exit_code::EXIT_OK;
 use serde::Serialize;
 
-use crate::cli::CargoArgs;
 use crate::console::{self, printable};
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
 use crate::gates::parse_edition;
 use crate::mutation::run::shell_word;
 use crate::parse::Edition;
+use crate::workspace::CargoArgs;
 use crate::workspace::{LinkKind, Workspace};
 
 pub use map::TestId;

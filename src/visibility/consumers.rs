@@ -9,8 +9,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::cli::VisibilityOptions;
 use crate::error::{CliError, ErrorCode};
+use crate::visibility::config::VisibilityOptions;
 use crate::workspace::{self, Member, Workspace};
 
 /// The consumer manifest without a `consumers` key.

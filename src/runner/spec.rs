@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use crate::cli::VisibilityOptions;
 use crate::deps;
 use crate::error::{CliError, ErrorCode};
 use crate::files::FilesArgs;
@@ -13,6 +12,7 @@ use crate::scope::ScopeArgs;
 use crate::structure::config::Mode;
 use crate::structure::crap::CoverageArgs;
 use crate::structure::{BoundariesArgs, CommonArgs, ComplexityArgs, DupesArgs, SizeArgs};
+use crate::visibility::config::VisibilityOptions;
 
 /// What one static command wants from the runner. Each intended difference
 /// between `check` and a single command is a field.

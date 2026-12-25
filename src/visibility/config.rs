@@ -14,12 +14,83 @@
 //! list of the table, and `--uniform-fields` turns the option on. An unknown
 //! key is an error, because a misspelled key must not pass without notice.
 
+use std::path::PathBuf;
+
 use serde::Deserialize;
 
-use crate::cli::VisibilityOptions;
 use crate::error::{CliError, ErrorCode};
+use crate::format::Format;
 use crate::visibility::FindingKind;
 use crate::workspace::Workspace;
+
+/// The options of the `visibility` command.
+#[derive(Debug, Clone)]
+pub struct VisibilityOptions {
+    /// The `Cargo.toml` of the workspace, when the user gave one.
+    pub manifest_path: Option<PathBuf>,
+    /// The output format.
+    pub format: Format,
+    /// True when progress lines stay hidden.
+    pub quiet: bool,
+    /// The production binaries, as `(package, bin)`. Empty means every binary.
+    pub production: Vec<(String, String)>,
+    /// The library crates whose public items are an external API.
+    pub exclude: Vec<String>,
+    /// The libraries whose exported items are an external API, as crate or
+    /// package names with `*` globs. `None` means each library that a
+    /// registry can publish.
+    pub public: Option<Vec<String>>,
+    /// True when the fields of one struct change visibility as a group.
+    pub uniform_fields: bool,
+    /// The manifests of the consumer workspaces, relative to the workspace
+    /// root. `None` means `fuzz/Cargo.toml` when it exists.
+    pub consumers: Option<Vec<String>>,
+    /// The finding kinds to report. Empty means each kind.
+    pub kinds: Vec<FindingKind>,
+    /// True when a finding fails the run.
+    pub fail_on_issues: bool,
+    /// The scope flags: `--changed-since` and the baseline flags.
+    pub scope: crate::scope::ScopeArgs,
+    /// The limits of `--precise` mode, or `None` for the fast mode.
+    pub precise: Option<crate::visibility::precise::Limits>,
+    /// The flags for each `cargo metadata` call, for example `--offline`.
+    pub cargo_flags: Vec<String>,
+    /// The item path of `--trace`, as `crate::path`.
+    pub trace: Option<String>,
+}
+
+impl VisibilityOptions {
+    /// The options of a run with no `visibility` flag: only the table sets a
+    /// value.
+    pub fn table_only() -> Self {
+        Self {
+            manifest_path: None,
+            format: Format::Human,
+            quiet: false,
+            production: Vec::new(),
+            exclude: Vec::new(),
+            public: None,
+            uniform_fields: false,
+            consumers: None,
+            kinds: Vec::new(),
+            fail_on_issues: false,
+            scope: crate::scope::ScopeArgs::default(),
+            precise: None,
+            cargo_flags: Vec::new(),
+            trace: None,
+        }
+    }
+}
+
+/// Parses one `PACKAGE:BIN` production binary entry.
+pub fn parse_production(value: &str) -> Result<(String, String), String> {
+    match value.split_once(':') {
+        Some((package, bin)) if !package.is_empty() && !bin.is_empty() => {
+            Ok((package.to_owned(), bin.to_owned()))
+        }
+        _ => Err(format!("`{value}` is not in the form PACKAGE:BIN")),
+    }
+}
 
 /// The table key under `[workspace.metadata.fallow]`.
 const KEY: &str = "visibility";
@@ -138,7 +209,7 @@ pub fn resolve(
             .production
             .iter()
             .map(|entry| {
-                crate::cli::parse_production(entry).map_err(|err| {
+                parse_production(entry).map_err(|err| {
                     CliError::new(
                         ErrorCode::InvalidConfig,
                         format!("`[workspace.metadata.fallow.{KEY}]` is not valid: {err}"),

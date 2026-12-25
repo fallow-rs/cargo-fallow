@@ -403,7 +403,13 @@ impl SourceNeeds {
 
 /// The child module declarations of `data` for parallel source set warming.
 pub fn warm_modules(root: &Path, visit: &Visit, data: &FileData) -> Vec<ModuleDecl> {
-    if let Some(facts) = &data.facts {
+    let facts = data
+        .facts
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map(Arc::clone);
+    if let Some(facts) = facts {
         let mut modules = facts.modules.clone();
         for (_, folder) in &facts.module_folders {
             modules.extend(folder_files(root, visit, folder));
@@ -450,8 +456,9 @@ pub struct FileData {
     pub lines: u32,
     /// True when the text has a generator header or an `@generated` marker.
     pub generated: bool,
-    /// The module graph facts, when `graph` is needed.
-    pub facts: Option<Arc<FileFacts>>,
+    /// The module graph facts, when `graph` is needed. Released after the
+    /// parse stage of the last graph build.
+    pub facts: Mutex<Option<Arc<FileFacts>>>,
     /// The `files` check scan, when `scan` is needed.
     pub scan: Option<Scan>,
     /// The facts of the source walk, with no functions and no tokens.
@@ -510,7 +517,7 @@ fn load_file_data(
             outcome: ParseOutcome::Parsed,
             lines,
             generated,
-            facts,
+            facts: Mutex::new(facts),
             scan,
             source,
             heavy: Mutex::new(heavy),
@@ -529,7 +536,7 @@ fn skipped_file_data(outcome: ParseOutcome, lines: u32, generated: bool) -> File
         outcome,
         lines,
         generated,
-        facts: None,
+        facts: Mutex::new(None),
         scan: Some(Scan::default()),
         source: None,
         heavy: Mutex::new(None),
@@ -625,9 +632,25 @@ impl ResolvedRun<'_> {
     }
 
     /// A session of one thread, with no graph.
-    pub const fn session(&self) -> Session<'_> {
-        Session::new(&self.workspace, &self.visibility, self.progress, &self.files)
+    pub fn session(&self) -> Session<'_> {
+        let release_first = !self.runs(CheckName::Visibility)
+            || !has_consumers(&self.workspace, &self.visibility);
+        Session::new(
+            &self.workspace,
+            &self.visibility,
+            self.progress,
+            &self.files,
+        )
+        .release_facts_on_first_graph(release_first)
     }
+}
+
+fn has_consumers(workspace: &Workspace, options: &VisibilityOptions) -> bool {
+    let root = workspace.root.as_std_path();
+    options.consumers.as_ref().map_or_else(
+        || root.join("fuzz/Cargo.toml").is_file(),
+        |names| !names.is_empty(),
+    )
 }
 
 /// The result of a run, before a command renders it.
@@ -729,6 +752,7 @@ pub fn run(spec: &RunSpec) -> Result<Report, CliError> {
     }
     let results = run_threads(&run)?;
     let metrics = run_metrics(&run, &results);
+    drop(run.files);
     let scores = join_parts(results, &mut parts);
     let (policy, checks) = crate::policy::apply(
         &run.scope,
@@ -910,8 +934,8 @@ struct GraphInputs<'a> {
 /// `share_graph`, it also runs the boundary rules on the module graph.
 fn graph_checks(inputs: &GraphInputs<'_>) -> Result<GraphPart, CliError> {
     let run = inputs.run;
-    let session = run.session();
-    let mut part = graph_sections(inputs, &session)?;
+    let mut session = run.session();
+    let mut part = graph_sections(inputs, &mut session)?;
     // The boundary rules run after `visibility`, so their memory does not
     // add to its peak.
     part.boundary_rules = inputs.share_graph.then(|| {
@@ -923,7 +947,10 @@ fn graph_checks(inputs: &GraphInputs<'_>) -> Result<GraphPart, CliError> {
 
 /// The `deps` and `visibility` sections on the graphs of `session`. Each
 /// graph is ready before the phase of its check starts.
-fn graph_sections(inputs: &GraphInputs<'_>, session: &Session<'_>) -> Result<GraphPart, CliError> {
+fn graph_sections(
+    inputs: &GraphInputs<'_>,
+    session: &mut Session<'_>,
+) -> Result<GraphPart, CliError> {
     let run = inputs.run;
     let ResolvedRun {
         workspace,
@@ -950,6 +977,9 @@ fn graph_sections(inputs: &GraphInputs<'_>, session: &Session<'_>) -> Result<Gra
     }
     if run.runs(CheckName::Visibility) {
         let options = &run.visibility;
+        if !inputs.share_graph && has_consumers(workspace, options) {
+            session.drop_graph();
+        }
         let module_graph = &*session.visibility_graph()?.graph;
         let _phase = progress.phase("Checking the visibility");
         let report = visibility::fast_report(module_graph, options, workspace, scope);

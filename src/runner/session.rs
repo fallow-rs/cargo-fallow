@@ -1,13 +1,14 @@
 //! The module graphs of one thread of a run.
 
 use std::borrow::Cow;
-use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use crate::cli::VisibilityOptions;
 use crate::error::CliError;
 use crate::graph::{self, Graph, GraphFile};
-use crate::parse::Edition;
+use crate::parse::{Edition, ParseOutcome};
 use crate::render::Progress;
 use crate::runner::FileData;
 use crate::source_set::{Failure, SourceSet};
@@ -26,6 +27,7 @@ pub struct Session<'r> {
     visibility: &'r VisibilityOptions,
     progress: Progress,
     files: &'r SourceSet<FileData>,
+    release_first: bool,
     graph: OnceLock<Graph>,
 }
 
@@ -51,18 +53,40 @@ impl<'r> Session<'r> {
             visibility,
             progress,
             files,
+            release_first: true,
             graph: OnceLock::new(),
         }
+    }
+
+    /// Controls whether [`Self::graph`] releases cached graph facts after its
+    /// parse stage. Set to `false` when a consumer graph follows in the same run.
+    pub const fn release_facts_on_first_graph(mut self, release: bool) -> Self {
+        self.release_first = release;
+        self
     }
 
     /// The module graph of the workspace.
     pub fn graph(&self) -> &Graph {
         self.graph.get_or_init(|| {
             let _phase = self.progress.phase(GRAPH_PHASE);
-            graph::build_from(self.workspace, &self.production(), &|path, edition| {
-                graph_file(self.files, path, edition)
-            })
+            let root = self.workspace.root.as_std_path();
+            graph::build_from(
+                self.workspace,
+                &self.production(),
+                &|path, edition| graph_file(root, self.files, path, edition),
+                &|| {
+                    if self.release_first {
+                        release_facts(self.files);
+                    }
+                },
+            )
         })
+    }
+
+    /// Drops the cached workspace graph so a following consumer graph build
+    /// does not keep two graphs in memory at once.
+    pub fn drop_graph(&mut self) {
+        let _ = self.graph.take();
     }
 
     /// The module graph with the crates of each consumer workspace: their code
@@ -86,10 +110,12 @@ impl<'r> Session<'r> {
         self.files.warm(&consumer_roots, |visit, data| {
             crate::runner::warm_modules(root, visit, data)
         });
-        let module_graph =
-            graph::build_from(&extended.workspace, &self.production(), &|path, edition| {
-                graph_file(self.files, path, edition)
-            });
+        let module_graph = graph::build_from(
+            &extended.workspace,
+            &self.production(),
+            &|path, edition| graph_file(root, self.files, path, edition),
+            &|| release_facts(self.files),
+        );
         Ok(VisibilityGraph {
             graph: Cow::Owned(module_graph),
             consumers: extended.manifests,
@@ -105,20 +131,49 @@ impl<'r> Session<'r> {
     }
 }
 
+fn release_facts(files: &SourceSet<FileData>) {
+    files.for_each_loaded(|data| {
+        *data
+            .facts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    });
+}
+
 fn graph_file(
+    root: &Path,
     files: &SourceSet<FileData>,
     path: &str,
     edition: Edition,
 ) -> Result<GraphFile, Failure> {
     let entry = files.get(path, edition);
     match entry.as_ref() {
-        Ok(data) => match &data.facts {
-            Some(facts) => Ok(GraphFile {
-                facts: (**facts).clone(),
+        Ok(data) => {
+            let cached = data
+                .facts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .map(Arc::clone);
+            if let Some(facts) = cached {
+                return Ok(GraphFile {
+                    facts: (*facts).clone(),
+                    generated: data.generated,
+                });
+            }
+            if data.outcome != ParseOutcome::Parsed {
+                return Err(Failure::Parse(data.outcome));
+            }
+            // Cached facts were released after `parse_all`; re-extract on demand
+            // for `include!` files read during graph assembly.
+            let source = fs::read_to_string(root.join(path))
+                .map_err(|err| Failure::Read(err.to_string()))?;
+            let facts = graph::extract::extract(&source, edition).map_err(Failure::Parse)?;
+            Ok(GraphFile {
+                facts,
                 generated: data.generated,
-            }),
-            None => Err(Failure::Parse(data.outcome)),
-        },
+            })
+        }
         Err(failure) => Err(failure.clone()),
     }
 }

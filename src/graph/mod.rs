@@ -373,21 +373,38 @@ pub type Files<'a> = dyn Fn(&str, Edition) -> Result<GraphFile, Failure> + Sync 
 /// Builds the graph of a workspace by reading and parsing files directly.
 pub fn build(workspace: &Workspace, production: &Production) -> Graph {
     let root = workspace.root.as_std_path();
-    build_from(workspace, production, &|path, edition| {
-        let source =
-            fs::read_to_string(root.join(path)).map_err(|err| Failure::Read(err.to_string()))?;
-        let generated = is_generated(&source) || has_generated_marker(&source);
-        let facts = extract(&source, edition).map_err(Failure::Parse)?;
-        Ok(GraphFile { facts, generated })
-    })
+    build_from(
+        workspace,
+        production,
+        &|path, edition| {
+            let source = fs::read_to_string(root.join(path))
+                .map_err(|err| Failure::Read(err.to_string()))?;
+            let generated = is_generated(&source) || has_generated_marker(&source);
+            let facts = extract(&source, edition).map_err(Failure::Parse)?;
+            Ok(GraphFile { facts, generated })
+        },
+        &|| {},
+    )
 }
 
 /// Builds the graph of a workspace using `files` to load each source file.
-pub fn build_from(workspace: &Workspace, production: &Production, files: &Files<'_>) -> Graph {
-    build_inner(workspace, production, files)
+/// Calls `parsed` immediately after all target files are parsed, before the
+/// graph is assembled.
+pub fn build_from(
+    workspace: &Workspace,
+    production: &Production,
+    files: &Files<'_>,
+    parsed: &dyn Fn(),
+) -> Graph {
+    build_inner(workspace, production, files, parsed)
 }
 
-fn build_inner(workspace: &Workspace, production: &Production, files: &Files<'_>) -> Graph {
+fn build_inner(
+    workspace: &Workspace,
+    production: &Production,
+    files: &Files<'_>,
+    on_parsed: &dyn Fn(),
+) -> Graph {
     crate::work::count(crate::work::Work::GraphBuilds);
     let root = workspace.root.as_std_path();
     let targets: Vec<(&Member, &Target)> = workspace
@@ -396,6 +413,7 @@ fn build_inner(workspace: &Workspace, production: &Production, files: &Files<'_>
         .flat_map(|member| member.targets.iter().map(move |target| (member, target)))
         .collect();
     let parsed = parse_all(root, &targets, files);
+    on_parsed();
     let defined = collect_defined(&parsed);
     let mut graph = Graph::default();
     let libs = libraries(&targets, true);

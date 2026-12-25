@@ -88,6 +88,24 @@ impl<T> SourceSet<T> {
         None
     }
 
+    /// Calls `visit` on every loaded `Ok` entry in the set.
+    pub fn for_each_loaded(&self, visit: impl Fn(&T)) {
+        let slots: Vec<Slot<T>> = {
+            let entries = self
+                .entries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            entries.values().map(Arc::clone).collect()
+        };
+        for slot in slots {
+            if let Some(entry) = slot.get()
+                && let Ok(data) = entry.as_ref()
+            {
+                visit(data);
+            }
+        }
+    }
+
     fn load(&self, path: &str, edition: Edition) -> Result<T, Failure> {
         work::count(Work::FilesRead);
         let source = fs::read_to_string(self.root.join(path))

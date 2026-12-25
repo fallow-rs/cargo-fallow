@@ -1,12 +1,16 @@
 //! The runner of the static checks.
 //!
 //! [`CheckName`] names each check that a run can have. A [`session::Session`]
-//! holds the module graphs that one thread of a run reads.
+//! holds the module graphs that one thread of a run reads. A [`spec::RunSpec`]
+//! states what a command wants from the run.
 
 pub mod session;
+pub mod spec;
 
 use clap::ValueEnum;
 use serde::Serialize;
+
+use crate::gates::RustGateName;
 
 /// One check of the run.
 #[derive(
@@ -56,6 +60,23 @@ impl CheckName {
             Self::Size => "size",
             Self::Complexity => "complexity",
             Self::Dupes => "dupes",
+        }
+    }
+
+    /// The gates of the check.
+    pub const fn gates(self) -> &'static [RustGateName] {
+        match self {
+            Self::Parse => &[RustGateName::ParseError],
+            Self::Deps => &[RustGateName::ErrorSeverityFindings],
+            Self::Files => &[RustGateName::UnusedFiles],
+            Self::Visibility => &[RustGateName::VisibilityFindings],
+            Self::Boundaries => &[RustGateName::BoundaryViolations],
+            Self::Size => &[RustGateName::FileGrowth],
+            Self::Complexity => &[RustGateName::HealthFindings],
+            Self::Dupes => &[
+                RustGateName::DuplicationFindings,
+                RustGateName::DuplicationThreshold,
+            ],
         }
     }
 }

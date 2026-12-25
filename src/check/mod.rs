@@ -11,6 +11,7 @@
 
 pub mod report;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::thread;
 
@@ -26,14 +27,16 @@ use crate::health::{
     self, CRITICAL_CYCLOMATIC, Health, LARGE_FUNCTION_LINES, Metrics, ScopedHealth,
 };
 use crate::part::{Body, Part};
+use crate::policy::{CheckPolicy, RunPolicy};
 use crate::render::{self, Progress};
 use crate::runner::CheckName;
 use crate::runner::session::Session;
+use crate::runner::spec::{Growth, HealthCounts, RunSpec, Staleness};
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
 use crate::structure::complexity::Function;
 use crate::structure::config::{self, matches_prefix};
-use crate::structure::report::Report;
+use crate::structure::report::Report as StructureReport;
 use crate::structure::source::{self, Loaded, Needs};
 use crate::structure::{boundaries, complexity, crap, dupes, size};
 use crate::workspace::{self, Workspace};
@@ -71,13 +74,6 @@ pub struct Options {
 }
 
 impl Options {
-    /// True with `--base` or `--staged`. A growth finding depends on the old
-    /// version of the run, so such a run does not judge stale baseline
-    /// entries, the same as `size`.
-    const fn growth_run(&self) -> bool {
-        self.base.is_some() || self.staged
-    }
-
     /// The checks that run, in report order.
     pub fn selected(&self) -> Vec<CheckName> {
         CheckName::ALL
@@ -85,6 +81,44 @@ impl Options {
             .filter(|name| self.only.is_empty() || self.only.contains(name))
             .filter(|name| !self.skip.contains(name))
             .collect()
+    }
+
+    /// The run of these options.
+    fn spec(&self) -> Result<RunSpec, CliError> {
+        let checks = selected_checks(self)?;
+        let mut enforced = BTreeSet::new();
+        if self.fail_on_issues {
+            enforced.extend(checks.iter().flat_map(|check| check.gates()).copied());
+        }
+        if self.fail_on_parse_error {
+            enforced.insert(RustGateName::ParseError);
+        }
+        let growth = Growth {
+            base: self.base.clone(),
+            staged: self.staged,
+        };
+        Ok(RunSpec {
+            manifest_path: self.manifest_path.clone(),
+            cargo_flags: self.cargo_flags.clone(),
+            quiet: self.quiet,
+            scope: self.scope.clone(),
+            // A growth finding depends on the old version of the run, so the
+            // run does not judge stale baseline entries, the same as `size`.
+            staleness: if growth.compares() {
+                Staleness::NotJudged
+            } else {
+                Staleness::Judged
+            },
+            enforced,
+            growth,
+            coverage: self.coverage.clone(),
+            health: if self.health.needs_functions() {
+                HealthCounts::Files
+            } else {
+                HealthCounts::Score
+            },
+            ..RunSpec::new("check", checks)
+        })
     }
 }
 
@@ -113,8 +147,9 @@ struct SourceSettings {
 }
 
 impl SourceSettings {
-    /// The tables of the checks in `runs`.
-    fn read(workspace: &Workspace, runs: &impl Fn(CheckName) -> bool) -> Result<Self, CliError> {
+    /// The tables of the checks of the run.
+    fn read(workspace: &Workspace, spec: &RunSpec) -> Result<Self, CliError> {
+        let runs = |check: CheckName| spec.checks.contains(&check);
         let complexity: Option<config::Complexity> = runs(CheckName::Complexity)
             .then(|| config::section(workspace, "complexity"))
             .transpose()?;
@@ -144,19 +179,19 @@ impl SourceSettings {
 /// `--staged`. A base that git cannot read stops the run, as in
 /// `size --base`.
 fn growth_changes(
-    options: &Options,
+    spec: &RunSpec,
     workspace: &Workspace,
-    size_runs: bool,
 ) -> Result<Option<crate::structure::git::Changes>, CliError> {
     let root = workspace.root.as_std_path();
-    if !size_runs && (options.base.is_some() || options.staged) {
+    let size_runs = spec.checks.contains(&CheckName::Size);
+    if !size_runs && spec.growth.compares() {
         return Err(CliError::new(
             ErrorCode::InvalidArgument,
             "`--base` and `--staged` need the size check, and this run leaves it out",
         )
         .with_help("Add `size` to `--only`, or remove it from `--skip`."));
     }
-    Ok(match (&options.base, options.staged) {
+    Ok(match (&spec.growth.base, spec.growth.staged) {
         _ if !size_runs => None,
         (Some(base), _) => Some(crate::structure::git::since_base(root, base)?),
         (None, true) => Some(crate::structure::git::staged(root)?),
@@ -165,23 +200,19 @@ fn growth_changes(
 }
 
 /// Reads the LCOV file of `--coverage`. The flag needs the complexity check.
-fn read_coverage(
-    options: &Options,
-    workspace: &Workspace,
-    complexity: bool,
-) -> Result<Option<crap::Lcov>, CliError> {
-    if options.coverage.path.is_some() && !complexity {
+fn read_coverage(spec: &RunSpec, workspace: &Workspace) -> Result<Option<crap::Lcov>, CliError> {
+    if spec.coverage.path.is_some() && !spec.checks.contains(&CheckName::Complexity) {
         return Err(CliError::new(
             ErrorCode::InvalidArgument,
             "`--coverage` needs the complexity check",
         )
         .with_help("Add `complexity` to `--only`, or remove it from `--skip`."));
     }
-    crap::read(&options.coverage, workspace)
+    crap::read(&spec.coverage, workspace)
 }
 
 /// The checked report of `files`.
-type FilesChecked = Checked<Report<files::Summary, files::Finding>>;
+type FilesChecked = Checked<StructureReport<files::Summary, files::Finding>>;
 
 /// What the graph thread gives back.
 #[derive(Default)]
@@ -204,7 +235,7 @@ struct GraphPart {
 }
 
 /// The checked report of `boundaries`.
-type BoundariesChecked = Checked<Report<boundaries::Summary, boundaries::Finding>>;
+type BoundariesChecked = Checked<StructureReport<boundaries::Summary, boundaries::Finding>>;
 
 /// What the boundary thread gives back.
 enum Boundaries {
@@ -219,7 +250,7 @@ impl Boundaries {
     /// The section, with the rules on the module graph from the graph thread.
     fn finish(
         self,
-        inputs: &GraphInputs<'_>,
+        run: &ResolvedRun<'_>,
         graph_part: Option<&mut GraphPart>,
     ) -> Result<BoundariesChecked, CliError> {
         match self {
@@ -233,7 +264,8 @@ impl Boundaries {
                             "the boundary rules on the module graph did not run",
                         ))
                     });
-                boundaries::finish(&settings, text, graph, inputs.enforced, inputs.scope)
+                let enforced = run.enforces(RustGateName::BoundaryViolations);
+                boundaries::finish(&settings, text, graph, enforced, &run.scope)
             }
             Self::Done(section) => Ok(*section),
         }
@@ -249,19 +281,20 @@ fn shares_graph(workspace: &Workspace) -> bool {
 /// The work of the boundary thread. With `share_graph`, the graph thread runs
 /// the rules on the module graph, on its own graph. Without it, the boundary
 /// thread runs the whole section and builds a graph when a rule needs one.
-fn boundary_thread(
-    workspace: &Workspace,
-    enforced: bool,
-    scope: &Scope,
-    progress: Progress,
-    share_graph: bool,
-) -> Result<Boundaries, CliError> {
+fn boundary_thread(run: &ResolvedRun<'_>, share_graph: bool) -> Result<Boundaries, CliError> {
+    let ResolvedRun {
+        workspace,
+        scope,
+        progress,
+        ..
+    } = run;
     if share_graph {
         let settings = boundaries::settings(workspace)?;
-        let text = boundaries::text_part(workspace, &settings, progress)?;
+        let text = boundaries::text_part(workspace, &settings, *progress)?;
         Ok(Boundaries::Text(Box::new(settings), text))
     } else {
-        boundaries::section(workspace, enforced, scope, progress)
+        let enforced = run.enforces(RustGateName::BoundaryViolations);
+        boundaries::section(workspace, enforced, scope, *progress)
             .map(|section| Boundaries::Done(Box::new(section)))
     }
 }
@@ -271,81 +304,180 @@ fn boundary_thread(
 struct SourcePart {
     /// The file scores, when a flag asks for them.
     file_scores: Option<Vec<crate::hotspots::FileScore>>,
-    size: Option<Checked<Report<size::Summary, size::Finding>>>,
-    complexity: Option<Checked<Report<complexity::Summary, complexity::Finding>>>,
-    dupes: Option<Checked<Report<dupes::Summary, dupes::CloneGroup>>>,
+    size: Option<Checked<StructureReport<size::Summary, size::Finding>>>,
+    complexity: Option<Checked<StructureReport<complexity::Summary, complexity::Finding>>>,
+    dupes: Option<Checked<StructureReport<dupes::Summary, dupes::CloneGroup>>>,
     metrics: Metrics,
 }
 
 /// The findings of the `feature-unification-drift` rule, when `deps` runs.
-fn check_drift(
-    options: &Options,
-    workspace: &Workspace,
-    metadata: Option<&cargo_metadata::Metadata>,
-) -> Result<Option<deps::drift::Drift>, CliError> {
-    metadata
-        .map(|resolved| {
+fn check_drift(run: &ResolvedRun<'_>) -> Result<Option<deps::drift::Drift>, CliError> {
+    run.metadata
+        .as_ref()
+        .filter(|_| run.runs(CheckName::Deps))
+        .map(|metadata| {
             deps::feature_drift(
-                workspace,
-                resolved,
-                options.manifest_path.as_deref(),
-                &options.cargo_flags,
+                &run.workspace,
+                metadata,
+                run.spec.manifest_path.as_deref(),
+                &run.spec.cargo_flags,
             )
         })
         .transpose()
 }
 
-/// Loads the workspace. `deps` needs the resolve of `cargo metadata`.
+/// Loads the workspace, with the resolve of `cargo metadata` when the run needs
+/// it.
 fn load_workspace(
-    options: &Options,
-    deps: bool,
+    spec: &RunSpec,
     progress: Progress,
 ) -> Result<(Workspace, Option<cargo_metadata::Metadata>), CliError> {
-    if deps {
+    if spec.resolves {
         let _phase = progress.phase("Resolving the workspace with cargo metadata");
         let (workspace, metadata) =
-            workspace::load_resolved(options.manifest_path.as_deref(), &options.cargo_flags)?;
+            workspace::load_resolved(spec.manifest_path.as_deref(), &spec.cargo_flags)?;
         return Ok((workspace, Some(metadata)));
     }
     let _phase = progress.phase("Reading cargo metadata");
     Ok((
-        workspace::load(options.manifest_path.as_deref(), &options.cargo_flags)?,
+        workspace::load(spec.manifest_path.as_deref(), &spec.cargo_flags)?,
         None,
     ))
 }
 
 /// Runs the selected checks and joins their sections.
 pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
-    let selected = selected_checks(options)?;
-    let runs = |name: CheckName| selected.contains(&name);
-    let progress = Progress::new(options.quiet);
-    let (workspace, metadata) = load_workspace(options, runs(CheckName::Deps), progress)?;
-    let scope = Scope::load(&workspace, &options.scope)?.narrowed(options.growth_run());
-    let enforced = scope.enforces(options.fail_on_issues);
-    // Read each configuration table before the work starts, so an invalid
-    // table stops the run at once.
-    let visibility_options = runs(CheckName::Visibility)
-        .then(|| visibility::config::resolve(&workspace, &visibility_flags(options, enforced)))
-        .transpose()?;
-    let scope = scope.with_visibility_kinds(
-        visibility_options
-            .as_ref()
-            .map_or(&[], |vis| vis.kinds.as_slice()),
-    );
-    let settings = SourceSettings {
-        scores: options.health.needs_functions(),
-        changes: growth_changes(options, &workspace, runs(CheckName::Size))?,
-        coverage: read_coverage(options, &workspace, runs(CheckName::Complexity))?,
-        ..SourceSettings::read(&workspace, &runs)?
-    };
+    let run = run_spec(&options.spec()?)?;
+    let root = run.workspace.root.clone().into_std_path_buf();
+    let health = scoped_health(run.metrics, &run.scope);
+    let report =
+        report::CheckReport::new(run.workspace, run.parts, health)?.with_policy(run.policy);
+    crate::hotspots::attach(report, &root, &options.health, run.scores)
+}
 
-    let mut sections: Vec<(CheckName, Checked<Body>)> = Vec::new();
-    if runs(CheckName::Parse) {
-        let _phase = progress.phase("Parsing target root files");
-        let enforced_parse = scope.enforces(options.fail_on_issues || options.fail_on_parse_error);
-        sections.push((CheckName::Parse, parse_section(&workspace, enforced_parse)));
+/// The values of a run that each check reads. It owns them, so the threads
+/// share them.
+struct ResolvedRun<'s> {
+    /// What the command wants.
+    spec: &'s RunSpec,
+    /// The workspace.
+    workspace: Workspace,
+    /// The resolve of `cargo metadata`, when the run needs it.
+    metadata: Option<cargo_metadata::Metadata>,
+    /// The findings that the report keeps.
+    scope: Scope,
+    /// The options of the visibility check: the flags and the table. A run
+    /// without that check does not read the table.
+    visibility: VisibilityOptions,
+    source: SourceSettings,
+    progress: Progress,
+}
+
+impl ResolvedRun<'_> {
+    /// True when the check is part of the run.
+    fn runs(&self, check: CheckName) -> bool {
+        self.spec.checks.contains(&check)
     }
-    let needs_graph = runs(CheckName::Deps) || runs(CheckName::Visibility);
+
+    /// True when a flag enforces the gate and the run does not save a baseline.
+    fn enforces(&self, gate: RustGateName) -> bool {
+        self.scope.enforces(self.spec.enforced.contains(&gate))
+    }
+
+    /// A session of one thread, with no graph.
+    const fn session(&self) -> Session<'_> {
+        Session::new(&self.workspace, &self.visibility, self.progress)
+    }
+}
+
+/// The result of a run, before a command renders it.
+struct Report {
+    /// The workspace.
+    workspace: Workspace,
+    /// The findings that the report keeps.
+    scope: Scope,
+    /// The parts of the checks that ran, in report order.
+    parts: Vec<(CheckName, Part)>,
+    /// The policy results of the whole run.
+    policy: RunPolicy,
+    /// The inputs of the health score.
+    metrics: Metrics,
+    /// The file scores, when a flag asks for them.
+    scores: Option<Vec<crate::hotspots::FileScore>>,
+}
+
+/// Loads the workspace, and reads the scope and each table that the run needs.
+/// An invalid table stops the run before the work starts.
+fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, CliError> {
+    let (workspace, metadata) = load_workspace(spec, progress)?;
+    let scope =
+        Scope::load(&workspace, &spec.scope)?.narrowed(spec.staleness == Staleness::NotJudged);
+    let mut visibility = VisibilityOptions::table_only();
+    if spec.checks.contains(&CheckName::Visibility) {
+        visibility.cargo_flags.clone_from(&spec.cargo_flags);
+        visibility.fail_on_issues =
+            scope.enforces(spec.enforced.contains(&RustGateName::VisibilityFindings));
+        visibility = visibility::config::resolve(&workspace, &visibility)?;
+    }
+    let scope = scope.with_visibility_kinds(&visibility.kinds);
+    let source = SourceSettings {
+        scores: spec.health == HealthCounts::Files,
+        changes: growth_changes(spec, &workspace)?,
+        coverage: read_coverage(spec, &workspace)?,
+        ..SourceSettings::read(&workspace, spec)?
+    };
+    Ok(ResolvedRun {
+        spec,
+        workspace,
+        metadata,
+        scope,
+        visibility,
+        source,
+        progress,
+    })
+}
+
+/// Runs the checks of `spec` and applies the policy one time.
+fn run_spec(spec: &RunSpec) -> Result<Report, CliError> {
+    let run = resolve(spec, Progress::new(spec.quiet))?;
+    let mut parts: Vec<(CheckName, Part)> = Vec::new();
+    if run.runs(CheckName::Parse) {
+        let _phase = run.progress.phase("Parsing target root files");
+        let checked = parse_section(&run.workspace, run.enforces(RustGateName::ParseError));
+        parts.push((CheckName::Parse, part(checked)));
+    }
+    let results = run_threads(&run)?;
+    let metrics = run_metrics(&run.workspace, &results);
+    let scores = join_parts(results, &mut parts);
+    let (policy, checks) = crate::policy::apply(
+        &run.scope,
+        spec.command,
+        parts.iter_mut().map(|(_, part)| &mut part.section),
+    )?;
+    for ((_, part), check) in parts.iter_mut().zip(checks) {
+        part.policy = check;
+    }
+    Ok(Report {
+        workspace: run.workspace,
+        scope: run.scope,
+        parts,
+        policy,
+        metrics,
+        scores,
+    })
+}
+
+/// The results of the check threads.
+struct Results {
+    graph: GraphPart,
+    source: SourcePart,
+    boundaries: Option<BoundariesChecked>,
+    files: Option<FilesChecked>,
+}
+
+/// Runs the checks on one thread for each group.
+fn run_threads(run: &ResolvedRun<'_>) -> Result<Results, CliError> {
+    let needs_graph = run.runs(CheckName::Deps) || run.runs(CheckName::Visibility);
     // The deps and boundary penalties count per source file, so the walk runs
     // for them too.
     let needs_source = [
@@ -356,78 +488,87 @@ pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
         CheckName::Dupes,
     ]
     .into_iter()
-    .any(runs);
-    let drift = check_drift(options, &workspace, metadata.as_ref())?;
+    .any(|check| run.runs(check));
+    let drift = check_drift(run)?;
     let inputs = GraphInputs {
-        workspace: &workspace,
-        metadata: metadata.as_ref(),
+        run,
         drift: drift.as_ref(),
-        visibility: visibility_options.as_ref(),
-        files: runs(CheckName::Files),
-        share_graph: needs_graph && runs(CheckName::Boundaries) && shares_graph(&workspace),
-        enforced,
-        scope: &scope,
-        progress,
+        share_graph: needs_graph && run.runs(CheckName::Boundaries) && shares_graph(&run.workspace),
     };
-    let (graph_part, source_part, boundaries, files) = thread::scope(|threads| {
+    thread::scope(|threads| {
         let graph_thread = needs_graph.then(|| threads.spawn(|| graph_checks(&inputs)));
-        let source_thread = needs_source.then(|| {
-            threads.spawn(|| source_checks(&workspace, &settings, enforced, &scope, progress))
-        });
-        let boundaries_thread = runs(CheckName::Boundaries).then(|| {
-            threads.spawn(|| {
-                boundary_thread(&workspace, enforced, &scope, progress, inputs.share_graph)
-            })
-        });
+        let source_thread = needs_source.then(|| threads.spawn(|| source_checks(run)));
+        let boundaries_thread = run
+            .runs(CheckName::Boundaries)
+            .then(|| threads.spawn(|| boundary_thread(run, inputs.share_graph)));
         // With the graph, the files check reads the scans of the graph parse.
-        let files_thread = (inputs.files && !needs_graph).then(|| {
-            threads.spawn(|| files::section(&workspace, enforced, &scope, progress, None))
-        });
+        let files_thread = (run.runs(CheckName::Files) && !needs_graph)
+            .then(|| threads.spawn(|| files_section(run, None)));
         let mut graph_part = join(graph_thread)?;
         let source_part = join(source_thread)?;
         // The graph thread gives the result of the boundary rules on the
         // module graph. The section joins it with the text rules.
         let boundaries = join(boundaries_thread)?
-            .map(|part| part.finish(&inputs, graph_part.as_mut()))
+            .map(|part| part.finish(run, graph_part.as_mut()))
             .transpose()?;
         let files = take_files(graph_part.as_mut(), files_thread)?;
-        Ok::<_, CliError>((graph_part, source_part, boundaries, files))
-    })?;
-    let graph_part = graph_part.unwrap_or_default();
-    let source_part = source_part.unwrap_or_default();
-
-    let metrics = run_metrics(
-        &workspace,
-        source_part.metrics,
-        &graph_part,
-        boundaries.as_ref(),
-    );
-    let parts = [
-        (CheckName::Deps, graph_part.deps.map(body)),
-        (CheckName::Files, files.map(body)),
-        (CheckName::Visibility, graph_part.visibility.map(body)),
-        (CheckName::Boundaries, boundaries.map(body)),
-        (CheckName::Size, source_part.size.map(body)),
-        (CheckName::Complexity, source_part.complexity.map(body)),
-        (CheckName::Dupes, source_part.dupes.map(body)),
-    ];
-    sections.extend(
-        parts
-            .into_iter()
-            .filter_map(|(name, checked)| checked.map(|checked| (name, checked))),
-    );
-    let scores = source_part
-        .file_scores
-        .map(|scores| crate::hotspots::with_dead_counts(scores, graph_part.dead_counts.as_ref()));
-    finish(options, workspace, sections, metrics, &scope, scores)
+        Ok(Results {
+            graph: graph_part.unwrap_or_default(),
+            source: source_part.unwrap_or_default(),
+            boundaries,
+            files,
+        })
+    })
 }
 
-/// A checked report as the [`Body`] of a part.
-fn body<R: Into<Body>>(checked: Checked<R>) -> Checked<Body> {
-    Checked {
-        report: checked.report.into(),
-        section: checked.section,
-    }
+/// Adds the part of each check to `parts`, in report order. Returns the file
+/// scores, when a flag asks for them.
+fn join_parts(
+    results: Results,
+    parts: &mut Vec<(CheckName, Part)>,
+) -> Option<Vec<crate::hotspots::FileScore>> {
+    let Results {
+        graph,
+        source,
+        boundaries,
+        files,
+    } = results;
+    let checked = [
+        (CheckName::Deps, graph.deps.map(part)),
+        (CheckName::Files, files.map(part)),
+        (CheckName::Visibility, graph.visibility.map(part)),
+        (CheckName::Boundaries, boundaries.map(part)),
+        (CheckName::Size, source.size.map(part)),
+        (CheckName::Complexity, source.complexity.map(part)),
+        (CheckName::Dupes, source.dupes.map(part)),
+    ];
+    parts.extend(
+        checked
+            .into_iter()
+            .filter_map(|(name, part)| part.map(|part| (name, part))),
+    );
+    source
+        .file_scores
+        .map(|scores| crate::hotspots::with_dead_counts(scores, graph.dead_counts.as_ref()))
+}
+
+/// A checked report as a part, before the policy pass.
+fn part<R: Into<Body>>(checked: Checked<R>) -> Part {
+    Part::new(checked, CheckPolicy::default())
+}
+
+/// The `files` section. `scans` holds the scans of the graph parse.
+fn files_section(
+    run: &ResolvedRun<'_>,
+    scans: Option<files::FileScans>,
+) -> Result<FilesChecked, CliError> {
+    files::section(
+        &run.workspace,
+        run.enforces(RustGateName::UnusedFiles),
+        &run.scope,
+        run.progress,
+        scans,
+    )
 }
 
 /// The checks that run, or an input error when the flags leave none or when
@@ -447,39 +588,11 @@ fn selected_checks(options: &Options) -> Result<Vec<CheckName>, CliError> {
     Ok(selected)
 }
 
-/// Builds the report, and adds the parts of the health flags.
-fn finish(
-    options: &Options,
-    workspace: Workspace,
-    mut sections: Vec<(CheckName, Checked<Body>)>,
-    metrics: Metrics,
-    scope: &Scope,
-    scores: Option<Vec<crate::hotspots::FileScore>>,
-) -> Result<report::CheckReport, CliError> {
-    let root = workspace.root.clone().into_std_path_buf();
-    let (policy, check_policies) = crate::policy::apply(
-        scope,
-        "check",
-        sections.iter_mut().map(|(_, checked)| &mut checked.section),
-    )?;
-    let parts: Vec<(CheckName, Part)> = sections
-        .into_iter()
-        .zip(check_policies)
-        .map(|((name, checked), check_policy)| (name, Part::new(checked, check_policy)))
-        .collect();
-    let report = report::CheckReport::new(workspace, parts, scoped_health(metrics, scope))?
-        .with_policy(policy);
-    crate::hotspots::attach(report, &root, &options.health, scores)
-}
-
 /// The inputs of the health score: the source counts with the counts of the
 /// graph checks and the boundaries check.
-fn run_metrics(
-    workspace: &Workspace,
-    mut metrics: Metrics,
-    graph_part: &GraphPart,
-    boundaries: Option<&BoundariesChecked>,
-) -> Metrics {
+fn run_metrics(workspace: &Workspace, results: &Results) -> Metrics {
+    let graph_part = &results.graph;
+    let mut metrics = results.source.metrics.clone();
     metrics.public_items = graph_part.public_items;
     metrics.dead_public = graph_part.dead_public;
     metrics.unused_deps = graph_part.unused_deps;
@@ -490,7 +603,10 @@ fn run_metrics(
             .map(|member| member.links.len())
             .sum()
     });
-    metrics.boundary_violations = boundaries.map(|checked| checked.section.findings.len());
+    metrics.boundary_violations = results
+        .boundaries
+        .as_ref()
+        .map(|checked| checked.section.findings.len());
     metrics
 }
 
@@ -525,16 +641,6 @@ fn join<T>(
         .transpose()
 }
 
-/// The flags of a `visibility` run in the fast mode, with no flag that the
-/// configuration table can set.
-fn visibility_flags(options: &Options, enforced: bool) -> VisibilityOptions {
-    VisibilityOptions {
-        cargo_flags: options.cargo_flags.clone(),
-        fail_on_issues: enforced,
-        ..VisibilityOptions::table_only()
-    }
-}
-
 /// The `files` section: from the graph thread when it ran there, else from
 /// its own thread. Its error comes after the errors of the other checks.
 fn take_files(
@@ -549,45 +655,29 @@ fn take_files(
 
 /// The inputs of the checks on the module graph.
 struct GraphInputs<'a> {
-    workspace: &'a Workspace,
-    /// The resolve, when `deps` runs.
-    metadata: Option<&'a cargo_metadata::Metadata>,
+    run: &'a ResolvedRun<'a>,
     /// The findings of the `feature-unification-drift` rule, when `deps` runs.
     drift: Option<&'a deps::drift::Drift>,
-    /// The options, when `visibility` runs.
-    visibility: Option<&'a VisibilityOptions>,
-    /// True when `files` runs. It then reads the scans of the graph parse.
-    files: bool,
     /// True when the graph thread runs the boundary rules on the module graph.
     share_graph: bool,
-    enforced: bool,
-    scope: &'a Scope,
-    progress: Progress,
 }
 
 /// Runs `deps`, `visibility` and `files` on the graphs of one session. With
 /// `share_graph`, it also runs the boundary rules on the module graph.
 fn graph_checks(inputs: &GraphInputs<'_>) -> Result<GraphPart, CliError> {
-    let GraphInputs {
-        workspace,
-        enforced,
-        scope,
-        progress,
-        ..
-    } = *inputs;
-    let no_flags = VisibilityOptions::table_only();
-    let session = Session::new(workspace, inputs.visibility.unwrap_or(&no_flags), progress);
-    let scans = inputs.files.then(|| session.graph_with_scans());
+    let run = inputs.run;
+    let session = run.session();
+    let scans = run
+        .runs(CheckName::Files)
+        .then(|| session.graph_with_scans());
     thread::scope(|threads| {
-        let files_thread = scans.map(|scans| {
-            threads.spawn(|| files::section(workspace, enforced, scope, progress, Some(scans)))
-        });
+        let files_thread = scans.map(|scans| threads.spawn(|| files_section(run, Some(scans))));
         let mut part = graph_sections(inputs, &session)?;
         // The boundary rules run after `visibility`, so their memory does not
         // add to its peak.
         part.boundary_rules = inputs.share_graph.then(|| {
-            let settings = boundaries::settings(workspace)?;
-            boundaries::graph_rules(workspace, &settings, session.graph(), progress)
+            let settings = boundaries::settings(&run.workspace)?;
+            boundaries::graph_rules(&run.workspace, &settings, session.graph(), run.progress)
         });
         part.files = join(files_thread).transpose();
         Ok(part)
@@ -597,22 +687,18 @@ fn graph_checks(inputs: &GraphInputs<'_>) -> Result<GraphPart, CliError> {
 /// The `deps` and `visibility` sections on the graphs of `session`. Each
 /// graph is ready before the phase of its check starts.
 fn graph_sections(inputs: &GraphInputs<'_>, session: &Session<'_>) -> Result<GraphPart, CliError> {
-    let GraphInputs {
+    let run = inputs.run;
+    let ResolvedRun {
         workspace,
-        metadata,
-        drift,
-        visibility: visibility_options,
-        enforced,
         scope,
         progress,
         ..
-    } = *inputs;
+    } = run;
     let mut part = GraphPart::default();
-    if let Some(metadata) = metadata {
+    if let (Some(metadata), Some(drift)) = (&run.metadata, inputs.drift) {
         let module_graph = session.graph();
         let _phase = progress.phase("Checking the dependencies");
-        let none = deps::drift::Drift::default();
-        let drift = drift.unwrap_or(&none);
+        let enforced = run.enforces(RustGateName::ErrorSeverityFindings);
         let report = deps::report_with(workspace, metadata, module_graph, enforced, scope, drift);
         part.unused_deps = Some(
             report
@@ -625,7 +711,8 @@ fn graph_sections(inputs: &GraphInputs<'_>, session: &Session<'_>) -> Result<Gra
         );
         part.deps = Some(deps::section(report));
     }
-    if let Some(options) = visibility_options {
+    if run.runs(CheckName::Visibility) {
+        let options = &run.visibility;
         let module_graph = &*session.visibility_graph()?.graph;
         let _phase = progress.phase("Checking the visibility");
         let report = visibility::fast_report(module_graph, options, workspace, scope);
@@ -682,13 +769,14 @@ fn is_api(krate: &graph::Crate, options: &VisibilityOptions) -> bool {
 }
 
 /// Walks the source once and runs `size`, `complexity` and `dupes` on it.
-fn source_checks(
-    workspace: &Workspace,
-    settings: &SourceSettings,
-    enforced: bool,
-    scope: &Scope,
-    progress: Progress,
-) -> Result<SourcePart, CliError> {
+fn source_checks(run: &ResolvedRun<'_>) -> Result<SourcePart, CliError> {
+    let ResolvedRun {
+        workspace,
+        scope,
+        source: settings,
+        progress,
+        ..
+    } = run;
     // A `dupes` baseline entry names the functions of each copy.
     let measures = settings.size.is_some()
         || settings.complexity.is_some()
@@ -721,7 +809,7 @@ fn source_checks(
             loaded: &loaded,
             settings: size,
             changes: settings.changes.as_ref(),
-            enforced,
+            enforced: run.enforces(RustGateName::FileGrowth),
             scope,
         })?);
     }
@@ -735,17 +823,17 @@ fn source_checks(
         part.complexity = Some(complexity::section(
             &loaded,
             complexity,
-            enforced,
+            run.enforces(RustGateName::HealthFindings),
             scope,
             coverage.as_ref(),
         ));
     }
     if let Some(dupes) = &settings.dupes {
         let gates = dupes::Enforce {
-            clones: enforced,
-            threshold: enforced,
+            clones: run.enforces(RustGateName::DuplicationFindings),
+            threshold: run.enforces(RustGateName::DuplicationThreshold),
         };
-        part.dupes = Some(dupes::section(&loaded, dupes, gates, scope, progress)?);
+        part.dupes = Some(dupes::section(&loaded, dupes, gates, scope, *progress)?);
         part.metrics.duplication_percentage =
             part.dupes
                 .as_ref()

@@ -1,0 +1,95 @@
+//! What one static command wants from the runner.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use crate::gates::RustGateName;
+use crate::runner::CheckName;
+use crate::scope::ScopeArgs;
+use crate::structure::crap::CoverageArgs;
+
+/// What one static command wants from the runner. Each intended difference
+/// between `check` and a single command is a field.
+pub struct RunSpec {
+    /// The command. It is the `kind` of a saved baseline file.
+    pub command: &'static str,
+    /// The checks that run, in report order.
+    pub checks: Vec<CheckName>,
+    /// The `Cargo.toml` of the workspace, when the user gave one.
+    pub manifest_path: Option<PathBuf>,
+    /// The flags for each `cargo metadata` call.
+    pub cargo_flags: Vec<String>,
+    /// True when progress lines stay hidden.
+    pub quiet: bool,
+    /// The scope flags: `--changed-since` and the baseline flags.
+    pub scope: ScopeArgs,
+    /// True when `cargo metadata` also resolves the dependencies.
+    pub resolves: bool,
+    /// Tells if the run judges stale suppression comments and stale baseline
+    /// entries.
+    pub staleness: Staleness,
+    /// The gates that a flag enforces.
+    pub enforced: BTreeSet<RustGateName>,
+    /// The old version for the file-growth gate of `size`.
+    pub growth: Growth,
+    /// The LCOV flags of the CRAP score.
+    pub coverage: CoverageArgs,
+    /// The counts for the health score.
+    pub health: HealthCounts,
+}
+
+impl RunSpec {
+    /// A run of `checks` with no gate and no flag.
+    pub fn new(command: &'static str, checks: Vec<CheckName>) -> Self {
+        Self {
+            command,
+            resolves: checks.contains(&CheckName::Deps),
+            checks,
+            manifest_path: None,
+            cargo_flags: Vec::new(),
+            quiet: false,
+            scope: ScopeArgs::default(),
+            staleness: Staleness::Judged,
+            enforced: BTreeSet::new(),
+            growth: Growth::default(),
+            coverage: CoverageArgs::default(),
+            health: HealthCounts::Score,
+        }
+    }
+}
+
+/// Tells if a run judges stale suppression comments and stale baseline
+/// entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Staleness {
+    /// The run judges them.
+    Judged,
+    /// A flag of the run changes the findings, so an entry can be stale with
+    /// no change of the code.
+    NotJudged,
+}
+
+/// The old version for the file-growth gate of `size`.
+#[derive(Debug, Clone, Default)]
+pub struct Growth {
+    /// The ref of `--base`.
+    pub base: Option<String>,
+    /// True with `--staged`: the gate compares the index with HEAD.
+    pub staged: bool,
+}
+
+impl Growth {
+    /// True with `--base` or `--staged`.
+    pub const fn compares(&self) -> bool {
+        self.base.is_some() || self.staged
+    }
+}
+
+/// The counts for the health score that a run makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HealthCounts {
+    /// The counts of the workspace.
+    Score,
+    /// The counts of the workspace, and the scores of each file.
+    Files,
+}

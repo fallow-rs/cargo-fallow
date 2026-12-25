@@ -41,6 +41,7 @@ mod registry;
 mod render;
 mod report;
 mod rules;
+mod runner;
 mod schema;
 mod scope;
 mod section;

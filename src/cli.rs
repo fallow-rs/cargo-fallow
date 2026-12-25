@@ -643,10 +643,10 @@ struct CheckArgs {
         value_delimiter = ',',
         conflicts_with = "skip"
     )]
-    only: Vec<crate::check::CheckName>,
+    only: Vec<crate::runner::CheckName>,
     /// Do not run these checks. The flag takes a list with commas and can repeat.
     #[arg(long, value_enum, value_name = "CHECK", value_delimiter = ',')]
-    skip: Vec<crate::check::CheckName>,
+    skip: Vec<crate::runner::CheckName>,
     /// Exit 1 when the gate of a check that ran fails: parse-error,
     /// error-severity-findings (deps), unused-files, visibility-findings,
     /// boundary-violations, health-findings (complexity) and

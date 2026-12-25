@@ -14,9 +14,7 @@ pub mod report;
 use std::path::PathBuf;
 use std::thread;
 
-use clap::ValueEnum;
 use fallow_report_protocol::exit_code::EXIT_INVALID_INPUT;
-use serde::Serialize;
 
 use crate::cli::VisibilityOptions;
 use crate::error::{CliError, ErrorCode};
@@ -29,6 +27,7 @@ use crate::health::{
 };
 use crate::part::{Body, Part};
 use crate::render::{self, Progress};
+use crate::runner::CheckName;
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
 use crate::structure::complexity::Function;
@@ -38,58 +37,6 @@ use crate::structure::source::{self, Loaded, Needs};
 use crate::structure::{boundaries, complexity, crap, dupes, size};
 use crate::workspace::{self, Workspace};
 use crate::{deps, files, visibility};
-
-/// One check of the run.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, ValueEnum, Serialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "kebab-case")]
-pub enum CheckName {
-    /// The parse of each target root file: the `parse-error` gate.
-    Parse,
-    /// Unused dependencies, the same as `cargo fallow deps`.
-    Deps,
-    /// Unused source files, the same as `cargo fallow files`.
-    Files,
-    /// Visibility in the fast mode, the same as `cargo fallow visibility`.
-    Visibility,
-    /// Boundary rules, the same as `cargo fallow boundaries`.
-    Boundaries,
-    /// File and function size, the same as `cargo fallow size`.
-    Size,
-    /// Complexity, the same as `cargo fallow complexity`.
-    Complexity,
-    /// Duplicated code, the same as `cargo fallow dupes`.
-    Dupes,
-}
-
-impl CheckName {
-    /// Each check, in run and report order.
-    pub const ALL: [Self; 8] = [
-        Self::Parse,
-        Self::Deps,
-        Self::Files,
-        Self::Visibility,
-        Self::Boundaries,
-        Self::Size,
-        Self::Complexity,
-        Self::Dupes,
-    ];
-
-    /// The name in the report.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Parse => "parse",
-            Self::Deps => "deps",
-            Self::Files => "files",
-            Self::Visibility => "visibility",
-            Self::Boundaries => "boundaries",
-            Self::Size => "size",
-            Self::Complexity => "complexity",
-            Self::Dupes => "dupes",
-        }
-    }
-}
 
 /// The options of one `check` run.
 #[derive(Debug, Clone)]

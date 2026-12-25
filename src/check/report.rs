@@ -9,7 +9,6 @@ use fallow_report_protocol::{GateOutcome, GateStatus};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::CheckName;
 use crate::baseline;
 use crate::diff::ChangedFiles;
 use crate::error::CliError;
@@ -23,6 +22,7 @@ use crate::render;
 use crate::render::sarif::{Log, Note};
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::rules::Rules;
+use crate::runner::CheckName;
 use crate::section::pretty;
 use crate::workspace::{Member, Workspace};
 

@@ -166,7 +166,7 @@ pub fn run(args: &InitArgs) -> Result<u8, CliError> {
 /// defaults.
 fn limits(report: &crate::check::report::CheckReport) -> Limits {
     let (cyclomatic, cognitive) = match report
-        .facts(crate::check::CheckName::Complexity)
+        .facts(crate::runner::CheckName::Complexity)
         .map(|facts| &facts.detail)
     {
         Some(crate::section::Detail::Complexity {
@@ -177,7 +177,7 @@ fn limits(report: &crate::check::report::CheckReport) -> Limits {
         _ => (None, None),
     };
     let percentage = match report
-        .facts(crate::check::CheckName::Dupes)
+        .facts(crate::runner::CheckName::Dupes)
         .map(|facts| &facts.detail)
     {
         Some(crate::section::Detail::Dupes {

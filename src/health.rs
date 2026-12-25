@@ -503,7 +503,7 @@ mod tests {
 
     #[test]
     fn the_penalty_checks_are_check_names_in_run_order() {
-        let names: Vec<&str> = crate::check::CheckName::ALL
+        let names: Vec<&str> = crate::runner::CheckName::ALL
             .iter()
             .map(|name| name.as_str())
             .filter(|name| Penalties::CHECKS.contains(name))

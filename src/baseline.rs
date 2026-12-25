@@ -271,6 +271,18 @@ impl Loaded {
         })
     }
 
+    /// True when the baseline holds `id`, without marking it as matched.
+    pub fn contains_id(&self, id: &str) -> bool {
+        self.ids.contains_key(id)
+    }
+
+    /// True when the baseline holds at least one `dupes` entry.
+    pub fn has_dupes(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| !entry.instances.is_empty() || entry.check == "dupes")
+    }
+
     /// True when the baseline holds `id`. The id then counts as matched.
     pub fn absorbs(&self, id: &str) -> bool {
         if !self.ids.contains_key(id) {

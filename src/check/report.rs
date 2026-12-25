@@ -221,6 +221,21 @@ impl CheckReport {
         self
     }
 
+    /// The report with an unmatched scoped baseline attached.
+    #[must_use]
+    pub fn with_unmatched_baseline(mut self, path: &std::path::Path) -> Self {
+        self.baseline = Some(baseline::Summary {
+            path: path.display().to_string(),
+            matched: 0,
+            stale: Vec::new(),
+        });
+        self.gate_outcomes.insert(
+            RustGateName::StaleBaseline,
+            GateOutcome::new(GateStatus::Skipped, false),
+        );
+        self
+    }
+
     /// True when an enforced gate of a check failed.
     pub fn fails_run(&self) -> bool {
         self.gate_outcomes.values().any(GateOutcome::fails_run)

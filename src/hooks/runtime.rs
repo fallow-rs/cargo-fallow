@@ -227,6 +227,9 @@ fn audit_dirs(session: &Path, write: &GitWrite) -> Vec<PathBuf> {
     let Ok(session) = session.canonicalize() else {
         return Vec::new();
     };
+    if write.targets.is_empty() {
+        return vec![session];
+    }
     let session_top = git_path(&session, "--show-toplevel");
     let session_common = git_path(&session, "--git-common-dir");
     let same_repository = |dir: &Path| match &session_top {
@@ -305,6 +308,13 @@ fn recorded_manifest() -> Option<PathBuf> {
 /// Checks the workspace of one manifest. `roots` holds the workspace roots
 /// that an earlier audit of the same command checked.
 fn audit(manifest: &Path, write: &GitWrite, roots: &mut Vec<PathBuf>) -> Audit {
+    let manifest_dir = manifest.parent().unwrap_or_else(|| Path::new("."));
+    let pre_base = base_ref(manifest_dir, write).ok();
+    if let Some((_, commit)) = &pre_base
+        && has_changes(manifest_dir, commit) == Some(false)
+    {
+        return Audit::Pass;
+    }
     let workspace = match crate::workspace::load(Some(manifest), &cargo_flags()) {
         Ok(workspace) => workspace,
         Err(err) => return Audit::Skipped(format!("cargo metadata failed ({})", err.message)),
@@ -314,16 +324,25 @@ fn audit(manifest: &Path, write: &GitWrite, roots: &mut Vec<PathBuf>) -> Audit {
         return Audit::Nothing;
     }
     roots.push(root.clone());
-    let (reference, commit) = match base_ref(&root, write) {
-        Ok(pair) => pair,
-        Err(text) => return Audit::Skipped(text),
+    let (reference, commit) = match pre_base {
+        Some(pair) => pair,
+        None => match base_ref(&root, write) {
+            Ok(pair) => pair,
+            Err(text) => return Audit::Skipped(text),
+        },
     };
-    let mut options = check_options(&root, write, &reference);
-    match super::base::baseline(&root, &commit, &options) {
-        Ok(path) => options.scope.baseline = Some(path),
-        Err(text) => return Audit::Skipped(text),
+    audit_with_lazy_baseline(&root, write, &reference, &commit)
+}
+
+/// Runs `check` for `root`, computing the base commit baseline only when the
+/// working tree fails an enforced gate and no cached baseline exists.
+fn audit_with_lazy_baseline(root: &Path, write: &GitWrite, reference: &str, commit: &str) -> Audit {
+    let mut options = check_options(root, write, reference);
+    if let Some(cached) = super::base::cached_baseline(root, commit) {
+        options.scope.baseline = Some(cached);
+        return execute_audit(root, &options);
     }
-    let report = match check::execute(&options) {
+    let report = match check::execute_without_config_baseline(&options) {
         Ok(report) => report,
         Err(err) => {
             return Audit::Skipped(format!("cargo fallow check stopped ({})", err.message));
@@ -332,7 +351,81 @@ fn audit(manifest: &Path, write: &GitWrite, roots: &mut Vec<PathBuf>) -> Audit {
     if !report.fails_run() {
         return Audit::Pass;
     }
-    Audit::Block(block_message(&root, &report))
+    let baseline_path = match super::base::baseline(root, commit, &options) {
+        Ok(path) => path,
+        Err(text) => return Audit::Skipped(text),
+    };
+    if !baseline_overlaps(&baseline_path, &report) {
+        return Audit::Block(block_message(
+            root,
+            &report.with_unmatched_baseline(&baseline_path),
+        ));
+    }
+    options.scope.baseline = Some(baseline_path);
+    execute_audit(root, &options)
+}
+
+/// Runs `check` with `options` and turns the result into an [`Audit`].
+fn execute_audit(root: &Path, options: &check::Options) -> Audit {
+    let report = match check::execute(options) {
+        Ok(report) => report,
+        Err(err) => {
+            return Audit::Skipped(format!("cargo fallow check stopped ({})", err.message));
+        }
+    };
+    if !report.fails_run() {
+        return Audit::Pass;
+    }
+    Audit::Block(block_message(root, &report))
+}
+
+/// True when the baseline at `path` can absorb a finding of `report`, or when
+/// reading the baseline fails.
+fn baseline_overlaps(path: &Path, report: &CheckReport) -> bool {
+    let Ok(loaded) = crate::baseline::Loaded::read(path) else {
+        return true;
+    };
+    let has_dupes = loaded.has_dupes();
+    report
+        .findings
+        .iter()
+        .any(|finding| loaded.contains_id(&finding.id) || (finding.check == "dupes" && has_dupes))
+}
+
+/// Returns `Some(true)` when at least one tracked or untracked file changed
+/// since `commit`, `Some(false)` when no file changed, and `None` when git
+/// cannot answer.
+fn has_changes(dir: &Path, commit: &str) -> Option<bool> {
+    let tracked = git(
+        dir,
+        &[
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-relative",
+            commit,
+            "--",
+        ],
+    )
+    .ok()?;
+    if !tracked.is_empty() {
+        return Some(true);
+    }
+    let untracked = git(
+        dir,
+        &[
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            ":/",
+        ],
+    )
+    .ok()?;
+    Some(!untracked.is_empty())
 }
 
 /// The nearest `Cargo.toml` at or above `dir`. The walk stops at the first

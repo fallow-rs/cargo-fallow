@@ -34,10 +34,16 @@ const CACHE_DIR: &str = "cargo-fallow-gate";
 /// two base commits, and two workspaces double that.
 const KEPT_CACHES: usize = 4;
 
-/// The baseline file of the findings of `commit`, from the cache or from a
-/// new run. `options` are the options of the work-tree run. The error says
-/// why the file is not there.
-pub fn baseline(root: &Path, commit: &str, options: &check::Options) -> Result<PathBuf, String> {
+/// The git paths of the baseline cache for `commit`.
+struct CacheLocation {
+    top: PathBuf,
+    prefix: String,
+    cache_dir: PathBuf,
+    cache: PathBuf,
+}
+
+/// Resolves the git top level, workspace prefix and cache path for `commit`.
+fn cache_location(root: &Path, commit: &str) -> Result<CacheLocation, String> {
     let line = |args: &[&str]| {
         git(root, args)
             .map(|out| String::from_utf8_lossy(&out).trim().to_owned())
@@ -48,15 +54,35 @@ pub fn baseline(root: &Path, commit: &str, options: &check::Options) -> Result<P
     let cache_dir = absolute(root, &line(&["rev-parse", "--git-path", CACHE_DIR])?);
     let key = xxhash_rust::xxh3::xxh3_64(prefix.as_bytes());
     let cache = cache_dir.join(format!("base-{commit}-{TOOL_VERSION}-{key:016x}.json"));
-    if Loaded::read(&cache).is_ok() {
-        return Ok(cache);
+    Ok(CacheLocation {
+        top,
+        prefix,
+        cache_dir,
+        cache,
+    })
+}
+
+/// The cached baseline file of `commit`, when it already exists and parses.
+pub fn cached_baseline(root: &Path, commit: &str) -> Option<PathBuf> {
+    let location = cache_location(root, commit).ok()?;
+    Loaded::read(&location.cache).ok()?;
+    Some(location.cache)
+}
+
+/// The baseline file of the findings of `commit`, from the cache or from a
+/// new run. `options` are the options of the work-tree run. The error says
+/// why the file is not there.
+pub fn baseline(root: &Path, commit: &str, options: &check::Options) -> Result<PathBuf, String> {
+    let location = cache_location(root, commit)?;
+    if Loaded::read(&location.cache).is_ok() {
+        return Ok(location.cache);
     }
     let export = tempfile::tempdir().map_err(|err| format!("cannot make a folder ({err})"))?;
     let tree = export.path().join("tree");
-    export_commit(&top, commit, export.path(), &tree)?;
+    export_commit(&location.top, commit, export.path(), &tree)?;
     let saved = export.path().join("baseline.json");
     let base_options = check::Options {
-        manifest_path: Some(tree.join(&prefix).join("Cargo.toml")),
+        manifest_path: Some(tree.join(&location.prefix).join("Cargo.toml")),
         base: None,
         staged: false,
         scope: crate::scope::ScopeArgs {
@@ -69,7 +95,7 @@ pub fn baseline(root: &Path, commit: &str, options: &check::Options) -> Result<P
         .map_err(|err| format!("the check of the base commit stopped ({})", err.message))?;
     let text =
         fs::read_to_string(&saved).map_err(|err| format!("cannot read the base result ({err})"))?;
-    match keep(&cache_dir, &cache, &text) {
+    match keep(&location.cache_dir, &location.cache, &text) {
         Ok(path) => Ok(path),
         // Without a cache, the file stays in the temporary folder.
         Err(_) => Ok(export.keep().join("baseline.json")),

@@ -47,11 +47,12 @@ gate_skip() {
 # slow for a key far into a large payload. When the first 4096 characters hold
 # no key, the gate reads the complete payload.
 #
-# A text without `g`, `i` and `t` starts no process. Else `tr` drops the quote
-# and escape characters, so `g''it commit` still goes on. A pattern
-# substitution of bash 3.2 takes minutes on a large payload, so the gate does
-# not use one. A JSON `\u` escape can hide a word, so such a payload always
-# goes on.
+# A text without `g`, `i` and `t` starts no process. An unquoted `git` with a
+# later `commit`, `push` or `$` passes directly. When quotes or backslashes
+# appear with `g`, `i` and `t`, `tr` drops the quote and escape characters, so
+# `g''it commit` still goes on. A pattern substitution of bash 3.2 takes
+# minutes on a large payload, so the gate does not use one. A JSON `\u` escape
+# can hide a word, so such a payload always goes on.
 KEY='"command"'
 TEXT="$INPUT"
 case "${INPUT:0:4096}" in
@@ -61,9 +62,15 @@ case "$INPUT" in
   *'\u'*) ;;
   *)
     case "$TEXT" in
+      *git*commit* | *git*push* | *git*'$'*) ;;
       *g*i*t*)
-        case "$(printf '%s' "$TEXT" | tr -d "'\"\\\\")" in
-          *git*commit* | *git*push* | *git*'$'*) ;;
+        case "$TEXT" in
+          *"'"* | *'\'*)
+            case "$(printf '%s' "$TEXT" | tr -d "'\"\\\\")" in
+              *git*commit* | *git*push* | *git*'$'*) ;;
+              *) gate_skip ;;
+            esac
+            ;;
           *) gate_skip ;;
         esac
         ;;
@@ -74,8 +81,8 @@ esac
 
 BIN="${CARGO_FALLOW_GATE_BIN:-}"
 if [ -z "$BIN" ]; then
-  if command -v cargo-fallow >/dev/null 2>&1; then
-    BIN="$(command -v cargo-fallow)"
+  if BIN="$(command -v cargo-fallow 2>/dev/null)"; then
+    :
   elif [ -x "${CARGO_HOME:-${HOME:-}/.cargo}/bin/cargo-fallow" ]; then
     BIN="${CARGO_HOME:-${HOME:-}/.cargo}/bin/cargo-fallow"
   fi
@@ -109,7 +116,7 @@ if [ "$VERSION" = "$PROBE" ]; then
 else
   BELOW=0
 fi
-if [ -n "$MIN_VERSION" ] && [ "$BELOW" -eq 0 ]; then
+if [ -n "$MIN_VERSION" ] && [ "$BELOW" -eq 0 ] && [ "$VERSION" != "$MIN_VERSION" ]; then
   LOWER="$(printf '%s\n%s\n' "$MIN_VERSION" "$VERSION" | sort -V | head -n 1)"
   [ "$LOWER" = "$MIN_VERSION" ] || BELOW=1
 fi
@@ -133,7 +140,9 @@ fi
 # runtime uses it when no Cargo.toml is above the session folder.
 MANIFEST=@@MANIFEST@@
 if [ -n "$MANIFEST" ]; then
-  INSTALL_ROOT="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd -P)" || INSTALL_ROOT=""
+  SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+  [ "$SCRIPT_DIR" = "${BASH_SOURCE[0]}" ] && SCRIPT_DIR="."
+  INSTALL_ROOT="$(CDPATH='' cd -- "$SCRIPT_DIR/../.." 2>/dev/null && pwd -P)" || INSTALL_ROOT=""
   if [ -n "$INSTALL_ROOT" ]; then
     export CARGO_FALLOW_GATE_MANIFEST="$INSTALL_ROOT/$MANIFEST"
   fi

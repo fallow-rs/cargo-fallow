@@ -55,17 +55,20 @@ For each shell command of the agent, the gate does these steps:
    counts only when it is in the same repository: in the work tree of the
    session, or in a linked worktree. The check runs `cargo metadata` in the
    folder, so a folder of another repository is not checked.
-3. It runs `cargo fallow check --fail-on-issues --offline` on the files that
+3. If no file changed since the base, the gate passes immediately. Otherwise
+   it runs `cargo fallow check --fail-on-issues --offline` on the files that
    changed since the base:
    - A commit compares with `HEAD`. Staged, unstaged and untracked changes
      count.
    - A push compares with the upstream of the branch, else with
      `origin/HEAD`, `origin/main`, `origin/master`, `main` or `master`. A push
      also runs the `file-growth` gate of `size` (`--base`).
-4. It runs the same check on the base commit, and leaves out each finding
-   that the base commit has. The result of the base commit stays as a cache
-   in the git folder (`.git/cargo-fallow-gate/`), so a retry after a block
-   runs one check. A commit cannot add a file there.
+4. If the work-tree check passes, the gate passes without checking the base
+   commit. If an enforced gate fails and no cached baseline exists for the base
+   commit, the gate runs the check on the base commit and leaves out each
+   finding that the base commit already has. The result of the base commit
+   stays as a cache in the git folder (`.git/cargo-fallow-gate/`), so a retry
+   after a block runs one check. A commit cannot add a file there.
 5. If an enforced gate fails, the hook blocks the command and exits 2.
    It prints the failed gates and the path of the report. It also prints
    one line for each finding that caused the block, up to 50 findings.
@@ -96,10 +99,10 @@ files in a checkout (`core.autocrlf=true`), add `*.sh text eol=lf` to
 `.gitattributes`. Then run `cargo fallow hooks install --target agent` again: it
 writes the script with LF line ends.
 
-On a workspace of about 1800 `.rs` files, a release build took 34 seconds for
-the first check of a commit (the base commit and the work tree), and 17
-seconds for a retry with the cache. The Claude Code handler has a timeout of
-300 seconds. A timeout keeps the commit open.
+On a workspace of about 1800 `.rs` files, a release build took 17 seconds for
+a clean commit (work tree only) or a retry with the cache, and 34 seconds for
+the first failing check of a commit (work tree and base commit). The Claude
+Code handler has a timeout of 300 seconds. A timeout keeps the commit open.
 
 ### Settings
 

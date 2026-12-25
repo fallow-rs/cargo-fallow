@@ -43,6 +43,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           components: rustfmt
+          cache: 'false'
       - run: cargo fmt --all -- --check
       - name: Check for uncommitted changes
         run: git diff --exit-code
@@ -334,10 +335,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          command: check
-          arguments: --all-features
+          tool: cargo-deny
+      - run: cargo deny check --all-features
 
   shear:
     name: Unused Dependencies

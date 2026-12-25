@@ -20,6 +20,9 @@ inputs:
   save-if:
     description: 'Save the cache only when this is "true". When empty, only pushes to main save, and every other run only restores.'
     default: ''
+  cache:
+    description: 'Restore and save the Rust build cache with Swatinem/rust-cache.'
+    default: 'true'
 
 runs:
   using: composite
@@ -52,7 +55,8 @@ runs:
     # Pull request runs restore the main cache and do not save. A pull request
     # cache only serves that one pull request, and many of them push the main
     # caches out of the repository cache quota.
-    - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
+    - if: ${{ inputs.cache == 'true' }}
+      uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
       with:
         key: ${{ inputs.cache-key }}
         shared-key: ${{ inputs.shared-key }}

@@ -20,7 +20,7 @@ use crate::parse::{Edition, ParseOutcome, with_parsed};
 use crate::source_set::{Failure, has_generated_marker, is_generated};
 use crate::structure::complexity::{Function, functions};
 use crate::structure::config::Mode;
-use crate::structure::dupes::tokens::{Token, is_test_item, test_lines, tokens};
+use crate::structure::dupes::tokens::{Token, is_test_item, tokens_and_test_lines};
 use crate::workspace::Workspace;
 use crate::workspace::parse_edition;
 
@@ -106,10 +106,7 @@ pub fn source_facts_of(
             .tokens
             .filter(|_| !skip_metrics)
             .map_or_default(|(mode, ignore_imports)| {
-                (
-                    tokens(file.syntax(), &index, mode, ignore_imports),
-                    test_lines(file.syntax(), &index),
-                )
+                tokens_and_test_lines(file.syntax(), &index, mode, ignore_imports)
             });
     let test_item = is_test_item(file.syntax());
     let (modules, module_folders) = declarations(file, edition);
@@ -328,17 +325,20 @@ impl<'a> LineIndex<'a> {
     pub fn position(&self, offset: TextSize) -> (u32, u32) {
         let offset = usize::from(offset);
         let line = self.starts.partition_point(|&start| start <= offset);
-        let start = self
-            .starts
-            .get(line.saturating_sub(1))
-            .copied()
-            .unwrap_or(0);
-        let column = if self
-            .ascii
-            .get(line.saturating_sub(1))
-            .copied()
-            .unwrap_or(false)
-        {
+        self.position_on_line(line.saturating_sub(1), offset)
+    }
+
+    /// A monotonic cursor for reading positions in non-decreasing offset order.
+    pub fn cursor(&self) -> LineCursor<'_> {
+        LineCursor {
+            index: self,
+            line: 0,
+        }
+    }
+
+    fn position_on_line(&self, line_index: usize, offset: usize) -> (u32, u32) {
+        let start = self.starts.get(line_index).copied().unwrap_or(0);
+        let column = if self.ascii.get(line_index).copied().unwrap_or(false) {
             offset.saturating_sub(start)
         } else {
             self.text
@@ -346,7 +346,7 @@ impl<'a> LineIndex<'a> {
                 .map_or(0, |part| part.chars().count())
         };
         (
-            u32::try_from(line).unwrap_or(u32::MAX),
+            u32::try_from(line_index + 1).unwrap_or(u32::MAX),
             u32::try_from(column + 1).unwrap_or(u32::MAX),
         )
     }
@@ -355,6 +355,31 @@ impl<'a> LineIndex<'a> {
     pub fn end_line(&self, end: TextSize) -> u32 {
         self.position(end.checked_sub(TextSize::from(1)).unwrap_or(end))
             .0
+    }
+}
+
+/// A cursor over a [`LineIndex`] that avoids binary searches on monotonic
+/// offsets.
+pub struct LineCursor<'a> {
+    index: &'a LineIndex<'a>,
+    line: usize,
+}
+
+impl LineCursor<'_> {
+    /// The line and the column of `offset`.
+    pub fn position(&mut self, offset: TextSize) -> (u32, u32) {
+        let offset = usize::from(offset);
+        let starts = &self.index.starts;
+        if offset < starts[self.line] {
+            self.line = starts
+                .partition_point(|&start| start <= offset)
+                .saturating_sub(1);
+        } else {
+            while self.line + 1 < starts.len() && starts[self.line + 1] <= offset {
+                self.line += 1;
+            }
+        }
+        self.index.position_on_line(self.line, offset)
     }
 }
 
@@ -455,6 +480,10 @@ mod tests {
         assert_eq!(index.position(TextSize::from(0)), (1, 1));
         assert_eq!(index.position(TextSize::from(5)), (2, 2));
         assert_eq!(index.end_line(TextSize::from(3)), 1);
+        let mut cursor = index.cursor();
+        assert_eq!(cursor.position(TextSize::from(5)), (2, 2));
+        assert_eq!(cursor.position(TextSize::from(0)), (1, 1));
+        assert_eq!(cursor.position(TextSize::from(1)), (1, 2));
     }
 
     /// Without the declarations in a macro call, the metrics leave out each

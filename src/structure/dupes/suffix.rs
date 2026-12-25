@@ -1,8 +1,11 @@
 //! The suffix array, the LCP array and the repeat intervals of a sequence.
 //!
-//! The suffix array uses prefix doubling with a counting sort, so it takes
-//! `O(n log n)` time. The LCP array uses the Kasai algorithm. The intervals
-//! come from one pass over the LCP array with a stack.
+//! The suffix array uses SA-IS (induced sorting), so it takes `O(n)` time.
+//! The LCP array uses the Kasai algorithm. The intervals come from one pass
+//! over the LCP array with a stack.
+
+/// Sentinel for an unfilled slot in the suffix array during induced sorting.
+const EMPTY: u32 = u32::MAX;
 
 /// The start of each suffix of `text`, in sorted order. Each value of `text`
 /// must be less than `alphabet`.
@@ -11,97 +14,222 @@ pub fn suffix_array(text: &[u32], alphabet: usize) -> Vec<u32> {
     if n == 0 {
         return Vec::new();
     }
-    let mut order: Vec<u32> = (0..to_u32(n)).collect();
-    counting_sort(&mut order, |i| text[i as usize] as usize, alphabet);
-    let mut rank: Vec<u32> = text.to_vec();
-    let mut next_rank = vec![0_u32; n];
-    let mut second: Vec<u32> = Vec::with_capacity(n);
-    let mut step = 1_usize;
-    loop {
-        // Sort by the second half: a suffix with no second half comes first.
-        second.clear();
-        second.extend((n.saturating_sub(step)..n).map(to_u32));
-        second.extend(
-            order
-                .iter()
-                .filter(|&&start| start as usize >= step)
-                .map(|&start| start - to_u32(step)),
-        );
-        let classes = rank.iter().copied().max().map_or(1, |max| max as usize + 1);
-        counting_sort_from(&second, &mut order, |i| rank[i as usize] as usize, classes);
-        let key = |i: u32| {
-            let i = i as usize;
-            let tail = rank.get(i + step).map_or(0, |value| value + 1);
-            (rank[i], tail)
-        };
-        next_rank[order[0] as usize] = 0;
-        for pair in order.windows(2) {
-            let previous = next_rank[pair[0] as usize];
-            next_rank[pair[1] as usize] = previous + u32::from(key(pair[0]) != key(pair[1]));
-        }
-        std::mem::swap(&mut rank, &mut next_rank);
-        if rank[order[n - 1] as usize] as usize == n - 1 || step >= n {
-            break;
-        }
-        step *= 2;
+    if n == 1 {
+        return vec![0];
     }
-    order
+    // Shift every symbol by 1 and append a unique minimum sentinel `0`, so
+    // suffix comparison matches slice comparison on `text`.
+    let mut padded = Vec::with_capacity(n + 1);
+    padded.extend(text.iter().map(|&value| value + 1));
+    padded.push(0);
+    let mut sa = sa_is(&padded, alphabet + 1);
+    // `sa[0]` is always `n` (the sentinel suffix); remove it in place.
+    sa.remove(0);
+    sa
+}
+
+/// Computes the suffix array of `s`, where `s` ends with a unique minimum
+/// sentinel `0` and every symbol is less than `alphabet`.
+fn sa_is(s: &[u32], alphabet: usize) -> Vec<u32> {
+    let n = s.len();
+    if n <= 2 {
+        return if n == 2 { vec![1, 0] } else { vec![0] };
+    }
+    let is_s = classify_s_types(s);
+    let sizes = bucket_sizes(s, alphabet);
+    let mut cursors = vec![0_u32; alphabet];
+    let mut sa = vec![EMPTY; n];
+
+    // Place all LMS suffixes at the ends of their buckets and induce the rest.
+    fill_tails(&sizes, &mut cursors);
+    let mut lms_count = 0_usize;
+    for (index, &symbol) in s.iter().enumerate().skip(1) {
+        if is_lms(&is_s, index) {
+            let bucket = symbol as usize;
+            cursors[bucket] -= 1;
+            sa[cursors[bucket] as usize] = to_u32(index);
+            lms_count += 1;
+        }
+    }
+    induce_sort(s, &mut sa, &is_s, &sizes, &mut cursors);
+
+    // Compact sorted LMS suffixes and assign names to LMS substrings.
+    let (reduced_s, reduced_alphabet) = name_lms(s, &is_s, &mut sa, lms_count);
+
+    // Sort the reduced string directly when all names are unique.
+    let reduced_sa = if reduced_alphabet == lms_count {
+        let mut order = vec![0_u32; lms_count];
+        for (index, &name) in reduced_s.iter().enumerate() {
+            order[name as usize] = to_u32(index);
+        }
+        order
+    } else {
+        sa_is(&reduced_s, reduced_alphabet)
+    };
+
+    // Map sorted LMS suffixes back to `s` and run the final induction.
+    let lms_positions: Vec<u32> = (1..n)
+        .filter(|&index| is_lms(&is_s, index))
+        .map(to_u32)
+        .collect();
+    sa.fill(EMPTY);
+    fill_tails(&sizes, &mut cursors);
+    for &lms_index in reduced_sa.iter().rev() {
+        let pos = lms_positions[lms_index as usize];
+        let bucket = s[pos as usize] as usize;
+        cursors[bucket] -= 1;
+        sa[cursors[bucket] as usize] = pos;
+    }
+    induce_sort(s, &mut sa, &is_s, &sizes, &mut cursors);
+    sa
+}
+
+/// Classifies each position of `s` as S-type (`true`) or L-type (`false`).
+fn classify_s_types(s: &[u32]) -> Vec<bool> {
+    let n = s.len();
+    let mut is_s = vec![false; n];
+    is_s[n - 1] = true;
+    for index in (0..n - 1).rev() {
+        is_s[index] = s[index] < s[index + 1] || (s[index] == s[index + 1] && is_s[index + 1]);
+    }
+    is_s
+}
+
+/// True when `index` is a left-most S-type position.
+fn is_lms(is_s: &[bool], index: usize) -> bool {
+    index > 0 && is_s[index] && !is_s[index - 1]
+}
+
+fn bucket_sizes(s: &[u32], alphabet: usize) -> Vec<u32> {
+    let mut sizes = vec![0_u32; alphabet];
+    for &symbol in s {
+        sizes[symbol as usize] += 1;
+    }
+    sizes
+}
+
+fn fill_heads(sizes: &[u32], cursors: &mut [u32]) {
+    let mut offset = 0_u32;
+    for (cursor, &size) in cursors.iter_mut().zip(sizes) {
+        *cursor = offset;
+        offset += size;
+    }
+}
+
+fn fill_tails(sizes: &[u32], cursors: &mut [u32]) {
+    let mut offset = 0_u32;
+    for (cursor, &size) in cursors.iter_mut().zip(sizes) {
+        offset += size;
+        *cursor = offset;
+    }
+}
+
+/// Induces L-type suffixes left-to-right, then S-type suffixes right-to-left.
+fn induce_sort(s: &[u32], sa: &mut [u32], is_s: &[bool], sizes: &[u32], cursors: &mut [u32]) {
+    let n = s.len();
+    fill_heads(sizes, cursors);
+    for index in 0..n {
+        let pos = sa[index];
+        if pos != EMPTY && pos > 0 {
+            let prev = pos as usize - 1;
+            if !is_s[prev] {
+                let bucket = s[prev] as usize;
+                sa[cursors[bucket] as usize] = to_u32(prev);
+                cursors[bucket] += 1;
+            }
+        }
+    }
+    fill_tails(sizes, cursors);
+    for index in (0..n).rev() {
+        let pos = sa[index];
+        if pos != EMPTY && pos > 0 {
+            let prev = pos as usize - 1;
+            if is_s[prev] {
+                let bucket = s[prev] as usize;
+                cursors[bucket] -= 1;
+                sa[cursors[bucket] as usize] = to_u32(prev);
+            }
+        }
+    }
+}
+
+/// True when the LMS substrings starting at `a` and `b` are identical.
+fn lms_equal(s: &[u32], is_s: &[bool], a: usize, b: usize) -> bool {
+    let n = s.len();
+    let mut offset = 0_usize;
+    while a + offset < n && b + offset < n {
+        if s[a + offset] != s[b + offset] || is_s[a + offset] != is_s[b + offset] {
+            return false;
+        }
+        if offset > 0 && (is_lms(is_s, a + offset) || is_lms(is_s, b + offset)) {
+            return is_lms(is_s, a + offset) && is_lms(is_s, b + offset);
+        }
+        offset += 1;
+    }
+    false
+}
+
+/// Compacts sorted LMS positions into `sa[..lms_count]` and builds the reduced
+/// string of LMS substring names in text order.
+fn name_lms(s: &[u32], is_s: &[bool], sa: &mut [u32], lms_count: usize) -> (Vec<u32>, usize) {
+    let n = s.len();
+    let mut write = 0_usize;
+    for read in 0..n {
+        let pos = sa[read];
+        if is_lms(is_s, pos as usize) {
+            sa[write] = pos;
+            write += 1;
+        }
+    }
+    sa[lms_count..].fill(EMPTY);
+    let mut name = 0_u32;
+    let mut prev = sa[0] as usize;
+    sa[lms_count + (prev / 2)] = 0;
+    for index in 1..lms_count {
+        let curr = sa[index] as usize;
+        if !lms_equal(s, is_s, prev, curr) {
+            name += 1;
+        }
+        sa[lms_count + (curr / 2)] = name;
+        prev = curr;
+    }
+    let mut reduced_s = Vec::with_capacity(lms_count);
+    for &entry in &sa[lms_count..] {
+        if entry != EMPTY {
+            reduced_s.push(entry);
+        }
+    }
+    (reduced_s, name as usize + 1)
 }
 
 fn to_u32(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-fn counting_sort(items: &mut Vec<u32>, key: impl Fn(u32) -> usize, classes: usize) {
-    let input = std::mem::take(items);
-    *items = vec![0; input.len()];
-    counting_sort_from(&input, items, key, classes);
-}
-
-/// Sorts `input` by `key` into `output`, stable.
-fn counting_sort_from(
-    input: &[u32],
-    output: &mut [u32],
-    key: impl Fn(u32) -> usize,
-    classes: usize,
-) {
-    let mut counts = vec![0_usize; classes + 1];
-    for &item in input {
-        counts[key(item) + 1] += 1;
-    }
-    for index in 1..counts.len() {
-        counts[index] += counts[index - 1];
-    }
-    for &item in input {
-        let slot = &mut counts[key(item)];
-        output[*slot] = item;
-        *slot += 1;
-    }
-}
-
 /// The LCP array: `lcp[i]` is the length of the common prefix of the suffixes
 /// at `order[i - 1]` and `order[i]`. `lcp[0]` is 0.
 pub fn lcp_array(text: &[u32], order: &[u32]) -> Vec<u32> {
     let n = text.len();
-    let mut rank = vec![0_usize; n];
+    let mut rank = vec![0_u32; n];
     for (index, &start) in order.iter().enumerate() {
-        rank[start as usize] = index;
+        rank[start as usize] = to_u32(index);
     }
     let mut lcp = vec![0_u32; n];
     let mut common = 0_usize;
     for start in 0..n {
-        if rank[start] == 0 {
+        let pos = rank[start] as usize;
+        if pos == 0 {
             common = 0;
             continue;
         }
-        let other = order[rank[start] - 1] as usize;
+        let other = order[pos - 1] as usize;
         while start + common < n
             && other + common < n
             && text[start + common] == text[other + common]
         {
             common += 1;
         }
-        lcp[rank[start]] = to_u32(common);
+        lcp[pos] = to_u32(common);
         common = common.saturating_sub(1);
     }
     lcp
@@ -180,18 +308,37 @@ mod tests {
 
     #[test]
     fn suffix_array_matches_a_plain_sort() {
-        let cases: [&[u32]; 5] = [
+        let cases: [&[u32]; 8] = [
+            &[],
+            &[0],
+            &[1, 0],
             &[1, 0, 2, 1, 0, 2, 1, 0],
             &[0, 0, 0, 0, 0],
             &[3, 2, 1, 0],
-            &[1],
+            &[0, 1, 2, 3, 4],
             &[2, 1, 2, 1, 2, 1, 3, 2, 1, 2, 1, 0],
         ];
         for text in cases {
-            assert_eq!(suffix_array(text, 4), naive(text), "{text:?}");
+            assert_eq!(suffix_array(text, 5), naive(text), "{text:?}");
         }
         let long: Vec<u32> = (0..500).map(|i| (i * 7 + i / 13) % 5).collect();
         assert_eq!(suffix_array(&long, 5), naive(&long));
+        // Deterministic pseudo-random sequences across alphabet sizes and lengths.
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        for (len, alphabet) in [(17, 2), (64, 3), (200, 4), (350, 16), (400, 100)] {
+            let mut text = Vec::with_capacity(len);
+            for _ in 0..len {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
+                text.push(((state >> 32) as u32) % alphabet);
+            }
+            assert_eq!(
+                suffix_array(&text, alphabet as usize),
+                naive(&text),
+                "len={len} alphabet={alphabet}"
+            );
+        }
     }
 
     #[test]

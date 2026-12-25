@@ -28,7 +28,7 @@ use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
 use crate::source_set::{has_generated_marker, is_generated};
 use crate::structure::config;
-use crate::structure::git::{self, Change, Changes};
+use crate::structure::git::{self, Change, Changes, MissingSpec};
 use crate::structure::report::{Action, Report, plural, shared_actions};
 use crate::structure::source::{Loaded, Skipped, count_lines};
 use crate::workspace::Workspace;
@@ -286,9 +286,9 @@ fn shared_findings(report: &Report<Summary, Finding>) -> Vec<shared::Finding> {
         .collect()
 }
 
-/// The growth findings and the number of checked changes. The rule reads an
-/// old blob only for a file over the limit, because a partial clone fetches
-/// each missing blob over the network.
+/// The growth findings and the number of checked changes. The rule reads old
+/// blobs only for files over the limit, because a partial clone fetches each
+/// missing blob over the network.
 fn growth(
     root: &std::path::Path,
     changes: &Changes,
@@ -300,18 +300,35 @@ fn growth(
         .filter(|change| is_checked_path(&change.path))
         .filter(|change| !matches_prefix(&change.path, &settings.exclude))
         .collect();
-    let mut findings: Vec<Finding> = Vec::new();
-    for change in &checked {
-        let Some(text) = git::blob(root, &change.new_spec)? else {
+    let new_specs: Vec<&str> = checked
+        .iter()
+        .map(|change| change.new_spec.as_str())
+        .collect();
+    let new_blobs = git::blobs(root, &new_specs, MissingSpec::Verify)?;
+
+    let mut candidates: Vec<(&Change, u32)> = Vec::new();
+    for (&change, text) in checked.iter().zip(new_blobs) {
+        let Some(text) = text else {
             continue;
         };
         let lines = count_lines(&text);
         if lines <= settings.max_file_lines || is_generated(&text) || has_generated_marker(&text) {
             continue;
         }
+        candidates.push((change, lines));
+    }
+
+    let old_specs: Vec<&str> = candidates
+        .iter()
+        .flat_map(|(change, _)| change.old_specs.iter().map(String::as_str))
+        .collect();
+    let mut old_blobs = git::blobs(root, &old_specs, MissingSpec::Skip)?.into_iter();
+
+    let mut findings: Vec<Finding> = Vec::new();
+    for (change, lines) in candidates {
         let mut previous: Option<u32> = None;
-        for spec in &change.old_specs {
-            if let Some(old) = git::blob(root, spec)? {
+        for _ in &change.old_specs {
+            if let Some(old) = old_blobs.next().flatten() {
                 previous = previous.max(Some(count_lines(&old)));
             }
         }

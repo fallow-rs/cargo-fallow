@@ -10,7 +10,7 @@ This skill runs `docs/release-procedure.md` from the first check to the
 Marketplace check. The procedure is canonical. When this skill and the
 procedure disagree, follow the procedure and update this skill.
 
-release-contract: de9b211f611078a05f51db5d9a798e5421c8a2bcf5c2b8c4f41861b514c97a1f
+release-contract: 162a02a14126c1e099cdf385f00b229275f2c6fb71d6c17e415043186d825902
 
 `.github/scripts/release-skill.test.mjs` fails when a contract file changes
 and this pin stays the same. Read the change, update the steps below, then
@@ -43,8 +43,10 @@ count and a push run of `CI` has only two jobs. Step 8 of the
 procedure gives the fix for each cause of a failed `Corpus` run. The last command
 lists the fragments of the release. At least one fragment must exist, except
 in a resume: `Cargo.toml` already has the new version, `CHANGELOG.md` has its
-section, and the tag is absent. Then skip step 2, and in step 4 use the
-recovery for a commit that landed on top of the release commit.
+section, and the tag is absent. Then skip step 2. Check crates.io first: if
+`$VERSION` is already published from another commit, release a new version.
+Otherwise, in step 4 use the recovery for a commit that landed on top of the
+release commit.
 
 Done when: each check passes.
 

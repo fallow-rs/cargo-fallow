@@ -123,7 +123,9 @@ session and pull request that can merge to `main`, also auto-merge.
    ```
 
    Right after the merge, make sure that `origin/main` is the merge commit.
-   When another commit landed on top of it, the release cannot start:
+   When another commit landed on top of it, the release cannot start. If
+   `X.Y.Z` is already on crates.io from an earlier commit, release a new
+   version instead. Otherwise:
    - If the new commits add no fragment to `changelog.d/`, merge an empty
      commit with the same subject through a new pull request
      (`git commit --allow-empty -S -s -m "chore: release vX.Y.Z"`). Use a
@@ -226,7 +228,10 @@ Add `--check-only` first to run each check and change nothing. The script:
 6. runs `gh release create --verify-tag` with the title, the notes file and
    the assets.
 
-If the workflow fails, repair it and run it again. No tag is used yet. If the
+If the workflow fails before `publish-crate` succeeds, repair it and run it
+again. No tag is used yet. If `publish-crate` already published `X.Y.Z`, only
+a rerun on the same commit can succeed. If a fix needs a new commit, release a
+new version. If the
 release creation fails after the tag push, keep the signed tag. Remove only an
 incomplete draft, then run `gh release create` again with the same values.
 Never move or create the signed tag again.

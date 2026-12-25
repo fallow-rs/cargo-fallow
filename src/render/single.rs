@@ -16,7 +16,7 @@ fn human(single: &Single) -> String {
     match &single.part.body {
         Body::Parse => render::parse_human(&single.gates()),
         Body::Legacy(legacy) => legacy.human.clone(),
-        Body::Files(_) => {
+        _ => {
             let mut text = String::new();
             if let Some(changed) = &single.policy.changed_since {
                 text.push_str(&render::human::changed_line(changed));
@@ -47,7 +47,7 @@ fn human(single: &Single) -> String {
 fn sarif(single: &Single) -> Value {
     match &single.part.body {
         Body::Legacy(legacy) => legacy.sarif.clone(),
-        Body::Parse | Body::Files(_) => {
+        _ => {
             let mut log = render::part::log(&single.part, &single.policy.levels);
             if let Some((_, gate)) = &single.policy.baseline
                 && let Some(note) = Note::of_gate(RustGateName::StaleBaseline, gate)

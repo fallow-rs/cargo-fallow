@@ -38,10 +38,9 @@ use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity
 use crate::gates::RustGateName as Gate;
 use crate::render::Progress;
 use crate::scope::Scope;
-use crate::section::{Facts, Section, to_value};
+use crate::section::{Checked, Facts, Section};
 use crate::structure::CommonArgs;
-use crate::structure::report::{Action, Report, count_gate, gates_text, plural, shared_actions};
-use crate::structure::sarif;
+use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
 use crate::workspace;
 
 /// The rule of a removal: `removed`, `crate-removed` or `feature-removed`.
@@ -259,7 +258,7 @@ pub fn run(args: &ApiArgs) -> Result<crate::part::Single, CliError> {
             findings,
             scope.enforces(args.fail_on_issues),
             &scope,
-        )?,
+        ),
     )
 }
 
@@ -282,7 +281,7 @@ fn section(
     findings: Vec<Finding>,
     enforced: bool,
     scope: &Scope,
-) -> Result<crate::section::Checked<crate::section::Legacy>, CliError> {
+) -> Checked<Report<Summary, Finding>> {
     let mut report = Report::new("api", summary, findings);
     let counted = report
         .findings
@@ -293,18 +292,16 @@ fn section(
         .gate_outcomes
         .insert(Gate::ApiRemovals, count_gate(counted, enforced));
     let findings = shared_findings(&report);
-    Ok(crate::section::Checked {
-        report: crate::section::Legacy {
-            human: human(&report),
-            json: to_value(&report)?,
-            sarif: sarif_log(&findings, &report),
-        },
+    let facts = Facts::new(report.kind, report.total_issues);
+    let gates = report.gate_outcomes.clone();
+    Checked {
+        report,
         section: Section {
             findings,
-            facts: Facts::new(report.kind, report.total_issues),
-            gates: report.gate_outcomes,
+            facts,
+            gates,
         },
-    })
+    }
 }
 
 /// The findings between two surfaces, sorted by crate, change and path.
@@ -576,7 +573,8 @@ fn shared_findings(report: &Report<Summary, Finding>) -> Vec<shared::Finding> {
         .collect()
 }
 
-fn human(report: &Report<Summary, Finding>) -> String {
+/// The human body of the `api` report without its gate block.
+pub fn human_body(report: &Report<Summary, Finding>) -> String {
     let summary = &report.summary;
     let short: String = summary.merge_base.chars().take(12).collect();
     let mut text = format!(
@@ -613,12 +611,12 @@ fn human(report: &Report<Summary, Finding>) -> String {
             );
         }
     }
-    text.push_str(&gates_text(&report.gate_outcomes));
     text
 }
 
-fn sarif_log(findings: &[shared::Finding], report: &Report<Summary, Finding>) -> serde_json::Value {
-    let rules = BTreeMap::from([
+/// The SARIF rule descriptions of the `api` check.
+pub fn sarif_rules() -> BTreeMap<String, String> {
+    BTreeMap::from([
         (
             REMOVAL_RULE.to_owned(),
             "A published library removed a public path, the crate or a feature.".to_owned(),
@@ -627,8 +625,7 @@ fn sarif_log(findings: &[shared::Finding], report: &Report<Summary, Finding>) ->
             CHANGE_RULE.to_owned(),
             "The header of a public item of a published library changed.".to_owned(),
         ),
-    ]);
-    sarif::log(&rules, findings, &report.gate_outcomes)
+    ])
 }
 
 #[cfg(test)]

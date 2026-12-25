@@ -6,6 +6,7 @@ use fallow_report_protocol::GateOutcome;
 use fallow_report_protocol::exit_code::{EXIT_GATE_FAILED, EXIT_OK};
 use serde_json::{Value, json};
 
+use crate::api;
 use crate::error::CliError;
 use crate::files;
 use crate::gates::RustGateName;
@@ -23,6 +24,8 @@ pub enum Body {
     Legacy(Legacy),
     /// The report of `files`.
     Files(Report<files::Summary, files::Finding>),
+    /// The report of `api`.
+    Api(Report<api::Summary, api::Finding>),
 }
 
 impl From<Legacy> for Body {
@@ -34,6 +37,12 @@ impl From<Legacy> for Body {
 impl From<Report<files::Summary, files::Finding>> for Body {
     fn from(report: Report<files::Summary, files::Finding>) -> Self {
         Self::Files(report)
+    }
+}
+
+impl From<Report<api::Summary, api::Finding>> for Body {
+    fn from(report: Report<api::Summary, api::Finding>) -> Self {
+        Self::Api(report)
     }
 }
 
@@ -65,6 +74,7 @@ impl Part {
             Body::Parse => return Ok(Value::Null),
             Body::Legacy(legacy) => return Ok(legacy.json.clone()),
             Body::Files(report) => to_value(report)?,
+            Body::Api(report) => to_value(report)?,
         };
         if let Some(meta) = meta {
             insert(&mut value, "_meta", meta.clone());

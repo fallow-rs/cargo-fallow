@@ -79,7 +79,11 @@ impl Row {
             level,
             message: finding.message.clone(),
             place: Some(Place::filled(&finding.location)),
-            related: finding.related_locations.iter().map(Place::filled).collect(),
+            related: finding
+                .related_locations
+                .iter()
+                .map(Place::filled)
+                .collect(),
             mutant_id: None,
         }
     }
@@ -122,8 +126,8 @@ impl Note {
 /// A typed SARIF log before serialization to JSON.
 #[derive(Debug, Clone)]
 pub struct Log {
-    /// Used rules, keyed by rule id with their short descriptions.
-    pub rules: BTreeMap<String, String>,
+    /// The id and the short description of each used rule, in output order.
+    pub rules: Vec<(String, String)>,
     /// The result rows.
     pub rows: Vec<Row>,
     /// Tool execution notifications.
@@ -231,7 +235,7 @@ fn location(place: &Place) -> Value {
 /// The typed SARIF log of the gates of a `check` run. Each file of a failed
 /// gate is a result.
 pub fn gate_rows(gates: &BTreeMap<RustGateName, GateOutcome>) -> Log {
-    let mut rules = BTreeMap::new();
+    let mut rules = Vec::new();
     let mut rows = Vec::new();
     let mut notes = Vec::new();
     for (name, outcome) in gates {
@@ -242,10 +246,7 @@ pub fn gate_rows(gates: &BTreeMap<RustGateName, GateOutcome>) -> Log {
             notes.push(note);
         }
         if !outcome.files.is_empty() {
-            rules.insert(
-                name.as_str().to_owned(),
-                rule_description(*name).to_owned(),
-            );
+            rules.push((name.as_str().to_owned(), rule_description(*name).to_owned()));
         }
         for file in &outcome.files {
             rows.push(Row {

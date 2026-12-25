@@ -1,6 +1,6 @@
 //! Per-check human body and SARIF rendering for [`crate::part::Part`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use serde_json::Value;
@@ -22,15 +22,17 @@ pub fn human_body(part: &Part) -> String {
         Body::Files(report) => with_stale(crate::files::human_body(report), &part.policy),
         Body::Api(report) => with_stale(crate::api::human_body(report), &part.policy),
         Body::Size(report) => with_stale(crate::structure::size::human_body(report), &part.policy),
-        Body::Complexity(report) => {
-            with_stale(crate::structure::complexity::human_body(report), &part.policy)
-        }
+        Body::Complexity(report) => with_stale(
+            crate::structure::complexity::human_body(report),
+            &part.policy,
+        ),
         Body::Dupes(report) => {
             with_stale(crate::structure::dupes::human_body(report), &part.policy)
         }
-        Body::Boundaries(report) => {
-            with_stale(crate::structure::boundaries::human_body(report), &part.policy)
-        }
+        Body::Boundaries(report) => with_stale(
+            crate::structure::boundaries::human_body(report),
+            &part.policy,
+        ),
     }
 }
 
@@ -64,11 +66,13 @@ pub fn log(part: &Part, levels: &Rules) -> Log {
             of_findings(&crate::structure::complexity::sarif_rules(), part, levels)
         }
         Body::Dupes(_) => of_findings(&crate::structure::dupes::sarif_rules(), part, levels),
-        Body::Boundaries(report) => {
-            of_findings(&crate::structure::boundaries::sarif_rules(report), part, levels)
-        }
+        Body::Boundaries(report) => of_findings(
+            &crate::structure::boundaries::sarif_rules(report),
+            part,
+            levels,
+        ),
         Body::Legacy(_) => Log {
-            rules: BTreeMap::new(),
+            rules: Vec::new(),
             rows: Vec::new(),
             notes: Vec::new(),
             successful: true,
@@ -85,24 +89,21 @@ pub fn sarif(part: &Part, levels: &Rules) -> Value {
 }
 
 /// Builds a typed SARIF log from `part.section.findings` and `part.section.gates`.
-pub(super) fn of_findings(
-    rules: &BTreeMap<String, String>,
-    part: &Part,
-    levels: &Rules,
-) -> Log {
+pub(super) fn of_findings(rules: &BTreeMap<String, String>, part: &Part, levels: &Rules) -> Log {
     let rows: Vec<Row> = part
         .section
         .findings
         .iter()
         .map(|finding| Row::of_finding(finding, levels))
         .collect();
-    let mut used = BTreeMap::new();
-    for row in &rows {
-        if let Some((id, text)) = rules.get_key_value(&row.rule) {
-            used.insert(id.clone(), text.clone());
-        } else if row.rule == STALE_RULE {
-            used.insert(STALE_RULE.to_owned(), STALE_DESCRIPTION.to_owned());
-        }
+    let used_ids: BTreeSet<&str> = rows.iter().map(|row| row.rule.as_str()).collect();
+    let mut used: Vec<(String, String)> = rules
+        .iter()
+        .filter(|(id, _)| used_ids.contains(id.as_str()))
+        .map(|(id, text)| (id.clone(), text.clone()))
+        .collect();
+    if used_ids.contains(STALE_RULE) {
+        used.push((STALE_RULE.to_owned(), STALE_DESCRIPTION.to_owned()));
     }
     let notes: Vec<Note> = part
         .section

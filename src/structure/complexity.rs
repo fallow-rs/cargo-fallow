@@ -37,12 +37,11 @@ use crate::finding::{self as shared, Category, Draft, Impact, Location};
 use crate::gates::RustGateName as Gate;
 use crate::render::Progress;
 use crate::scope::Scope;
-use crate::section::{Detail, Facts, Section, to_value};
+use crate::section::{Checked, Detail, Facts, Section};
 use crate::structure::ComplexityArgs;
 use crate::structure::config::{self, CyclomaticPolicy, matches_prefix};
 use crate::structure::crap::{self, Coverage, CoverageSource, CrapFields, Score};
-use crate::structure::report::{Action, Report, count_gate, gates_text, plural, shared_actions};
-use crate::structure::sarif;
+use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
 use crate::structure::source::{self, LineIndex, Loaded, Needs, Skipped, is_space_or_comment};
 use crate::workspace;
 
@@ -651,7 +650,7 @@ pub fn run(args: &ComplexityArgs) -> Result<crate::part::Single, CliError> {
             scope.enforces(args.fail_on_complexity),
             &scope,
             coverage.as_ref(),
-        )?,
+        ),
     )
 }
 
@@ -664,7 +663,7 @@ pub fn section(
     enforced: bool,
     scope: &Scope,
     coverage: Option<&Coverage>,
-) -> Result<crate::section::Checked<crate::section::Legacy>, CliError> {
+) -> Checked<Report<Summary, Finding>> {
     let mut tally = Tally::default();
     for file in loaded
         .files
@@ -720,25 +719,23 @@ pub fn section(
         .iter()
         .map(|finding| finding.cognitive)
         .max();
-    Ok(crate::section::Checked {
-        report: crate::section::Legacy {
-            human: human(&report),
-            json: to_value(&report)?,
-            sarif: sarif_log(&findings, &report),
+    let facts = Facts {
+        detail: Detail::Complexity {
+            crap_limit: report.summary.max_crap,
+            worst_cyclomatic,
+            worst_cognitive,
         },
+        ..Facts::new(report.kind, report.total_issues)
+    };
+    let gates = report.gate_outcomes.clone();
+    Checked {
+        report,
         section: Section {
             findings,
-            facts: Facts {
-                detail: Detail::Complexity {
-                    crap_limit: report.summary.max_crap,
-                    worst_cyclomatic,
-                    worst_cognitive,
-                },
-                ..Facts::new(report.kind, report.total_issues)
-            },
-            gates: report.gate_outcomes,
+            facts,
+            gates,
         },
-    })
+    }
 }
 
 /// The findings of `section`, with the counts of its summary.
@@ -986,7 +983,8 @@ fn standard_note(finding: &Finding) -> String {
         .map_or_else(String::new, |standard| format!(" (standard {standard})"))
 }
 
-fn human(report: &Report<Summary, Finding>) -> String {
+/// The human body of the `complexity` report without its gate block.
+pub fn human_body(report: &Report<Summary, Finding>) -> String {
     let summary = &report.summary;
     let mut text = format!(
         "cargo fallow complexity: {} {}, {} {}, limits cyclomatic {} and cognitive {}",
@@ -1043,7 +1041,6 @@ fn human(report: &Report<Summary, Finding>) -> String {
     for path in summary.stale_files.iter().flatten() {
         let _ = writeln!(text, "  stale coverage data: {path}");
     }
-    text.push_str(&gates_text(&report.gate_outcomes));
     text
 }
 
@@ -1055,8 +1052,9 @@ const fn severity_label(severity: Severity) -> &'static str {
     }
 }
 
-fn sarif_log(findings: &[shared::Finding], report: &Report<Summary, Finding>) -> serde_json::Value {
-    let rules = BTreeMap::from([
+/// The SARIF rule descriptions of the `complexity` check.
+pub fn sarif_rules() -> BTreeMap<String, String> {
+    BTreeMap::from([
         (
             RULE.to_owned(),
             "A function is over the cyclomatic or the cognitive complexity limit.".to_owned(),
@@ -1066,8 +1064,7 @@ fn sarif_log(findings: &[shared::Finding], report: &Report<Summary, Finding>) ->
             "A function is at or over the CRAP limit: high complexity with low test coverage."
                 .to_owned(),
         ),
-    ]);
-    sarif::log(&rules, findings, &report.gate_outcomes)
+    ])
 }
 
 #[cfg(test)]

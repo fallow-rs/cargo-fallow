@@ -321,7 +321,7 @@ struct SourcePart {
     /// The file scores, when a flag asks for them.
     file_scores: Option<Vec<crate::hotspots::FileScore>>,
     size: Option<Checked<Report<size::Summary, size::Finding>>>,
-    complexity: Option<Checked<Legacy>>,
+    complexity: Option<Checked<Report<complexity::Summary, complexity::Finding>>>,
     dupes: Option<Checked<Legacy>>,
     metrics: Metrics,
 }
@@ -808,7 +808,7 @@ fn source_checks(
             enforced,
             scope,
             coverage.as_ref(),
-        )?);
+        ));
     }
     if let Some(dupes) = &settings.dupes {
         let gates = dupes::Enforce {

@@ -13,6 +13,7 @@ use crate::gates::RustGateName;
 use crate::policy::{self, CheckPolicy, RunPolicy};
 use crate::scope::Scope;
 use crate::section::{Checked, Legacy, Section, to_value};
+use crate::structure::complexity;
 use crate::structure::report::Report;
 use crate::structure::size;
 
@@ -29,6 +30,8 @@ pub enum Body {
     Api(Report<api::Summary, api::Finding>),
     /// The report of `size`.
     Size(Report<size::Summary, size::Finding>),
+    /// The report of `complexity`.
+    Complexity(Report<complexity::Summary, complexity::Finding>),
 }
 
 impl From<Legacy> for Body {
@@ -52,6 +55,12 @@ impl From<Report<api::Summary, api::Finding>> for Body {
 impl From<Report<size::Summary, size::Finding>> for Body {
     fn from(report: Report<size::Summary, size::Finding>) -> Self {
         Self::Size(report)
+    }
+}
+
+impl From<Report<complexity::Summary, complexity::Finding>> for Body {
+    fn from(report: Report<complexity::Summary, complexity::Finding>) -> Self {
+        Self::Complexity(report)
     }
 }
 
@@ -85,6 +94,7 @@ impl Part {
             Body::Files(report) => to_value(report)?,
             Body::Api(report) => to_value(report)?,
             Body::Size(report) => to_value(report)?,
+            Body::Complexity(report) => to_value(report)?,
         };
         if let Some(meta) = meta {
             insert(&mut value, "_meta", meta.clone());

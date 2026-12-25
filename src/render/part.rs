@@ -22,6 +22,9 @@ pub fn human_body(part: &Part) -> String {
         Body::Files(report) => with_stale(crate::files::human_body(report), &part.policy),
         Body::Api(report) => with_stale(crate::api::human_body(report), &part.policy),
         Body::Size(report) => with_stale(crate::structure::size::human_body(report), &part.policy),
+        Body::Complexity(report) => {
+            with_stale(crate::structure::complexity::human_body(report), &part.policy)
+        }
     }
 }
 
@@ -51,6 +54,9 @@ pub fn log(part: &Part, levels: &Rules) -> Log {
         Body::Files(_) => of_findings(&crate::files::sarif_rules(), part, levels),
         Body::Api(_) => of_findings(&crate::api::sarif_rules(), part, levels),
         Body::Size(_) => of_findings(&crate::structure::size::sarif_rules(), part, levels),
+        Body::Complexity(_) => {
+            of_findings(&crate::structure::complexity::sarif_rules(), part, levels)
+        }
         Body::Legacy(_) => Log {
             rules: BTreeMap::new(),
             rows: Vec::new(),

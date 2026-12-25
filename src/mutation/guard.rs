@@ -1182,10 +1182,10 @@ mod tests {
         let Ok(mut orphan) = new_command(&program).arg("47.3129").spawn() else {
             panic!("the copy starts");
         };
-        let Ok(mut holder) = new_command("sh").args(["-c", "sleep 30"]).spawn() else {
+        let Ok(mut holder) = new_command("sleep").arg("30").spawn() else {
             let _ = orphan.kill();
             let _ = orphan.wait();
-            panic!("sh must start");
+            panic!("sleep must start");
         };
         let guard = Guard::with_probe(LIMITS, FakeProbe::new(0, Ok(0), 80));
         guard.set_run_folder(&folder);

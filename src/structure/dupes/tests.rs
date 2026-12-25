@@ -178,17 +178,39 @@ fn skip_local_drops_a_group_in_one_folder() {
 
 #[test]
 fn merged_ranges_join_overlaps_and_touching_lines_only_on_request() {
-    let mut ranges = Vec::new();
-    insert_merged(&mut ranges, 1, 3, false);
-    insert_merged(&mut ranges, 4, 6, false);
-    assert_eq!(ranges, vec![(1, 3), (4, 6)]);
-    insert_merged(&mut ranges, 2, 5, false);
-    assert_eq!(ranges, vec![(1, 6)]);
-    let mut lines = vec![(1, 3)];
-    insert_merged(&mut lines, 4, 6, true);
-    assert_eq!(lines, vec![(1, 6)]);
-    assert!(contains(&lines, 2, 6));
-    assert!(!contains(&lines, 2, 7));
+    let mut ranges = RangeSet::default();
+    ranges.insert(1, 3, false);
+    ranges.insert(4, 6, false);
+    assert_eq!(
+        ranges
+            .ranges
+            .iter()
+            .map(|(&a, &b)| (a, b))
+            .collect::<Vec<_>>(),
+        vec![(1, 3), (4, 6)]
+    );
+    ranges.insert(2, 5, false);
+    assert_eq!(
+        ranges
+            .ranges
+            .iter()
+            .map(|(&a, &b)| (a, b))
+            .collect::<Vec<_>>(),
+        vec![(1, 6)]
+    );
+    let mut lines = RangeSet::default();
+    lines.insert(1, 3, true);
+    lines.insert(4, 6, true);
+    assert_eq!(
+        lines
+            .ranges
+            .iter()
+            .map(|(&a, &b)| (a, b))
+            .collect::<Vec<_>>(),
+        vec![(1, 6)]
+    );
+    assert!(lines.contains(2, 6));
+    assert!(!lines.contains(2, 7));
 }
 
 /// A data table: one long run of the same two tokens, `1` and `,`.

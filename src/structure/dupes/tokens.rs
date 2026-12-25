@@ -15,11 +15,14 @@
 //! Keywords and punctuation are never blinded.
 
 use ra_ap_syntax::{NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, WalkEvent};
-use xxhash_rust::xxh3::xxh3_64;
+use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
 use crate::attrs::{AttrClass, attributes_of};
 use crate::structure::config::Mode;
-use crate::structure::source::{LineIndex, is_space_or_comment};
+use crate::structure::source::{LineCursor, LineIndex, is_space_or_comment};
+
+/// Bit 31 of `column_and_test` marks a token inside a test item.
+const TEST_BIT: u32 = 1 << 31;
 
 /// One token of the stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,14 +31,52 @@ pub struct Token {
     pub hash: u64,
     /// The first line. It starts at 1.
     pub line: u32,
-    /// The first column. It starts at 1.
-    pub column: u32,
+    /// The first column (bits 0..31, starting at 1) and the test flag (bit 31).
+    column_and_test: u32,
     /// The last line.
     pub end_line: u32,
     /// The column after the last character.
     pub end_column: u32,
+}
+
+impl Token {
+    /// Builds a token from its hash, span and test flag.
+    pub const fn new(
+        hash: u64,
+        line: u32,
+        column: u32,
+        end_line: u32,
+        end_column: u32,
+        test: bool,
+    ) -> Self {
+        let flag = if test { TEST_BIT } else { 0 };
+        Self {
+            hash,
+            line,
+            column_and_test: (column & !TEST_BIT) | flag,
+            end_line,
+            end_column,
+        }
+    }
+
+    /// The first column. It starts at 1.
+    pub const fn column(self) -> u32 {
+        self.column_and_test & !TEST_BIT
+    }
+
     /// True inside an item with a test attribute.
-    pub test: bool,
+    pub const fn is_test(self) -> bool {
+        (self.column_and_test & TEST_BIT) != 0
+    }
+
+    /// A copy of this token with `hash` and its test flag cleared.
+    pub const fn as_barrier(self, hash: u64) -> Self {
+        Self {
+            hash,
+            column_and_test: self.column_and_test & !TEST_BIT,
+            ..self
+        }
+    }
 }
 
 /// True for a node with a test attribute, for example `#[cfg(test)]`,
@@ -46,6 +87,7 @@ pub fn is_test_item(node: &SyntaxNode) -> bool {
 
 /// The number of lines with a part of a test item below `root`. A line counts
 /// once, also when two test items share it.
+#[cfg(test)]
 pub fn test_lines(root: &SyntaxNode, index: &LineIndex<'_>) -> u32 {
     let mut ranges = Vec::new();
     let mut walk = root.preorder();
@@ -112,46 +154,115 @@ fn token_hash(mode: Mode, kind: SyntaxKind, text: &str) -> u64 {
         Class::Number => 3,
         Class::Other => 4,
     };
-    let mut bytes = Vec::with_capacity(text.len() + 1);
-    bytes.push(tag);
-    if !blinds(mode, class) {
-        bytes.extend_from_slice(text.as_bytes());
+    if blinds(mode, class) {
+        return xxh3_64(&[tag]);
     }
-    xxh3_64(&bytes)
+    let bytes = text.as_bytes();
+    if bytes.len() < 128 {
+        let mut buf = [0_u8; 128];
+        buf[0] = tag;
+        buf[1..=bytes.len()].copy_from_slice(bytes);
+        return xxh3_64(&buf[..=bytes.len()]);
+    }
+    let mut hasher = Xxh3::new();
+    hasher.update(&[tag]);
+    hasher.update(bytes);
+    hasher.digest()
+}
+
+/// State for a single-pass walk collecting tokens and test line counts.
+struct WalkState<'a> {
+    index: &'a LineIndex<'a>,
+    outer_test: Option<SyntaxNode>,
+    test_line_count: u32,
+    covered: u32,
+}
+
+impl WalkState<'_> {
+    fn enter_node(&mut self, node: SyntaxNode, ignore_imports: bool) -> bool {
+        let skip = ignore_imports && is_import(&node);
+        if self.outer_test.is_none() && is_test_item(&node) {
+            add_test_lines(
+                self.index,
+                &node,
+                &mut self.test_line_count,
+                &mut self.covered,
+            );
+            if !skip {
+                self.outer_test = Some(node);
+            }
+        }
+        skip
+    }
+}
+
+/// The tokens and test line count of the tree below `root`, in one AST walk.
+pub fn tokens_and_test_lines(
+    root: &SyntaxNode,
+    index: &LineIndex<'_>,
+    mode: Mode,
+    ignore_imports: bool,
+) -> (Vec<Token>, u32) {
+    let mut found = Vec::new();
+    let mut cursor = index.cursor();
+    let mut state = WalkState {
+        index,
+        outer_test: None,
+        test_line_count: 0,
+        covered: 0,
+    };
+    let mut walk = root.preorder_with_tokens();
+    while let Some(event) = walk.next() {
+        match event {
+            WalkEvent::Enter(NodeOrToken::Node(node)) => {
+                if state.enter_node(node, ignore_imports) {
+                    walk.skip_subtree();
+                }
+            }
+            WalkEvent::Enter(NodeOrToken::Token(token)) => {
+                found.extend(token_at(
+                    &token,
+                    &mut cursor,
+                    mode,
+                    state.outer_test.is_some(),
+                ));
+            }
+            WalkEvent::Leave(NodeOrToken::Node(node)) => {
+                if state.outer_test.as_ref() == Some(&node) {
+                    state.outer_test = None;
+                }
+            }
+            WalkEvent::Leave(NodeOrToken::Token(_)) => {}
+        }
+    }
+    (found, state.test_line_count)
+}
+
+/// Adds the lines of an outermost test item in preorder to the running count.
+fn add_test_lines(
+    index: &LineIndex<'_>,
+    node: &SyntaxNode,
+    test_line_count: &mut u32,
+    covered: &mut u32,
+) {
+    let range = node.text_range();
+    let first = index.position(range.start()).0.max(*covered + 1);
+    let last = index.position(range.end()).0;
+    if last >= first {
+        *test_line_count += last - first + 1;
+        *covered = last;
+    }
 }
 
 /// The tokens of the tree below `root`.
+#[cfg(test)]
 pub fn tokens(
     root: &SyntaxNode,
     index: &LineIndex<'_>,
     mode: Mode,
     ignore_imports: bool,
 ) -> Vec<Token> {
-    let mut found = Vec::new();
-    // The test items around the walk, outermost first.
-    let mut tests: Vec<SyntaxNode> = Vec::new();
-    let mut walk = root.preorder_with_tokens();
-    while let Some(event) = walk.next() {
-        match event {
-            WalkEvent::Enter(NodeOrToken::Node(node)) => {
-                if ignore_imports && is_import(&node) {
-                    walk.skip_subtree();
-                } else if is_test_item(&node) {
-                    tests.push(node);
-                }
-            }
-            WalkEvent::Enter(NodeOrToken::Token(token)) => {
-                found.extend(token_at(&token, index, mode, !tests.is_empty()));
-            }
-            WalkEvent::Leave(NodeOrToken::Node(node)) => {
-                if tests.last() == Some(&node) {
-                    tests.pop();
-                }
-            }
-            WalkEvent::Leave(NodeOrToken::Token(_)) => {}
-        }
-    }
-    found
+    tokens_and_test_lines(root, index, mode, ignore_imports).0
 }
 
 /// True for a `use` item or an `extern crate` item.
@@ -161,21 +272,26 @@ fn is_import(node: &SyntaxNode) -> bool {
 
 /// The token for a lexical token, or `None` for a space or a comment. `test`
 /// is true inside a test item.
-fn token_at(token: &SyntaxToken, index: &LineIndex<'_>, mode: Mode, test: bool) -> Option<Token> {
+fn token_at(
+    token: &SyntaxToken,
+    cursor: &mut LineCursor<'_>,
+    mode: Mode,
+    test: bool,
+) -> Option<Token> {
     if is_space_or_comment(token.kind()) {
         return None;
     }
     let range = token.text_range();
-    let (line, column) = index.position(range.start());
-    let (end_line, end_column) = index.position(range.end());
-    Some(Token {
-        hash: token_hash(mode, token.kind(), token.text()),
+    let (line, column) = cursor.position(range.start());
+    let (end_line, end_column) = cursor.position(range.end());
+    Some(Token::new(
+        token_hash(mode, token.kind(), token.text()),
         line,
         column,
         end_line,
         end_column,
         test,
-    })
+    ))
 }
 
 #[cfg(test)]
@@ -199,11 +315,12 @@ mod tests {
     fn test_parts(source: &str) -> (usize, usize, u32) {
         with_parsed(source, Edition::Edition2024, |file, text| {
             let index = LineIndex::new(text);
-            let found = tokens(file.syntax(), &index, Mode::Mild, true);
+            let (found, lines) = tokens_and_test_lines(file.syntax(), &index, Mode::Mild, true);
+            assert_eq!(lines, test_lines(file.syntax(), &index));
             (
-                found.iter().filter(|token| token.test).count(),
+                found.iter().filter(|token| token.is_test()).count(),
                 found.len(),
-                test_lines(file.syntax(), &index),
+                lines,
             )
         })
         .unwrap_or_default()
@@ -278,5 +395,33 @@ mod tests {
             hashes(a, Mode::Semantic, true),
             hashes(b, Mode::Semantic, true)
         );
+    }
+
+    #[test]
+    fn token_is_compact_and_long_token_hash_matches_single_slice() {
+        assert_eq!(std::mem::size_of::<Token>(), 24);
+        let tok = Token::new(42, 10, 77, 10, 80, true);
+        assert_eq!(tok.column(), 77);
+        assert!(tok.is_test());
+        let barrier = tok.as_barrier(99);
+        assert_eq!(barrier.hash, 99);
+        assert_eq!(barrier.column(), 77);
+        assert!(!barrier.is_test());
+        let long = "a".repeat(200);
+        let mut expected = Vec::with_capacity(long.len() + 1);
+        expected.push(1);
+        expected.extend_from_slice(long.as_bytes());
+        assert_eq!(
+            token_hash(Mode::Mild, SyntaxKind::IDENT, &long),
+            xxh3_64(&expected)
+        );
+    }
+
+    #[test]
+    fn test_import_counts_test_lines_when_imports_are_ignored() {
+        let source = "fn a() {}\n#[cfg(test)]\nuse foo::bar;\nfn b() {}\n";
+        let (tests, _, lines) = test_parts(source);
+        assert_eq!(tests, 0);
+        assert_eq!(lines, 2);
     }
 }

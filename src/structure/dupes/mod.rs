@@ -44,8 +44,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
-use xxhash_rust::xxh3::xxh3_64;
+use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
 use crate::baseline::{Entry, Region};
 use crate::console::{Progress, printable};
@@ -356,14 +357,10 @@ fn production_file(file: &File) -> Option<File> {
     }
     let mut tokens = Vec::with_capacity(file.tokens.len());
     for (index, token) in file.tokens.iter().enumerate() {
-        if !token.test {
+        if !token.is_test() {
             tokens.push(*token);
-        } else if index == 0 || !file.tokens[index - 1].test {
-            tokens.push(tokens::Token {
-                hash: barrier_hash(&file.path, index),
-                test: false,
-                ..*token
-            });
+        } else if index == 0 || !file.tokens[index - 1].is_test() {
+            tokens.push(token.as_barrier(barrier_hash(&file.path, index)));
         }
     }
     Some(File {
@@ -467,7 +464,7 @@ fn regions(group: &CloneGroup, loaded: &Loaded) -> Vec<Region> {
 /// The number of tokens from the start to the end of `instance`.
 fn count_tokens(file: &File, instance: &Instance) -> u32 {
     let first = file.tokens.partition_point(|token| {
-        (token.line, token.column) < (instance.start_line, instance.start_col)
+        (token.line, token.column()) < (instance.start_line, instance.start_col)
     });
     let end = file.tokens.partition_point(|token| {
         (token.end_line, token.end_column) <= (instance.end_line, instance.end_col)
@@ -684,7 +681,7 @@ fn raw_groups(
     // The places of each copy in a run of copies, by the tokens of the copy.
     // Each repeat of the run gives the same copy, with other places when the
     // place limit cuts it.
-    let mut copies: BTreeMap<&[u32], Vec<Spot>> = BTreeMap::new();
+    let mut copies: FxHashMap<&[u32], Vec<Spot>> = FxHashMap::default();
     let mut replaced: Vec<(&[u32], Raw)> = Vec::new();
     for (index, interval) in found.iter().enumerate() {
         if index.is_multiple_of(1024) {
@@ -735,13 +732,13 @@ fn raw_groups(
 /// Adds each copy group that passes the line rules, and restores any longer
 /// group whose copy group was dropped by those rules.
 fn finish_copies(
-    copies: BTreeMap<&[u32], Vec<Spot>>,
+    copies: FxHashMap<&[u32], Vec<Spot>>,
     replaced: Vec<(&[u32], Raw)>,
     most_places: usize,
     keeps_copy: &dyn Fn(&Raw) -> bool,
     raw: &mut Vec<Raw>,
 ) {
-    let mut kept: BTreeSet<&[u32]> = BTreeSet::new();
+    let mut kept: FxHashSet<&[u32]> = FxHashSet::default();
     for (copy, places) in copies {
         let group = copy_group(copy.len(), places, most_places);
         if keeps_copy(&group) {
@@ -890,27 +887,35 @@ fn drop_suppressed(
 /// In a run of a repeated pattern, each token after the first `run_cap`
 /// tokens gets a unique rank.
 fn sequence(files: &[&File], run_cap: usize) -> (Vec<u32>, usize, Vec<usize>) {
-    let mut ranks: BTreeMap<u64, u32> = BTreeMap::new();
+    let mut ranks: FxHashMap<u64, u32> = FxHashMap::default();
     for file in files {
         for token in &file.tokens {
             ranks.entry(token.hash).or_insert(0);
         }
     }
-    for (rank, value) in ranks.values_mut().enumerate() {
-        *value = u32::try_from(rank).unwrap_or(u32::MAX);
+    let mut unique: Vec<u64> = ranks.keys().copied().collect();
+    unique.sort_unstable();
+    for (rank, hash) in unique.into_iter().enumerate() {
+        if let Some(slot) = ranks.get_mut(&hash) {
+            *slot = u32::try_from(rank).unwrap_or(u32::MAX);
+        }
     }
     let distinct = ranks.len();
     let total: usize = files.iter().map(|file| file.tokens.len() + 1).sum();
     let mut text = Vec::with_capacity(total);
     let mut starts = Vec::with_capacity(files.len());
+    let mut marked = Vec::new();
     let mut next_unique = distinct + files.len();
     for (index, file) in files.iter().enumerate() {
         let start = text.len();
         starts.push(start);
         text.extend(file.tokens.iter().map(|token| ranks[&token.hash]));
-        for at in long_runs(&text[start..], run_cap) {
-            text[start + at] = u32::try_from(next_unique).unwrap_or(u32::MAX);
-            next_unique += 1;
+        mark_long_runs(&text[start..], run_cap, &mut marked);
+        for (at, &is_marked) in marked.iter().enumerate() {
+            if is_marked {
+                text[start + at] = u32::try_from(next_unique).unwrap_or(u32::MAX);
+                next_unique += 1;
+            }
         }
         // A unique separator, so no repeat crosses the end of a file.
         text.push(u32::try_from(distinct + index).unwrap_or(u32::MAX));
@@ -918,10 +923,11 @@ fn sequence(files: &[&File], run_cap: usize) -> (Vec<u32>, usize, Vec<usize>) {
     (text, next_unique, starts)
 }
 
-/// The positions in `ranks` after the first `run_cap` tokens of a run of a
+/// Marks positions in `ranks` after the first `run_cap` tokens of a run of a
 /// repeated pattern of up to [`MAX_PERIOD`] tokens.
-fn long_runs(ranks: &[u32], run_cap: usize) -> Vec<usize> {
-    let mut marked = vec![false; ranks.len()];
+fn mark_long_runs(ranks: &[u32], run_cap: usize, marked: &mut Vec<bool>) {
+    marked.clear();
+    marked.resize(ranks.len(), false);
     for period in 1..=MAX_PERIOD {
         let mut run = period;
         for at in period..ranks.len() {
@@ -935,85 +941,96 @@ fn long_runs(ranks: &[u32], run_cap: usize) -> Vec<usize> {
             }
         }
     }
-    marked
-        .iter()
-        .enumerate()
-        .filter_map(|(at, &mark)| mark.then_some(at))
-        .collect()
 }
 
 /// Drops each place that starts inside the place before it in the same file.
 fn drop_overlaps(places: &mut Vec<Spot>, length: usize) {
-    let mut kept: Vec<Spot> = Vec::with_capacity(places.len());
-    for place in places.drain(..) {
-        if let Some(last) = kept.last()
-            && last.file == place.file
-            && place.start < last.start + length
-        {
-            continue;
+    let mut write = 0_usize;
+    for read in 0..places.len() {
+        let place = places[read];
+        if write > 0 {
+            let last = places[write - 1];
+            if last.file == place.file && place.start < last.start + length {
+                continue;
+            }
         }
-        kept.push(place);
+        places[write] = place;
+        write += 1;
     }
-    *places = kept;
+    places.truncate(write);
+}
+
+/// A set of disjoint merged `start..=end` intervals backed by a `BTreeMap`.
+#[derive(Default, Clone)]
+struct RangeSet {
+    ranges: BTreeMap<usize, usize>,
+}
+
+impl RangeSet {
+    /// True when one merged range holds `start..end`.
+    fn contains(&self, start: usize, end: usize) -> bool {
+        self.ranges
+            .range(..=start)
+            .next_back()
+            .is_some_and(|(_, &last)| last >= end)
+    }
+
+    /// Adds `start..end` to the merged ranges. With `touch`, ranges that only
+    /// touch also merge.
+    fn insert(&mut self, start: usize, end: usize, touch: bool) {
+        let gap = usize::from(touch);
+        let mut merged_start = start;
+        let mut merged_end = end;
+        if let Some((&prev_start, &prev_end)) = self.ranges.range(..=start).next_back()
+            && prev_end.saturating_add(gap) >= start
+        {
+            merged_start = prev_start;
+            merged_end = merged_end.max(prev_end);
+            self.ranges.remove(&prev_start);
+        }
+        while let Some((&next_start, &next_end)) = self.ranges.range(merged_start..).next() {
+            if next_start > merged_end.saturating_add(gap) {
+                break;
+            }
+            merged_end = merged_end.max(next_end);
+            self.ranges.remove(&next_start);
+        }
+        self.ranges.insert(merged_start, merged_end);
+    }
 }
 
 /// The token ranges that kept groups cover, merged for each file.
 struct Coverage {
-    files: Vec<Vec<(usize, usize)>>,
+    files: Vec<RangeSet>,
 }
 
 impl Coverage {
     fn new(files: usize) -> Self {
         Self {
-            files: vec![Vec::new(); files],
+            files: vec![RangeSet::default(); files],
         }
     }
 
     fn contains_all(&self, mut ranges: impl Iterator<Item = (usize, usize, usize)>) -> bool {
-        ranges.all(|(file, start, end)| contains(&self.files[file], start, end))
+        ranges.all(|(file, start, end)| self.files[file].contains(start, end))
     }
 
     fn add(&mut self, file: usize, start: usize, end: usize) {
-        insert_merged(&mut self.files[file], start, end, false);
+        self.files[file].insert(start, end, false);
     }
-}
-
-/// True when one merged range holds `start..end`.
-fn contains(ranges: &[(usize, usize)], start: usize, end: usize) -> bool {
-    let index = ranges.partition_point(|&(first, _)| first <= start);
-    index > 0 && ranges[index - 1].1 >= end
-}
-
-/// Adds `start..end` to sorted, merged ranges. With `touch`, ranges that only
-/// touch also merge.
-fn insert_merged(ranges: &mut Vec<(usize, usize)>, start: usize, end: usize, touch: bool) {
-    let gap = usize::from(touch);
-    let first = ranges.partition_point(|&(_, last)| last + gap < start);
-    let mut merged = (start, end);
-    let mut last = first;
-    while last < ranges.len() && ranges[last].0 <= merged.1 + gap {
-        merged.0 = merged.0.min(ranges[last].0);
-        merged.1 = merged.1.max(ranges[last].1);
-        last += 1;
-    }
-    ranges.splice(first..last, [merged]);
 }
 
 /// The line ranges that kept groups cover, merged for each file.
 #[derive(Default)]
 struct LineCoverage {
-    files: BTreeMap<String, Vec<(usize, usize)>>,
+    files: FxHashMap<String, RangeSet>,
 }
 
 impl LineCoverage {
     fn contains_all(&self, instances: &[Instance]) -> bool {
         instances.iter().all(|instance| {
             self.files.get(&instance.file).is_some_and(|ranges| {
-                contains(
-                    ranges,
-                    instance.start_line as usize,
-                    instance.end_line as usize,
-                )
+                ranges.contains(instance.start_line as usize, instance.end_line as usize)
             })
         })
     }
@@ -1021,8 +1038,7 @@ impl LineCoverage {
     fn add(&mut self, instances: &[Instance]) {
         for instance in instances {
             let ranges = self.files.entry(instance.file.clone()).or_default();
-            insert_merged(
-                ranges,
+            ranges.insert(
                 instance.start_line as usize,
                 instance.end_line as usize,
                 false,
@@ -1045,7 +1061,7 @@ fn line_group(files: &[&File], group: &Raw, settings: &Duplication) -> Option<(C
                 file: files[place.file].path.clone(),
                 start_line: first.line,
                 end_line: last.end_line,
-                start_col: first.column,
+                start_col: first.column(),
                 end_col: last.end_column,
             }
         })
@@ -1077,9 +1093,9 @@ fn line_group(files: &[&File], group: &Raw, settings: &Duplication) -> Option<(C
     // depends on each token of the workspace, so a change in another file
     // would change the fingerprint.
     let first = group.places[0];
-    let mut bytes = Vec::with_capacity(group.length * 8);
+    let mut hasher = Xxh3::new();
     for token in &files[first.file].tokens[first.start..first.start + group.length] {
-        bytes.extend_from_slice(&token.hash.to_le_bytes());
+        hasher.update(&token.hash.to_le_bytes());
     }
     Some((
         CloneGroup {
@@ -1089,7 +1105,7 @@ fn line_group(files: &[&File], group: &Raw, settings: &Duplication) -> Option<(C
             line_count,
             actions: Vec::new(),
         },
-        xxh3_64(&bytes),
+        hasher.digest(),
     ))
 }
 
@@ -1109,7 +1125,7 @@ fn first_key(group: &CloneGroup) -> (&str, u32) {
 /// Sets `dup:` and 8 hex digits, or 16 digits for each group whose short
 /// fingerprint another group also has.
 fn set_fingerprints(groups: &mut [(CloneGroup, u64)]) {
-    let mut seen: BTreeMap<u64, usize> = BTreeMap::new();
+    let mut seen: FxHashMap<u64, usize> = FxHashMap::default();
     for (_, hash) in groups.iter() {
         *seen.entry(hash >> 32).or_default() += 1;
     }
@@ -1182,11 +1198,10 @@ fn families(groups: &[CloneGroup]) -> Vec<CloneFamily> {
 fn stats(files: &[&File], text: &[u32], groups: &[CloneGroup]) -> Stats {
     let total_lines: u64 = files.iter().map(|file| u64::from(file.lines)).sum();
     let total_tokens = (text.len() - files.len()) as u64;
-    let mut lines: BTreeMap<&str, Vec<(usize, usize)>> = BTreeMap::new();
+    let mut lines: FxHashMap<&str, RangeSet> = FxHashMap::default();
     for instance in groups.iter().flat_map(|group| &group.instances) {
         let ranges = lines.entry(instance.file.as_str()).or_default();
-        insert_merged(
-            ranges,
+        ranges.insert(
             instance.start_line as usize,
             instance.end_line as usize,
             true,
@@ -1194,8 +1209,8 @@ fn stats(files: &[&File], text: &[u32], groups: &[CloneGroup]) -> Stats {
     }
     let duplicated_lines: u64 = lines
         .values()
-        .flatten()
-        .map(|(start, end)| (end - start + 1) as u64)
+        .flat_map(|set| set.ranges.iter())
+        .map(|(&start, &end)| (end - start + 1) as u64)
         .sum();
     let duplicated_tokens: u64 = groups
         .iter()

@@ -440,8 +440,8 @@ pub fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, Cl
     } else {
         (load(manifest_path, &spec.cargo_flags, progress)?, None)
     };
-    let scope =
-        Scope::load(&workspace, &spec.scope)?.narrowed(spec.staleness == Staleness::NotJudged);
+    let scope = Scope::load(&workspace, &spec.scope, spec.reads_baseline)?
+        .narrowed(spec.staleness == Staleness::NotJudged);
     let mut visibility = spec.visibility.clone();
     if spec.checks.contains(&CheckName::Visibility) {
         visibility.cargo_flags.clone_from(&spec.cargo_flags);

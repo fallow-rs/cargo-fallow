@@ -209,7 +209,7 @@ pub fn run(args: &ApiArgs) -> Result<(Scope, Checked<Report<Summary, Finding>>),
     let head = workspace::load(args.common.manifest_path.as_deref(), &cargo_flags)?;
     let root = head.root.as_std_path();
     let merge_base = crate::structure::git::merge_base(root, &args.base)?;
-    let scope = Scope::load(&head, &args.common.scope)?;
+    let scope = Scope::load(&head, &args.common.scope, true)?;
     let mut selection = args.head_selection(&head)?;
     progress.step("Reading the tree of the merge base");
     let tree = tree::checkout(root, &merge_base)?;

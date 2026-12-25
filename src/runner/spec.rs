@@ -31,6 +31,9 @@ pub struct RunSpec {
     pub scope: ScopeArgs,
     /// True when `cargo metadata` also resolves the dependencies.
     pub resolves: bool,
+    /// False only for `fix`. A baseline does not hide an edit, because `fix`
+    /// must change the old findings too.
+    pub reads_baseline: bool,
     /// Tells if the run judges stale suppression comments and stale baseline
     /// entries.
     pub staleness: Staleness,
@@ -61,6 +64,7 @@ impl RunSpec {
             cargo_flags: Vec::new(),
             quiet: false,
             scope: ScopeArgs::default(),
+            reads_baseline: true,
             staleness: Staleness::Judged,
             enforced: BTreeSet::new(),
             growth: Growth::default(),

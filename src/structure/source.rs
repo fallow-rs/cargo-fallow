@@ -480,6 +480,10 @@ mod tests {
         assert_eq!(index.position(TextSize::from(0)), (1, 1));
         assert_eq!(index.position(TextSize::from(5)), (2, 2));
         assert_eq!(index.end_line(TextSize::from(3)), 1);
+        let mut cursor = index.cursor();
+        assert_eq!(cursor.position(TextSize::from(5)), (2, 2));
+        assert_eq!(cursor.position(TextSize::from(0)), (1, 1));
+        assert_eq!(cursor.position(TextSize::from(1)), (1, 2));
     }
 
     /// Without the declarations in a macro call, the metrics leave out each

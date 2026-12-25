@@ -720,6 +720,8 @@ fn raw_groups(
         }
     }
     finish_copies(copies, replaced, most_places, keeps_copy, &mut raw);
+    // Each group has a unique `(length, first_place)`, so this sort makes the
+    // order independent of `FxHashMap` iteration order in `finish_copies`.
     raw.sort_by(|a, b| {
         b.length
             .cmp(&a.length)

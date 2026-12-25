@@ -40,7 +40,7 @@ fn sa_is(s: &[u32], alphabet: usize) -> Vec<u32> {
     let mut cursors = vec![0_u32; alphabet];
     let mut sa = vec![EMPTY; n];
 
-    // Step 1: place all LMS suffixes at the ends of their buckets and induce.
+    // Place all LMS suffixes at the ends of their buckets and induce the rest.
     fill_tails(&sizes, &mut cursors);
     let mut lms_count = 0_usize;
     for (index, &symbol) in s.iter().enumerate().skip(1) {
@@ -53,10 +53,10 @@ fn sa_is(s: &[u32], alphabet: usize) -> Vec<u32> {
     }
     induce_sort(s, &mut sa, &is_s, &sizes, &mut cursors);
 
-    // Step 2: compact sorted LMS suffixes and assign names to LMS substrings.
+    // Compact sorted LMS suffixes and assign names to LMS substrings.
     let (reduced_s, reduced_alphabet) = name_lms(s, &is_s, &mut sa, lms_count);
 
-    // Step 3: sort the reduced string (directly if all names are unique).
+    // Sort the reduced string directly when all names are unique.
     let reduced_sa = if reduced_alphabet == lms_count {
         let mut order = vec![0_u32; lms_count];
         for (index, &name) in reduced_s.iter().enumerate() {
@@ -67,7 +67,7 @@ fn sa_is(s: &[u32], alphabet: usize) -> Vec<u32> {
         sa_is(&reduced_s, reduced_alphabet)
     };
 
-    // Step 4: map sorted LMS suffixes back to `s` and run the final induction.
+    // Map sorted LMS suffixes back to `s` and run the final induction.
     let lms_positions: Vec<u32> = (1..n)
         .filter(|&index| is_lms(&is_s, index))
         .map(to_u32)

@@ -50,10 +50,15 @@ impl Token {
         test: bool,
     ) -> Self {
         let flag = if test { TEST_BIT } else { 0 };
+        let clamped = if column < !TEST_BIT {
+            column
+        } else {
+            !TEST_BIT
+        };
         Self {
             hash,
             line,
-            column_and_test: (column & !TEST_BIT) | flag,
+            column_and_test: clamped | flag,
             end_line,
             end_column,
         }
@@ -407,14 +412,17 @@ mod tests {
         assert_eq!(barrier.hash, 99);
         assert_eq!(barrier.column(), 77);
         assert!(!barrier.is_test());
-        let long = "a".repeat(200);
-        let mut expected = Vec::with_capacity(long.len() + 1);
-        expected.push(1);
-        expected.extend_from_slice(long.as_bytes());
-        assert_eq!(
-            token_hash(Mode::Mild, SyntaxKind::IDENT, &long),
-            xxh3_64(&expected)
-        );
+        for len in [126, 127, 128, 200] {
+            let text = "a".repeat(len);
+            let mut expected = Vec::with_capacity(text.len() + 1);
+            expected.push(1);
+            expected.extend_from_slice(text.as_bytes());
+            assert_eq!(
+                token_hash(Mode::Mild, SyntaxKind::IDENT, &text),
+                xxh3_64(&expected),
+                "len={len}"
+            );
+        }
     }
 
     #[test]

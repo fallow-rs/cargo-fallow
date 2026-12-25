@@ -351,17 +351,17 @@ fn audit_with_lazy_baseline(root: &Path, write: &GitWrite, reference: &str, comm
     if !report.fails_run() {
         return Audit::Pass;
     }
-    let baseline_path = match super::base::baseline(root, commit, &options) {
-        Ok(path) => path,
+    let baseline = match super::base::baseline(root, commit, &options) {
+        Ok(baseline) => baseline,
         Err(text) => return Audit::Skipped(text),
     };
-    if !baseline_overlaps(&baseline_path, &report) {
+    if !baseline_overlaps(baseline.path(), &report) {
         return Audit::Block(block_message(
             root,
-            &report.with_unmatched_baseline(&baseline_path),
+            &report.with_unmatched_baseline(baseline.path()),
         ));
     }
-    options.scope.baseline = Some(baseline_path);
+    options.scope.baseline = Some(baseline.path().to_path_buf());
     execute_audit(root, &options)
 }
 

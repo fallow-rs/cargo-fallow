@@ -237,6 +237,40 @@ fn a_finding_that_head_already_has_does_not_block() {
 }
 
 #[test]
+fn a_cache_write_failure_leaves_no_temporary_export() {
+    let dir = repo();
+    add_unused_dependency(dir.path());
+    git(dir.path(), &["commit", "-q", "-am", "add helper"]);
+    install(dir.path());
+    // A regular file at the cache folder path makes the cache write fail.
+    write(dir.path(), ".git/cargo-fallow-gate", "blocked\n");
+    let manifest = fs::read_to_string(dir.path().join("app/Cargo.toml")).expect("read");
+    write(
+        dir.path(),
+        "app/Cargo.toml",
+        &manifest.replace("version = \"0.1.0\"", "version = \"0.1.1\""),
+    );
+    let tmp = tempfile::tempdir().expect("temp root");
+    let (code, stderr) = gate_with(
+        dir.path(),
+        &payload(dir.path(), "git commit -am 'bump'"),
+        BIN,
+        &[("TMPDIR", tmp.path().to_str().expect("UTF-8"))],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
+    let leaked: Vec<_> = fs::read_dir(tmp.path())
+        .expect("read temp root")
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    assert!(
+        leaked.is_empty(),
+        "temporary export leaked after gate exit: {leaked:?}"
+    );
+}
+
+#[test]
 fn a_missing_binary_fails_open_with_one_line() {
     let dir = repo();
     install(dir.path());

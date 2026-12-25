@@ -34,6 +34,23 @@ const CACHE_DIR: &str = "cargo-fallow-gate";
 /// two base commits, and two workspaces double that.
 const KEPT_CACHES: usize = 4;
 
+/// The baseline file of a base commit, and the temporary folder that holds it
+/// when the cache write fails.
+///
+/// This value deletes the temporary folder on drop.
+#[derive(Debug)]
+pub struct Baseline {
+    path: PathBuf,
+    _temp: Option<tempfile::TempDir>,
+}
+
+impl Baseline {
+    /// The path of the baseline file.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 /// The git paths of the baseline cache for `commit`.
 struct CacheLocation {
     top: PathBuf,
@@ -72,10 +89,13 @@ pub fn cached_baseline(root: &Path, commit: &str) -> Option<PathBuf> {
 /// The baseline file of the findings of `commit`, from the cache or from a
 /// new run. `options` are the options of the work-tree run. The error says
 /// why the file is not there.
-pub fn baseline(root: &Path, commit: &str, options: &check::Options) -> Result<PathBuf, String> {
+pub fn baseline(root: &Path, commit: &str, options: &check::Options) -> Result<Baseline, String> {
     let location = cache_location(root, commit)?;
     if Loaded::read(&location.cache).is_ok() {
-        return Ok(location.cache);
+        return Ok(Baseline {
+            path: location.cache,
+            _temp: None,
+        });
     }
     let export = tempfile::tempdir().map_err(|err| format!("cannot make a folder ({err})"))?;
     let tree = export.path().join("tree");
@@ -96,9 +116,17 @@ pub fn baseline(root: &Path, commit: &str, options: &check::Options) -> Result<P
     let text =
         fs::read_to_string(&saved).map_err(|err| format!("cannot read the base result ({err})"))?;
     match keep(&location.cache_dir, &location.cache, &text) {
-        Ok(path) => Ok(path),
-        // Without a cache, the file stays in the temporary folder.
-        Err(_) => Ok(export.keep().join("baseline.json")),
+        Ok(path) => Ok(Baseline { path, _temp: None }),
+        Err(_) => {
+            // The next check needs only the baseline file. Remove the checkout
+            // first to free disk space.
+            let _ = fs::remove_dir_all(&tree);
+            let _ = fs::remove_file(export.path().join("index"));
+            Ok(Baseline {
+                path: saved,
+                _temp: Some(export),
+            })
+        }
     }
 }
 

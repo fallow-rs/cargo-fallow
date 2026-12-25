@@ -161,17 +161,19 @@ fn run_single(spec: &RunSpec, format: Format) -> Result<u8, CliError> {
 fn run_structure(command: &structure::Command) -> Result<u8, CliError> {
     use structure::Command;
     let format = command.format();
-    let single = match command {
-        Command::Boundaries(args) => return run_single(&RunSpec::boundaries(args), format),
-        Command::Size(args) => return run_single(&RunSpec::size(args)?, format),
-        Command::Complexity(args) => return run_single(&RunSpec::complexity(args), format),
+    match command {
+        Command::Boundaries(args) => run_single(&RunSpec::boundaries(args), format),
+        Command::Size(args) => run_single(&RunSpec::size(args)?, format),
+        Command::Complexity(args) => run_single(&RunSpec::complexity(args), format),
         Command::Dupes(args) => match &args.trace {
-            Some(fingerprint) => return dupes_trace(args, fingerprint),
-            None => return run_single(&RunSpec::dupes(args), format),
+            Some(fingerprint) => dupes_trace(args, fingerprint),
+            None => run_single(&RunSpec::dupes(args), format),
         },
-        Command::Api(args) => api::run(args),
-    }?;
-    render::single::write(&single, format)
+        Command::Api(args) => {
+            let (scope, checked) = api::run(args)?;
+            render::single::write(&part::Single::new(&scope, checked)?, format)
+        }
+    }
 }
 
 /// Runs the `visibility` command.

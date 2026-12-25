@@ -49,6 +49,7 @@ mod structure;
 mod suppress;
 mod trace;
 mod visibility;
+mod work;
 mod workspace;
 
 use std::ffi::OsString;

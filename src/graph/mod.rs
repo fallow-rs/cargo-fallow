@@ -372,6 +372,7 @@ pub fn build_with_scans(workspace: &Workspace, production: &Production) -> (Grap
 }
 
 fn build_inner(workspace: &Workspace, production: &Production, scan: bool) -> (Graph, FileScans) {
+    crate::work::count(crate::work::Work::GraphBuilds);
     let root = workspace.root.as_std_path();
     let targets: Vec<(&Member, &Target)> = workspace
         .members

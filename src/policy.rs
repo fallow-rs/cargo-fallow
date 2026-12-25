@@ -55,7 +55,25 @@ pub fn apply<'a>(
         .iter_mut()
         .map(|section| check_policy(scope, section))
         .collect();
-    let meta = scope.meta(sections.iter().flat_map(|section| section.findings.iter()))?;
+    let mut meta = scope.meta(sections.iter().flat_map(|section| section.findings.iter()))?;
+    if crate::work::enabled() {
+        let counts = crate::work::snapshot();
+        let work = serde_json::json!({
+            "files_read": counts.files_read,
+            "parses": crate::parse::parse_count(),
+            "graph_builds": counts.graph_builds,
+            "cargo_spawns": counts.cargo_spawns,
+            "git_spawns": counts.git_spawns,
+        });
+        match &mut meta {
+            Some(Value::Object(map)) => {
+                map.insert("work".to_owned(), work);
+            }
+            _ => {
+                meta = Some(serde_json::json!({ "work": work }));
+            }
+        }
+    }
     let facts: Vec<&Facts> = sections.iter().map(|section| &section.facts).collect();
     let baseline = scope.baseline_summary(&facts).map(|summary| {
         let gate = scope.stale_gate(&summary);

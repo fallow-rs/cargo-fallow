@@ -30,6 +30,7 @@
 //! target in `fuzz/` can include it.
 
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
 pub use ra_ap_syntax::Edition;
@@ -139,6 +140,14 @@ pub enum ParseOutcome {
     /// with that stack did not start, or the tree is deeper than
     /// [`MAX_TREE_DEPTH`].
     TooDeep,
+}
+
+/// The number of bounded parses in this process.
+static PARSES: AtomicU64 = AtomicU64::new(0);
+
+/// The number of bounded parses in this process.
+pub fn parse_count() -> u64 {
+    PARSES.load(Ordering::Relaxed)
 }
 
 /// Parses `source` as a Rust file of `edition` without a stack overflow.
@@ -433,6 +442,7 @@ fn parse_and_visit<T>(
     edition: Edition,
     visit: impl FnOnce(&SourceFile, &str) -> T,
 ) -> Result<T, ParseOutcome> {
+    PARSES.fetch_add(1, Ordering::Relaxed);
     #[expect(
         clippy::disallowed_methods,
         reason = "the one parse site; it runs on the sized stack of `with_parsed`"

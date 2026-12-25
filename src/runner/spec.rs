@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use crate::files::FilesArgs;
 use crate::gates::RustGateName;
 use crate::runner::CheckName;
 use crate::scope::ScopeArgs;
@@ -39,7 +40,7 @@ pub struct RunSpec {
 }
 
 impl RunSpec {
-    /// A run of `checks` with no gate and no flag.
+    /// A run of `checks` with no gate, no flag and no health counts.
     pub fn new(command: &'static str, checks: Vec<CheckName>) -> Self {
         Self {
             command,
@@ -53,9 +54,30 @@ impl RunSpec {
             enforced: BTreeSet::new(),
             growth: Growth::default(),
             coverage: CoverageArgs::default(),
-            health: HealthCounts::Score,
+            health: HealthCounts::Off,
         }
     }
+
+    /// The run of `files`.
+    pub fn files(args: &FilesArgs) -> Self {
+        Self {
+            manifest_path: args.common.manifest_path.clone(),
+            cargo_flags: args.common.cargo.flags(),
+            quiet: args.common.quiet,
+            scope: args.common.scope.clone(),
+            enforced: gates([(args.fail_on_issues, RustGateName::UnusedFiles)]),
+            ..Self::new("files", vec![CheckName::Files])
+        }
+    }
+}
+
+/// The gates whose flag is true.
+fn gates<const N: usize>(flags: [(bool, RustGateName); N]) -> BTreeSet<RustGateName> {
+    flags
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, gate)| gate)
+        .collect()
 }
 
 /// Tells if a run judges stale suppression comments and stale baseline
@@ -88,6 +110,8 @@ impl Growth {
 /// The counts for the health score that a run makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HealthCounts {
+    /// No count. The run then makes only the work of its checks.
+    Off,
     /// The counts of the workspace.
     Score,
     /// The counts of the workspace, and the scores of each file.

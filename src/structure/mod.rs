@@ -19,7 +19,6 @@ pub mod source;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
-use fallow_report_protocol::exit_code::EXIT_INVALID_INPUT;
 
 use crate::format::Format;
 
@@ -156,7 +155,7 @@ pub struct DupesArgs {
     /// fingerprint of the group, for example `dup:1a2b3c4d`. The trace ignores
     /// the baseline, `--changed-since` and `--fail-on-issues`.
     #[arg(long, value_name = "FINGERPRINT")]
-    trace: Option<String>,
+    pub trace: Option<String>,
 }
 
 /// Parses a `--threshold` percentage: a finite number of 0 or more.
@@ -186,30 +185,4 @@ impl Command {
             Self::Api(args) => &args.common,
         }
     }
-}
-
-/// Runs one structure subcommand and returns the process exit code.
-pub fn run(command: &Command) -> u8 {
-    let common = command.common();
-    if let Command::Dupes(args) = command
-        && let Some(fingerprint) = &args.trace
-    {
-        return dupes::run_trace(args, fingerprint).unwrap_or_else(|err| {
-            err.emit(common.format);
-            EXIT_INVALID_INPUT
-        });
-    }
-    let result = match command {
-        Command::Boundaries(args) => boundaries::run(args),
-        Command::Size(args) => size::run(args),
-        Command::Complexity(args) => complexity::run(args),
-        Command::Dupes(args) => dupes::run(args),
-        Command::Api(args) => crate::api::run(args),
-    };
-    result
-        .and_then(|section| crate::render::single::write(&section, common.format))
-        .unwrap_or_else(|err| {
-            err.emit(common.format);
-            EXIT_INVALID_INPUT
-        })
 }

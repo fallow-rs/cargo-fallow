@@ -22,7 +22,7 @@ use crate::finding::{Action, Category, Draft, Finding, Impact, Location, Severit
 use crate::gates::{self, RustGateName};
 use crate::graph::{self, Graph, extract::Vis};
 use crate::health::{CRITICAL_CYCLOMATIC, LARGE_FUNCTION_LINES, Metrics};
-use crate::part::{Body, Part};
+use crate::part::{Body, Part, Single};
 use crate::policy::{CheckPolicy, RunPolicy};
 use crate::render::{self, Progress};
 use crate::scope::Scope;
@@ -348,6 +348,11 @@ impl ResolvedRun<'_> {
         self.scope.enforces(self.spec.enforced.contains(&gate))
     }
 
+    /// True when the run makes the counts for the health score.
+    fn counts_health(&self) -> bool {
+        self.spec.health != HealthCounts::Off
+    }
+
     /// A session of one thread, with no graph.
     pub const fn session(&self) -> Session<'_> {
         Session::new(&self.workspace, &self.visibility, self.progress)
@@ -368,6 +373,22 @@ pub struct Report {
     pub metrics: Metrics,
     /// The file scores, when a flag asks for them.
     pub scores: Option<Vec<crate::hotspots::FileScore>>,
+}
+
+impl Report {
+    /// The run of a command with one check.
+    pub fn single(self) -> Result<Single, CliError> {
+        let Some((_, part)) = self.parts.into_iter().next() else {
+            return Err(CliError::new(
+                ErrorCode::OutputFailed,
+                "the run has no check to report",
+            ));
+        };
+        Ok(Single {
+            part,
+            policy: self.policy,
+        })
+    }
 }
 
 /// Loads the workspace, and reads the scope and each table that the run needs.
@@ -411,7 +432,7 @@ pub fn run(spec: &RunSpec) -> Result<Report, CliError> {
         parts.push((CheckName::Parse, part(checked)));
     }
     let results = run_threads(&run)?;
-    let metrics = run_metrics(&run.workspace, &results);
+    let metrics = run_metrics(&run, &results);
     let scores = join_parts(results, &mut parts);
     let (policy, checks) = crate::policy::apply(
         &run.scope,
@@ -442,17 +463,12 @@ struct Results {
 /// Runs the checks on one thread for each group.
 fn run_threads(run: &ResolvedRun<'_>) -> Result<Results, CliError> {
     let needs_graph = run.runs(CheckName::Deps) || run.runs(CheckName::Visibility);
-    // The deps and boundary penalties count per source file, so the walk runs
-    // for them too.
-    let needs_source = [
-        CheckName::Deps,
-        CheckName::Boundaries,
-        CheckName::Size,
-        CheckName::Complexity,
-        CheckName::Dupes,
-    ]
-    .into_iter()
-    .any(|check| run.runs(check));
+    // The deps and boundary penalties of the health score count per source
+    // file, so the walk runs for them too.
+    let needs_source = [CheckName::Size, CheckName::Complexity, CheckName::Dupes]
+        .into_iter()
+        .any(|check| run.runs(check))
+        || (run.counts_health() && (run.runs(CheckName::Deps) || run.runs(CheckName::Boundaries)));
     let drift = check_drift(run)?;
     let inputs = GraphInputs {
         run,
@@ -537,14 +553,17 @@ fn files_section(
 
 /// The inputs of the health score: the source counts with the counts of the
 /// graph checks and the boundaries check.
-fn run_metrics(workspace: &Workspace, results: &Results) -> Metrics {
+fn run_metrics(run: &ResolvedRun<'_>, results: &Results) -> Metrics {
+    if !run.counts_health() {
+        return Metrics::default();
+    }
     let graph_part = &results.graph;
     let mut metrics = results.source.metrics.clone();
     metrics.public_items = graph_part.public_items;
     metrics.dead_public = graph_part.dead_public;
     metrics.unused_deps = graph_part.unused_deps;
     metrics.declared_dependencies = graph_part.unused_deps.map(|_| {
-        workspace
+        run.workspace
             .members
             .iter()
             .map(|member| member.links.len())
@@ -633,15 +652,15 @@ fn graph_sections(inputs: &GraphInputs<'_>, session: &Session<'_>) -> Result<Gra
         let _phase = progress.phase("Checking the dependencies");
         let enforced = run.enforces(RustGateName::ErrorSeverityFindings);
         let report = deps::report_with(workspace, metadata, module_graph, enforced, scope, drift);
-        part.unused_deps = Some(
+        part.unused_deps = run.counts_health().then(|| {
             report
                 .findings
                 .iter()
                 .filter(|finding| finding.severity == deps::report::Severity::Error)
                 // The denominator counts member dependencies only.
                 .filter(|finding| finding.rule != deps::report::Rule::UnusedWorkspaceDependency)
-                .count(),
-        );
+                .count()
+        });
         part.deps = Some(deps::section(report));
     }
     if run.runs(CheckName::Visibility) {
@@ -649,15 +668,17 @@ fn graph_sections(inputs: &GraphInputs<'_>, session: &Session<'_>) -> Result<Gra
         let module_graph = &*session.visibility_graph()?.graph;
         let _phase = progress.phase("Checking the visibility");
         let report = visibility::fast_report(module_graph, options, workspace, scope);
-        part.public_items = Some(public_items(module_graph, options));
-        part.dead_public = Some(report.summary.dead_public);
-        // A scope, a baseline or a kind filter hides findings, so the ratio
-        // would read too low. The file scores then have no ratio.
-        let all_dead = scope.is_full()
-            && !scope.has_baseline()
-            && (options.kinds.is_empty()
-                || options.kinds.contains(&visibility::FindingKind::DeadPublic));
-        part.dead_counts = all_dead.then(|| dead_counts(module_graph, options, &report));
+        if run.counts_health() {
+            part.public_items = Some(public_items(module_graph, options));
+            part.dead_public = Some(report.summary.dead_public);
+            // A scope, a baseline or a kind filter hides findings, so the ratio
+            // would read too low. The file scores then have no ratio.
+            let all_dead = scope.is_full()
+                && !scope.has_baseline()
+                && (options.kinds.is_empty()
+                    || options.kinds.contains(&visibility::FindingKind::DeadPublic));
+            part.dead_counts = all_dead.then(|| dead_counts(module_graph, options, &report));
+        }
         part.visibility = Some(report.checked());
     }
     Ok(part)
@@ -727,7 +748,11 @@ fn source_checks(run: &ResolvedRun<'_>) -> Result<SourcePart, CliError> {
     );
     drop(phase);
     let mut part = SourcePart {
-        metrics: function_metrics(&loaded, settings),
+        metrics: if run.counts_health() {
+            function_metrics(&loaded, settings)
+        } else {
+            Metrics::default()
+        },
         file_scores: settings
             .complexity
             .as_ref()

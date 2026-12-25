@@ -61,6 +61,7 @@ use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
 use crate::cli::Parsed;
 use crate::error::CliError;
 use crate::format::Format;
+use crate::runner::spec::RunSpec;
 
 /// Runs the CLI with the process arguments and returns the exit code.
 ///
@@ -81,23 +82,17 @@ fn run_cli(args: Vec<OsString>) -> ExitCode {
     let code = match parsed {
         Parsed::Run(options) => check::run(&options),
         Parsed::Mutants(options) => run_mutants(&options),
-        Parsed::Deps(options) => run_deps(&options),
-        Parsed::Init(args) => init::run(&args).unwrap_or_else(|err| {
-            err.emit(args.format());
-            EXIT_INVALID_INPUT
-        }),
-        Parsed::Explain(args) => explain::run(&args).unwrap_or_else(|err| {
-            err.emit(args.format());
-            EXIT_INVALID_INPUT
-        }),
-        Parsed::Fix(args) => fix::run(&args).unwrap_or_else(|err| {
-            err.emit(args.format());
-            EXIT_INVALID_INPUT
-        }),
-        Parsed::Files(args) => run_files(&args),
-        Parsed::Visibility(options) => run_visibility(&options),
+        Parsed::Deps(options) => exit_code(deps_report(&options), options.format),
+        Parsed::Init(args) => exit_code(init::run(&args), args.format()),
+        Parsed::Explain(args) => exit_code(explain::run(&args), args.format()),
+        Parsed::Fix(args) => exit_code(fix::run(&args), args.format()),
+        Parsed::Files(args) => exit_code(
+            run_single(&RunSpec::files(&args), args.format()),
+            args.format(),
+        ),
+        Parsed::Visibility(options) => exit_code(visibility_report(&options), options.format),
         Parsed::PreciseWorker(args) => visibility::precise::run_worker_command(&args),
-        Parsed::Structure(command) => structure::run(&command),
+        Parsed::Structure(command) => exit_code(run_structure(&command), command.format()),
         Parsed::Watchdog {
             roots,
             sweep,
@@ -148,14 +143,36 @@ fn refuse_badge(parsed: &Parsed) -> Option<u8> {
     })
 }
 
-/// Runs the `visibility` command and returns the process exit code.
-fn run_visibility(options: &cli::VisibilityOptions) -> u8 {
-    visibility_report(options).unwrap_or_else(|err| {
-        err.emit(options.format);
+/// The exit code of a command. An error goes to the output of `format`.
+fn exit_code(result: Result<u8, CliError>, format: Format) -> u8 {
+    result.unwrap_or_else(|err| {
+        err.emit(format);
         EXIT_INVALID_INPUT
     })
 }
 
+/// Runs a command with one check and writes its report.
+fn run_single(spec: &RunSpec, format: Format) -> Result<u8, CliError> {
+    render::single::write(&runner::run(spec)?.single()?, format)
+}
+
+/// Runs one structure subcommand and writes its report.
+fn run_structure(command: &structure::Command) -> Result<u8, CliError> {
+    use structure::Command;
+    let single = match command {
+        Command::Boundaries(args) => structure::boundaries::run(args),
+        Command::Size(args) => structure::size::run(args),
+        Command::Complexity(args) => structure::complexity::run(args),
+        Command::Dupes(args) => match &args.trace {
+            Some(fingerprint) => return structure::dupes::run_trace(args, fingerprint),
+            None => structure::dupes::run(args),
+        },
+        Command::Api(args) => api::run(args),
+    }?;
+    render::single::write(&single, command.format())
+}
+
+/// Runs the `visibility` command.
 fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
     if options.trace.is_some() {
         crate::trace::check_format(options.format, "visibility")?;
@@ -233,24 +250,7 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
     render::single::write(&single, options.format)
 }
 
-/// Runs the `files` command and returns the process exit code.
-fn run_files(args: &files::FilesArgs) -> u8 {
-    files::run(args)
-        .and_then(|section| render::single::write(&section, args.format()))
-        .unwrap_or_else(|err| {
-            err.emit(args.format());
-            EXIT_INVALID_INPUT
-        })
-}
-
-/// Runs the `deps` command and returns the process exit code.
-fn run_deps(options: &deps::Options) -> u8 {
-    deps_report(options).unwrap_or_else(|err| {
-        err.emit(options.format);
-        EXIT_INVALID_INPUT
-    })
-}
-
+/// Runs the `deps` command.
 fn deps_report(options: &deps::Options) -> Result<u8, CliError> {
     if let Some(target) = &options.trace {
         return deps::trace::run(options, target);
@@ -266,10 +266,7 @@ fn run_mutants(options: &mutation::run::Options) -> u8 {
         (None, Some(id)) => inspect_report(options, id),
         (None, None) => mutants_report(options),
     };
-    result.unwrap_or_else(|err| {
-        err.emit(options.format);
-        EXIT_INVALID_INPUT
-    })
+    exit_code(result, options.format)
 }
 
 fn mutants_report(options: &mutation::run::Options) -> Result<u8, CliError> {

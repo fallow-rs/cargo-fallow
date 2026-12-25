@@ -18,8 +18,8 @@ use clap::{Args, Subcommand, ValueEnum};
 use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
 use serde::Serialize;
 
-use crate::format::Format;
 use crate::error::CliError;
+use crate::format::Format;
 use crate::hooks::files::{self, Outcome, ScriptState};
 use crate::hooks::install::{self as hooks, FileOutcome, file_error};
 use crate::hooks::settings::{self, Harness};

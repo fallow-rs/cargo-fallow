@@ -32,8 +32,8 @@ use crate::render::{self, Progress};
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Legacy, Section};
 use crate::structure::complexity::Function;
-use crate::structure::report::Report;
 use crate::structure::config::{self, matches_prefix};
+use crate::structure::report::Report;
 use crate::structure::source::{self, Loaded, Needs};
 use crate::structure::{boundaries, complexity, crap, dupes, size};
 use crate::workspace::{self, Workspace};
@@ -457,13 +457,23 @@ pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
     let parts = [
         (CheckName::Deps, graph_part.deps.map(Checked::into_body)),
         (CheckName::Files, files.map(Checked::into_body)),
-        (CheckName::Visibility, graph_part.visibility.map(Checked::into_body)),
+        (
+            CheckName::Visibility,
+            graph_part.visibility.map(Checked::into_body),
+        ),
         (CheckName::Boundaries, boundaries.map(Checked::into_body)),
         (CheckName::Size, source_part.size.map(Checked::into_body)),
-        (CheckName::Complexity, source_part.complexity.map(Checked::into_body)),
+        (
+            CheckName::Complexity,
+            source_part.complexity.map(Checked::into_body),
+        ),
         (CheckName::Dupes, source_part.dupes.map(Checked::into_body)),
     ];
-    sections.extend(parts.into_iter().filter_map(|(name, c)| c.map(|c| (name, c))));
+    sections.extend(
+        parts
+            .into_iter()
+            .filter_map(|(name, c)| c.map(|c| (name, c))),
+    );
     let scores = source_part
         .file_scores
         .map(|scores| crate::hotspots::with_dead_counts(scores, graph_part.dead_counts.as_ref()));
@@ -819,16 +829,15 @@ fn source_checks(
             threshold: enforced,
         };
         part.dupes = Some(dupes::section(&loaded, dupes, gates, scope, progress)?);
-        part.metrics.duplication_percentage = part.dupes.as_ref().and_then(|checked| match checked
-            .section
-            .facts
-            .detail
-        {
-            Detail::Dupes {
-                duplication_percentage,
-            } => Some(duplication_percentage),
-            _ => None,
-        });
+        part.metrics.duplication_percentage =
+            part.dupes
+                .as_ref()
+                .and_then(|checked| match checked.section.facts.detail {
+                    Detail::Dupes {
+                        duplication_percentage,
+                    } => Some(duplication_percentage),
+                    _ => None,
+                });
     }
     Ok(part)
 }

@@ -6,8 +6,8 @@
 
 use fallow_report_protocol::exit_code::EXIT_OK;
 
-use crate::format::Format;
 use crate::error::{CliError, ErrorCode};
+use crate::format::Format;
 use crate::render;
 
 /// The version of the shape of each trace document. A change that removes a

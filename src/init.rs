@@ -18,8 +18,8 @@ use fallow_report_protocol::exit_code::EXIT_OK;
 use serde::Serialize;
 use toml_edit::{DocumentMut, Item, Table, value};
 
-use crate::format::Format;
 use crate::error::{CliError, ErrorCode};
+use crate::format::Format;
 use crate::render::{self, Progress};
 use crate::report::TOOL_VERSION;
 use crate::section::pretty;

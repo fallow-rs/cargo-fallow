@@ -12,8 +12,8 @@ use fallow_report_protocol::exit_code::EXIT_OK;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::format::Format;
 use crate::error::{CliError, ErrorCode};
+use crate::format::Format;
 use crate::registry::{self, DOCS};
 use crate::render;
 use crate::section::{pretty, to_value};

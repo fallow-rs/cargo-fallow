@@ -127,9 +127,9 @@ impl Part {
                 .policy
                 .stale
                 .iter()
-                .map(|entry| {
-                    json!({ "path": entry.path, "line": entry.line, "kinds": entry.kinds })
-                })
+                .map(
+                    |entry| json!({ "path": entry.path, "line": entry.line, "kinds": entry.kinds }),
+                )
                 .collect();
             insert(&mut value, "stale_suppressions", Value::Array(rows));
         }

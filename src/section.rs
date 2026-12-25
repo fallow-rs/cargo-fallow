@@ -29,6 +29,10 @@ pub enum Detail {
     Complexity {
         /// The CRAP limit when the run has coverage data.
         crap_limit: Option<f64>,
+        /// The highest cyclomatic complexity among the findings.
+        worst_cyclomatic: Option<u32>,
+        /// The highest cognitive complexity among the findings.
+        worst_cognitive: Option<u32>,
     },
     /// The extra facts of `dupes`.
     Dupes {

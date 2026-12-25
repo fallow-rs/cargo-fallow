@@ -234,6 +234,14 @@ impl CheckReport {
         self.gate_outcomes.values().any(GateOutcome::fails_run)
     }
 
+    /// The facts of the section for `check`, or `None` when `check` did not run.
+    pub fn facts(&self, check: CheckName) -> Option<&crate::section::Facts> {
+        self.parts
+            .iter()
+            .find(|(name, _)| *name == check)
+            .map(|(_, section)| &section.facts)
+    }
+
     /// Writes the report to stdout and returns the exit code.
     pub fn write(&self, format: Format) -> Result<u8, CliError> {
         let text = match format {

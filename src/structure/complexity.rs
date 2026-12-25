@@ -707,6 +707,12 @@ pub fn section(
     report
         .gate_outcomes
         .insert(Gate::HealthFindings, count_gate(counted, enforced));
+    let worst_cyclomatic = report
+        .findings
+        .iter()
+        .map(|finding| finding.cyclomatic)
+        .max();
+    let worst_cognitive = report.findings.iter().map(|finding| finding.cognitive).max();
     Ok(Section {
         human: human(&report),
         json: to_value(&report)?,
@@ -715,6 +721,8 @@ pub fn section(
         facts: Facts {
             detail: Detail::Complexity {
                 crap_limit: report.summary.max_crap,
+                worst_cyclomatic,
+                worst_cognitive,
             },
             ..Facts::new(report.kind, report.total_issues)
         },

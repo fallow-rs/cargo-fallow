@@ -380,6 +380,7 @@ impl Scope {
             section.facts.detail,
             Detail::Complexity {
                 crap_limit: Some(limit),
+                ..
             } if limit > 0.0
         );
         if check == "complexity" && crap_off {

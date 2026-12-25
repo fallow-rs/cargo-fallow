@@ -206,6 +206,24 @@ pub fn select(
     selection
 }
 
+/// True when a change to `path` (and its previous path `old_path`) selects
+/// every test of the workspace.
+pub fn triggers_all(
+    packages: &[PackageInfo],
+    inputs: &BTreeMap<String, Vec<String>>,
+    path: &str,
+    old_path: Option<&str>,
+) -> bool {
+    let ruled = std::iter::once(path)
+        .chain(old_path)
+        .any(|candidate| !input_packages(inputs, candidate).is_empty());
+    let has_owner = std::iter::once(path)
+        .chain(old_path)
+        .any(|candidate| owner(packages, candidate).is_some());
+    let workspace_file = std::iter::once(path).chain(old_path).any(workspace_wide);
+    workspace_file || (!has_owner && !ruled)
+}
+
 fn file_result(
     map: &TestMap,
     packages: &[PackageInfo],
@@ -214,23 +232,20 @@ fn file_result(
     file: &ChangedFile,
 ) -> FileResult {
     let mut result = FileResult::default();
-    let mut ruled = false;
     for path in std::iter::once(&file.path).chain(&file.old_path) {
-        let rules = input_packages(inputs, path);
-        ruled |= !rules.is_empty();
-        result.packages.extend(rules.into_iter().cloned());
+        result
+            .packages
+            .extend(input_packages(inputs, path).into_iter().cloned());
     }
     let owners: Vec<&PackageInfo> = std::iter::once(&file.path)
         .chain(&file.old_path)
         .filter_map(|path| owner(packages, path))
         .collect();
-    let workspace_file = [Some(&file.path), file.old_path.as_ref()]
-        .into_iter()
-        .flatten()
-        .any(|path| workspace_wide(path));
-    if workspace_file || owners.is_empty() {
-        // An input rule can name the readers of a file outside the packages.
-        result.all = !(ruled && !workspace_file && owners.is_empty());
+    if triggers_all(packages, inputs, &file.path, file.old_path.as_deref()) {
+        result.all = true;
+        return result;
+    }
+    if owners.is_empty() {
         return result;
     }
     let owner_names = || owners.iter().map(|pkg| pkg.name.clone());

@@ -19,6 +19,8 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::thread;
 
+use std::time::SystemTime;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -34,6 +36,9 @@ use crate::mutation::wrapper;
 
 /// The exit code of `cargo nextest run` when a test failed.
 const NEXTEST_TESTS_FAILED: i32 = 100;
+
+/// The maximum number of cached `map-<commit>.json` files kept in the map folder.
+const MAX_CACHED_MAPS: usize = 16;
 
 /// The folders of one map build.
 pub struct Dirs {
@@ -137,6 +142,7 @@ pub fn build(input: &BuildInput<'_>) -> Result<Built, CliError> {
     let path = cached_path(&dirs.maps, input.commit);
     map.write(&path)
         .map_err(|err| io_failed("write the test map", &err))?;
+    prune_maps(&dirs.maps, &path, MAX_CACHED_MAPS);
     // The profiles are only an input of the map.
     let _ = fs::remove_dir_all(&dirs.profiles);
     Ok(Built {
@@ -161,6 +167,43 @@ fn remove_folder(path: &Path) -> Result<(), CliError> {
             Err(io_failed(&format!("remove `{}`", path.display()), &err))
         }
         _ => Ok(()),
+    }
+}
+
+/// Removes stale `map-<commit>.json` files from `folder`, keeping `keep` and
+/// the newest remaining maps up to `max_maps` total.
+fn prune_maps(folder: &Path, keep: &Path, max_maps: usize) {
+    let mut others: Vec<(SystemTime, PathBuf)> = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path == keep {
+                return None;
+            }
+            let commit = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix("map-"))
+                .and_then(|name| name.strip_suffix(".json"))?;
+            if !crate::affected::map::is_commit_id(commit) {
+                return None;
+            }
+            let modified = entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            Some((modified, path))
+        })
+        .collect();
+    let keep_others = max_maps.saturating_sub(1);
+    if others.len() <= keep_others {
+        return;
+    }
+    others.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    for (_, path) in others.into_iter().skip(keep_others) {
+        let _ = fs::remove_file(path);
     }
 }
 
@@ -944,5 +987,34 @@ mod tests {
         assert_eq!(map.files["src/lib.rs"].functions, vec![(1, 5), (8, 9)]);
         assert_eq!(map.files["src/lib.rs"].tests, vec![vec![0, 1], vec![1]]);
         assert_eq!(map.packages["core"], "core");
+    }
+
+    #[test]
+    fn prune_maps_keeps_newest_maps_and_preserves_other_files() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let keep = dir.path().join(format!("map-{:040x}.json", 0_usize));
+        fs::write(&keep, "{}").expect("write kept map");
+        fs::write(dir.path().join("lock"), "").expect("write lock");
+        for index in 1..=5_usize {
+            let path = dir.path().join(format!("map-{index:040x}.json"));
+            fs::write(&path, "{}").expect("write cached map");
+        }
+        prune_maps(dir.path(), &keep, 3);
+        let remaining: Vec<String> = fs::read_dir(dir.path())
+            .expect("read dir")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        let map_count = remaining
+            .iter()
+            .filter(|name| {
+                name.strip_prefix("map-")
+                    .and_then(|rest| rest.strip_suffix(".json"))
+                    .is_some()
+            })
+            .count();
+        assert_eq!(map_count, 3);
+        assert!(keep.is_file());
+        assert!(dir.path().join("lock").is_file());
     }
 }

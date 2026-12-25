@@ -25,6 +25,7 @@ use std::time::Instant;
 
 use clap::{Args, Subcommand};
 use fallow_report_protocol::exit_code::EXIT_OK;
+use rustc_hash::FxHashMap;
 use serde::Serialize;
 
 use crate::console::{self, printable};
@@ -318,7 +319,9 @@ fn run_select(args: &SelectArgs) -> Result<(), CliError> {
     };
     let packages = package_infos(&workspace);
     let inputs = input_rules(&workspace)?;
-    let changed = changed_files(root, &map.commit)?;
+    let Some(changed) = changed_files(root, &map, &packages, &inputs, args.print_filter)? else {
+        return console::write_report("all()").map_err(|err| CliError::output(&err));
+    };
     let selection = select::select(&map, &packages, &inputs, &changed);
     let filter = select::filter(&selection);
     if args.print_filter {
@@ -415,7 +418,42 @@ fn git(root: &Path, args: &[&str]) -> Result<String, CliError> {
 
 /// The cached map of the commit closest to `HEAD` among the ancestors of `HEAD`.
 fn newest_map(root: &Path, folder: &Path) -> Result<TestMap, CliError> {
-    let mut best: Option<(u64, PathBuf)> = None;
+    let candidates = cached_maps(folder);
+    if candidates.is_empty() {
+        return Err(no_test_map());
+    }
+    let head = git(root, &["rev-parse", "HEAD"])?;
+    if let Some(path) = candidates.get(&head) {
+        return read_cached_map(path);
+    }
+    let history = git(root, &["rev-list", "--topo-order", "--parents", "HEAD"])?;
+    let Some(path) = closest_ancestor(&history, &candidates) else {
+        return Err(no_test_map());
+    };
+    read_cached_map(path)
+}
+
+fn no_test_map() -> CliError {
+    CliError::new(
+        ErrorCode::NoTestMap,
+        "no test map of a commit that `HEAD` contains",
+    )
+    .with_help("Run `cargo fallow tests map` on a clean commit, or pass `--map <file>`.")
+}
+
+fn read_cached_map(path: &Path) -> Result<TestMap, CliError> {
+    TestMap::read(path).map_err(|err| {
+        CliError::new(
+            ErrorCode::NoTestMap,
+            format!("cannot read the map `{}`: {err}", path.display()),
+        )
+        .with_help("Run `cargo fallow tests map` again.")
+    })
+}
+
+/// Collects valid `map-<commit>.json` files from `folder`, keyed by commit id.
+fn cached_maps(folder: &Path) -> BTreeMap<String, PathBuf> {
+    let mut maps = BTreeMap::new();
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let path = entry.path();
         let Some(commit) = path
@@ -426,34 +464,140 @@ fn newest_map(root: &Path, folder: &Path) -> Result<TestMap, CliError> {
         else {
             continue;
         };
-        if !map::is_commit_id(commit)
-            || git(root, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_err()
-        {
-            continue;
-        }
-        let Ok(distance) = git(root, &["rev-list", "--count", &format!("{commit}..HEAD")])
-            .map(|count| count.parse::<u64>().unwrap_or(u64::MAX))
-        else {
-            continue;
-        };
-        if best.as_ref().is_none_or(|(known, _)| distance < *known) {
-            best = Some((distance, path));
+        if map::is_commit_id(commit) {
+            maps.insert(commit.to_owned(), path);
         }
     }
-    let Some((_, path)) = best else {
-        return Err(CliError::new(
-            ErrorCode::NoTestMap,
-            "no test map of a commit that `HEAD` contains",
-        )
-        .with_help("Run `cargo fallow tests map` on a clean commit, or pass `--map <file>`."));
-    };
-    TestMap::read(&path).map_err(|err| {
-        CliError::new(
-            ErrorCode::NoTestMap,
-            format!("cannot read the map `{}`: {err}", path.display()),
-        )
-        .with_help("Run `cargo fallow tests map` again.")
-    })
+    maps
+}
+
+/// Bitset of candidate indexes propagated down the commit graph.
+enum BitMask {
+    Inline(u64),
+    Wide(Vec<u64>),
+}
+
+impl BitMask {
+    fn empty(words: usize) -> Self {
+        if words <= 1 {
+            Self::Inline(0)
+        } else {
+            Self::Wide(vec![0; words])
+        }
+    }
+
+    fn set(&mut self, index: usize) {
+        match self {
+            Self::Inline(bits) => *bits |= 1_u64 << index,
+            Self::Wide(words) => {
+                if let Some(word) = words.get_mut(index / 64) {
+                    *word |= 1_u64 << (index % 64);
+                }
+            }
+        }
+    }
+
+    fn or_assign(&mut self, other: &Self) {
+        match (self, other) {
+            (Self::Inline(dst), Self::Inline(src)) => *dst |= *src,
+            (Self::Wide(dst), Self::Wide(src)) => {
+                for (d, s) in dst.iter_mut().zip(src) {
+                    *d |= *s;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn for_each_set(&self, mut visit: impl FnMut(usize)) {
+        match self {
+            Self::Inline(bits) => visit_word(*bits, 0, &mut visit),
+            Self::Wide(words) => {
+                for (word_index, &word) in words.iter().enumerate() {
+                    visit_word(word, word_index * 64, &mut visit);
+                }
+            }
+        }
+    }
+}
+
+fn visit_word(mut word: u64, base: usize, visit: &mut impl FnMut(usize)) {
+    while word != 0 {
+        let bit = word.trailing_zeros() as usize;
+        visit(base + bit);
+        word &= word - 1;
+    }
+}
+
+/// Finds the ancestor candidate with the smallest `rev-list --count <c>..HEAD`
+/// distance from the output of `git rev-list --topo-order --parents HEAD`.
+fn closest_ancestor<'a>(
+    history: &str,
+    candidates: &'a BTreeMap<String, PathBuf>,
+) -> Option<&'a PathBuf> {
+    let count = candidates.len();
+    let words = count.div_ceil(64);
+    let index_by_commit: FxHashMap<&str, usize> = candidates
+        .keys()
+        .enumerate()
+        .map(|(index, commit)| (commit.as_str(), index))
+        .collect();
+    let mut seen = vec![false; count];
+    let mut ancestors = vec![0_u64; count];
+    let mut reach: FxHashMap<&str, BitMask> = FxHashMap::default();
+    let mut total = 0_u64;
+
+    for line in history.lines() {
+        let mut parts = line.split(' ');
+        let Some(commit) = parts.next().filter(|commit| !commit.is_empty()) else {
+            continue;
+        };
+        total += 1;
+        let mut mask = reach.remove(commit);
+        if let Some(&index) = index_by_commit.get(commit) {
+            if let Some(flag) = seen.get_mut(index) {
+                *flag = true;
+            }
+            if count == 1 {
+                return candidates.values().next();
+            }
+            mask.get_or_insert_with(|| BitMask::empty(words)).set(index);
+        }
+        if let Some(bits) = mask {
+            propagate_mask(&bits, parts, words, &mut ancestors, &mut reach);
+        }
+    }
+
+    let best_index = seen
+        .iter()
+        .enumerate()
+        .filter(|(_, found)| **found)
+        .min_by_key(|(index, _)| {
+            let reached = ancestors.get(*index).copied().unwrap_or(0);
+            total.saturating_sub(reached)
+        })
+        .map(|(index, _)| index)?;
+    candidates.values().nth(best_index)
+}
+
+fn propagate_mask<'a>(
+    bits: &BitMask,
+    parents: impl Iterator<Item = &'a str>,
+    words: usize,
+    ancestors: &mut [u64],
+    reach: &mut FxHashMap<&'a str, BitMask>,
+) {
+    bits.for_each_set(|index| {
+        if let Some(slot) = ancestors.get_mut(index) {
+            *slot += 1;
+        }
+    });
+    for parent in parents.filter(|parent| !parent.is_empty()) {
+        reach
+            .entry(parent)
+            .or_insert_with(|| BitMask::empty(words))
+            .or_assign(bits);
+    }
 }
 
 fn member_names(workspace: &Workspace) -> std::collections::BTreeSet<&str> {
@@ -541,13 +685,30 @@ fn input_rules(workspace: &Workspace) -> Result<BTreeMap<String, Vec<String>>, C
     Ok(rules)
 }
 
-/// The files that differ between `commit` and the working tree, with the
+/// One raw changed entry before hunk and blob lookup.
+struct RawChangedFile {
+    file: ChangedFile,
+    repo_path: String,
+    old_oid: Option<String>,
+}
+
+/// The files that differ between `map.commit` and the working tree, with the
 /// untracked files, by the path from the workspace root.
+///
+/// Returns `Ok(None)` when `short_circuit_all` is true and a changed file
+/// selects every test, avoiding diff hunk and blob reads.
 ///
 /// git gives paths from the repository root. A file outside the workspace root
 /// stays only when Cargo reads it for this workspace: a Cargo config file or a
 /// toolchain file in a parent folder. Its path then starts with `../`.
-fn changed_files(root: &Path, commit: &str) -> Result<Vec<ChangedFile>, CliError> {
+fn changed_files(
+    root: &Path,
+    map: &TestMap,
+    packages: &[PackageInfo],
+    inputs: &BTreeMap<String, Vec<String>>,
+    short_circuit_all: bool,
+) -> Result<Option<Vec<ChangedFile>>, CliError> {
+    let commit = map.commit.as_str();
     let prefix = git(root, &["rev-parse", "--show-prefix"])?;
     let statuses = git(
         root,
@@ -555,8 +716,9 @@ fn changed_files(root: &Path, commit: &str) -> Result<Vec<ChangedFile>, CliError
             "-c",
             "core.quotePath=false",
             "diff",
-            "--name-status",
+            "--raw",
             "-z",
+            "--no-abbrev",
             "--find-renames",
             "--no-relative",
             "--end-of-options",
@@ -564,6 +726,90 @@ fn changed_files(root: &Path, commit: &str) -> Result<Vec<ChangedFile>, CliError
             "--",
         ],
     )?;
+    let untracked = git(
+        root,
+        &[
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "--full-name",
+            "-z",
+            "--",
+            ":/",
+        ],
+    )?;
+
+    let mut entries = parse_raw_statuses(&statuses);
+    entries.extend(
+        untracked
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .map(|path| RawChangedFile {
+                file: ChangedFile {
+                    path: path.to_owned(),
+                    old_path: None,
+                    status: Status::Other,
+                    hunks: Vec::new(),
+                    old_text: None,
+                    new_text: None,
+                },
+                repo_path: path.to_owned(),
+                old_oid: None,
+            }),
+    );
+
+    let mut kept = Vec::new();
+    for mut entry in entries {
+        let path = workspace_path(&prefix, &entry.file.path);
+        let old_path = entry
+            .file
+            .old_path
+            .as_deref()
+            .and_then(|old| workspace_path(&prefix, old));
+        if path.is_none() && old_path.is_none() {
+            continue;
+        }
+        entry.file.path = path.or_else(|| old_path.clone()).unwrap_or_default();
+        entry.file.old_path = old_path;
+        if short_circuit_all
+            && select::triggers_all(
+                packages,
+                inputs,
+                &entry.file.path,
+                entry.file.old_path.as_deref(),
+            )
+        {
+            return Ok(None);
+        }
+        kept.push(entry);
+    }
+
+    let needs_diff = kept.iter().any(|entry| needs_line_data(entry, map));
+    if needs_diff {
+        attach_hunks_and_blobs(root, commit, map, &mut kept)?;
+    }
+
+    Ok(Some(kept.into_iter().map(|entry| entry.file).collect()))
+}
+
+fn needs_line_data(entry: &RawChangedFile, map: &TestMap) -> bool {
+    entry.file.status == Status::Modified
+        && Path::new(&entry.file.path)
+            .extension()
+            .is_some_and(|ext| ext == "rs")
+        && entry
+            .file
+            .old_path
+            .as_deref()
+            .is_some_and(|old| map.files.contains_key(old))
+}
+
+fn attach_hunks_and_blobs(
+    root: &Path,
+    commit: &str,
+    map: &TestMap,
+    entries: &mut [RawChangedFile],
+) -> Result<(), CliError> {
     let diff = git(
         root,
         &[
@@ -583,71 +829,36 @@ fn changed_files(root: &Path, commit: &str) -> Result<Vec<ChangedFile>, CliError
             "--",
         ],
     )?;
-    let untracked = git(
-        root,
-        &[
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "--full-name",
-            "-z",
-            "--",
-            ":/",
-        ],
-    )?;
     let mut hunks = select::parse_hunks(&diff);
-    let mut files = parse_statuses(&statuses);
-    files.extend(
-        untracked
-            .split('\0')
-            .filter(|path| !path.is_empty())
-            .map(|path| ChangedFile {
-                path: path.to_owned(),
-                old_path: None,
-                status: Status::Other,
-                hunks: Vec::new(),
-                old_text: None,
-                new_text: None,
-            }),
-    );
-    let mut found = Vec::new();
-    for mut file in files {
-        if file.status == Status::Modified {
-            file.hunks = hunks.remove(&file.path).unwrap_or_default();
-            if Path::new(&file.path)
-                .extension()
-                .is_some_and(|ext| ext == "rs")
-            {
-                // A failed read gives no text, and the selection then falls
-                // back to the package.
-                file.old_text = git(
-                    root,
-                    &[
-                        "show",
-                        "--end-of-options",
-                        &format!("{commit}:{}", file.path),
-                    ],
-                )
-                .ok();
-            }
-        }
-        let path = workspace_path(&prefix, &file.path);
-        let old_path = file
-            .old_path
-            .as_deref()
-            .and_then(|old| workspace_path(&prefix, old));
-        if path.is_none() && old_path.is_none() {
+    let mut blob_targets: Vec<(usize, String)> = Vec::new();
+    for (index, entry) in entries.iter_mut().enumerate() {
+        if !needs_line_data(entry, map) {
             continue;
         }
-        file.path = path.or_else(|| old_path.clone()).unwrap_or_default();
-        file.old_path = old_path;
-        if file.old_text.is_some() {
-            // A failed read gives no text, as above.
-            file.new_text = std::fs::read_to_string(root.join(&file.path)).ok();
+        entry.file.hunks = hunks.remove(&entry.repo_path).unwrap_or_default();
+        if !entry.file.hunks.is_empty()
+            && let Some(oid) = &entry.old_oid
+        {
+            blob_targets.push((index, oid.clone()));
         }
-        found.push(file);
     }
-    Ok(found)
+    if blob_targets.is_empty() {
+        return Ok(());
+    }
+    let oids: Vec<&str> = blob_targets.iter().map(|(_, oid)| oid.as_str()).collect();
+    // A failed read gives no text, and the selection then falls back to the package.
+    let Ok(blobs) = crate::diff::cat_blobs(root, &oids) else {
+        return Ok(());
+    };
+    for ((index, _), blob) in blob_targets.into_iter().zip(blobs) {
+        if let Some(bytes) = blob
+            && let Some(entry) = entries.get_mut(index)
+        {
+            entry.file.old_text = Some(String::from_utf8_lossy(&bytes).trim_end().to_owned());
+            entry.file.new_text = std::fs::read_to_string(root.join(&entry.file.path)).ok();
+        }
+    }
+    Ok(())
 }
 
 /// The path from the workspace root of a path from the repository root.
@@ -670,45 +881,74 @@ fn workspace_path(prefix: &str, path: &str) -> Option<String> {
     in_parent.then(|| format!("../{path}"))
 }
 
-/// Reads `git diff --name-status -z`: a status, then one path, or two paths for
-/// a rename or a copy.
-fn parse_statuses(text: &str) -> Vec<ChangedFile> {
+/// Reads `git diff --raw -z --no-abbrev`: a metadata record
+/// `:<old_mode> <new_mode> <old_oid> <new_oid> <status>`, then one path, or
+/// two paths for a rename or a copy.
+fn parse_raw_statuses(text: &str) -> Vec<RawChangedFile> {
     let mut parts = text.split('\0').filter(|part| !part.is_empty());
     let mut files = Vec::new();
-    while let Some(status) = parts.next() {
-        let two_paths = status.starts_with('R') || status.starts_with('C');
-        let Some(first) = parts.next() else {
+    while let Some(meta) = parts.next() {
+        let Some((old_oid, status)) = parse_raw_meta(meta) else {
+            continue;
+        };
+        let Some(entry) = parse_raw_entry(old_oid, status, &mut parts) else {
             break;
         };
-        let file = if two_paths {
-            let Some(second) = parts.next() else {
-                break;
-            };
-            ChangedFile {
+        files.push(entry);
+    }
+    files
+}
+
+fn parse_raw_meta(meta: &str) -> Option<(&str, &str)> {
+    let rest = meta.strip_prefix(':')?;
+    let mut fields = rest.split_ascii_whitespace();
+    let _old_mode = fields.next()?;
+    let _new_mode = fields.next()?;
+    let old_oid = fields.next()?;
+    let _new_oid = fields.next()?;
+    let status = fields.next()?;
+    fields.next().is_none().then_some((old_oid, status))
+}
+
+fn parse_raw_entry<'a>(
+    old_oid: &str,
+    status: &str,
+    parts: &mut impl Iterator<Item = &'a str>,
+) -> Option<RawChangedFile> {
+    let first = parts.next()?;
+    if status.starts_with('R') || status.starts_with('C') {
+        let second = parts.next()?;
+        return Some(RawChangedFile {
+            file: ChangedFile {
                 path: second.to_owned(),
                 old_path: Some(first.to_owned()),
                 status: Status::Other,
                 hunks: Vec::new(),
                 old_text: None,
                 new_text: None,
-            }
-        } else {
-            ChangedFile {
-                path: first.to_owned(),
-                old_path: (status != "A").then(|| first.to_owned()),
-                status: if status == "M" {
-                    Status::Modified
-                } else {
-                    Status::Other
-                },
-                hunks: Vec::new(),
-                old_text: None,
-                new_text: None,
-            }
-        };
-        files.push(file);
+            },
+            repo_path: second.to_owned(),
+            old_oid: None,
+        });
     }
-    files
+    let is_modified = status == "M";
+    let valid_oid = is_modified && map::is_commit_id(old_oid);
+    Some(RawChangedFile {
+        file: ChangedFile {
+            path: first.to_owned(),
+            old_path: (status != "A").then(|| first.to_owned()),
+            status: if is_modified {
+                Status::Modified
+            } else {
+                Status::Other
+            },
+            hunks: Vec::new(),
+            old_text: None,
+            new_text: None,
+        },
+        repo_path: first.to_owned(),
+        old_oid: valid_oid.then(|| old_oid.to_owned()),
+    })
 }
 
 #[cfg(test)]
@@ -732,16 +972,25 @@ mod tests {
 
     #[test]
     fn the_status_parser_reads_renames_and_additions() {
-        let text = "M\0src/a.rs\0R087\0src/old.rs\0src/new.rs\0A\0src/b.rs\0D\0src/c.rs\0";
-        let files = parse_statuses(text);
+        let oid = "1111111111111111111111111111111111111111";
+        let zero = "0000000000000000000000000000000000000000";
+        let text = format!(
+            ":100644 100644 {oid} {zero} M\0src/a.rs\0\
+             :100644 100644 {oid} {oid} R087\0src/old.rs\0src/new.rs\0\
+             :000000 100644 {zero} {oid} A\0src/b.rs\0\
+             :100644 000000 {oid} {zero} D\0src/c.rs\0"
+        );
+        let files = parse_raw_statuses(&text);
         assert_eq!(files.len(), 4);
-        assert_eq!(files[0].status, Status::Modified);
-        assert_eq!(files[1].path, "src/new.rs");
-        assert_eq!(files[1].old_path.as_deref(), Some("src/old.rs"));
-        assert_eq!(files[1].status, Status::Other);
-        assert_eq!(files[2].old_path, None);
-        assert_eq!(files[3].path, "src/c.rs");
-        assert_eq!(files[3].status, Status::Other);
+        assert_eq!(files[0].file.status, Status::Modified);
+        assert_eq!(files[0].old_oid.as_deref(), Some(oid));
+        assert_eq!(files[1].file.path, "src/new.rs");
+        assert_eq!(files[1].file.old_path.as_deref(), Some("src/old.rs"));
+        assert_eq!(files[1].file.status, Status::Other);
+        assert_eq!(files[1].old_oid, None);
+        assert_eq!(files[2].file.old_path, None);
+        assert_eq!(files[3].file.path, "src/c.rs");
+        assert_eq!(files[3].file.status, Status::Other);
     }
 
     #[test]
@@ -749,5 +998,38 @@ mod tests {
         assert_eq!(normalize_features("a\nb\tc"), "a b c");
         assert_eq!(normalize_features("  a,\n  b  "), "a, b");
         assert_eq!(normalize_features(""), "");
+    }
+
+    #[test]
+    fn closest_ancestor_matches_rev_list_count_on_merge_graphs() {
+        // Merge M has parents P1 (1 commit above Base) and F3 (3 commits above Base).
+        // P1..M has 4 commits (M, F3, F2, F1); F3..M has 2 commits (M, P1).
+        let history = "M P1 F3\nP1 Base\nF3 F2\nF2 F1\nF1 Base\nBase\n";
+        let candidates = BTreeMap::from([
+            ("P1".to_owned(), PathBuf::from("map-P1.json")),
+            ("F3".to_owned(), PathBuf::from("map-F3.json")),
+            ("OtherBranch".to_owned(), PathBuf::from("map-other.json")),
+        ]);
+        assert_eq!(
+            closest_ancestor(history, &candidates),
+            Some(&PathBuf::from("map-F3.json"))
+        );
+    }
+
+    #[test]
+    fn closest_ancestor_handles_more_than_64_candidates() {
+        let mut history = String::new();
+        let mut candidates = BTreeMap::new();
+        for index in 0..70_usize {
+            let commit = format!("{index:040x}");
+            let parent = format!("{:040x}", index + 1);
+            let _ = writeln!(history, "{commit} {parent}");
+            if index >= 2 {
+                candidates.insert(commit.clone(), PathBuf::from(format!("map-{commit}.json")));
+            }
+        }
+        let _ = writeln!(history, "{:040x}", 70);
+        let expected = PathBuf::from(format!("map-{:040x}.json", 2));
+        assert_eq!(closest_ancestor(&history, &candidates), Some(&expected));
     }
 }

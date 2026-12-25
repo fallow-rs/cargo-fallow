@@ -10,49 +10,265 @@ use std::collections::BTreeMap;
 use fallow_report_protocol::{GateFile, GateFileReason, GateOutcome, GateStatus};
 use serde_json::{Value, json};
 
+use crate::finding::{Finding, Location};
 use crate::gates::RustGateName;
 use crate::report::TOOL_VERSION;
+use crate::rules::{Level, Rules};
 
 const SARIF_SCHEMA: &str = "https://json.schemastore.org/sarif-2.1.0.json";
 const SARIF_VERSION: &str = "2.1.0";
 const TOOL_NAME: &str = "cargo-fallow";
 const INFORMATION_URI: &str = "https://github.com/fallow-rs/cargo-fallow";
 
-/// The SARIF log of the gates of a `check` run. Each file of a failed gate
-/// is a result.
-pub fn gate_log(gates: &BTreeMap<RustGateName, GateOutcome>) -> Value {
-    let flagged: Vec<(RustGateName, &GateOutcome, &'static str)> = gates
-        .iter()
-        .filter_map(|(name, outcome)| level(outcome).map(|level| (*name, outcome, level)))
-        .collect();
-    let results: Vec<Value> = flagged
-        .iter()
-        .flat_map(|(name, outcome, level)| {
-            outcome.files.iter().map(move |file| {
+/// A file location in a SARIF result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// The workspace-relative file path.
+    pub path: String,
+    /// One-based start line, when known.
+    pub start_line: Option<u32>,
+    /// One-based start column, when known.
+    pub start_column: Option<u32>,
+    /// One-based end line, when known.
+    pub end_line: Option<u32>,
+}
+
+impl Place {
+    /// A place with line and column filled in (defaulting to 1), matching
+    /// structure check locations.
+    pub fn filled(location: &Location) -> Self {
+        let line = location.line.unwrap_or(1).max(1);
+        let col = location.column.unwrap_or(1).max(1);
+        Self {
+            path: location.path.clone(),
+            start_line: Some(line),
+            start_column: Some(col),
+            end_line: location.end_line.map(|end| end.max(line)),
+        }
+    }
+}
+
+/// One typed SARIF result row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// The SARIF `ruleId`.
+    pub rule: String,
+    /// The SARIF `level` (`"error"`, `"warning"`, or `"note"`).
+    pub level: &'static str,
+    /// The result message text.
+    pub message: String,
+    /// The primary location, when the result points to a file.
+    pub place: Option<Place>,
+    /// Related locations of the result.
+    pub related: Vec<Place>,
+    /// The mutant id for `partialFingerprints.mutantId`, when present.
+    pub mutant_id: Option<String>,
+}
+
+impl Row {
+    /// Converts a shared [`Finding`] into a typed SARIF row, applying
+    /// configured rule `levels`.
+    pub fn of_finding(finding: &Finding, levels: &Rules) -> Self {
+        let level = match levels.level(&[&finding.rule]) {
+            Some(Level::Error) => "error",
+            Some(Level::Warn) => "warning",
+            _ => finding.severity.sarif_level(),
+        };
+        Self {
+            rule: finding.rule.clone(),
+            level,
+            message: finding.message.clone(),
+            place: Some(Place::filled(&finding.location)),
+            related: finding.related_locations.iter().map(Place::filled).collect(),
+            mutant_id: None,
+        }
+    }
+}
+
+/// One SARIF tool execution notification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    /// The SARIF notification level (`"error"` or `"warning"`).
+    pub level: &'static str,
+    /// The notification message text.
+    pub text: String,
+    /// The descriptor id.
+    pub id: String,
+}
+
+impl Note {
+    /// The SARIF notification of a gate that did not pass, or `None` when it
+    /// passed or did not run.
+    pub fn of_gate(name: RustGateName, outcome: &GateOutcome) -> Option<Self> {
+        let level = level(outcome)?;
+        let status = if outcome.status == GateStatus::Warn {
+            "warned"
+        } else {
+            "failed"
+        };
+        let enforced = if outcome.enforced {
+            "enforced"
+        } else {
+            "not enforced"
+        };
+        Some(Self {
+            level,
+            text: format!("The `{}` gate {status} ({enforced}).", name.as_str()),
+            id: name.as_str().to_owned(),
+        })
+    }
+}
+
+/// A typed SARIF log before serialization to JSON.
+#[derive(Debug, Clone)]
+pub struct Log {
+    /// Used rules, keyed by rule id with their short descriptions.
+    pub rules: BTreeMap<String, String>,
+    /// The result rows.
+    pub rows: Vec<Row>,
+    /// Tool execution notifications.
+    pub notes: Vec<Note>,
+    /// True when the tool execution succeeded.
+    pub successful: bool,
+}
+
+impl Log {
+    /// Serializes this typed log into a SARIF 2.1.0 JSON document.
+    pub fn to_value(&self) -> Value {
+        let rules: Vec<Value> = self
+            .rules
+            .iter()
+            .map(|(id, text)| {
                 json!({
-                    "ruleId": name.as_str(),
-                    "level": level,
-                    "message": { "text": file_message(*name, file) },
-                    "locations": [{
-                        "physicalLocation": {
-                            "artifactLocation": { "uri": file.path }
-                        }
-                    }],
+                    "id": id,
+                    "shortDescription": { "text": text },
                 })
             })
+            .collect();
+        let results: Vec<Value> = self.rows.iter().map(row_value).collect();
+        let mut invocation = json!({ "executionSuccessful": self.successful });
+        if !self.notes.is_empty() {
+            invocation["toolExecutionNotifications"] = self
+                .notes
+                .iter()
+                .map(|note| {
+                    json!({
+                        "level": note.level,
+                        "message": { "text": note.text },
+                        "descriptor": { "id": note.id },
+                    })
+                })
+                .collect();
+        }
+        json!({
+            "$schema": SARIF_SCHEMA,
+            "version": SARIF_VERSION,
+            "runs": [{
+                "tool": {
+                    "driver": {
+                        "name": TOOL_NAME,
+                        "version": TOOL_VERSION,
+                        "informationUri": INFORMATION_URI,
+                        "rules": rules,
+                    }
+                },
+                "invocations": [invocation],
+                "results": results,
+            }],
         })
-        .collect();
-    let rules: Vec<Value> = flagged
-        .iter()
-        .filter(|(_, outcome, _)| !outcome.files.is_empty())
-        .map(|(name, _, _)| {
-            json!({
-                "id": name.as_str(),
-                "shortDescription": { "text": rule_description(*name) },
+    }
+}
+
+/// Serializes one typed row into a SARIF result object.
+fn row_value(row: &Row) -> Value {
+    let mut value = json!({
+        "ruleId": row.rule,
+        "level": row.level,
+        "message": { "text": row.message },
+    });
+    if let Some(place) = &row.place {
+        value["locations"] = Value::Array(vec![location(place)]);
+    }
+    if !row.related.is_empty() {
+        value["relatedLocations"] = row
+            .related
+            .iter()
+            .enumerate()
+            .map(|(index, place)| {
+                let mut related = location(place);
+                related["id"] = json!(index);
+                related
             })
-        })
-        .collect();
-    document(&rules, &flagged, &results)
+            .collect();
+    }
+    if let Some(id) = &row.mutant_id {
+        value["partialFingerprints"] = json!({ "mutantId": id });
+    }
+    value
+}
+
+/// Serializes one typed place into a SARIF location object.
+fn location(place: &Place) -> Value {
+    let mut physical = json!({
+        "artifactLocation": { "uri": place.path },
+    });
+    if place.start_line.is_some() || place.start_column.is_some() || place.end_line.is_some() {
+        let mut region = serde_json::Map::new();
+        if let Some(line) = place.start_line {
+            region.insert("startLine".to_owned(), json!(line));
+        }
+        if let Some(col) = place.start_column {
+            region.insert("startColumn".to_owned(), json!(col));
+        }
+        if let Some(end) = place.end_line {
+            region.insert("endLine".to_owned(), json!(end));
+        }
+        physical["region"] = Value::Object(region);
+    }
+    json!({ "physicalLocation": physical })
+}
+
+/// The typed SARIF log of the gates of a `check` run. Each file of a failed
+/// gate is a result.
+pub fn gate_rows(gates: &BTreeMap<RustGateName, GateOutcome>) -> Log {
+    let mut rules = BTreeMap::new();
+    let mut rows = Vec::new();
+    let mut notes = Vec::new();
+    for (name, outcome) in gates {
+        let Some(gate_level) = level(outcome) else {
+            continue;
+        };
+        if let Some(note) = Note::of_gate(*name, outcome) {
+            notes.push(note);
+        }
+        if !outcome.files.is_empty() {
+            rules.insert(
+                name.as_str().to_owned(),
+                rule_description(*name).to_owned(),
+            );
+        }
+        for file in &outcome.files {
+            rows.push(Row {
+                rule: name.as_str().to_owned(),
+                level: gate_level,
+                message: file_message(*name, file).to_owned(),
+                place: Some(Place {
+                    path: file.path.clone(),
+                    start_line: None,
+                    start_column: None,
+                    end_line: None,
+                }),
+                related: Vec::new(),
+                mutant_id: None,
+            });
+        }
+    }
+    Log {
+        rules,
+        rows,
+        notes,
+        successful: true,
+    }
 }
 
 /// A SARIF log with one run. Each gate in `flagged` becomes a tool execution

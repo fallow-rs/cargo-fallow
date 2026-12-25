@@ -21,6 +21,7 @@ use crate::part::Part;
 use crate::policy::RunPolicy;
 use crate::render;
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
+use crate::rules::Rules;
 use crate::section::pretty;
 use crate::workspace::{Member, Workspace};
 
@@ -94,6 +95,9 @@ pub struct CheckReport {
     /// True for a run with `--save-baseline`, which enforces no gate.
     #[serde(skip)]
     saved: bool,
+    /// Configured rule severity levels for rendering SARIF.
+    #[serde(skip)]
+    levels: Rules,
 }
 
 /// The schema of the `sections` member: the report of each check that ran.
@@ -158,7 +162,7 @@ impl CheckReport {
         workspace: Workspace,
         parts: Vec<(CheckName, Part)>,
         health: Option<Health>,
-    ) -> Self {
+    ) -> Result<Self, CliError> {
         let mut gate_outcomes = BTreeMap::new();
         let mut findings = Vec::new();
         let mut sections = Map::new();
@@ -170,10 +174,10 @@ impl CheckReport {
             }
             findings.extend(part.section.findings.iter().cloned());
             if *name != CheckName::Parse {
-                sections.insert(name.as_str().to_owned(), part.json());
+                sections.insert(name.as_str().to_owned(), part.json(None)?);
             }
         }
-        Self {
+        Ok(Self {
             protocol_version: PROTOCOL_VERSION,
             schema_version: SCHEMA_VERSION,
             version: TOOL_VERSION,
@@ -198,7 +202,8 @@ impl CheckReport {
             sections,
             parts,
             saved: false,
-        }
+            levels: Rules::default(),
+        })
     }
 
     /// The report with the policy results of the run.
@@ -211,6 +216,7 @@ impl CheckReport {
             self.baseline = Some(summary);
         }
         self.saved = policy.saved;
+        self.levels = policy.levels;
         self
     }
 
@@ -441,7 +447,7 @@ impl CheckReport {
         let mut notes: Vec<Value> = Vec::new();
         let mut successful = true;
         for (_, part) in &self.parts {
-            let sarif = render::part::sarif(part);
+            let sarif = render::part::sarif(part, &self.levels);
             let run = &sarif["runs"][0];
             for rule in array(&run["tool"]["driver"]["rules"]) {
                 if !rules.iter().any(|known| known["id"] == rule["id"]) {

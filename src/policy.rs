@@ -14,7 +14,7 @@ use crate::error::CliError;
 use crate::finding::{Action, Category, Draft, Finding, Impact, Location, Severity};
 use crate::gates::RustGateName;
 use crate::render;
-use crate::rules::Level;
+use crate::rules::{Level, Rules};
 use crate::scope::Scope;
 use crate::section::{Facts, Legacy, Section, to_value};
 use crate::suppress::{STALE_RULE, Stale};
@@ -42,6 +42,8 @@ pub struct RunPolicy {
     pub baseline: Option<(baseline::Summary, GateOutcome)>,
     /// True when `--save-baseline` wrote the baseline file.
     pub saved: bool,
+    /// Configured rule severity levels for rendering SARIF.
+    pub levels: Rules,
 }
 
 /// Applies the policy of a run across `sections`: records stale suppressions
@@ -76,6 +78,7 @@ pub fn apply<'a>(
             .map(|packages| packages.names.clone()),
         baseline,
         saved,
+        levels: scope.rules().clone(),
     };
     Ok((run, checks))
 }

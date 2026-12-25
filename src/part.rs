@@ -4,13 +4,15 @@ use std::collections::BTreeMap;
 
 use fallow_report_protocol::GateOutcome;
 use fallow_report_protocol::exit_code::{EXIT_GATE_FAILED, EXIT_OK};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::error::CliError;
+use crate::files;
 use crate::gates::RustGateName;
 use crate::policy::{self, CheckPolicy, RunPolicy};
 use crate::scope::Scope;
-use crate::section::{Checked, Legacy, Section};
+use crate::section::{Checked, Legacy, Section, to_value};
+use crate::structure::report::Report;
 
 /// The typed report body of one check part.
 #[derive(Debug, Clone)]
@@ -19,11 +21,19 @@ pub enum Body {
     Parse,
     /// A pre-rendered check report not yet converted to a typed variant.
     Legacy(Legacy),
+    /// The report of `files`.
+    Files(Report<files::Summary, files::Finding>),
 }
 
 impl From<Legacy> for Body {
     fn from(legacy: Legacy) -> Self {
         Self::Legacy(legacy)
+    }
+}
+
+impl From<Report<files::Summary, files::Finding>> for Body {
+    fn from(report: Report<files::Summary, files::Finding>) -> Self {
+        Self::Files(report)
     }
 }
 
@@ -35,7 +45,6 @@ pub struct Part {
     /// The findings, facts, and gates of the check.
     pub section: Section,
     /// The suppression policy results of the check.
-    #[expect(dead_code, reason = "typed renderers read suppression policy")]
     pub policy: CheckPolicy,
 }
 
@@ -49,12 +58,32 @@ impl Part {
         }
     }
 
-    /// The JSON report of this check part.
-    pub fn json(&self) -> Value {
-        match &self.body {
-            Body::Parse => Value::Null,
-            Body::Legacy(legacy) => legacy.json.clone(),
+    /// The JSON report of this check part, with optional `_meta` and
+    /// suppression policy fields in wire key order.
+    pub fn json(&self, meta: Option<&Value>) -> Result<Value, CliError> {
+        let mut value = match &self.body {
+            Body::Parse => return Ok(Value::Null),
+            Body::Legacy(legacy) => return Ok(legacy.json.clone()),
+            Body::Files(report) => to_value(report)?,
+        };
+        if let Some(meta) = meta {
+            insert(&mut value, "_meta", meta.clone());
         }
+        if let Some(hidden) = self.policy.suppressed {
+            insert(&mut value, "suppressed", Value::from(hidden));
+        }
+        if !self.policy.stale.is_empty() {
+            let rows = self
+                .policy
+                .stale
+                .iter()
+                .map(|entry| {
+                    json!({ "path": entry.path, "line": entry.line, "kinds": entry.kinds })
+                })
+                .collect();
+            insert(&mut value, "stale_suppressions", Value::Array(rows));
+        }
+        Ok(value)
     }
 }
 
@@ -119,9 +148,40 @@ impl Single {
         }
     }
 
-    /// The JSON report of the single command.
-    pub fn json(&self) -> Value {
-        self.part.json()
+    /// The JSON report of the single command, preserving wire key order:
+    /// `_meta`, `suppressed`, `stale_suppressions`, `changed_since`,
+    /// `packages`, `baseline`, with `stale-baseline` last in `gate_outcomes`.
+    pub fn json(&self) -> Result<Value, CliError> {
+        if matches!(self.part.body, Body::Legacy(_)) {
+            return self.part.json(None);
+        }
+        let mut value = self.part.json(self.policy.meta.as_ref())?;
+        if let Some(changed) = &self.policy.changed_since {
+            insert(&mut value, "changed_since", to_value(changed)?);
+        }
+        if let Some(packages) = &self.policy.packages {
+            insert(&mut value, "packages", to_value(packages)?);
+        }
+        if let Some((summary, gate)) = &self.policy.baseline {
+            if let Some(map) = value
+                .get_mut("gate_outcomes")
+                .and_then(Value::as_object_mut)
+            {
+                map.insert(
+                    RustGateName::StaleBaseline.as_str().to_owned(),
+                    to_value(gate)?,
+                );
+            }
+            insert(&mut value, "baseline", to_value(summary)?);
+        }
+        Ok(value)
+    }
+}
+
+/// Adds a member to a JSON object. A value that is not an object stays.
+fn insert(json: &mut Value, key: &str, value: Value) {
+    if let Value::Object(map) = json {
+        map.insert(key.to_owned(), value);
     }
 }
 

@@ -1,23 +1,100 @@
 //! Per-check human body and SARIF rendering for [`crate::part::Part`].
 
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
 use serde_json::Value;
 
 use crate::part::{Body, Part};
-use crate::render;
+use crate::policy::CheckPolicy;
+use crate::render::sarif::{self, Log, Note, Row};
+use crate::rules::Rules;
+use crate::suppress::STALE_RULE;
+
+/// Short SARIF description for stale suppression comments.
+const STALE_DESCRIPTION: &str = "A suppression comment hides no finding.";
 
 /// The human body of one check part without its gate block.
 pub fn human_body(part: &Part) -> String {
     match &part.body {
         Body::Parse => String::new(),
         Body::Legacy(legacy) => without_gates(&legacy.human).to_owned(),
+        Body::Files(report) => with_stale(crate::files::human_body(report), &part.policy),
     }
 }
 
-/// The SARIF log of one check part.
-pub fn sarif(part: &Part) -> Value {
+/// Appends stale suppression lines to a typed check's human body.
+fn with_stale(mut body: String, policy: &CheckPolicy) -> String {
+    if policy.stale.is_empty() {
+        return body;
+    }
+    if !body.is_empty() && !body.ends_with('\n') {
+        body.push('\n');
+    }
+    for entry in &policy.stale {
+        let kinds = entry.kinds.join(", ");
+        let _ = writeln!(
+            body,
+            "  {STALE_RULE}: {}:{} ({kinds})",
+            entry.path, entry.line
+        );
+    }
+    body
+}
+
+/// The typed SARIF log of one check part.
+pub fn log(part: &Part, levels: &Rules) -> Log {
     match &part.body {
-        Body::Parse => render::parse_sarif(&part.section.gates),
+        Body::Parse => sarif::gate_rows(&part.section.gates),
+        Body::Files(_) => of_findings(&crate::files::sarif_rules(), part, levels),
+        Body::Legacy(_) => Log {
+            rules: BTreeMap::new(),
+            rows: Vec::new(),
+            notes: Vec::new(),
+            successful: true,
+        },
+    }
+}
+
+/// The SARIF JSON value of one check part.
+pub fn sarif(part: &Part, levels: &Rules) -> Value {
+    match &part.body {
         Body::Legacy(legacy) => legacy.sarif.clone(),
+        _ => log(part, levels).to_value(),
+    }
+}
+
+/// Builds a typed SARIF log from `part.section.findings` and `part.section.gates`.
+pub(super) fn of_findings(
+    rules: &BTreeMap<String, String>,
+    part: &Part,
+    levels: &Rules,
+) -> Log {
+    let rows: Vec<Row> = part
+        .section
+        .findings
+        .iter()
+        .map(|finding| Row::of_finding(finding, levels))
+        .collect();
+    let mut used = BTreeMap::new();
+    for row in &rows {
+        if let Some((id, text)) = rules.get_key_value(&row.rule) {
+            used.insert(id.clone(), text.clone());
+        } else if row.rule == STALE_RULE {
+            used.insert(STALE_RULE.to_owned(), STALE_DESCRIPTION.to_owned());
+        }
+    }
+    let notes: Vec<Note> = part
+        .section
+        .gates
+        .iter()
+        .filter_map(|(name, outcome)| Note::of_gate(*name, outcome))
+        .collect();
+    Log {
+        rules: used,
+        rows,
+        notes,
+        successful: true,
     }
 }
 

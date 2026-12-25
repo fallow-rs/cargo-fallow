@@ -8,7 +8,7 @@ pub mod human;
 pub mod markdown;
 pub mod mutants;
 pub mod part;
-mod sarif;
+pub mod sarif;
 pub mod single;
 
 use std::collections::BTreeMap;
@@ -22,11 +22,6 @@ use crate::gates::RustGateName;
 /// The human gate block of the parse gate, with the files that do not parse.
 pub fn parse_human(gates: &BTreeMap<RustGateName, GateOutcome>) -> String {
     human::gates_block(gates)
-}
-
-/// The SARIF log of the parse gate.
-pub fn parse_sarif(gates: &BTreeMap<RustGateName, GateOutcome>) -> serde_json::Value {
-    sarif::gate_log(gates)
 }
 
 /// The message of a file that does not parse.

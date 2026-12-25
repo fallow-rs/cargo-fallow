@@ -32,6 +32,7 @@ use crate::render::{self, Progress};
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Legacy, Section};
 use crate::structure::complexity::Function;
+use crate::structure::report::Report;
 use crate::structure::config::{self, matches_prefix};
 use crate::structure::source::{self, Loaded, Needs};
 use crate::structure::{boundaries, complexity, crap, dupes, size};
@@ -231,6 +232,9 @@ fn read_coverage(
     crap::read(&options.coverage, workspace)
 }
 
+/// The checked report of `files`.
+type FilesChecked = Checked<Report<files::Summary, files::Finding>>;
+
 /// What the graph thread gives back.
 #[derive(Default)]
 struct GraphPart {
@@ -240,7 +244,7 @@ struct GraphPart {
     /// The `files` section, from the scans of the graph parse.
     /// The result stays apart, so an error of `files` keeps its place after
     /// the errors of the other checks.
-    files: Option<Result<Checked<Legacy>, CliError>>,
+    files: Option<Result<FilesChecked, CliError>>,
     visibility: Option<Checked<Legacy>>,
     public_items: Option<usize>,
     dead_public: Option<usize>,
@@ -448,19 +452,15 @@ pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
         boundaries.as_ref(),
     );
     let parts = [
-        (CheckName::Deps, graph_part.deps),
-        (CheckName::Files, files),
-        (CheckName::Visibility, graph_part.visibility),
-        (CheckName::Boundaries, boundaries),
-        (CheckName::Size, source_part.size),
-        (CheckName::Complexity, source_part.complexity),
-        (CheckName::Dupes, source_part.dupes),
+        (CheckName::Deps, graph_part.deps.map(Checked::into_body)),
+        (CheckName::Files, files.map(Checked::into_body)),
+        (CheckName::Visibility, graph_part.visibility.map(Checked::into_body)),
+        (CheckName::Boundaries, boundaries.map(Checked::into_body)),
+        (CheckName::Size, source_part.size.map(Checked::into_body)),
+        (CheckName::Complexity, source_part.complexity.map(Checked::into_body)),
+        (CheckName::Dupes, source_part.dupes.map(Checked::into_body)),
     ];
-    sections.extend(
-        parts
-            .into_iter()
-            .filter_map(|(name, checked)| checked.map(|c| (name, c.into_body()))),
-    );
+    sections.extend(parts.into_iter().filter_map(|(name, c)| c.map(|c| (name, c))));
     let scores = source_part
         .file_scores
         .map(|scores| crate::hotspots::with_dead_counts(scores, graph_part.dead_counts.as_ref()));
@@ -509,7 +509,7 @@ fn finish(
             (name, Part::new(checked, check_policy))
         })
         .collect();
-    let report = report::CheckReport::new(workspace, parts, scoped_health(metrics, scope))
+    let report = report::CheckReport::new(workspace, parts, scoped_health(metrics, scope))?
         .with_policy(policy);
     crate::hotspots::attach(report, &root, &options.health, scores)
 }
@@ -592,8 +592,8 @@ fn visibility_flags(options: &Options, enforced: bool) -> VisibilityOptions {
 /// its own thread. Its error comes after the errors of the other checks.
 fn take_files(
     graph: Option<&mut GraphPart>,
-    own: Option<thread::ScopedJoinHandle<'_, Result<Checked<Legacy>, CliError>>>,
-) -> Result<Option<Checked<Legacy>>, CliError> {
+    own: Option<thread::ScopedJoinHandle<'_, Result<FilesChecked, CliError>>>,
+) -> Result<Option<FilesChecked>, CliError> {
     match graph.and_then(|part| part.files.take()) {
         Some(files) => files.map(Some),
         None => join(own),

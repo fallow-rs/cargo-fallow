@@ -68,6 +68,11 @@ jobs:
     env:
       # `cargo install` builds in this folder, so the Rust cache keeps it.
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      # Disable LTO and single codegen unit for the self-test build only.
+      # Release binaries keep the [profile.release] settings in Cargo.toml.
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_STRIP: 'none'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

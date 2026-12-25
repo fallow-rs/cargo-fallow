@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
 use crate::error::{CliError, ErrorCode};
@@ -149,6 +148,12 @@ pub struct Options {
 /// so a low number limits the damage, and the machine stays usable.
 pub fn safe_jobs(cores: usize) -> usize {
     (cores / 4).clamp(1, 2)
+}
+
+/// The default parallel build jobs for cargo builds: bounded so compilation
+/// uses the host without exhausting memory or starving other work.
+pub fn safe_build_jobs(cores: usize) -> usize {
+    cores.clamp(1, 8)
 }
 
 fn failure(action: &str, err: &io::Error) -> CliError {
@@ -344,6 +349,7 @@ impl<'a> Run<'a> {
             .iter()
             .map(|member| member.name.clone())
             .collect();
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
         Engine {
             options: self.options,
             guard,
@@ -355,7 +361,7 @@ impl<'a> Run<'a> {
             package: self.member.name.clone(),
             changed: self.changed,
             select: package_selection(self.workspace, self.member),
-            alone: RwLock::new(()),
+            build_jobs: safe_build_jobs(cores),
             target_state: TargetState::new(
                 dirs,
                 &self.options.cargo_flags,
@@ -382,7 +388,9 @@ impl<'a> Run<'a> {
         )
         .map_err(|err| failure("copy the source tree", &err))?;
         let (collected, sites_outside) = self.files(&dirs.scratch)?;
-        let (rows, stages) = self.engine(&guard, dirs, &collected.files).run()?;
+        let result = self.engine(&guard, dirs, &collected.files).run();
+        guard.sweep_orphans();
+        let (rows, stages) = result?;
         Ok(self.report(rows, stages, &collected, sites_outside, guard.kills()))
     }
 
@@ -590,7 +598,9 @@ pub fn inspect(options: &Options, id: &str) -> Result<InspectReport, CliError> {
                 &options.cargo_flags,
             )
             .map_err(|err| failure("copy the source tree", &err))?;
-            run.engine(&guard, &dirs, &files).map_only()
+            let result = run.engine(&guard, &dirs, &files).map_only();
+            guard.sweep_orphans();
+            result
         })()
     };
     drop(dirs);
@@ -945,6 +955,15 @@ mod tests {
         assert_eq!(safe_jobs(7), 1);
         assert_eq!(safe_jobs(8), 2);
         assert_eq!(safe_jobs(128), 2);
+    }
+
+    #[test]
+    fn build_jobs_scale_up_to_the_cap() {
+        assert_eq!(safe_build_jobs(0), 1);
+        assert_eq!(safe_build_jobs(1), 1);
+        assert_eq!(safe_build_jobs(4), 4);
+        assert_eq!(safe_build_jobs(8), 8);
+        assert_eq!(safe_build_jobs(32), 8);
     }
 
     #[test]

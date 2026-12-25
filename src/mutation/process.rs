@@ -19,7 +19,9 @@ use crate::mutation::probe::{Row, system_probe};
 use crate::mutation::schema::{MUTANT_FD, mutant_record};
 use crate::mutation::wrapper;
 
-/// The time between two checks of a running child.
+/// The first wait between checks of a running child.
+const INITIAL_POLL_INTERVAL: Duration = Duration::from_millis(1);
+/// The longest wait between two checks of a running child.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// How a child process ended.
@@ -140,10 +142,12 @@ pub fn run_to_files(
     let mut child = command.spawn()?;
     let watch = guard.watch(child.id(), scope);
     let deadline = Instant::now() + limit;
+    let mut poll = INITIAL_POLL_INTERVAL;
     loop {
         if let Some(status) = child.try_wait()? {
             let reason = watch.finish();
-            if scope == Scope::Tests {
+            // Normal exits skip the synchronous orphan sweep; callers sweep once at stage end.
+            if scope == Scope::Tests && (reason.is_some() || status.code().is_none()) {
                 guard.sweep_orphans();
             }
             return Ok(reason.map_or_else(|| Exit::Code(status.code()), Exit::Killed));
@@ -158,7 +162,8 @@ pub fn run_to_files(
             }
             return Ok(reason.map_or(Exit::TimedOut, Exit::Killed));
         }
-        thread::sleep(POLL_INTERVAL);
+        thread::sleep(poll);
+        poll = (poll * 2).min(POLL_INTERVAL);
     }
 }
 

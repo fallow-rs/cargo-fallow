@@ -315,8 +315,7 @@ fn f() {}
     let stale_lines = |report: &Value| -> Vec<u64> {
         report["stale_suppressions"]
             .as_array()
-            .map(|rows| rows.iter().filter_map(|row| row["line"].as_u64()).collect())
-            .unwrap_or_default()
+            .map_or_default(|rows| rows.iter().filter_map(|row| row["line"].as_u64()).collect())
     };
 
     let (vis, _) = run(&dir, &["visibility"]);

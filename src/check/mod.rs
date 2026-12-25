@@ -367,18 +367,14 @@ pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
     let enforced = scope.enforces(options.fail_on_issues);
     // Read each configuration table before the work starts, so an invalid
     // table stops the run at once.
-    let visibility_options = if runs(CheckName::Visibility) {
-        Some(visibility::config::resolve(
-            &workspace,
-            &visibility_flags(options, enforced),
-        )?)
-    } else {
-        None
-    };
-    let scope = match &visibility_options {
-        Some(vis) => scope.with_visibility_kinds(&vis.kinds),
-        None => scope,
-    };
+    let visibility_options = runs(CheckName::Visibility)
+        .then(|| visibility::config::resolve(&workspace, &visibility_flags(options, enforced)))
+        .transpose()?;
+    let scope = scope.with_visibility_kinds(
+        visibility_options
+            .as_ref()
+            .map_or(&[], |vis| vis.kinds.as_slice()),
+    );
     let settings = SourceSettings {
         scores: options.health.needs_functions(),
         changes: growth_changes(options, &workspace, runs(CheckName::Size))?,

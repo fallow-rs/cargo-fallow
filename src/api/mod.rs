@@ -254,7 +254,12 @@ pub fn run(args: &ApiArgs) -> Result<Section, CliError> {
     };
     crate::policy::single(
         &scope,
-        section(summary, findings, scope.enforces(args.fail_on_issues), &scope)?,
+        section(
+            summary,
+            findings,
+            scope.enforces(args.fail_on_issues),
+            &scope,
+        )?,
     )
 }
 

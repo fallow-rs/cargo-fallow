@@ -311,7 +311,7 @@ fn audit(manifest: &Path, write: &GitWrite, roots: &mut Vec<PathBuf>) -> Audit {
     let manifest_dir = manifest.parent().unwrap_or_else(|| Path::new("."));
     let pre_base = base_ref(manifest_dir, write).ok();
     if let Some((_, commit)) = &pre_base
-        && has_relevant_changes(manifest_dir, commit) == Some(false)
+        && has_changes(manifest_dir, commit) == Some(false)
     {
         return Audit::Pass;
     }
@@ -392,10 +392,10 @@ fn baseline_overlaps(path: &Path, report: &CheckReport) -> bool {
         .any(|finding| loaded.contains_id(&finding.id) || (finding.check == "dupes" && has_dupes))
 }
 
-/// Returns `Some(true)` when at least one tracked or untracked change since
-/// `commit` can affect `cargo fallow check`, `Some(false)` when none can, and
-/// `None` when git cannot answer.
-fn has_relevant_changes(dir: &Path, commit: &str) -> Option<bool> {
+/// Returns `Some(true)` when at least one tracked or untracked file changed
+/// since `commit`, `Some(false)` when no file changed, and `None` when git
+/// cannot answer.
+fn has_changes(dir: &Path, commit: &str) -> Option<bool> {
     let tracked = git(
         dir,
         &[
@@ -404,12 +404,13 @@ fn has_relevant_changes(dir: &Path, commit: &str) -> Option<bool> {
             "-z",
             "--no-renames",
             "--no-ext-diff",
+            "--no-relative",
             commit,
             "--",
         ],
     )
     .ok()?;
-    if any_relevant_path(&tracked) {
+    if !tracked.is_empty() {
         return Some(true);
     }
     let untracked = git(
@@ -424,26 +425,7 @@ fn has_relevant_changes(dir: &Path, commit: &str) -> Option<bool> {
         ],
     )
     .ok()?;
-    Some(any_relevant_path(&untracked))
-}
-
-/// True when any NUL-separated path in `output` can affect `cargo fallow check`.
-fn any_relevant_path(output: &[u8]) -> bool {
-    output
-        .split(|&byte| byte == 0)
-        .filter(|path| !path.is_empty())
-        .any(is_relevant_path)
-}
-
-/// True when a changed path can affect `cargo fallow check`.
-fn is_relevant_path(path: &[u8]) -> bool {
-    let name = path.rsplit(|&byte| byte == b'/').next().unwrap_or(path);
-    name.ends_with(b".rs")
-        || matches!(name, b"Cargo.toml" | b"Cargo.lock")
-        || path == b".cargo/config.toml"
-        || path == b".cargo/config"
-        || path.ends_with(b"/.cargo/config.toml")
-        || path.ends_with(b"/.cargo/config")
+    Some(!untracked.is_empty())
 }
 
 /// The nearest `Cargo.toml` at or above `dir`. The walk stops at the first
@@ -673,29 +655,5 @@ mod tests {
         let outcome = decide(&payload.to_string());
         assert!(!outcome.block);
         assert!(outcome.message.is_empty());
-    }
-
-    #[test]
-    fn relevant_paths_match_rust_and_cargo_files_only() {
-        for path in [
-            b"src/lib.rs".as_slice(),
-            b"Cargo.toml",
-            b"crates/a/Cargo.toml",
-            b"Cargo.lock",
-            b".cargo/config.toml",
-            b".cargo/config",
-            b"sub/.cargo/config.toml",
-        ] {
-            assert!(is_relevant_path(path), "{}", String::from_utf8_lossy(path));
-        }
-        for path in [
-            b"README.md".as_slice(),
-            b"docs/check.md",
-            b"scripts/self-gates.sh",
-            b".github/workflows/ci.yml",
-            b"config.toml",
-        ] {
-            assert!(!is_relevant_path(path), "{}", String::from_utf8_lossy(path));
-        }
     }
 }

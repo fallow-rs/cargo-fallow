@@ -774,16 +774,18 @@ fn a_large_payload_is_fast_and_home_can_be_unset() {
 }
 
 #[test]
-fn clean_and_docs_only_commits_skip_the_base_export() {
+fn empty_and_clean_commits_skip_the_base_export() {
     let dir = repo();
     install(dir.path());
-    write(dir.path(), "README.md", "# Docs\n");
-    let (code, stderr) = gate(dir.path(), "git commit -am 'docs'");
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "install hooks"]);
+    // Empty diff exits before creating a baseline cache.
+    let (code, stderr) = gate(dir.path(), "git commit --allow-empty -m 'empty'");
     assert_eq!(code, 0, "{stderr}");
     assert!(stderr.is_empty(), "{stderr}");
     assert!(
         !dir.path().join(".git/cargo-fallow-gate").exists(),
-        "docs-only commit must not compute a base baseline"
+        "empty diff must not compute a base baseline"
     );
     write(
         dir.path(),
@@ -797,6 +799,53 @@ fn clean_and_docs_only_commits_skip_the_base_export() {
         !dir.path().join(".git/cargo-fallow-gate").exists(),
         "clean commit must not compute a base baseline"
     );
+}
+
+#[test]
+fn readme_doctest_removal_still_blocks_unused_dev_dependency() {
+    let dir = repo();
+    write(
+        dir.path(),
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[dev-dependencies]\nhelper = { path = \"../helper\" }\n",
+    );
+    write(
+        dir.path(),
+        "app/src/lib.rs",
+        "#![doc = include_str!(\"../README.md\")]\n",
+    );
+    write(
+        dir.path(),
+        "app/README.md",
+        "```rust\nlet _ = helper::used;\n```\n",
+    );
+    write(dir.path(), "helper/src/lib.rs", "pub fn used() {}\n");
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "add doc include"]);
+    install(dir.path());
+    write(dir.path(), "app/README.md", "# No doctest\n");
+    let (code, stderr) = gate(dir.path(), "git commit -am 'drop doctest'");
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("deps/unused-dev-dependency"), "{stderr}");
+}
+
+#[test]
+fn diff_relative_config_does_not_hide_sibling_member_changes() {
+    let dir = repo();
+    install(dir.path());
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "install hooks"]);
+    git(dir.path(), &["config", "diff.relative", "true"]);
+    add_unused_dependency(dir.path());
+    let member_dir = dir.path().join("helper");
+    let (code, stderr) = gate_with(
+        dir.path(),
+        &payload(&member_dir, "git commit -am 'sibling dep'"),
+        BIN,
+        &[],
+    );
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("deps/unused-dependency"), "{stderr}");
 }
 
 #[test]

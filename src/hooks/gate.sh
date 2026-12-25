@@ -29,8 +29,7 @@ set -u
 PROTOCOL=cargo-fallow-gate-v1
 MIN_VERSION="${CARGO_FALLOW_GATE_MIN_VERSION-@@INSTALLER_VERSION@@}"
 
-INPUT=""
-IFS= read -r -d '' INPUT || true
+INPUT="$(cat)"
 
 gate_skip() {
   if [ -n "${CARGO_FALLOW_GATE_DEBUG:-}" ]; then

@@ -38,14 +38,14 @@ gate_skip() {
   exit 0
 }
 
-# The hook runs on each shell command. A command that holds no `git` word with
-# a later `commit`, `push` or expansion cannot be a git write, so the gate
-# stops here. The payload also holds the session folder, and a folder name such
-# as `github` holds `git`. So the gate reads only the text after the first
-# `"command"` key. The key of the shell command is never before that one, so
-# the text holds the complete command in each order of the fields. The cut is
-# slow for a key far into a large payload. When the first 4096 characters hold
-# no key, the gate reads the complete payload.
+# The hook runs on each shell command. A command without a `git` word and
+# without an expansion before `commit` or `push` does not start the runtime,
+# so the gate stops here. The payload also holds the session folder, and a
+# folder name such as `github` holds `git`. So the gate reads only the text
+# after the first `"command"` key. The key of the shell command is never
+# before that one, so the text holds the complete command in each order of the
+# fields. The cut is slow for a key far into a large payload. When the first
+# 4096 characters hold no key, the gate reads the complete payload.
 #
 # A text without `g`, `i` and `t` and without an expansion before `commit` or
 # `push` starts no process. An unquoted `git` with a later `commit`, `push`,
@@ -118,9 +118,54 @@ if [ "$VERSION" = "$PROBE" ]; then
 else
   BELOW=0
 fi
-# Returns 0 when SemVer $1 is lower than SemVer $2, and 1 otherwise.
-# Compares major, minor and patch numerically, ignores build metadata, and
-# orders prerelease identifiers per SemVer 2.0.0 without external tools.
+# Compares two unsigned decimal integers of arbitrary length.
+# Prints -1, 0 or 1 to the variable named by $3.
+cmp_uint() {
+  local a="$1" b="$2"
+  while [ "${#a}" -gt 1 ] && [ "${a#0}" != "$a" ]; do a="${a#0}"; done
+  while [ "${#b}" -gt 1 ] && [ "${b#0}" != "$b" ]; do b="${b#0}"; done
+  if [ "$a" = "$b" ]; then
+    CMP=0
+  elif [ "${#a}" -lt "${#b}" ]; then
+    CMP=-1
+  elif [ "${#a}" -gt "${#b}" ]; then
+    CMP=1
+  elif LC_ALL=C test "$a" '<' "$b"; then
+    CMP=-1
+  else
+    CMP=1
+  fi
+}
+
+# Splits a core version (1 to 3 dot-separated unsigned integers) into
+# CORE_A, CORE_B and CORE_C, filling missing minor or patch parts with 0.
+# Returns 1 when the core version is not valid.
+parse_core() {
+  local core="$1" rest=""
+  CORE_A="${core%%.*}"
+  if [ "$CORE_A" != "$core" ]; then
+    rest="${core#*.}"
+    CORE_B="${rest%%.*}"
+    if [ "$CORE_B" != "$rest" ]; then
+      CORE_C="${rest#*.}"
+    else
+      CORE_C="0"
+    fi
+  else
+    CORE_B="0"
+    CORE_C="0"
+  fi
+  local part
+  for part in "$CORE_A" "$CORE_B" "$CORE_C"; do
+    case "$part" in
+      '' | *[!0-9]*) return 1 ;;
+    esac
+  done
+  return 0
+}
+
+# Compares SemVer $1 against SemVer floor $2.
+# Returns 0 when $1 < $2, 1 when $1 >= $2, and 2 when the floor $2 is invalid.
 version_lt() {
   local v1="${1%%+*}" v2="${2%%+*}"
   local core1="${v1%%-*}" core2="${v2%%-*}"
@@ -128,33 +173,22 @@ version_lt() {
   [ "$core1" != "$v1" ] && pre1="${v1#*-}"
   [ "$core2" != "$v2" ] && pre2="${v2#*-}"
 
-  local a1 rest1 a2 a3 b1 rest2 b2 b3 part
-  a1="${core1%%.*}"
-  rest1="${core1#*.}"
-  a2="${rest1%%.*}"
-  a3="${rest1#*.}"
-  b1="${core2%%.*}"
-  rest2="${core2#*.}"
-  b2="${rest2%%.*}"
-  b3="${rest2#*.}"
-  if [ "$rest1" = "$core1" ] || [ "$a3" = "$rest1" ] || [ "$rest2" = "$core2" ] || [ "$b3" = "$rest2" ]; then
-    return 0
-  fi
-  for part in "$a1" "$a2" "$a3" "$b1" "$b2" "$b3"; do
-    case "$part" in
-      '' | *[!0-9]*) return 0 ;;
-    esac
-  done
+  local a1 a2 a3 b1 b2 b3
+  parse_core "$core2" || return 2
+  b1="$CORE_A"; b2="$CORE_B"; b3="$CORE_C"
+  parse_core "$core1" || return 0
+  a1="$CORE_A"; a2="$CORE_B"; a3="$CORE_C"
 
-  local i lhs rhs
+  local i lhs rhs CMP=0
   for i in 1 2 3; do
     case "$i" in
       1) lhs="$a1"; rhs="$b1" ;;
       2) lhs="$a2"; rhs="$b2" ;;
       3) lhs="$a3"; rhs="$b3" ;;
     esac
-    if [ "$((10#$lhs))" -lt "$((10#$rhs))" ]; then return 0; fi
-    if [ "$((10#$lhs))" -gt "$((10#$rhs))" ]; then return 1; fi
+    cmp_uint "$lhs" "$rhs"
+    if [ "$CMP" -lt 0 ]; then return 0; fi
+    if [ "$CMP" -gt 0 ]; then return 1; fi
   done
 
   if [ -z "$pre1" ]; then return 1; fi
@@ -172,7 +206,8 @@ version_lt() {
     num2=1
     case "$id2" in '' | *[!0-9]*) num2=0 ;; esac
     if [ "$num1" -eq 1 ] && [ "$num2" -eq 1 ]; then
-      [ "$((10#$id1))" -lt "$((10#$id2))" ]
+      cmp_uint "$id1" "$id2"
+      [ "$CMP" -lt 0 ]
       return $?
     fi
     if [ "$num1" -eq 1 ]; then return 0; fi
@@ -184,8 +219,12 @@ version_lt() {
 }
 
 if [ -n "$MIN_VERSION" ] && [ "$BELOW" -eq 0 ] && [ "$VERSION" != "$MIN_VERSION" ]; then
-  if version_lt "$VERSION" "$MIN_VERSION"; then
+  V_STATUS=0
+  version_lt "$VERSION" "$MIN_VERSION" || V_STATUS=$?
+  if [ "$V_STATUS" -eq 0 ]; then
     BELOW=1
+  elif [ "$V_STATUS" -eq 2 ]; then
+    echo "cargo-fallow-gate: invalid CARGO_FALLOW_GATE_MIN_VERSION ($MIN_VERSION), skipping the version check." >&2
   fi
 fi
 if [ "$BELOW" -eq 1 ]; then

@@ -33,7 +33,7 @@ use crate::policy::{CheckPolicy, RunPolicy};
 use crate::render::{self, Progress};
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
-use crate::source_set::SourceSet;
+use crate::source_set::{Failure, SourceSet};
 use crate::structure::boundaries::sources::Code;
 use crate::structure::complexity::Function;
 use crate::structure::config::{self, SourceScope, matches_prefix};
@@ -237,10 +237,6 @@ struct GraphPart {
     /// The `pub` items and the `dead_public` findings of each file.
     dead_counts: Option<crate::hotspots::DeadCounts>,
     deps: Option<Checked<deps::report::DepsReport>>,
-    /// The `files` section, from the scans of the graph parse.
-    /// The result stays apart, so an error of `files` keeps its place after
-    /// the errors of the other checks.
-    files: Option<Result<FilesChecked, CliError>>,
     visibility: Option<Checked<visibility::report::VisibilityReport>>,
     public_items: Option<usize>,
     dead_public: Option<usize>,
@@ -540,7 +536,6 @@ pub struct ResolvedRun<'s> {
     /// without that check does not read the table.
     pub visibility: VisibilityOptions,
     /// The shared source file cache for the run.
-    #[expect(dead_code, reason = "checks read files through the shared source set")]
     pub files: SourceSet<FileData>,
     source: SourceSettings,
     progress: Progress,
@@ -564,7 +559,7 @@ impl ResolvedRun<'_> {
 
     /// A session of one thread, with no graph.
     pub const fn session(&self) -> Session<'_> {
-        Session::new(&self.workspace, &self.visibility, self.progress)
+        Session::new(&self.workspace, &self.visibility, self.progress, &self.files)
     }
 }
 
@@ -707,9 +702,9 @@ fn run_threads(run: &ResolvedRun<'_>) -> Result<Results, CliError> {
         let boundaries_thread = run
             .runs(CheckName::Boundaries)
             .then(|| threads.spawn(|| boundary_thread(run, inputs.share_graph)));
-        // With the graph, the files check reads the scans of the graph parse.
-        let files_thread = (run.runs(CheckName::Files) && !needs_graph)
-            .then(|| threads.spawn(|| files_section(run, None)));
+        let files_thread = run
+            .runs(CheckName::Files)
+            .then(|| threads.spawn(|| files_section(run)));
         let mut graph_part = join(graph_thread)?;
         let source_part = join(source_thread)?;
         // The graph thread gives the result of the boundary rules on the
@@ -717,7 +712,7 @@ fn run_threads(run: &ResolvedRun<'_>) -> Result<Results, CliError> {
         let boundaries = join(boundaries_thread)?
             .map(|part| part.finish(run, graph_part.as_mut()))
             .transpose()?;
-        let files = take_files(graph_part.as_mut(), files_thread)?;
+        let files = join(files_thread)?;
         Ok(Results {
             graph: graph_part.unwrap_or_default(),
             source: source_part.unwrap_or_default(),
@@ -763,18 +758,26 @@ fn part<R: Into<Body>>(checked: Checked<R>) -> Part {
     Part::new(checked, CheckPolicy::default())
 }
 
-/// The `files` section. `scans` holds the scans of the graph parse.
-fn files_section(
-    run: &ResolvedRun<'_>,
-    scans: Option<files::FileScans>,
-) -> Result<FilesChecked, CliError> {
+/// The `files` section, reading scans from the shared source set.
+fn files_section(run: &ResolvedRun<'_>) -> Result<FilesChecked, CliError> {
     files::section(
         &run.workspace,
         run.enforces(RustGateName::UnusedFiles),
         &run.scope,
         run.progress,
-        scans,
+        &|path, edition| scan_file(run, path, edition),
     )
+}
+
+fn scan_file(run: &ResolvedRun<'_>, path: &str, edition: Edition) -> Result<Scan, Failure> {
+    let entry = run.files.get(path, edition);
+    match entry.as_ref() {
+        Ok(data) => match &data.scan {
+            Some(scan) => Ok(scan.clone()),
+            None => Err(Failure::Parse(data.outcome)),
+        },
+        Err(failure) => Err(failure.clone()),
+    }
 }
 
 /// The inputs of the health score: the source counts with the counts of the
@@ -819,18 +822,6 @@ fn join<T>(
         .transpose()
 }
 
-/// The `files` section: from the graph thread when it ran there, else from
-/// its own thread. Its error comes after the errors of the other checks.
-fn take_files(
-    graph: Option<&mut GraphPart>,
-    own: Option<thread::ScopedJoinHandle<'_, Result<FilesChecked, CliError>>>,
-) -> Result<Option<FilesChecked>, CliError> {
-    match graph.and_then(|part| part.files.take()) {
-        Some(files) => files.map(Some),
-        None => join(own),
-    }
-}
-
 /// The inputs of the checks on the module graph.
 struct GraphInputs<'a> {
     run: &'a ResolvedRun<'a>,
@@ -840,26 +831,19 @@ struct GraphInputs<'a> {
     share_graph: bool,
 }
 
-/// Runs `deps`, `visibility` and `files` on the graphs of one session. With
+/// Runs `deps` and `visibility` on the graphs of one session. With
 /// `share_graph`, it also runs the boundary rules on the module graph.
 fn graph_checks(inputs: &GraphInputs<'_>) -> Result<GraphPart, CliError> {
     let run = inputs.run;
     let session = run.session();
-    let scans = run
-        .runs(CheckName::Files)
-        .then(|| session.graph_with_scans());
-    thread::scope(|threads| {
-        let files_thread = scans.map(|scans| threads.spawn(|| files_section(run, Some(scans))));
-        let mut part = graph_sections(inputs, &session)?;
-        // The boundary rules run after `visibility`, so their memory does not
-        // add to its peak.
-        part.boundary_rules = inputs.share_graph.then(|| {
-            let settings = boundaries::settings(&run.workspace)?;
-            boundaries::graph_rules(&run.workspace, &settings, session.graph(), run.progress)
-        });
-        part.files = join(files_thread).transpose();
-        Ok(part)
-    })
+    let mut part = graph_sections(inputs, &session)?;
+    // The boundary rules run after `visibility`, so their memory does not
+    // add to its peak.
+    part.boundary_rules = inputs.share_graph.then(|| {
+        let settings = boundaries::settings(&run.workspace)?;
+        boundaries::graph_rules(&run.workspace, &settings, session.graph(), run.progress)
+    });
+    Ok(part)
 }
 
 /// The `deps` and `visibility` sections on the graphs of `session`. Each

@@ -23,10 +23,6 @@ mod scan;
 
 pub use scan::{Scan, scan as scan_file};
 
-/// The scan of each file that the module graph parsed, by the path and the
-/// edition of the parse.
-pub type FileScans = rustc_hash::FxHashMap<(String, Edition), Scan>;
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
@@ -41,10 +37,11 @@ use crate::gates::RustGateName as Gate;
 use crate::gates::parse_edition;
 use crate::macro_modules::{DefinedModules, folder_files};
 use crate::modules::{SkippedFile, TargetRoot, Walk, normalize, walk};
-use crate::parse::{Edition, with_parsed};
+use crate::parse::Edition;
 use crate::render::{Progress, printable};
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
+use crate::source_set::Failure;
 use crate::structure::CommonArgs;
 use crate::structure::config::{self, matches_prefix};
 use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
@@ -142,20 +139,19 @@ pub struct Summary {
 }
 
 /// Finds the unused files of the workspace. `enforced` is true when a finding
-/// fails the run. `scans` holds the scans of an earlier parse, for example of
-/// the module graph. The walk parses each other file itself.
+/// fails the run. `read` supplies the scan for each `(path, edition)` key.
 pub fn section(
     workspace: &Workspace,
     enforced: bool,
     scope: &Scope,
     progress: Progress,
-    scans: Option<FileScans>,
+    read: &(dyn Fn(&str, Edition) -> Result<Scan, Failure> + Sync),
 ) -> Result<Checked<Report<Summary, Finding>>, CliError> {
     let settings: Settings = config::section(workspace, "files")?;
     let _phase = progress.phase("Walking the module trees");
     let root = workspace.root.as_std_path();
     let packages = Packages::new(workspace);
-    let reached = reach(root, workspace, &packages, scans.unwrap_or_default());
+    let reached = reach(root, workspace, &packages, read);
     let candidates = candidates(root, workspace);
     // A file without the `.rs` extension does not make its folder a module
     // folder.
@@ -276,12 +272,17 @@ struct Reached {
     skipped: BTreeMap<String, String>,
 }
 
-fn reach(root: &Path, workspace: &Workspace, packages: &Packages<'_>, scans: FileScans) -> Reached {
+fn reach(
+    root: &Path,
+    workspace: &Workspace,
+    packages: &Packages<'_>,
+    read: &(dyn Fn(&str, Edition) -> Result<Scan, Failure> + Sync),
+) -> Reached {
     let roots = member_roots(workspace.members.iter());
     let mut skipped = BTreeMap::new();
     let mut files: BTreeSet<String> = BTreeSet::new();
     let mut undecided_files = BTreeMap::new();
-    let (walked, defined, mut scans) = walk_modules(root, &roots, scans);
+    let (walked, defined) = walk_modules(root, &roots, read);
     let mut workspace_wide = None;
     for (path, edition, found) in &walked.files {
         files.insert(path.clone());
@@ -291,7 +292,7 @@ fn reach(root: &Path, workspace: &Workspace, packages: &Packages<'_>, scans: Fil
             found
                 .code_includes
                 .iter()
-                .find_map(|file| included_reach(root, file, *edition))
+                .find_map(|file| included_reach(file, *edition, read))
         });
         if let Some(reason) = reason {
             record_undecided(path, reason, packages, &mut undecided_files, &mut skipped);
@@ -300,7 +301,7 @@ fn reach(root: &Path, workspace: &Workspace, packages: &Packages<'_>, scans: Fil
             workspace_wide = workspace_wide.or(found.undecided);
         }
     }
-    files.extend(doc_files(root, &walked.files));
+    files.extend(doc_files(root, &walked.files, read));
     for file in &walked.skipped {
         files.insert(file.path.clone());
         let reason = format!("`{}` does not parse", file.path);
@@ -327,7 +328,7 @@ fn reach(root: &Path, workspace: &Workspace, packages: &Packages<'_>, scans: Fil
             &mut skipped,
             &undecided_files,
             &defined,
-            &mut scans,
+            read,
         );
     }
     Reached { files, skipped }
@@ -371,14 +372,14 @@ fn skip_shared_packages(
     skipped: &mut BTreeMap<String, String>,
     undecided: &BTreeMap<String, String>,
     defined: &DefinedModules,
-    scans: &mut FileScans,
+    read: &(dyn Fn(&str, Edition) -> Result<Scan, Failure> + Sync),
 ) {
     for member in &workspace.members {
         if skipped.contains_key(&member.name) {
             continue;
         }
         let roots = member_roots(std::iter::once(member));
-        let walked = walk_once(root, &roots, defined, scans);
+        let walked = walk_once(root, &roots, defined, read);
         let hit = walked
             .files
             .iter()
@@ -404,24 +405,22 @@ fn real_files(root: &Path, files: &BTreeSet<String>) -> BTreeSet<String> {
         .collect()
 }
 
+fn format_failure(failure: Failure) -> String {
+    match failure {
+        Failure::Read(err) => format!("cannot read the file: {err}"),
+        Failure::Parse(outcome) => parse_reason(outcome),
+    }
+}
+
 /// Walks the module trees once with `defined` macro declarations.
 fn walk_once(
     root: &Path,
     roots: &[TargetRoot],
     defined: &DefinedModules,
-    scans: &mut FileScans,
+    read: &(dyn Fn(&str, Edition) -> Result<Scan, Failure> + Sync),
 ) -> Walk<(String, Edition, Scan)> {
     walk(root, roots, |visit| {
-        // A stored scan needs no read of the file.
-        let key = (visit.path.clone(), visit.edition);
-        let found = match scans.get(&key) {
-            Some(found) => found.clone(),
-            None => {
-                let found = scan_text(root, &visit.path, visit.edition)?;
-                scans.insert(key, found.clone());
-                found
-            }
-        };
+        let found = read(&visit.path, visit.edition).map_err(format_failure)?;
         // Put speculative macro declarations first because `walk` pops from
         // the end, so real `mod` items visit files before a `#[path]` guess.
         let mut modules = Vec::new();
@@ -443,13 +442,13 @@ fn walk_once(
 fn walk_modules(
     root: &Path,
     roots: &[TargetRoot],
-    mut scans: FileScans,
-) -> (Walk<(String, Edition, Scan)>, DefinedModules, FileScans) {
+    read: &(dyn Fn(&str, Edition) -> Result<Scan, Failure> + Sync),
+) -> (Walk<(String, Edition, Scan)>, DefinedModules) {
     let mut defined = DefinedModules::default();
     let mut all_files: BTreeMap<String, (String, Edition, Scan)> = BTreeMap::new();
     let mut all_skipped: BTreeMap<String, SkippedFile> = BTreeMap::new();
     loop {
-        let walked = walk_once(root, roots, &defined, &mut scans);
+        let walked = walk_once(root, roots, &defined, read);
         let before = defined.named.len();
         for (path, edition, found) in walked.files {
             defined.merge(&found.defined);
@@ -466,7 +465,7 @@ fn walk_modules(
                 skipped: all_skipped.into_values().collect(),
                 unreached: walked.unreached,
             };
-            return (result, defined, scans);
+            return (result, defined);
         }
     }
 }
@@ -474,7 +473,11 @@ fn walk_modules(
 /// The files that the doc tests include, and the files that these files include.
 /// A comment can also name a file that does not exist, and such a name must not
 /// make its folder a folder with a reached file.
-fn doc_files(root: &Path, walked: &[(String, Edition, Scan)]) -> BTreeSet<String> {
+fn doc_files(
+    root: &Path,
+    walked: &[(String, Edition, Scan)],
+    read: &(dyn Fn(&str, Edition) -> Result<Scan, Failure> + Sync),
+) -> BTreeSet<String> {
     let mut queue: Vec<(String, Edition)> = walked
         .iter()
         .flat_map(|(_, edition, found)| {
@@ -491,7 +494,7 @@ fn doc_files(root: &Path, walked: &[(String, Edition, Scan)]) -> BTreeSet<String
             continue;
         }
         if is_rust_file(&path)
-            && let Ok(inner) = scan_text(root, &path, edition)
+            && let Ok(inner) = read(&path, edition)
         {
             for next in inner.includes.into_iter().chain(inner.doc_includes) {
                 if root.join(&next).is_file() {
@@ -501,19 +504,6 @@ fn doc_files(root: &Path, walked: &[(String, Edition, Scan)]) -> BTreeSet<String
         }
     }
     files
-}
-
-/// The scan of one file from its text.
-fn scan_text(root: &Path, path: &str, edition: Edition) -> Result<Scan, String> {
-    let source = fs::read_to_string(root.join(path))
-        .map_err(|err| format!("cannot read the file: {err}"))?;
-    if skips_the_parse(
-        &source,
-        is_generated(&source) || has_generated_marker(&source),
-    ) {
-        return Ok(Scan::default());
-    }
-    with_parsed(&source, edition, |file, _| scan::scan(file, path)).map_err(parse_reason)
 }
 
 /// True when the scan of `source` finds nothing without a parse. A generator
@@ -527,13 +517,15 @@ pub fn skips_the_parse(source: &str, generated: bool) -> bool {
 /// The reason when an included `.rs` file reaches more files: its modules and
 /// includes resolve from the including file, and the walk does not follow
 /// them.
-fn included_reach(root: &Path, path: &str, edition: Edition) -> Option<&'static str> {
+fn included_reach(
+    path: &str,
+    edition: Edition,
+    read: &(dyn Fn(&str, Edition) -> Result<Scan, Failure> + Sync),
+) -> Option<&'static str> {
     if !is_rust_file(path) {
         return None;
     }
-    let source = fs::read_to_string(root.join(path)).ok()?;
-    let found = with_parsed(&source, edition, |file, _| scan::scan(file, path));
-    match found {
+    match read(path, edition) {
         Ok(found)
             if found.modules.is_empty()
                 && found.module_folders.is_empty()
@@ -543,7 +535,8 @@ fn included_reach(root: &Path, path: &str, edition: Edition) -> Option<&'static 
             found.undecided
         }
         Ok(_) => Some("an included file declares a module or includes a file"),
-        Err(_) => Some("an included file does not parse"),
+        Err(Failure::Read(_)) => None,
+        Err(Failure::Parse(_)) => Some("an included file does not parse"),
     }
 }
 
@@ -684,129 +677,4 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
 /// The SARIF rule descriptions of the `files` check.
 pub fn sarif_rules() -> BTreeMap<String, String> {
     BTreeMap::from([(RULE.to_owned(), "No target compiles the file.".to_owned())])
-}
-
-#[cfg(test)]
-mod tests {
-    use std::fmt::Debug;
-
-    use super::*;
-    use crate::graph::{self, Production};
-    use crate::modules::ModuleDecl;
-    use crate::parse::Edition;
-
-    fn ok<T, E: Debug>(result: Result<T, E>, what: &str) -> T {
-        match result {
-            Ok(value) => value,
-            Err(err) => panic!("{what}: {err:?}"),
-        }
-    }
-
-    /// A package with `files` written into a temporary folder.
-    fn package(files: &[(&str, &str)]) -> (tempfile::TempDir, Workspace) {
-        let dir = ok(tempfile::tempdir(), "a temporary directory");
-        let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
-                        publish = false\n\n[workspace]\n";
-        for (path, text) in std::iter::once(&("Cargo.toml", manifest)).chain(files) {
-            let full = dir.path().join(path);
-            if let Some(parent) = full.parent() {
-                ok(fs::create_dir_all(parent), "a folder");
-            }
-            ok(fs::write(full, text), "a file");
-        }
-        let workspace = ok(
-            workspace::load(Some(&dir.path().join("Cargo.toml")), &[]),
-            "the workspace",
-        );
-        (dir, workspace)
-    }
-
-    #[test]
-    fn the_graph_parse_gives_the_scan_of_each_file() {
-        let lib = "mod a;\nmacro_rules! m { () => {} }\nm! { mod b; }\n\
-                   const T: &str = include_str!(\"t.txt\");\n";
-        let (_dir, workspace) = package(&[
-            ("src/lib.rs", lib),
-            ("src/a.rs", "pub fn f() {}\n"),
-            ("src/t.txt", ""),
-        ]);
-        let (_, scans) = graph::build_with_scans(&workspace, &Production::default());
-        let edition = Edition::Edition2024;
-        let mut paths: Vec<&str> = scans.keys().map(|(path, _)| path.as_str()).collect();
-        paths.sort_unstable();
-        assert_eq!(paths, ["src/a.rs", "src/lib.rs"]);
-        let own = ok(
-            with_parsed(lib, edition, |file, _| scan_file(file, "src/lib.rs")),
-            "the parse",
-        );
-        assert_eq!(scans.get(&("src/lib.rs".to_owned(), edition)), Some(&own));
-        assert_eq!(own.includes, ["src/t.txt"]);
-        assert!(own.modules.iter().any(|module| module.name == "b"));
-    }
-
-    #[test]
-    fn the_walk_finds_the_stored_scans_of_the_graph_parse() {
-        // The bin target has another edition and reaches `shared.rs` too.
-        let manifest_bin =
-            "[[bin]]\nname = \"tool\"\npath = \"src/bin/tool.rs\"\nedition = \"2018\"\n";
-        let (dir, _) = package(&[
-            ("src/lib.rs", "mod shared;\nmod tables;\n"),
-            ("src/shared.rs", ""),
-            ("src/extra.rs", ""),
-            (
-                "src/tables.rs",
-                "// @generated by a tool\npub static W: &[&str] = &[\"a\"];\n",
-            ),
-            (
-                "src/bin/tool.rs",
-                "#[path = \"../shared.rs\"]\nmod shared;\n",
-            ),
-        ]);
-        let manifest = dir.path().join("Cargo.toml");
-        let text = ok(fs::read_to_string(&manifest), "the manifest");
-        ok(
-            fs::write(&manifest, format!("{text}{manifest_bin}")),
-            "the manifest",
-        );
-        let workspace = ok(workspace::load(Some(&manifest), &[]), "the workspace");
-        let (_, mut scans) = graph::build_with_scans(&workspace, &Production::default());
-        for edition in [Edition::Edition2024, Edition::Edition2018] {
-            assert!(
-                scans.contains_key(&("src/shared.rs".to_owned(), edition)),
-                "{edition:?}: {:?}",
-                scans.keys()
-            );
-        }
-        // The walk gives no parse to a generated file that reaches nothing.
-        let generated = ("src/tables.rs".to_owned(), Edition::Edition2024);
-        assert_eq!(scans.get(&generated), Some(&Scan::default()));
-        // A stored scan with one more module reaches `extra.rs`, so the walk
-        // reads the stored scans by their real keys.
-        let lib = ("src/lib.rs".to_owned(), Edition::Edition2024);
-        let Some(scan) = scans.get_mut(&lib) else {
-            panic!("no scan of lib.rs: {:?}", scans.keys());
-        };
-        scan.modules.push(ModuleDecl {
-            name: "extra".to_owned(),
-            inline_path: Vec::new(),
-            inline_folder: None,
-            path_attr: None,
-            under_cfg: false,
-            cfg_off: false,
-            test_only: false,
-        });
-        let packages = Packages::new(&workspace);
-        let reached = reach(dir.path(), &workspace, &packages, scans);
-        assert!(
-            reached.files.contains("src/extra.rs"),
-            "{:?}",
-            reached.files
-        );
-        let without_scans = reach(dir.path(), &workspace, &packages, FileScans::default());
-        assert!(
-            !without_scans.files.contains("src/extra.rs"),
-            "{:?}",
-            without_scans.files
-        );
-    }
 }

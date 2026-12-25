@@ -6,9 +6,11 @@ use std::sync::OnceLock;
 
 use crate::cli::VisibilityOptions;
 use crate::error::CliError;
-use crate::files::FileScans;
-use crate::graph::{self, Graph};
+use crate::graph::{self, Graph, GraphFile};
+use crate::parse::Edition;
 use crate::render::Progress;
+use crate::runner::FileData;
+use crate::source_set::{Failure, SourceSet};
 use crate::visibility;
 use crate::workspace::Workspace;
 
@@ -23,6 +25,7 @@ pub struct Session<'r> {
     workspace: &'r Workspace,
     visibility: &'r VisibilityOptions,
     progress: Progress,
+    files: &'r SourceSet<FileData>,
     graph: OnceLock<Graph>,
 }
 
@@ -41,11 +44,13 @@ impl<'r> Session<'r> {
         workspace: &'r Workspace,
         visibility: &'r VisibilityOptions,
         progress: Progress,
+        files: &'r SourceSet<FileData>,
     ) -> Self {
         Self {
             workspace,
             visibility,
             progress,
+            files,
             graph: OnceLock::new(),
         }
     }
@@ -54,21 +59,10 @@ impl<'r> Session<'r> {
     pub fn graph(&self) -> &Graph {
         self.graph.get_or_init(|| {
             let _phase = self.progress.phase(GRAPH_PHASE);
-            graph::build(self.workspace, &self.production())
+            graph::build_from(self.workspace, &self.production(), &|path, edition| {
+                graph_file(self.files, path, edition)
+            })
         })
-    }
-
-    /// Builds the module graph and gives the scans of its parse for `files`.
-    /// A graph that exists gives no scan, and `files` then parses each file.
-    pub fn graph_with_scans(&self) -> FileScans {
-        let mut scans = FileScans::default();
-        self.graph.get_or_init(|| {
-            let _phase = self.progress.phase(GRAPH_PHASE);
-            let (module_graph, all) = graph::build_with_scans(self.workspace, &self.production());
-            scans = all;
-            module_graph
-        });
-        scans
     }
 
     /// The module graph with the crates of each consumer workspace: their code
@@ -81,7 +75,10 @@ impl<'r> Session<'r> {
             });
         };
         let _phase = self.progress.phase(CONSUMER_GRAPH_PHASE);
-        let module_graph = graph::build(&extended.workspace, &self.production());
+        let module_graph =
+            graph::build_from(&extended.workspace, &self.production(), &|path, edition| {
+                graph_file(self.files, path, edition)
+            });
         Ok(VisibilityGraph {
             graph: Cow::Owned(module_graph),
             consumers: extended.manifests,
@@ -94,5 +91,23 @@ impl<'r> Session<'r> {
         graph::Production {
             bins: self.visibility.production.clone(),
         }
+    }
+}
+
+fn graph_file(
+    files: &SourceSet<FileData>,
+    path: &str,
+    edition: Edition,
+) -> Result<GraphFile, Failure> {
+    let entry = files.get(path, edition);
+    match entry.as_ref() {
+        Ok(data) => match &data.facts {
+            Some(facts) => Ok(GraphFile {
+                facts: (**facts).clone(),
+                generated: data.generated,
+            }),
+            None => Err(Failure::Parse(data.outcome)),
+        },
+        Err(failure) => Err(failure.clone()),
     }
 }

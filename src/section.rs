@@ -19,6 +19,19 @@ use crate::gates::RustGateName;
 use crate::render;
 use crate::suppress::{STALE_RULE, Stale};
 
+/// The facts of a check that only that check has.
+#[derive(Debug, Clone, Default)]
+pub enum Detail {
+    /// A check with no extra facts.
+    #[default]
+    None,
+    /// The extra facts of `complexity`.
+    Complexity {
+        /// The CRAP limit when the run has coverage data.
+        crap_limit: Option<f64>,
+    },
+}
+
 /// The facts of a check that code outside the check reads.
 #[derive(Debug, Clone, Default)]
 pub struct Facts {
@@ -28,6 +41,8 @@ pub struct Facts {
     pub total_issues: usize,
     /// The packages that the check did not judge.
     pub skipped_packages: Vec<String>,
+    /// The facts that belong to one check.
+    pub detail: Detail,
 }
 
 impl Facts {
@@ -37,6 +52,7 @@ impl Facts {
             kind,
             total_issues,
             skipped_packages: Vec::new(),
+            detail: Detail::None,
         }
     }
 }

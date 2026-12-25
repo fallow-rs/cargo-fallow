@@ -19,7 +19,7 @@ use crate::finding::Finding;
 use crate::gates::RustGateName;
 use crate::render;
 use crate::rules::{Level, Rules};
-use crate::section::{Section, to_value};
+use crate::section::{Detail, Section, to_value};
 use crate::suppress::Registry;
 use crate::workspace::Workspace;
 
@@ -376,9 +376,12 @@ impl Scope {
         let mut stale = self.suppressions.stale(check, files);
         // A run without coverage data gives no CRAP finding, so it cannot
         // judge a comment that only names the CRAP rule.
-        let crap_off = section.json["summary"]["max_crap"]
-            .as_f64()
-            .is_none_or(|limit| limit <= 0.0);
+        let crap_off = !matches!(
+            section.facts.detail,
+            Detail::Complexity {
+                crap_limit: Some(limit),
+            } if limit > 0.0
+        );
         if check == "complexity" && crap_off {
             stale.retain(|marker| {
                 marker

@@ -100,11 +100,12 @@ pub fn paths_in_tree(node: &SyntaxNode) -> Vec<TokenPath> {
         .descendants_with_tokens()
         .filter_map(NodeOrToken::into_token)
         .collect();
-    let pieces: Vec<Piece<'_>> = tokens
-        .iter()
-        .filter(|token| !token.kind().is_trivia())
-        .flat_map(|token| pieces_of(token.kind(), token.text()))
-        .collect();
+    let mut pieces = Vec::with_capacity(tokens.len());
+    for token in &tokens {
+        if !token.kind().is_trivia() {
+            push_pieces(token.kind(), token.text(), &mut pieces);
+        }
+    }
     let mut paths = chains(&pieces);
     for token in &tokens {
         if token.kind() == SyntaxKind::STRING {
@@ -120,20 +121,24 @@ pub fn paths_in_tree(node: &SyntaxNode) -> Vec<TokenPath> {
 /// The paths and names in a code block of documentation.
 pub fn paths_in_code(code: &str, edition: Edition) -> Vec<TokenPath> {
     let lexed = LexedStr::new(edition, code);
-    let pieces: Vec<Piece<'_>> = (0..lexed.len())
-        .filter(|&index| !lexed.kind(index).is_trivia())
-        .flat_map(|index| pieces_of(lexed.kind(index), lexed.text(index)))
-        .collect();
+    let mut pieces = Vec::with_capacity(lexed.len());
+    for index in 0..lexed.len() {
+        if !lexed.kind(index).is_trivia() {
+            push_pieces(lexed.kind(index), lexed.text(index), &mut pieces);
+        }
+    }
     chains(&pieces)
 }
 
-/// The pieces of one token. A `::` token gives two colons, so the scan sees
-/// the same input from the lexer and from the parser.
-fn pieces_of(kind: SyntaxKind, text: &str) -> Vec<Piece<'_>> {
+/// Appends the pieces of one token. A `::` token gives two colons, so the scan
+/// sees the same input from the lexer and from the parser.
+fn push_pieces<'a>(kind: SyntaxKind, text: &'a str, out: &mut Vec<Piece<'a>>) {
     if kind == T![::] {
-        return vec![Piece::Colon, Piece::Colon];
+        out.push(Piece::Colon);
+        out.push(Piece::Colon);
+    } else {
+        out.push(piece(kind, text));
     }
-    vec![piece(kind, text)]
 }
 
 fn piece(kind: SyntaxKind, text: &str) -> Piece<'_> {

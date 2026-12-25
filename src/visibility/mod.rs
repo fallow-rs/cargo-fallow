@@ -232,6 +232,12 @@ pub fn fast_report(
 
 /// Runs the check.
 pub fn analyze(graph: &Graph, options: &Options) -> Analysis {
+    analyze_with_context(graph, options).0
+}
+
+/// Runs the check and returns the resolved credits and public surface so
+/// `visibility --trace` can reuse them without a second resolution pass.
+fn analyze_with_context(graph: &Graph, options: &Options) -> (Analysis, Credits, Surface) {
     // Each item that a name can mean is a use. An exported item must be the one
     // that the re-export means.
     let credits = Resolver::wide(graph).credits();
@@ -276,7 +282,7 @@ pub fn analyze(graph: &Graph, options: &Options) -> Analysis {
     analysis.findings.retain(own);
     analysis.undecided.retain(own);
     analysis.opaque.retain(own);
-    analysis
+    (analysis, credits, surface)
 }
 
 /// Removes the findings and candidates in a generated file. The generator
@@ -628,7 +634,11 @@ impl Surface {
             macro_covered: Vec::new(),
             dead_allowed: Vec::new(),
         };
+        let mut pub_items_by_module: Vec<Vec<ItemId>> = vec![Vec::new(); graph.modules.len()];
         for (id, entry) in graph.items.iter().enumerate() {
+            if entry.parent.is_none() && entry.vis == Vis::Public {
+                pub_items_by_module[entry.module].push(id);
+            }
             let is_type = matches!(
                 entry.kind,
                 ItemKind::Struct | ItemKind::Enum | ItemKind::Union | ItemKind::TypeAlias
@@ -641,9 +651,17 @@ impl Surface {
                     .push(id);
             }
         }
+        let mut processed_reexports = vec![false; graph.imports.len()];
+        let mut glob_expanded: FxHashSet<ModuleId> = FxHashSet::default();
         loop {
             let before = surface.exported_modules.len();
-            surface.grow(graph, resolver);
+            surface.grow(
+                graph,
+                resolver,
+                &pub_items_by_module,
+                &mut processed_reexports,
+                &mut glob_expanded,
+            );
             if before == surface.exported_modules.len() {
                 break;
             }
@@ -662,18 +680,26 @@ impl Surface {
         surface
     }
 
-    fn grow(&mut self, graph: &Graph, resolver: &Resolver<'_>) {
+    fn grow(
+        &mut self,
+        graph: &Graph,
+        resolver: &Resolver<'_>,
+        pub_items_by_module: &[Vec<ItemId>],
+        processed_reexports: &mut [bool],
+        glob_expanded: &mut FxHashSet<ModuleId>,
+    ) {
         self.grow_modules(graph);
         for (index, import) in graph.imports.iter().enumerate() {
-            if import.vis != Vis::Public {
+            if import.vis != Vis::Public || processed_reexports[index] {
                 continue;
             }
             self.modules_with_reexports.insert(import.module);
             if !self.exported_modules.contains(&import.module) {
                 continue;
             }
+            processed_reexports[index] = true;
             if import.binding == Binding::Glob {
-                self.add_glob_reexport(graph, resolver, index);
+                self.add_glob_reexport(resolver, index, pub_items_by_module, glob_expanded);
             } else {
                 self.add_named_reexport(graph, resolver, import, index);
             }
@@ -698,14 +724,20 @@ impl Surface {
 
     /// Records the modules and the top-level `pub` items that a `pub use`
     /// glob in an exported module re-exports.
-    fn add_glob_reexport(&mut self, graph: &Graph, resolver: &Resolver<'_>, index: usize) {
+    fn add_glob_reexport(
+        &mut self,
+        resolver: &Resolver<'_>,
+        index: usize,
+        pub_items_by_module: &[Vec<ItemId>],
+        glob_expanded: &mut FxHashSet<ModuleId>,
+    ) {
         let (modules, enums) = resolver.glob_sources(index);
         for module in modules {
             self.exported_modules.insert(module);
-            let items = graph.items.iter().enumerate().filter(|(_, entry)| {
-                entry.module == module && entry.parent.is_none() && entry.vis == Vis::Public
-            });
-            self.glob_exported.extend(items.map(|(item, _)| item));
+            if glob_expanded.insert(module) {
+                self.glob_exported
+                    .extend(pub_items_by_module[module].iter().copied());
+            }
         }
         self.glob_exported.extend(enums);
     }
@@ -945,11 +977,37 @@ struct SiteFacts {
     exposed: usize,
 }
 
+/// How many distinct workspace crates appear among the sites of a group.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum CrateSpread {
+    /// No in-crate site recorded yet.
+    #[default]
+    None,
+    /// Every in-crate site belongs to one crate.
+    One(CrateId),
+    /// Sites belong to at least two distinct crates.
+    Many,
+}
+
+impl CrateSpread {
+    fn add(&mut self, krate: CrateId) {
+        *self = match *self {
+            Self::None => Self::One(krate),
+            Self::One(existing) if existing == krate => Self::One(existing),
+            Self::One(_) | Self::Many => Self::Many,
+        };
+    }
+}
+
 /// The facts of the sites of one name group, once for the group.
 #[derive(Default)]
 struct GroupUse {
     /// The crate and the module of each site, with the number of sites.
+    /// Empty when `outside` is true or `crates` is [`CrateSpread::Many`],
+    /// because every item in the group is then marked `cross_crate`.
     places: FxHashMap<(usize, ModuleId), usize>,
+    /// Distinct workspace crates among the non-outside sites of the group.
+    crates: CrateSpread,
     /// True when a site is a doc test or the body of a `#[macro_export]`
     /// macro: such code is in another crate for each item.
     outside: bool,
@@ -972,6 +1030,28 @@ fn add_site_uses(graph: &Graph, credits: &Credits, sites: &[&Site], uses: &mut [
     }
 }
 
+impl GroupUse {
+    /// Updates crate spread and records the site place when all sites of the
+    /// group still belong to one workspace crate.
+    fn record_place(
+        &mut self,
+        graph: &Graph,
+        credit: &Credit,
+        outside: bool,
+    ) -> Option<(usize, ModuleId)> {
+        if !outside {
+            self.crates.add(credit.krate);
+        }
+        if self.outside || self.crates == CrateSpread::Many {
+            self.places.clear();
+            return None;
+        }
+        let place = (credit.krate, use_module(graph, credit));
+        *self.places.entry(place).or_default() += 1;
+        Some(place)
+    }
+}
+
 /// The facts of the sites of each group.
 fn group_uses(graph: &Graph, credits: &Credits, sites: &[&Site]) -> FxHashMap<usize, GroupUse> {
     let mut groups: FxHashMap<usize, GroupUse> = FxHashMap::default();
@@ -990,11 +1070,9 @@ fn group_uses(graph: &Graph, credits: &Credits, sites: &[&Site]) -> FxHashMap<us
                     .is_some_and(|owner| signature_visible(graph, owner)),
         );
         group.exposed += exposed;
-        let place = (!outside).then(|| (credit.krate, use_module(graph, credit)));
-        if let Some(place) = place {
-            *group.places.entry(place).or_default() += 1;
-        }
-        if let Some(owner) = credit.owner
+        let place = group.record_place(graph, credit, outside);
+        if (exposed > 0 || place.is_some())
+            && let Some(owner) = credit.owner
             && credits.groups[site.group].binary_search(&owner).is_ok()
         {
             let own = group.own.entry(owner).or_default();
@@ -1011,12 +1089,27 @@ fn apply_group_use(graph: &Graph, facts: &GroupUse, item: ItemId, entry: &mut Us
     let krate = graph.items[item].krate;
     let own = facts.own.get(&item);
     entry.exposed |= facts.exposed > own.map_or(0, |own| own.exposed);
-    entry.cross_crate |= facts.outside;
-    for (&place, &count) in &facts.places {
-        if place.0 != krate {
+    if facts.outside {
+        entry.cross_crate = true;
+        return;
+    }
+    match facts.crates {
+        CrateSpread::None => {}
+        CrateSpread::Many => {
             entry.cross_crate = true;
-        } else if count > own.map_or(0, |own| own.count(place)) {
-            entry.from_modules.push(place.1);
+        }
+        CrateSpread::One(site_krate) if site_krate != krate => {
+            entry.cross_crate = true;
+        }
+        CrateSpread::One(_) => {
+            if entry.cross_crate {
+                return;
+            }
+            for (&place, &count) in &facts.places {
+                if count > own.map_or(0, |own| own.count(place)) {
+                    entry.from_modules.push(place.1);
+                }
+            }
         }
     }
 }

@@ -5,11 +5,11 @@ use std::fmt::Write as _;
 
 use serde::Serialize;
 
-use super::{Finding, Options, Surface, analyze, skip_generated};
+use super::{Finding, Options, Surface, analyze_with_context, skip_generated};
 use crate::console::printable;
 use crate::error::{CliError, ErrorCode};
 use crate::graph::extract::{Binding, ItemKind, Origin, RefKind};
-use crate::graph::resolve::{Class, Credit, Resolver, Source};
+use crate::graph::resolve::{Class, Credit, Source};
 use crate::graph::{CrateKind, Graph, ItemId, crate_name};
 
 /// The `kind` of the trace document.
@@ -121,13 +121,9 @@ pub fn trace(
     target: &str,
 ) -> Result<VisibilityTrace, CliError> {
     let items = matching_items(graph, target)?;
-    let mut analysis = analyze(graph, options);
+    let (mut analysis, credits, surface) = analyze_with_context(graph, options);
     skip_generated(graph, &mut analysis);
     analysis.retain_kinds(kinds);
-    // Each item that a name can mean is a use. An exported item must be the one
-    // that the re-export means.
-    let credits = Resolver::wide(graph).credits();
-    let surface = Surface::new(graph, &Resolver::new(graph), options);
     let kinds = |list: &[Finding], item: ItemId| -> Vec<&'static str> {
         list.iter()
             .filter(|finding| finding.item == item)

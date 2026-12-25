@@ -22,10 +22,14 @@ pub mod resolve;
 pub mod tokens;
 mod use_tree;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::thread;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::graph::extract::{
     Binding, CodeInclude, DocInclude, DocPath, FileFacts, ItemFlags, ItemKind, Origin, RawItem,
@@ -429,6 +433,7 @@ fn build_inner(
     let parsed = parse_all(root, &targets, files);
     let defined = collect_defined(&parsed);
     let mut graph = Graph::default();
+    let dir_cache = DirCache::default();
     let libs = libraries(&targets, true);
     let own_libs = libraries(&targets, false);
     for (id, ((member, target), crate_files)) in targets.iter().zip(parsed).enumerate() {
@@ -484,6 +489,7 @@ fn build_inner(
             doctest: kind.is_library() && target.doctest,
             defined: &defined,
             files,
+            dir_cache: &dir_cache,
         };
         add_files(&mut graph, &context, crate_files);
     }
@@ -725,6 +731,49 @@ fn externs_of(
     names
 }
 
+/// Caches lowercase ASCII entry names per workspace folder to skip repeated
+/// `stat` calls when macro-declared module files do not exist.
+#[derive(Default)]
+struct DirCache {
+    entries: RefCell<FxHashMap<PathBuf, Option<FxHashSet<String>>>>,
+}
+
+impl DirCache {
+    /// Returns false when `folder` has a cached listing (or does not exist)
+    /// and holds neither `<name>.rs` nor `<name>`.
+    fn may_contain_module(&self, root: &Path, folder: &Path, name: &str) -> bool {
+        if !name.is_ascii() {
+            return true;
+        }
+        let mut cache = self.entries.borrow_mut();
+        let entry = cache.entry(folder.to_path_buf()).or_insert_with(|| {
+            match fs::read_dir(root.join(folder)) {
+                Ok(dir) => {
+                    let mut names = FxHashSet::default();
+                    for item in dir {
+                        let Ok(item) = item else {
+                            return None;
+                        };
+                        if let Some(entry_name) = item.file_name().to_str()
+                            && entry_name.is_ascii()
+                        {
+                            names.insert(entry_name.to_ascii_lowercase());
+                        }
+                    }
+                    Some(names)
+                }
+                Err(error) if error.kind() == ErrorKind::NotFound => Some(FxHashSet::default()),
+                Err(_) => None,
+            }
+        });
+        let Some(names) = entry.as_ref() else {
+            return true;
+        };
+        let lower = name.to_ascii_lowercase();
+        names.contains(&lower) || names.contains(&format!("{lower}.rs"))
+    }
+}
+
 /// The crate that [`add_files`] adds the files of.
 struct CrateContext<'a> {
     root: &'a Path,
@@ -734,6 +783,7 @@ struct CrateContext<'a> {
     doctest: bool,
     defined: &'a DefinedModules,
     files: &'a Files<'a>,
+    dir_cache: &'a DirCache,
 }
 
 fn add_files(graph: &mut Graph, context: &CrateContext<'_>, files: CrateFiles) {
@@ -1071,13 +1121,24 @@ fn include_file(file: &str, include: CodeInclude) -> CodeFile {
 /// A macro can drop a declaration in its tokens, so a file that does not exist
 /// is no problem.
 fn module_file(
-    root: &Path,
+    context: &CrateContext<'_>,
     file: &str,
     is_mod_rs: bool,
     decl: &ModuleDecl,
     site: RawRef,
 ) -> Option<CodeFile> {
-    let (path, is_mod_rs) = resolve_module(root, file, &child_dir(file, is_mod_rs), decl)?;
+    let dir = child_dir(file, is_mod_rs);
+    if decl.path_attr.is_none() && decl.inline_folder.is_none() {
+        let mut folder = dir.clone();
+        folder.extend(&decl.inline_path);
+        if !context
+            .dir_cache
+            .may_contain_module(context.root, &folder, &decl.name)
+        {
+            return None;
+        }
+    }
+    let (path, is_mod_rs) = resolve_module(context.root, file, &dir, decl)?;
     Some(CodeFile {
         path: Some(path),
         site,
@@ -1107,7 +1168,7 @@ fn declared_files(
                 under_cfg: place.under_cfg || decl.cfg_off,
                 ..place
             };
-            module_file(context.root, path, is_mod_rs, &decl, site)
+            module_file(context, path, is_mod_rs, &decl, site)
         })
         .collect()
 }
@@ -1320,7 +1381,7 @@ fn nested_files(
             cfg,
             ..site.clone()
         };
-        module_file(context.root, path, is_mod_rs, decl, at_site(site, raw))
+        module_file(context, path, is_mod_rs, decl, at_site(site, raw))
     });
     let declared = declared_files(context, path, is_mod_rs, facts)
         .into_iter()

@@ -62,6 +62,8 @@ pub struct Facts {
     pub total_issues: usize,
     /// The packages that the check did not judge.
     pub skipped_packages: Vec<String>,
+    /// Scope and baseline notes shown above the gate table in markdown output.
+    pub notes: Vec<String>,
     /// The facts that belong to one check.
     pub detail: Detail,
 }
@@ -73,6 +75,7 @@ impl Facts {
             kind,
             total_issues,
             skipped_packages: Vec::new(),
+            notes: Vec::new(),
             detail: Detail::None,
         }
     }
@@ -128,7 +131,7 @@ impl Section {
                 let command = self.facts.kind;
                 Ok(render::markdown::render(&render::markdown::Document {
                     command,
-                    notes: Vec::new(),
+                    notes: self.facts.notes.clone(),
                     gates: &self.gates,
                     groups: vec![render::markdown::Group {
                         check: command,

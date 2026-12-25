@@ -118,11 +118,15 @@ pub fn write_single(
     let mut lines = String::new();
     if let Some(changed) = &policy.changed_since {
         insert(&mut section.json, "changed_since", to_value(changed)?);
-        lines.push_str(&crate::scope::changed_line(changed));
+        let line = crate::scope::changed_line(changed);
+        section.facts.notes.push(line.trim_end().to_owned());
+        lines.push_str(&line);
     }
     if let Some(packages) = &policy.packages {
         insert(&mut section.json, "packages", to_value(packages)?);
-        lines.push_str(&crate::scope::packages_line(packages));
+        let line = crate::scope::packages_line(packages);
+        section.facts.notes.push(line.trim_end().to_owned());
+        lines.push_str(&line);
     }
     if let Some((summary, gate)) = &policy.baseline {
         write_baseline(section, summary, gate, &mut lines)?;
@@ -285,7 +289,9 @@ fn write_baseline(
             to_value(gate)?,
         );
     }
-    lines.push_str(&crate::scope::baseline_line(summary));
+    let line = crate::scope::baseline_line(summary);
+    section.facts.notes.push(line.trim_end().to_owned());
+    lines.push_str(&line);
     if gate.fails_run() {
         lines.push_str(
             "The `stale-baseline` gate fails: remove the stale entries with `--save-baseline`.\n",

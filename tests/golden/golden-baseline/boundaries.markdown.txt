@@ -1,5 +1,7 @@
 ## cargo fallow boundaries: no issues found
 
+Baseline: `fallow-baseline.json`, 4 findings left out, 0 stale
+
 | Gate | Status | Enforced |
 | --- | --- | --- |
 | `boundary-violations` | pass | no |

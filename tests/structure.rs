@@ -1442,6 +1442,18 @@ fn save_baseline_reports_gates_as_not_enforced_in_human_and_sarif() {
 }
 
 #[test]
+fn single_command_markdown_includes_scope_notes() {
+    let fixture = Fixture::new();
+    let markdown = fixture.run(&["complexity", "--package", "core", "--format", "markdown"]);
+    assert_eq!(markdown.code, 0, "{}", markdown.stdout);
+    assert!(
+        markdown.stdout.contains("Scope: package core"),
+        "{}",
+        markdown.stdout
+    );
+}
+
+#[test]
 fn package_keeps_only_the_findings_of_the_named_members() {
     let fixture = Fixture::new();
     let (code, report) = fixture.json(&["boundaries", "-p", "process", "--fail-on-issues"]);

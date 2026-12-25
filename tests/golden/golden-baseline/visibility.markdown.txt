@@ -1,5 +1,7 @@
 ## cargo fallow visibility: 2 issues
 
+Baseline: `fallow-baseline.json`, 5 findings left out, 0 stale
+
 | Gate | Status | Enforced |
 | --- | --- | --- |
 | `stale-baseline` | pass | yes |

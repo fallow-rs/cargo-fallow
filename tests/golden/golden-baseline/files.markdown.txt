@@ -1,5 +1,7 @@
 ## cargo fallow files: no issues found
 
+Baseline: `fallow-baseline.json`, 0 findings left out, 1 stale
+
 | Gate | Status | Enforced |
 | --- | --- | --- |
 | `stale-baseline` | **fail** | yes |

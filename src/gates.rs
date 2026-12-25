@@ -13,13 +13,13 @@
 //! `duplication-findings` of `dupes`.
 
 use std::collections::BTreeMap;
-use std::fs;
 
 use fallow_report_protocol::{GateFile, GateFileReason, GateOutcome, GateStatus};
 use serde::Serialize;
 
-use crate::parse::{Edition, ParseOutcome, parse_source};
-use crate::workspace::{self, Workspace};
+use crate::parse::{Edition, ParseOutcome};
+use crate::source_set::Failure;
+use crate::workspace::Workspace;
 
 /// The name of a gate, as it appears in `gate_outcomes`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
@@ -134,9 +134,14 @@ pub struct UnreadableFile {
 }
 
 /// Computes the `parse-error` gate for the workspace. `enforced` is true when
-/// a target root file that does not parse fails the run.
-pub fn evaluate(workspace: &Workspace, enforced: bool) -> Evaluation {
-    let (parse_outcome, unreadable) = parse_error(workspace, enforced);
+/// a target root file that does not parse fails the run. `read` returns the
+/// parse outcome for each `(path, edition)` key.
+pub fn evaluate(
+    workspace: &Workspace,
+    enforced: bool,
+    read: &dyn Fn(&str, Edition) -> Result<ParseOutcome, Failure>,
+) -> Evaluation {
+    let (parse_outcome, unreadable) = parse_error(workspace, enforced, read);
     Evaluation {
         outcomes: BTreeMap::from([(RustGateName::ParseError, parse_outcome)]),
         unreadable,
@@ -144,7 +149,11 @@ pub fn evaluate(workspace: &Workspace, enforced: bool) -> Evaluation {
 }
 
 /// Parses the root file of each target.
-fn parse_error(workspace: &Workspace, enforced: bool) -> (GateOutcome, Vec<UnreadableFile>) {
+fn parse_error(
+    workspace: &Workspace,
+    enforced: bool,
+    read: &dyn Fn(&str, Edition) -> Result<ParseOutcome, Failure>,
+) -> (GateOutcome, Vec<UnreadableFile>) {
     let mut roots: Vec<(&str, &str)> = workspace
         .members
         .iter()
@@ -160,14 +169,13 @@ fn parse_error(workspace: &Workspace, enforced: bool) -> (GateOutcome, Vec<Unrea
     let mut files = Vec::new();
     let mut unreadable = Vec::new();
     for (path, edition) in roots {
-        match fs::read_to_string(workspace::absolute_path(&workspace.root, path)) {
-            Ok(source) => files.extend(gate_file(
-                path,
-                parse_source(&source, parse_edition(edition)),
-            )),
-            Err(err) => unreadable.push(UnreadableFile {
+        match read(path, parse_edition(edition)) {
+            Ok(outcome) | Err(Failure::Parse(outcome)) => {
+                files.extend(gate_file(path, outcome));
+            }
+            Err(Failure::Read(error)) => unreadable.push(UnreadableFile {
                 path: path.to_owned(),
-                error: err.to_string(),
+                error,
             }),
         }
     }

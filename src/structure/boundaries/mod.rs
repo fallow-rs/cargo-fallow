@@ -42,13 +42,13 @@ use crate::parse::{Edition, with_parsed};
 use crate::render::{Progress, printable, warn};
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
-mod sources;
+pub mod sources;
 
 use crate::structure::config::{
     self, CrateRule, DependencyKind, ModuleRule, SourceRule, SourceScope, matches_prefix,
 };
 use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
-use crate::structure::source::is_space_or_comment;
+use crate::structure::source::{self, is_space_or_comment};
 use crate::workspace::{self, LinkKind, Member, Workspace};
 
 /// The `deny` value that names each workspace package.
@@ -183,6 +183,14 @@ pub struct Summary {
     pub source_files: usize,
 }
 
+/// The shared source readers passed into the boundary check.
+pub struct SourceReaders<'a> {
+    /// Reads source walk facts for test file discovery.
+    pub files: &'a source::Files<'a>,
+    /// Looks up pre-parsed production code for source rules.
+    pub code: &'a sources::CodeLookup<'a>,
+}
+
 /// Checks the rules of the workspace. `enforced` is true when a violation
 /// fails the run. The report keeps only the findings in `scope`. `graph` gives
 /// the module graph. The check calls it only when a rule reads the graph.
@@ -192,6 +200,7 @@ pub fn section<'g>(
     scope: &Scope,
     progress: Progress,
     graph: &(dyn Fn() -> &'g Graph + Sync),
+    readers: &SourceReaders<'_>,
 ) -> Result<Checked<Report<Summary, Finding>>, CliError> {
     let settings = settings(workspace)?;
     // The graph build runs on its own thread while the text rules read the
@@ -199,7 +208,7 @@ pub fn section<'g>(
     // warnings come after the warnings of the text rules.
     let (module_graph, text) = thread::scope(|threads| {
         let graph_thread = needs_graph(&settings).then(|| threads.spawn(graph));
-        let text = text_part(workspace, &settings, progress);
+        let text = text_part(workspace, &settings, progress, readers);
         let module_graph = graph_thread.map(|handle| {
             handle
                 .join()
@@ -241,11 +250,12 @@ pub fn text_part(
     workspace: &Workspace,
     settings: &config::Boundaries,
     progress: Progress,
+    readers: &SourceReaders<'_>,
 ) -> Result<TextPart, CliError> {
     let resolver = Names::new(workspace, &settings.groups)?;
     let _phase = progress.phase("Checking the boundary rules");
     let edges = edges(workspace);
-    let (findings, source_files) = text_rules(workspace, settings, &edges, &resolver)?;
+    let (findings, source_files) = text_rules(workspace, settings, &edges, &resolver, readers)?;
     Ok(TextPart {
         edges: edges.len(),
         findings,
@@ -361,18 +371,29 @@ fn text_rules(
     settings: &config::Boundaries,
     edges: &[Edge],
     resolver: &Names<'_>,
+    readers: &SourceReaders<'_>,
 ) -> Result<(Vec<Finding>, usize), CliError> {
     let mut findings = Vec::new();
     for rule in &settings.crates {
         findings.extend(crate_rule(workspace, edges, rule, resolver)?);
     }
-    let mut source_files = 0;
     let mut tests = None;
+    let mut prepared = Vec::with_capacity(settings.sources.len());
     for rule in &settings.sources {
-        let (found, read) = source_rule(workspace, rule, &mut tests)?;
-        findings.extend(found);
-        source_files += read;
+        prepared.push(prepare_source_rule(
+            workspace,
+            rule,
+            &mut tests,
+            readers.files,
+        )?);
     }
+    let source_files = if prepared.is_empty() {
+        0
+    } else {
+        let (found, read) = sources::judge_files(workspace, &prepared, readers.code);
+        findings.extend(found);
+        read
+    };
     let mut walks: BTreeMap<String, Vec<Walk<FileScan>>> = BTreeMap::new();
     for rule in &settings.modules {
         findings.extend(module_rule(workspace, rule, &mut walks)?);
@@ -650,13 +671,15 @@ fn declares_dependency(line: &str, key: &str) -> bool {
     name == key && line.len() > name.len()
 }
 
-/// Runs one source rule. `tests` holds the test files of the workspace after
-/// the first rule with `scope = "production"`.
-fn source_rule(
+/// Validates one source rule and collects its target files and allow entries.
+/// `tests` holds the test files of the workspace after the first rule with
+/// `scope = "production"`.
+fn prepare_source_rule<'r>(
     workspace: &Workspace,
-    rule: &SourceRule,
+    rule: &'r SourceRule,
     tests: &mut Option<BTreeSet<String>>,
-) -> Result<(Vec<Finding>, usize), CliError> {
+    source_files: &source::Files<'_>,
+) -> Result<sources::Prepared<'r>, CliError> {
     let patterns: Vec<(String, Vec<String>)> = rule
         .deny
         .iter()
@@ -687,13 +710,16 @@ fn source_rule(
     }
     files.retain(|path: &String| !matches_prefix(path, &rule.exclude));
     if rule.scope == SourceScope::Production {
-        let tests = tests.get_or_insert_with(|| sources::test_files(workspace));
+        let tests = tests.get_or_insert_with(|| sources::test_files(workspace, source_files));
         files.retain(|path| !tests.contains(path));
     }
     let allowed = sources::allowed(rule, &files)?;
-    Ok(sources::judge_files(
-        workspace, rule, &files, &patterns, &allowed,
-    ))
+    Ok(sources::Prepared {
+        rule,
+        files,
+        patterns,
+        allowed,
+    })
 }
 
 fn source_finding(

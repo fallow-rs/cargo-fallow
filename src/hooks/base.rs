@@ -128,6 +128,7 @@ fn export_commit(top: &Path, commit: &str, scratch: &Path, tree: &Path) -> Resul
 
 /// Runs git in `top` with the index file `index`. True on success.
 fn run(top: &Path, index: &Path, args: &[&OsStr]) -> bool {
+    crate::work::count(crate::work::Work::GitSpawns);
     #[expect(
         clippy::disallowed_methods,
         reason = "the gate exports the base commit with its own index file"

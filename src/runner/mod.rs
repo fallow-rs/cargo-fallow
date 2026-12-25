@@ -12,6 +12,7 @@ pub mod session;
 pub mod spec;
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use cargo_metadata::Metadata;
@@ -20,22 +21,29 @@ use serde::Serialize;
 
 use crate::cli::VisibilityOptions;
 use crate::error::{CliError, ErrorCode};
+use crate::files::{self, Scan};
 use crate::finding::{Action, Category, Draft, Finding, Impact, Location, Severity};
-use crate::gates::{self, RustGateName};
-use crate::graph::{self, Graph, extract::Vis};
+use crate::gates::{self, RustGateName, parse_edition};
+use crate::graph::extract::{FileFacts, Vis};
+use crate::graph::{self, Graph};
 use crate::health::{CRITICAL_CYCLOMATIC, LARGE_FUNCTION_LINES, Metrics};
+use crate::macro_modules::folder_files;
+use crate::modules::{ModuleDecl, TargetRoot, Visit};
+use crate::parse::{Edition, ParseOutcome, with_parsed};
 use crate::part::{Body, Part, Single};
 use crate::policy::{CheckPolicy, RunPolicy};
 use crate::render::{self, Progress};
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
+use crate::source_set::{Failure, SourceSet};
+use crate::structure::boundaries::sources::Code;
 use crate::structure::complexity::Function;
-use crate::structure::config::{self, matches_prefix};
+use crate::structure::config::{self, SourceScope, matches_prefix};
 use crate::structure::report::Report as StructureReport;
-use crate::structure::source::{self, Loaded, Needs};
+use crate::structure::source::{self, Heavy, Loaded, Needs, SourceFacts};
 use crate::structure::{boundaries, complexity, crap, dupes, size};
 use crate::workspace::{self, Workspace};
-use crate::{deps, files, visibility};
+use crate::{deps, visibility};
 use session::Session;
 use spec::{CloneSearch, HealthCounts, Limits, RunSpec, Staleness};
 
@@ -231,10 +239,6 @@ struct GraphPart {
     /// The `pub` items and the `dead_public` findings of each file.
     dead_counts: Option<crate::hotspots::DeadCounts>,
     deps: Option<Checked<deps::report::DepsReport>>,
-    /// The `files` section, from the scans of the graph parse.
-    /// The result stays apart, so an error of `files` keeps its place after
-    /// the errors of the other checks.
-    files: Option<Result<FilesChecked, CliError>>,
     visibility: Option<Checked<visibility::report::VisibilityReport>>,
     public_items: Option<usize>,
     dead_public: Option<usize>,
@@ -299,15 +303,33 @@ fn boundary_thread(run: &ResolvedRun<'_>, share_graph: bool) -> Result<Boundarie
         progress,
         ..
     } = run;
+    let source_reader = |path: &str, edition: Edition, take_heavy: bool| {
+        read_source_file(run, path, edition, take_heavy)
+    };
+    let code_lookup = |path: &str| {
+        let entry = run.files.loaded(path)?;
+        entry.as_ref().as_ref().ok()?.code.as_ref().map(Arc::clone)
+    };
+    let readers = boundaries::SourceReaders {
+        files: &source_reader,
+        code: &code_lookup,
+    };
     if share_graph {
         let settings = boundaries::settings(workspace)?;
-        let text = boundaries::text_part(workspace, &settings, *progress)?;
+        let text = boundaries::text_part(workspace, &settings, *progress, &readers)?;
         Ok(Boundaries::Text(Box::new(settings), text))
     } else {
         let enforced = run.enforces(RustGateName::BoundaryViolations);
         let session = run.session();
-        boundaries::section(workspace, enforced, scope, *progress, &|| session.graph())
-            .map(|section| Boundaries::Done(Box::new(section)))
+        boundaries::section(
+            workspace,
+            enforced,
+            scope,
+            *progress,
+            &|| session.graph(),
+            &readers,
+        )
+        .map(|section| Boundaries::Done(Box::new(section)))
     }
 }
 
@@ -358,6 +380,234 @@ pub fn load_resolved(
     workspace::load_resolved(manifest_path, cargo_flags)
 }
 
+/// What the checks of one run need of each file.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SourceNeeds {
+    /// The parse gate runs.
+    pub parse: bool,
+    /// The module graph runs.
+    pub graph: bool,
+    /// The `files` check runs.
+    pub scan: bool,
+    /// The source walk runs, or a boundary source rule needs test files.
+    pub source: Option<Needs>,
+    /// A boundary source rule with `scope = "production"` runs.
+    pub code: bool,
+}
+
+impl SourceNeeds {
+    /// True when no check of the run reads the source set.
+    pub const fn is_empty(self) -> bool {
+        !self.parse && !self.graph && !self.scan && self.source.is_none() && !self.code
+    }
+}
+
+/// The child module declarations of `data` for parallel source set warming.
+pub fn warm_modules(root: &Path, visit: &Visit, data: &FileData) -> Vec<ModuleDecl> {
+    let facts = data
+        .facts
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map(Arc::clone);
+    if let Some(facts) = facts {
+        let mut modules = facts.modules.clone();
+        for (_, folder) in &facts.module_folders {
+            modules.extend(folder_files(root, visit, folder));
+        }
+        return modules;
+    }
+    if let Some(scan) = &data.scan {
+        let mut modules = scan.modules.clone();
+        for folder in &scan.module_folders {
+            modules.extend(folder_files(root, visit, folder));
+        }
+        return modules;
+    }
+    if let Some(source) = &data.source {
+        let mut modules = source.modules.clone();
+        for folder in &source.module_folders {
+            modules.extend(folder_files(root, visit, folder));
+        }
+        return modules;
+    }
+    Vec::new()
+}
+
+/// The target roots of `members` for source set warming.
+pub fn target_roots<'a>(
+    members: impl IntoIterator<Item = &'a workspace::Member>,
+) -> Vec<TargetRoot> {
+    members
+        .into_iter()
+        .flat_map(|member| &member.targets)
+        .map(|target| TargetRoot {
+            path: target.src_path.clone(),
+            edition: parse_edition(&target.edition),
+            test_only: false,
+        })
+        .collect()
+}
+
+/// What one parse of one file gives to the checks of a run.
+pub struct FileData {
+    /// The result of the parse. `Parsed` also for a file that got no parse.
+    pub outcome: ParseOutcome,
+    /// True when the loader skipped the parse for a generated file whose text
+    /// reaches nothing.
+    pub skipped_parse: bool,
+    /// The line count of the file.
+    pub lines: u32,
+    /// True when the text has a generator header or an `@generated` marker.
+    pub generated: bool,
+    /// The module graph facts, when `graph` is needed. Released after the
+    /// parse stage of the last graph build.
+    pub facts: Mutex<Option<Arc<FileFacts>>>,
+    /// The `files` check scan, when `scan` is needed.
+    pub scan: Option<Scan>,
+    /// The facts of the source walk, with no functions and no tokens.
+    pub source: Option<SourceFacts>,
+    /// The functions and the tokens. The one reader takes them out.
+    pub heavy: Mutex<Option<Heavy>>,
+    /// The text and the test ranges for the source rules.
+    pub code: Option<Arc<Code>>,
+}
+
+/// Builds a source set for `root` with one shared parse loader for `needs`.
+pub fn make_source_set(root: &Path, needs: SourceNeeds) -> SourceSet<FileData> {
+    SourceSet::new(
+        root,
+        Box::new(move |path, edition, text| load_file_data(path, edition, text, needs)),
+    )
+}
+
+/// Parses `text` at most one time and extracts every fact requested by `needs`.
+fn load_file_data(
+    path: &str,
+    edition: Edition,
+    text: &str,
+    needs: SourceNeeds,
+) -> Result<FileData, ParseOutcome> {
+    let lines = source::count_lines(text);
+    let generated = source::is_generated(text) || source::has_generated_marker(text);
+    let skip_scan = needs.scan && files::skips_the_parse(text, generated);
+    let other_need = needs.parse || needs.graph || needs.source.is_some() || needs.code;
+    if skip_scan && !other_need {
+        return Ok(skipped_file_data(
+            ParseOutcome::Parsed,
+            true,
+            lines,
+            generated,
+        ));
+    }
+    let parsed = with_parsed(text, edition, |file, normalized| {
+        let facts = needs
+            .graph
+            .then(|| Arc::new(graph::extract::facts_of(file, normalized, edition)));
+        let scan = if skip_scan {
+            Some(Scan::default())
+        } else if needs.scan {
+            Some(files::scan_file(file, path))
+        } else {
+            None
+        };
+        let (source, heavy) = match needs.source {
+            Some(source_needs) => {
+                let (facts, heavy) =
+                    source::source_facts_of(file, normalized, edition, source_needs, generated);
+                (Some(facts), Some(heavy))
+            }
+            None => (None, None),
+        };
+        let code = needs
+            .code
+            .then(|| Arc::new(boundaries::sources::code_of(file, normalized)));
+        FileData {
+            outcome: ParseOutcome::Parsed,
+            skipped_parse: false,
+            lines,
+            generated,
+            facts: Mutex::new(facts),
+            scan,
+            source,
+            heavy: Mutex::new(heavy),
+            code,
+        }
+    });
+    match parsed {
+        Ok(data) => Ok(data),
+        Err(outcome) if skip_scan => Ok(skipped_file_data(outcome, false, lines, generated)),
+        Err(outcome) => Err(outcome),
+    }
+}
+
+fn skipped_file_data(
+    outcome: ParseOutcome,
+    skipped_parse: bool,
+    lines: u32,
+    generated: bool,
+) -> FileData {
+    FileData {
+        outcome,
+        skipped_parse,
+        lines,
+        generated,
+        facts: Mutex::new(None),
+        scan: Some(Scan::default()),
+        source: None,
+        heavy: Mutex::new(None),
+        code: None,
+    }
+}
+
+/// Computes the per-file parse needs of one run from its checks and settings.
+fn source_needs(
+    workspace: &Workspace,
+    spec: &RunSpec,
+    scope: &Scope,
+    source: &SourceSettings,
+) -> SourceNeeds {
+    let runs = |check: CheckName| spec.checks.contains(&check);
+    let boundary_table = runs(CheckName::Boundaries)
+        .then(|| boundaries::settings(workspace).ok())
+        .flatten();
+    let boundary_graph = boundary_table.as_ref().is_some_and(boundaries::needs_graph);
+    let code = boundary_table.as_ref().is_some_and(|table| {
+        table
+            .sources
+            .iter()
+            .any(|rule| rule.scope == SourceScope::Production)
+    });
+    let counts_health = spec.health != HealthCounts::Off;
+    let needs_source_walk = [CheckName::Size, CheckName::Complexity, CheckName::Dupes]
+        .into_iter()
+        .any(runs)
+        || (counts_health && (runs(CheckName::Deps) || runs(CheckName::Boundaries)));
+    let source_need = if needs_source_walk {
+        let measures = source.size.is_some()
+            || source.complexity.is_some()
+            || (source.dupes.is_some() && scope.uses_baseline());
+        Some(Needs {
+            functions: measures,
+            tokens: source
+                .dupes
+                .as_ref()
+                .map(|dupes| (dupes.mode, dupes.ignore_imports)),
+        })
+    } else if code {
+        Some(Needs::default())
+    } else {
+        None
+    };
+    SourceNeeds {
+        parse: runs(CheckName::Parse),
+        graph: runs(CheckName::Deps) || runs(CheckName::Visibility) || boundary_graph,
+        scan: runs(CheckName::Files),
+        source: source_need,
+        code,
+    }
+}
+
 /// The values of a run that each check reads. It owns them, so the threads
 /// share them.
 pub struct ResolvedRun<'s> {
@@ -372,6 +622,9 @@ pub struct ResolvedRun<'s> {
     /// The options of the visibility check: the flags and the table. A run
     /// without that check does not read the table.
     pub visibility: VisibilityOptions,
+    /// The shared source file cache for the run.
+    pub files: SourceSet<FileData>,
+    needs: SourceNeeds,
     source: SourceSettings,
     progress: Progress,
 }
@@ -393,9 +646,29 @@ impl ResolvedRun<'_> {
     }
 
     /// A session of one thread, with no graph.
-    pub const fn session(&self) -> Session<'_> {
-        Session::new(&self.workspace, &self.visibility, self.progress)
+    pub fn session(&self) -> Session<'_> {
+        let share_graph = self.runs(CheckName::Boundaries) && shares_graph(&self.workspace);
+        let consumers =
+            self.runs(CheckName::Visibility) && has_consumers(&self.workspace, &self.visibility);
+        let release_first = !consumers || (share_graph && !self.runs(CheckName::Deps));
+        let release_consumer = !share_graph || self.runs(CheckName::Deps);
+        Session::new(
+            &self.workspace,
+            &self.visibility,
+            self.progress,
+            &self.files,
+        )
+        .release_facts_on_first_graph(release_first)
+        .release_facts_on_consumer_graph(release_consumer)
     }
+}
+
+fn has_consumers(workspace: &Workspace, options: &VisibilityOptions) -> bool {
+    let root = workspace.root.as_std_path();
+    options.consumers.as_ref().map_or_else(
+        || root.join("fuzz/Cargo.toml").is_file(),
+        |names| !names.is_empty(),
+    )
 }
 
 /// The result of a run, before a command renders it.
@@ -464,12 +737,16 @@ pub fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, Cl
         coverage: read_coverage(spec, &workspace)?,
         ..SourceSettings::read(&workspace, spec)?
     };
+    let needs = source_needs(&workspace, spec, &scope, &source);
+    let files = make_source_set(workspace.root.as_std_path(), needs);
     Ok(ResolvedRun {
         spec,
         workspace,
         metadata,
         scope,
         visibility,
+        files,
+        needs,
         source,
         progress,
     })
@@ -478,14 +755,22 @@ pub fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, Cl
 /// Runs the checks of `spec` and applies the policy one time.
 pub fn run(spec: &RunSpec) -> Result<Report, CliError> {
     let run = resolve(spec, Progress::new(spec.quiet))?;
+    if !run.needs.is_empty() {
+        let _phase = run.progress.phase("Parsing the source files");
+        let root = run.workspace.root.as_std_path();
+        let roots = target_roots(&run.workspace.members);
+        run.files
+            .warm(&roots, |visit, data| warm_modules(root, visit, data));
+    }
     let mut parts: Vec<(CheckName, Part)> = Vec::new();
     if run.runs(CheckName::Parse) {
         let _phase = run.progress.phase("Parsing target root files");
-        let checked = parse_section(&run.workspace, run.enforces(RustGateName::ParseError));
+        let checked = parse_section(&run, run.enforces(RustGateName::ParseError));
         parts.push((CheckName::Parse, part(checked)));
     }
     let results = run_threads(&run)?;
     let metrics = run_metrics(&run, &results);
+    drop(run.files);
     let scores = join_parts(results, &mut parts);
     let (policy, checks) = crate::policy::apply(
         &run.scope,
@@ -534,9 +819,9 @@ fn run_threads(run: &ResolvedRun<'_>) -> Result<Results, CliError> {
         let boundaries_thread = run
             .runs(CheckName::Boundaries)
             .then(|| threads.spawn(|| boundary_thread(run, inputs.share_graph)));
-        // With the graph, the files check reads the scans of the graph parse.
-        let files_thread = (run.runs(CheckName::Files) && !needs_graph)
-            .then(|| threads.spawn(|| files_section(run, None)));
+        let files_thread = run
+            .runs(CheckName::Files)
+            .then(|| threads.spawn(|| files_section(run)));
         let mut graph_part = join(graph_thread)?;
         let source_part = join(source_thread)?;
         // The graph thread gives the result of the boundary rules on the
@@ -544,7 +829,7 @@ fn run_threads(run: &ResolvedRun<'_>) -> Result<Results, CliError> {
         let boundaries = join(boundaries_thread)?
             .map(|part| part.finish(run, graph_part.as_mut()))
             .transpose()?;
-        let files = take_files(graph_part.as_mut(), files_thread)?;
+        let files = join(files_thread)?;
         Ok(Results {
             graph: graph_part.unwrap_or_default(),
             source: source_part.unwrap_or_default(),
@@ -590,18 +875,45 @@ fn part<R: Into<Body>>(checked: Checked<R>) -> Part {
     Part::new(checked, CheckPolicy::default())
 }
 
-/// The `files` section. `scans` holds the scans of the graph parse.
-fn files_section(
-    run: &ResolvedRun<'_>,
-    scans: Option<files::FileScans>,
-) -> Result<FilesChecked, CliError> {
+/// The `files` section, reading scans from the shared source set.
+fn files_section(run: &ResolvedRun<'_>) -> Result<FilesChecked, CliError> {
     files::section(
         &run.workspace,
         run.enforces(RustGateName::UnusedFiles),
         &run.scope,
         run.progress,
-        scans,
+        &|path, edition, included| scan_file(run, path, edition, included),
     )
+}
+
+fn scan_file(
+    run: &ResolvedRun<'_>,
+    path: &str,
+    edition: Edition,
+    included: bool,
+) -> Result<Scan, Failure> {
+    let entry = run.files.get(path, edition);
+    match entry.as_ref() {
+        Ok(data) => {
+            if included {
+                if data.outcome != ParseOutcome::Parsed {
+                    return Err(Failure::Parse(data.outcome));
+                }
+                if data.skipped_parse {
+                    let source =
+                        std::fs::read_to_string(run.workspace.root.as_std_path().join(path))
+                            .map_err(|err| Failure::Read(err.to_string()))?;
+                    return with_parsed(&source, edition, |file, _| files::scan_file(file, path))
+                        .map_err(Failure::Parse);
+                }
+            }
+            match &data.scan {
+                Some(scan) => Ok(scan.clone()),
+                None => Err(Failure::Parse(data.outcome)),
+            }
+        }
+        Err(failure) => Err(failure.clone()),
+    }
 }
 
 /// The inputs of the health score: the source counts with the counts of the
@@ -646,18 +958,6 @@ fn join<T>(
         .transpose()
 }
 
-/// The `files` section: from the graph thread when it ran there, else from
-/// its own thread. Its error comes after the errors of the other checks.
-fn take_files(
-    graph: Option<&mut GraphPart>,
-    own: Option<thread::ScopedJoinHandle<'_, Result<FilesChecked, CliError>>>,
-) -> Result<Option<FilesChecked>, CliError> {
-    match graph.and_then(|part| part.files.take()) {
-        Some(files) => files.map(Some),
-        None => join(own),
-    }
-}
-
 /// The inputs of the checks on the module graph.
 struct GraphInputs<'a> {
     run: &'a ResolvedRun<'a>,
@@ -667,31 +967,27 @@ struct GraphInputs<'a> {
     share_graph: bool,
 }
 
-/// Runs `deps`, `visibility` and `files` on the graphs of one session. With
+/// Runs `deps` and `visibility` on the graphs of one session. With
 /// `share_graph`, it also runs the boundary rules on the module graph.
 fn graph_checks(inputs: &GraphInputs<'_>) -> Result<GraphPart, CliError> {
     let run = inputs.run;
-    let session = run.session();
-    let scans = run
-        .runs(CheckName::Files)
-        .then(|| session.graph_with_scans());
-    thread::scope(|threads| {
-        let files_thread = scans.map(|scans| threads.spawn(|| files_section(run, Some(scans))));
-        let mut part = graph_sections(inputs, &session)?;
-        // The boundary rules run after `visibility`, so their memory does not
-        // add to its peak.
-        part.boundary_rules = inputs.share_graph.then(|| {
-            let settings = boundaries::settings(&run.workspace)?;
-            boundaries::graph_rules(&run.workspace, &settings, session.graph(), run.progress)
-        });
-        part.files = join(files_thread).transpose();
-        Ok(part)
-    })
+    let mut session = run.session();
+    let mut part = graph_sections(inputs, &mut session)?;
+    // The boundary rules run after `visibility`, so their memory does not
+    // add to its peak.
+    part.boundary_rules = inputs.share_graph.then(|| {
+        let settings = boundaries::settings(&run.workspace)?;
+        boundaries::graph_rules(&run.workspace, &settings, session.graph(), run.progress)
+    });
+    Ok(part)
 }
 
 /// The `deps` and `visibility` sections on the graphs of `session`. Each
 /// graph is ready before the phase of its check starts.
-fn graph_sections(inputs: &GraphInputs<'_>, session: &Session<'_>) -> Result<GraphPart, CliError> {
+fn graph_sections(
+    inputs: &GraphInputs<'_>,
+    session: &mut Session<'_>,
+) -> Result<GraphPart, CliError> {
     let run = inputs.run;
     let ResolvedRun {
         workspace,
@@ -718,6 +1014,9 @@ fn graph_sections(inputs: &GraphInputs<'_>, session: &Session<'_>) -> Result<Gra
     }
     if run.runs(CheckName::Visibility) {
         let options = &run.visibility;
+        if !inputs.share_graph && has_consumers(workspace, options) {
+            session.drop_graph();
+        }
         let module_graph = &*session.visibility_graph()?.graph;
         let _phase = progress.phase("Checking the visibility");
         let report = visibility::fast_report(module_graph, options, workspace, scope);
@@ -775,6 +1074,37 @@ fn is_api(krate: &graph::Crate, options: &VisibilityOptions) -> bool {
     krate.consumer || visibility::is_api(krate, &options.exclude, options.public.as_deref())
 }
 
+fn read_source_file(
+    run: &ResolvedRun<'_>,
+    path: &str,
+    edition: Edition,
+    take_heavy: bool,
+) -> Result<source::SourceFileData, Failure> {
+    let entry = run.files.get(path, edition);
+    match entry.as_ref() {
+        Ok(data) => {
+            let Some(facts) = &data.source else {
+                return Err(Failure::Parse(data.outcome));
+            };
+            let heavy = if take_heavy {
+                data.heavy
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+            } else {
+                None
+            };
+            Ok(source::SourceFileData {
+                lines: data.lines,
+                generated: data.generated,
+                facts: facts.clone(),
+                heavy,
+            })
+        }
+        Err(failure) => Err(failure.clone()),
+    }
+}
+
 /// Walks the source once and runs `size`, `complexity` and `dupes` on it.
 fn source_checks(run: &ResolvedRun<'_>) -> Result<SourcePart, CliError> {
     let ResolvedRun {
@@ -789,7 +1119,7 @@ fn source_checks(run: &ResolvedRun<'_>) -> Result<SourcePart, CliError> {
         || settings.complexity.is_some()
         || (settings.dupes.is_some() && scope.uses_baseline());
     let phase = progress.phase("Reading the source files");
-    let loaded = source::load(
+    let loaded = source::load_from(
         workspace,
         Needs {
             functions: measures,
@@ -798,6 +1128,7 @@ fn source_checks(run: &ResolvedRun<'_>) -> Result<SourcePart, CliError> {
                 .as_ref()
                 .map(|dupes| (dupes.mode, dupes.ignore_imports)),
         },
+        &|path, edition, take_heavy| read_source_file(run, path, edition, take_heavy),
     );
     drop(phase);
     let mut part = SourcePart {
@@ -892,11 +1223,18 @@ fn function_metrics(loaded: &Loaded, settings: &SourceSettings) -> Metrics {
 }
 
 /// The section of the parse gate.
-fn parse_section(workspace: &Workspace, enforced: bool) -> Checked<Body> {
+fn parse_section(run: &ResolvedRun<'_>, enforced: bool) -> Checked<Body> {
     let gates::Evaluation {
         outcomes,
         unreadable,
-    } = gates::evaluate(workspace, enforced);
+    } = gates::evaluate(&run.workspace, enforced, &|path, edition| match run
+        .files
+        .get(path, edition)
+        .as_ref()
+    {
+        Ok(data) => Ok(data.outcome),
+        Err(failure) => Err(failure.clone()),
+    });
     for file in &unreadable {
         render::warn(&format!(
             "cannot read `{}`, so the parse-error gate does not judge it: {}",
@@ -942,5 +1280,65 @@ fn parse_section(workspace: &Workspace, enforced: bool) -> Checked<Body> {
             facts,
             gates,
         },
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "unit tests assert loader skip invariants directly"
+)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_file_reaching_nothing_skips_parse_when_scan_is_only_need() {
+        let broken_generated = "// @generated by a tool\npub fn f( {\n";
+        let needs = SourceNeeds {
+            scan: true,
+            ..Default::default()
+        };
+        let data = load_file_data("src/gen.rs", Edition::Edition2024, broken_generated, needs)
+            .expect("scan-only load skips the parse");
+        assert_eq!(data.outcome, ParseOutcome::Parsed);
+        assert!(data.skipped_parse);
+        assert!(data.generated);
+        assert_eq!(data.scan, Some(Scan::default()));
+    }
+
+    #[test]
+    fn generated_file_reaching_nothing_parses_when_another_need_is_set() {
+        let valid_generated = "// @generated by a tool\npub static W: &[&str] = &[\"a\"];\n";
+        let needs = SourceNeeds {
+            scan: true,
+            graph: true,
+            ..Default::default()
+        };
+        let data = load_file_data("src/gen.rs", Edition::Edition2024, valid_generated, needs)
+            .expect("graph need parses the file");
+        assert_eq!(data.outcome, ParseOutcome::Parsed);
+        assert!(!data.skipped_parse);
+        assert_eq!(data.scan, Some(Scan::default()));
+        assert!(data.facts.lock().expect("lock facts").as_ref().is_some());
+    }
+
+    #[test]
+    fn generated_file_parse_failure_still_returns_scan_when_other_need_is_set() {
+        let broken_generated = "// @generated by a tool\npub fn f( {\n";
+        let needs = SourceNeeds {
+            parse: true,
+            scan: true,
+            graph: true,
+            ..Default::default()
+        };
+        let data = load_file_data("src/gen.rs", Edition::Edition2024, broken_generated, needs)
+            .expect("generated skip preserves scan on parse failure");
+        assert!(matches!(data.outcome, ParseOutcome::Failed { .. }));
+        assert!(!data.skipped_parse);
+        assert!(data.generated);
+        assert_eq!(data.scan, Some(Scan::default()));
+        assert!(data.facts.lock().expect("lock facts").is_none());
+        assert!(data.source.is_none());
+        assert!(data.code.is_none());
     }
 }

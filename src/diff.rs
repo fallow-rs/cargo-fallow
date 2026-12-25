@@ -35,6 +35,7 @@ const MANIFEST: &str = "Cargo.toml";
 /// [`SCRUBBED_VARIABLES`], and no optional locks, so a read does not write
 /// the index. The error is the spawn error.
 pub fn run_git(root: &Path, args: &[&str]) -> Result<Output, String> {
+    crate::work::count(crate::work::Work::GitSpawns);
     #[expect(
         clippy::disallowed_methods,
         reason = "the git layer reads the changed files and the old blobs"

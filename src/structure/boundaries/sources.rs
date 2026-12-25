@@ -15,6 +15,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
@@ -33,8 +34,8 @@ use crate::workspace::Workspace;
 /// The files of test code: the files of test targets and the files below a
 /// test module declaration. A file that other code also reaches is not in the
 /// set.
-pub fn test_files(workspace: &Workspace) -> BTreeSet<String> {
-    source::load(workspace, Needs::default())
+pub fn test_files(workspace: &Workspace, files: &source::Files<'_>) -> BTreeSet<String> {
+    source::load_from(workspace, Needs::default(), files)
         .files
         .into_iter()
         .filter(|file| file.test_only)
@@ -110,18 +111,18 @@ fn matches(code: &Code, tokens: Option<&Lexed>, pattern: &str, wanted: &[String]
 /// The findings of one file. `allow` is the `allow` entry of the file.
 fn judge(
     workspace: &Workspace,
-    rule: &SourceRule,
+    prepared: &Prepared<'_>,
     path: &str,
     code: &Code,
-    patterns: &[(String, Vec<String>)],
+    tokens: Option<&Lexed>,
     allow: Option<&AllowedFile>,
 ) -> Vec<Finding> {
-    let tokens = (rule.matching == Matching::Tokens).then(|| Lexed::new(&code.text));
+    let rule = prepared.rule;
     let max = allow.map(|entry| entry.max);
     let mut found = Vec::new();
     let mut places: BTreeMap<usize, &str> = BTreeMap::new();
-    for (pattern, wanted) in patterns {
-        let mut offsets = matches(code, tokens.as_ref(), pattern, wanted).into_iter();
+    for (pattern, wanted) in &prepared.patterns {
+        let mut offsets = matches(code, tokens, pattern, wanted).into_iter();
         // A file outside `allow` gives one finding for each pattern: the first
         // match. A file in `allow` counts each place.
         if max.is_some() {
@@ -144,7 +145,7 @@ fn judge(
             path,
             entry,
             count,
-            |pattern| !matches(code, tokens.as_ref(), pattern, &lex(pattern)).is_empty(),
+            |pattern| !matches(code, tokens, pattern, &lex(pattern)).is_empty(),
         ));
     }
     let skip = usize::try_from(max).unwrap_or(usize::MAX);
@@ -259,42 +260,174 @@ impl Code {
     }
 }
 
-/// Judges each file of the rule and returns the findings and the number of
-/// judged files. The files are read and parsed on parallel threads. The
-/// findings and the warnings keep the order of `files`.
+/// One validated source rule ready for file judging.
+pub struct Prepared<'r> {
+    /// The rule configuration.
+    pub rule: &'r SourceRule,
+    /// The files that this rule checks.
+    pub files: BTreeSet<String>,
+    /// The denied patterns and their lexed token sequences.
+    pub patterns: Vec<(String, Vec<String>)>,
+    /// The `allow` entries by path.
+    pub allowed: BTreeMap<String, &'r AllowedFile>,
+}
+
+/// Looks up pre-parsed production [`Code`] for a path from the shared source set.
+pub type CodeLookup<'a> = dyn Fn(&str) -> Option<Arc<Code>> + Sync + 'a;
+
+/// Judges the union of files across all prepared rules on parallel threads.
+/// Each file is read, parsed and lexed at most once per scope. Findings and
+/// warnings keep rule order, then file order within each rule.
 pub fn judge_files(
     workspace: &Workspace,
-    rule: &SourceRule,
-    files: &BTreeSet<String>,
-    patterns: &[(String, Vec<String>)],
-    allowed: &BTreeMap<String, &AllowedFile>,
+    rules: &[Prepared<'_>],
+    lookup: &CodeLookup<'_>,
 ) -> (Vec<Finding>, usize) {
-    let root = workspace.root.as_std_path();
-    let files: Vec<&String> = files.iter().collect();
-    let judged = parallel_map(&files, |path| -> Result<Vec<Finding>, String> {
-        let code = read(root, path, rule)?;
-        let allow = allowed.get(path.as_str()).copied();
-        Ok(judge(workspace, rule, path, &code, patterns, allow))
+    let mut by_file: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, prepared) in rules.iter().enumerate() {
+        for path in &prepared.files {
+            by_file.entry(path.as_str()).or_default().push(index);
+        }
+    }
+    let union: Vec<(&str, Vec<usize>)> = by_file.into_iter().collect();
+    let per_file = parallel_map(&union, |(path, indices)| {
+        judge_one_file(workspace, path, indices, rules, lookup)
     });
+    let mut by_rule: Vec<Vec<Result<Vec<Finding>, String>>> =
+        std::iter::repeat_with(Vec::new).take(rules.len()).collect();
+    for outcomes in per_file {
+        for (rule_index, outcome) in outcomes {
+            by_rule[rule_index].push(outcome);
+        }
+    }
     let mut found = Vec::new();
     let mut count = 0;
-    for result in judged {
-        match result {
-            Ok(findings) => {
-                count += 1;
-                found.extend(findings);
+    for outcomes in by_rule {
+        for result in outcomes {
+            match result {
+                Ok(findings) => {
+                    count += 1;
+                    found.extend(findings);
+                }
+                Err(message) => warn(&message),
             }
-            Err(message) => warn(&message),
         }
     }
     (found, count)
+}
+
+#[derive(Clone, Copy)]
+enum ReadError {
+    Unreadable,
+    Parse(crate::parse::ParseOutcome),
+}
+
+impl ReadError {
+    fn warning(self, rule: &SourceRule, path: &str) -> String {
+        match self {
+            Self::Unreadable => format!(
+                "cannot read `{path}`, so the rule `{}` does not judge it",
+                rule.rule
+            ),
+            Self::Parse(outcome) => format!(
+                "the rule `{}` does not judge `{path}`: {}",
+                rule.rule,
+                source::parse_reason(outcome)
+            ),
+        }
+    }
+}
+
+/// Loads `path` at most once per scope and judges it for every rule in `indices`.
+fn judge_one_file(
+    workspace: &Workspace,
+    path: &str,
+    indices: &[usize],
+    rules: &[Prepared<'_>],
+    lookup: &CodeLookup<'_>,
+) -> Vec<(usize, Result<Vec<Finding>, String>)> {
+    let root = workspace.root.as_std_path();
+    let mut all_code: Option<Result<Code, ReadError>> = None;
+    let mut prod_code: Option<Result<Arc<Code>, ReadError>> = None;
+    let mut all_tokens: Option<Lexed> = None;
+    let mut prod_tokens: Option<Lexed> = None;
+    let mut results = Vec::with_capacity(indices.len());
+    for &rule_index in indices {
+        let prepared = &rules[rule_index];
+        let rule = prepared.rule;
+        let allow = prepared.allowed.get(path).copied();
+        let outcome = match rule.scope {
+            SourceScope::All => {
+                let loaded = all_code.get_or_insert_with(|| read_all(root, path));
+                judge_loaded(
+                    workspace,
+                    prepared,
+                    path,
+                    loaded.as_ref(),
+                    &mut all_tokens,
+                    allow,
+                )
+            }
+            SourceScope::Production => {
+                let loaded = prod_code.get_or_insert_with(|| {
+                    lookup(path).map_or_else(|| read_production(root, path).map(Arc::new), Ok)
+                });
+                judge_loaded(
+                    workspace,
+                    prepared,
+                    path,
+                    loaded.as_deref(),
+                    &mut prod_tokens,
+                    allow,
+                )
+            }
+        };
+        results.push((rule_index, outcome));
+    }
+    results
+}
+
+fn judge_loaded(
+    workspace: &Workspace,
+    prepared: &Prepared<'_>,
+    path: &str,
+    loaded: Result<&Code, &ReadError>,
+    tokens: &mut Option<Lexed>,
+    allow: Option<&AllowedFile>,
+) -> Result<Vec<Finding>, String> {
+    let code = loaded.map_err(|err| err.warning(prepared.rule, path))?;
+    let lexed = (prepared.rule.matching == Matching::Tokens)
+        .then(|| &*tokens.get_or_insert_with(|| Lexed::new(&code.text)));
+    Ok(judge(workspace, prepared, path, code, lexed, allow))
+}
+
+fn read_all(root: &Path, path: &str) -> Result<Code, ReadError> {
+    let text = fs::read_to_string(root.join(path)).map_err(|_| ReadError::Unreadable)?;
+    Ok(Code {
+        text,
+        tests: Vec::new(),
+    })
+}
+
+fn read_production(root: &Path, path: &str) -> Result<Code, ReadError> {
+    let text = fs::read_to_string(root.join(path)).map_err(|_| ReadError::Unreadable)?;
+    // The file can belong to a package of any edition, so each edition gets a
+    // try. The test attributes do not depend on the edition.
+    let mut parsed = Err(crate::parse::ParseOutcome::Parsed);
+    for edition in EDITIONS {
+        parsed = with_parsed(&text, edition, code_of);
+        if parsed.is_ok() {
+            break;
+        }
+    }
+    parsed.map_err(ReadError::Parse)
 }
 
 /// Maps each item on parallel threads and keeps the order of `items`.
 fn parallel_map<T: Sync, R: Send>(items: &[T], map: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let workers = thread::available_parallelism()
         .map_or(1, usize::from)
-        .clamp(1, crate::graph::MAX_WORKERS)
+        .clamp(1, crate::source_set::MAX_WORKERS)
         .min(items.len().max(1));
     let next = AtomicUsize::new(0);
     let mut results: Vec<(usize, R)> = thread::scope(|scope| {
@@ -325,42 +458,12 @@ fn parallel_map<T: Sync, R: Send>(items: &[T], map: impl Fn(&T) -> R + Sync) -> 
     results.into_iter().map(|(_, result)| result).collect()
 }
 
-/// Reads one file for the rule. Returns the warning when the rule cannot
-/// judge the file: the file cannot be read, or the production scope needs a
-/// parse and the file does not parse.
-fn read(root: &Path, path: &str, rule: &SourceRule) -> Result<Code, String> {
-    let Ok(text) = fs::read_to_string(root.join(path)) else {
-        return Err(format!(
-            "cannot read `{path}`, so the rule `{}` does not judge it",
-            rule.rule
-        ));
-    };
-    if rule.scope == SourceScope::All {
-        return Ok(Code {
-            text,
-            tests: Vec::new(),
-        });
+/// Extracts the normalized text and test item byte ranges from a parsed tree.
+pub fn code_of(file: &ra_ap_syntax::ast::SourceFile, text: &str) -> Code {
+    Code {
+        text: text.to_owned(),
+        tests: test_ranges(file.syntax()),
     }
-    // The file can belong to a package of any edition, so each edition gets a
-    // try. The test attributes do not depend on the edition.
-    let mut parsed = Err(crate::parse::ParseOutcome::Parsed);
-    for edition in EDITIONS {
-        parsed = with_parsed(&text, edition, |file, normalized| {
-            (normalized.to_owned(), test_ranges(file.syntax()))
-        });
-        if parsed.is_ok() {
-            break;
-        }
-    }
-    parsed
-        .map(|(text, tests)| Code { text, tests })
-        .map_err(|outcome| {
-            format!(
-                "the rule `{}` does not judge `{path}`: {}",
-                rule.rule,
-                source::parse_reason(outcome)
-            )
-        })
 }
 
 /// The byte ranges of the outermost items with a test attribute.

@@ -197,6 +197,7 @@ fn metadata(
         check_manifest(path)?;
         command.manifest_path(path);
     }
+    crate::work::count(crate::work::Work::CargoSpawns);
     #[expect(
         clippy::disallowed_methods,
         reason = "the workspace loader is the one module that spawns a process: `cargo metadata`"
@@ -421,6 +422,7 @@ pub fn cargo_check(
     if let Some(path) = manifest_path {
         command.arg("--manifest-path").arg(path);
     }
+    crate::work::count(crate::work::Work::CargoSpawns);
     let output = command
         .output()
         .map_err(|err| format!("cannot run `cargo check`: {err}"))?;
@@ -480,6 +482,7 @@ pub fn cargo_tree(
         command.arg("--manifest-path").arg(path);
     }
     let lock = LockGuard::new(root.join(LOCK_FILE)).map_err(|err| err.message)?;
+    crate::work::count(crate::work::Work::CargoSpawns);
     let output = command.output();
     lock.restore().map_err(|err| err.message)?;
     let output = output.map_err(|err| format!("cannot run `cargo tree`: {err}"))?;

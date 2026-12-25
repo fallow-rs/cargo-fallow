@@ -26,18 +26,19 @@ use std::fs;
 use std::path::Path;
 use std::thread;
 
-use crate::files::{FileScans, Scan, scan_file, skips_the_parse};
 use crate::gates::parse_edition;
 use crate::graph::extract::{
     Binding, CodeInclude, DocInclude, DocPath, FileFacts, ItemFlags, ItemKind, Origin, RawItem,
-    RawRef, RefKind, UNKNOWN_CFG, Vis, doc_refs_of_markdown, extract, extract_and,
+    RawRef, RefKind, UNKNOWN_CFG, Vis, doc_refs_of_markdown, extract,
 };
 use crate::graph::gaps::{Gap, GapKind, add_include_gaps};
 use crate::macro_modules::{DefinedModules, folder_files};
 use crate::modules::{
-    ModuleDecl, SkippedFile, TargetRoot, Visit, child_dir, normalize, resolve_module, walk,
+    FolderLists, ModuleDecl, SkippedFile, TargetRoot, Visit, child_dir, normalize, resolve_module,
+    walk,
 };
 use crate::parse::Edition;
+use crate::source_set::Failure;
 use crate::structure::source::{has_generated_marker, is_generated};
 use crate::workspace::{Link, LinkKind, Member, Target, Workspace};
 
@@ -356,43 +357,70 @@ struct ParsedFile {
     test_only: bool,
     generated: bool,
     facts: FileFacts,
-    /// The scan of the `files` check, from the same parse.
-    scan: Option<Scan>,
 }
 
-/// Builds the graph of a workspace.
+/// The parsed facts and generated flag of one file for [`build_from`].
+pub struct GraphFile {
+    /// The extracted module graph facts of the file.
+    pub facts: FileFacts,
+    /// True when the file has a generator header or an `@generated` marker.
+    pub generated: bool,
+}
+
+/// Supplies parsed facts for one `(path, edition)` key during a graph build.
+pub type Files<'a> = dyn Fn(&str, Edition) -> Result<GraphFile, Failure> + Sync + 'a;
+
+/// Builds the graph of a workspace by reading and parsing files directly.
 pub fn build(workspace: &Workspace, production: &Production) -> Graph {
-    build_inner(workspace, production, false).0
+    let root = workspace.root.as_std_path();
+    build_from(
+        workspace,
+        production,
+        &|path, edition| {
+            let source = fs::read_to_string(root.join(path))
+                .map_err(|err| Failure::Read(err.to_string()))?;
+            let generated = is_generated(&source) || has_generated_marker(&source);
+            let facts = extract(&source, edition).map_err(Failure::Parse)?;
+            Ok(GraphFile { facts, generated })
+        },
+        &|| {},
+    )
 }
 
-/// Builds the graph, and gives the scan of the `files` check for each file
-/// that the graph parses. The `files` check then needs no second parse.
-pub fn build_with_scans(workspace: &Workspace, production: &Production) -> (Graph, FileScans) {
-    build_inner(workspace, production, true)
+/// Builds the graph of a workspace using `files` to load each source file.
+/// Calls `parsed` immediately after all target files are parsed, before the
+/// graph is assembled.
+pub fn build_from(
+    workspace: &Workspace,
+    production: &Production,
+    files: &Files<'_>,
+    parsed: &dyn Fn(),
+) -> Graph {
+    build_inner(workspace, production, files, parsed)
 }
 
-fn build_inner(workspace: &Workspace, production: &Production, scan: bool) -> (Graph, FileScans) {
+fn build_inner(
+    workspace: &Workspace,
+    production: &Production,
+    files: &Files<'_>,
+    on_parsed: &dyn Fn(),
+) -> Graph {
+    crate::work::count(crate::work::Work::GraphBuilds);
     let root = workspace.root.as_std_path();
     let targets: Vec<(&Member, &Target)> = workspace
         .members
         .iter()
         .flat_map(|member| member.targets.iter().map(move |target| (member, target)))
         .collect();
-    let parsed = parse_all(root, &targets, scan);
+    let parsed = parse_all(root, &targets, files);
     let defined = collect_defined(&parsed);
     let mut graph = Graph::default();
-    let mut scans = FileScans::default();
     let libs = libraries(&targets, true);
     let own_libs = libraries(&targets, false);
-    for (id, ((member, target), mut files)) in targets.iter().zip(parsed).enumerate() {
+    for (id, ((member, target), crate_files)) in targets.iter().zip(parsed).enumerate() {
         let libs = if member.consumer { &libs } else { &own_libs };
         let kind = CrateKind::of(target);
         let edition = parse_edition(&target.edition);
-        for file in &mut files.files {
-            if let Some(found) = file.scan.take() {
-                scans.entry((file.path.clone(), edition)).or_insert(found);
-            }
-        }
         let production = is_production(production, member, target, kind);
         let lib = libs
             .get(member.name.as_str())
@@ -427,7 +455,7 @@ fn build_inner(workspace: &Workspace, production: &Production, scan: bool) -> (G
             required_features: target.required_features.clone(),
             doc_externs,
         });
-        let generated = files.files.iter().filter(|file| file.generated);
+        let generated = crate_files.files.iter().filter(|file| file.generated);
         graph
             .generated_files
             .extend(generated.map(|file| file.path.clone()));
@@ -441,15 +469,17 @@ fn build_inner(workspace: &Workspace, production: &Production, scan: bool) -> (G
             edition,
             doctest: kind.is_library() && target.doctest,
             defined: &defined,
+            files,
         };
-        add_files(&mut graph, &context, files);
+        add_files(&mut graph, &context, crate_files);
     }
+    on_parsed();
     add_include_gaps(&mut graph);
     graph
         .gaps
         .sort_by(|a, b| (a.krate, &a.path, a.line).cmp(&(b.krate, &b.path, b.line)));
     graph.gaps.dedup();
-    (graph, scans)
+    graph
 }
 
 /// The module declarations of every macro definition in the workspace.
@@ -494,15 +524,12 @@ fn is_production(
                 .any(|(package, bin)| *package == member.name && *bin == target.name))
 }
 
-/// The most threads of one parse pool: the graph build, or the source rules
-/// of the boundary check.
-pub const MAX_WORKERS: usize = 8;
-
 /// Parses the files of each target. The targets run on parallel threads.
-fn parse_all(root: &Path, targets: &[(&Member, &Target)], scan: bool) -> Vec<CrateFiles> {
+fn parse_all(root: &Path, targets: &[(&Member, &Target)], files: &Files<'_>) -> Vec<CrateFiles> {
+    let lists = FolderLists::new(root);
     let workers = thread::available_parallelism()
         .map_or(1, usize::from)
-        .clamp(1, MAX_WORKERS);
+        .clamp(1, crate::source_set::MAX_WORKERS);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results: std::sync::Mutex<Vec<Option<CrateFiles>>> = std::sync::Mutex::new(
         std::iter::repeat_with(|| None)
@@ -517,9 +544,9 @@ fn parse_all(root: &Path, targets: &[(&Member, &Target)], scan: bool) -> Vec<Cra
                     let Some((_, target)) = targets.get(index) else {
                         break;
                     };
-                    let files = parse_target(root, target, scan);
+                    let parsed = parse_target(root, target, files, &lists);
                     if let Ok(mut slots) = results.lock() {
-                        slots[index] = Some(files);
+                        slots[index] = Some(parsed);
                     }
                 }
             });
@@ -539,7 +566,19 @@ fn parse_all(root: &Path, targets: &[(&Member, &Target)], scan: bool) -> Vec<Cra
         .collect()
 }
 
-fn parse_target(root: &Path, target: &Target, want_scan: bool) -> CrateFiles {
+fn format_failure(failure: Failure) -> String {
+    match failure {
+        Failure::Read(err) => format!("cannot read the file: {err}"),
+        Failure::Parse(outcome) => format!("the parse failed: {outcome:?}"),
+    }
+}
+
+fn parse_target(
+    root: &Path,
+    target: &Target,
+    files: &Files<'_>,
+    lists: &FolderLists,
+) -> CrateFiles {
     let edition = parse_edition(&target.edition);
     let roots = [TargetRoot {
         path: target.src_path.clone(),
@@ -547,17 +586,10 @@ fn parse_target(root: &Path, target: &Target, want_scan: bool) -> CrateFiles {
         test_only: false,
     }];
     let walked = walk(root, &roots, |visit| {
-        let source = fs::read_to_string(root.join(&visit.path))
-            .map_err(|err| format!("cannot read the file: {err}"))?;
-        let generated = is_generated(&source) || has_generated_marker(&source);
-        // The `files` walk gives no parse to a file that it skips, so its scan
-        // of such a file is empty.
-        let skip = want_scan && skips_the_parse(&source, generated);
-        let (mut facts, scan) = extract_and(&source, visit.edition, |file| {
-            (want_scan && !skip).then(|| scan_file(file, &visit.path))
-        })
-        .map_err(|outcome| format!("the parse failed: {outcome:?}"))?;
-        let scan = if skip { Some(Scan::default()) } else { scan };
+        let GraphFile {
+            mut facts,
+            generated,
+        } = files(&visit.path, visit.edition).map_err(format_failure)?;
         declare_folders(root, visit, &mut facts);
         let modules = facts.modules.clone();
         Ok((
@@ -570,15 +602,15 @@ fn parse_target(root: &Path, target: &Target, want_scan: bool) -> CrateFiles {
                 test_only: visit.test_only,
                 generated,
                 facts,
-                scan,
             },
             modules,
         ))
     });
+    let unreached = walked.unreached(lists);
     CrateFiles {
         files: walked.files,
         skipped: walked.skipped,
-        unreached: walked.unreached,
+        unreached,
     }
 }
 
@@ -687,6 +719,7 @@ struct CrateContext<'a> {
     edition: Edition,
     doctest: bool,
     defined: &'a DefinedModules,
+    files: &'a Files<'a>,
 }
 
 fn add_files(graph: &mut Graph, context: &CrateContext<'_>, files: CrateFiles) {
@@ -1234,9 +1267,9 @@ fn read_code(
         ));
     }
     *budget -= 1;
-    let source = fs::read_to_string(context.root.join(path))
-        .map_err(|err| format!("cannot read the file: {err}"))?;
-    extract(&source, context.edition).map_err(|outcome| format!("the parse failed: {outcome:?}"))
+    (context.files)(path, context.edition)
+        .map(|file| file.facts)
+        .map_err(format_failure)
 }
 
 /// The files that the code of an included file reads: its `include!` calls, its

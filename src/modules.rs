@@ -16,6 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use ra_ap_syntax::ast::{self, HasName};
 use ra_ap_syntax::{AstNode, SyntaxNode};
@@ -235,6 +236,42 @@ pub struct SkippedFile {
     pub reason: String,
 }
 
+/// Caches the sorted `.rs` file paths below each workspace folder.
+pub struct FolderLists {
+    workspace: PathBuf,
+    entries: Mutex<BTreeMap<PathBuf, Arc<[String]>>>,
+}
+
+impl FolderLists {
+    /// Creates an empty folder cache rooted at `workspace`.
+    pub fn new(workspace: &Path) -> Self {
+        Self {
+            workspace: workspace.to_path_buf(),
+            entries: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    fn list(&self, folder: &Path) -> Arc<[String]> {
+        let cached = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(folder)
+            .map(Arc::clone);
+        if let Some(cached) = cached {
+            return cached;
+        }
+        let mut all = BTreeSet::new();
+        list_rust_files(&self.workspace, folder, &mut all);
+        let paths: Arc<[String]> = all.into_iter().collect();
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(entries.entry(folder.to_path_buf()).or_insert(paths))
+    }
+}
+
 /// The result of a walk.
 #[derive(Debug, Clone)]
 pub struct Walk<T> {
@@ -242,8 +279,31 @@ pub struct Walk<T> {
     pub files: Vec<T>,
     /// The files that a declaration reached, but that the loader refused.
     pub skipped: Vec<SkippedFile>,
-    /// The `.rs` files under the target root folders that the walk did not reach.
-    pub unreached: u32,
+    folders: BTreeSet<PathBuf>,
+    seen: BTreeSet<String>,
+}
+
+impl<T> Walk<T> {
+    /// Counts `.rs` files under the target root folders that the walk did not
+    /// reach.
+    pub fn unreached(&self, lists: &FolderLists) -> u32 {
+        let count = if self.folders.len() == 1
+            && let Some(folder) = self.folders.iter().next()
+        {
+            lists
+                .list(folder)
+                .iter()
+                .filter(|path| !self.seen.contains(path.as_str()))
+                .count()
+        } else {
+            let mut all = BTreeSet::new();
+            for folder in &self.folders {
+                all.extend(lists.list(folder).iter().cloned());
+            }
+            all.iter().filter(|path| !self.seen.contains(*path)).count()
+        };
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
 }
 
 /// Walks the module tree of each target root.
@@ -286,21 +346,13 @@ pub fn walk<T>(
         }
         match load(&next) {
             Ok((file, modules)) => {
-                let dir = child_dir(&next.path, next.is_mod_rs);
-                for module in &modules {
-                    let child = resolve_module(workspace, &next.path, &dir, module);
-                    let test_only = next.test_only || module.test_only;
-                    let stack = if test_only { &mut tests } else { &mut queue };
-                    stack.extend(child.map(|(path, is_mod_rs)| Visit {
-                        path,
-                        edition: next.edition,
-                        is_root: false,
-                        is_mod_rs,
-                        under_cfg: next.under_cfg || module.under_cfg,
-                        cfg_off: next.cfg_off || module.cfg_off,
-                        module_path: child_module_path(&next.module_path, module),
-                        test_only,
-                    }));
+                for child in children(workspace, &next, &modules) {
+                    let stack = if child.test_only {
+                        &mut tests
+                    } else {
+                        &mut queue
+                    };
+                    stack.push(child);
                 }
                 files.insert(next.path.clone(), file);
             }
@@ -310,12 +362,33 @@ pub fn walk<T>(
             }),
         }
     }
-    let unreached = count_unreached(workspace, &folders, &seen);
     Walk {
         files: files.into_values().collect(),
         skipped,
-        unreached,
+        folders,
+        seen,
     }
+}
+
+/// Resolves each child module declaration of `parent` to a visit.
+pub fn children(workspace: &Path, parent: &Visit, modules: &[ModuleDecl]) -> Vec<Visit> {
+    let dir = child_dir(&parent.path, parent.is_mod_rs);
+    let mut out = Vec::new();
+    for module in modules {
+        let child = resolve_module(workspace, &parent.path, &dir, module);
+        let test_only = parent.test_only || module.test_only;
+        out.extend(child.map(|(path, is_mod_rs)| Visit {
+            path,
+            edition: parent.edition,
+            is_root: false,
+            is_mod_rs,
+            under_cfg: parent.under_cfg || module.under_cfg,
+            cfg_off: parent.cfg_off || module.cfg_off,
+            module_path: child_module_path(&parent.module_path, module),
+            test_only,
+        }));
+    }
+    out
 }
 
 fn child_module_path(parent: &[String], module: &ModuleDecl) -> Vec<String> {
@@ -442,15 +515,6 @@ pub fn normalize(path: &Path) -> Option<String> {
         }
     }
     Some(parts.join("/"))
-}
-
-fn count_unreached(workspace: &Path, folders: &BTreeSet<PathBuf>, seen: &BTreeSet<String>) -> u32 {
-    let mut all = BTreeSet::new();
-    for folder in folders {
-        list_rust_files(workspace, folder, &mut all);
-    }
-    let unreached = all.iter().filter(|path| !seen.contains(*path)).count();
-    u32::try_from(unreached).unwrap_or(u32::MAX)
 }
 
 /// Adds each `.rs` file below `folder`, relative to `workspace`.
@@ -722,6 +786,6 @@ mod tests {
                 ("src/outer/c.rs".to_owned(), "outer::c".to_owned()),
             ]
         );
-        assert_eq!(walked.unreached, 1);
+        assert_eq!(walked.unreached(&FolderLists::new(dir.path())), 1);
     }
 }

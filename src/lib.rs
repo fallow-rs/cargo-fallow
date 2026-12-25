@@ -45,10 +45,12 @@ mod runner;
 mod schema;
 mod scope;
 mod section;
+mod source_set;
 mod structure;
 mod suppress;
 mod trace;
 mod visibility;
+mod work;
 mod workspace;
 
 use std::ffi::OsString;
@@ -272,7 +274,14 @@ fn deps_trace(options: &deps::Options, target: &str) -> Result<u8, CliError> {
         progress,
     )?;
     let no_flags = cli::VisibilityOptions::table_only();
-    let session = Session::new(&workspace, &no_flags, progress);
+    let files = runner::make_source_set(
+        workspace.root.as_std_path(),
+        runner::SourceNeeds {
+            graph: true,
+            ..Default::default()
+        },
+    );
+    let session = Session::new(&workspace, &no_flags, progress, &files);
     let module_graph = session.graph();
     progress.step("Tracing the dependency");
     let traced = deps::trace::trace(&workspace, &metadata, module_graph, target)?;

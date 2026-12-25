@@ -698,15 +698,16 @@ fn graph_sections(inputs: &GraphInputs<'_>, module_graph: &Graph) -> Result<Grap
         part.deps = Some(deps::section(report));
     }
     if let Some(options) = visibility_options {
-        let _phase = progress.phase("Checking the visibility");
         // The code of a consumer workspace counts as a use, so the check
         // reads a graph with its crates.
         let own = visibility::consumers::extend(workspace, options)?.map(|extended| {
             let production = graph::Production {
                 bins: options.production.clone(),
             };
+            let _phase = progress.phase("Building the module graph with the consumers");
             graph::build(&extended.workspace, &production)
         });
+        let _phase = progress.phase("Checking the visibility");
         let module_graph = own.as_ref().unwrap_or(module_graph);
         let report = visibility::fast_report(module_graph, options, workspace, scope);
         part.public_items = Some(public_items(module_graph, options));

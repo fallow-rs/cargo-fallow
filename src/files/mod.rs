@@ -144,11 +144,12 @@ pub struct Summary {
 /// Runs the `files` command.
 pub fn run(args: &FilesArgs) -> Result<crate::part::Single, CliError> {
     let progress = Progress::new(args.common.quiet);
-    progress.step("Reading cargo metadata");
+    let phase = progress.phase("Reading cargo metadata");
     let workspace = workspace::load(
         args.common.manifest_path.as_deref(),
         &args.common.cargo.flags(),
     )?;
+    drop(phase);
     let scope = Scope::load(&workspace, &args.common.scope)?;
     crate::part::Single::new(
         &scope,

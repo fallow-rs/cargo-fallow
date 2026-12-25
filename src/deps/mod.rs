@@ -73,13 +73,15 @@ pub struct Options {
 /// Runs the analysis and builds the section of the report.
 pub fn run(options: &Options) -> Result<crate::part::Single, CliError> {
     let progress = render::Progress::new(options.quiet);
-    progress.step("Resolving the workspace with cargo metadata");
+    let phase = progress.phase("Resolving the workspace with cargo metadata");
     let (workspace, metadata) =
         workspace::load_resolved(options.manifest_path.as_deref(), &options.cargo_flags)?;
-    progress.step("Building the module graph");
+    drop(phase);
+    let phase = progress.phase("Building the module graph");
     let module_graph = graph::build(&workspace, &Production::default());
+    drop(phase);
     let scope = Scope::load(&workspace, &options.scope)?;
-    progress.step("Checking the dependencies");
+    let _phase = progress.phase("Checking the dependencies");
     let drift = feature_drift(
         &workspace,
         &metadata,

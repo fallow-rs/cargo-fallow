@@ -613,11 +613,12 @@ pub struct Summary {
 
 pub fn run(args: &ComplexityArgs) -> Result<crate::part::Single, CliError> {
     let progress = Progress::new(args.common.quiet);
-    progress.step("Reading cargo metadata");
+    let phase = progress.phase("Reading cargo metadata");
     let workspace = workspace::load(
         args.common.manifest_path.as_deref(),
         &args.common.cargo.flags(),
     )?;
+    drop(phase);
     let mut settings: config::Complexity = config::section(&workspace, "complexity")?;
     if let Some(value) = args.max_cyclomatic {
         settings.max_cyclomatic = value;
@@ -627,7 +628,7 @@ pub fn run(args: &ComplexityArgs) -> Result<crate::part::Single, CliError> {
     }
     settings.validate()?;
     let lcov = crap::read(&args.coverage, &workspace)?;
-    progress.step("Measuring the complexity");
+    let phase = progress.phase("Reading the source files");
     let loaded = source::load(
         &workspace,
         Needs {
@@ -635,10 +636,12 @@ pub fn run(args: &ComplexityArgs) -> Result<crate::part::Single, CliError> {
             tokens: None,
         },
     );
+    drop(phase);
     // A limit flag changes the findings, so a baseline entry can be stale
     // with no change of the code.
     let scope = Scope::load(&workspace, &args.common.scope)?
         .narrowed(args.max_cyclomatic.is_some() || args.max_cognitive.is_some());
+    let _phase = progress.phase("Measuring the complexity");
     let coverage = lcov
         .map(|lcov| crap::join(&lcov, &loaded, workspace.root.as_std_path()))
         .transpose()?;

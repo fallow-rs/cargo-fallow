@@ -151,11 +151,12 @@ pub fn run(args: &SizeArgs) -> Result<crate::part::Single, CliError> {
         .with_help("Add `--base <ref>` or `--staged`."));
     }
     let progress = Progress::new(args.common.quiet);
-    progress.step("Reading cargo metadata");
+    let phase = progress.phase("Reading cargo metadata");
     let workspace = workspace::load(
         args.common.manifest_path.as_deref(),
         &args.common.cargo.flags(),
     )?;
+    drop(phase);
     let settings: config::Size = config::section(&workspace, "size")?;
     // A growth finding depends on the old version of the run, so the run
     // does not judge stale baseline entries.
@@ -166,7 +167,7 @@ pub fn run(args: &SizeArgs) -> Result<crate::part::Single, CliError> {
         (None, true) => Some(git::staged(root)?),
         (None, false) => None,
     };
-    progress.step("Measuring the files");
+    let phase = progress.phase("Reading the source files");
     let loaded = source::load(
         &workspace,
         Needs {
@@ -174,6 +175,8 @@ pub fn run(args: &SizeArgs) -> Result<crate::part::Single, CliError> {
             tokens: None,
         },
     );
+    drop(phase);
+    let _phase = progress.phase("Measuring the files");
     crate::part::Single::new(
         &scope,
         section(&Inputs {

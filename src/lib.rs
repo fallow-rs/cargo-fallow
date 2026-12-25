@@ -160,12 +160,12 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
         crate::trace::check_format(options.format, "visibility")?;
     }
     let progress = render::Progress::new(options.quiet);
-    progress.step("Reading cargo metadata");
+    let phase = progress.phase("Reading cargo metadata");
     let workspace = workspace::load(options.manifest_path.as_deref(), &options.cargo_flags)?;
+    drop(phase);
     let options = &visibility::config::resolve(&workspace, options)?;
     let scope =
         scope::Scope::load(&workspace, &options.scope)?.with_visibility_kinds(&options.kinds);
-    progress.step("Building the module graph");
     let production = graph::Production {
         bins: options.production.clone(),
     };
@@ -174,7 +174,13 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
     let graph_workspace = extended
         .as_ref()
         .map_or(&workspace, |extended| &extended.workspace);
+    let phase = progress.phase(if extended.is_some() {
+        "Building the module graph with the consumers"
+    } else {
+        "Building the module graph"
+    });
     let module_graph = graph::build(graph_workspace, &production);
+    drop(phase);
     if let Some(target) = &options.trace {
         progress.step("Tracing the item");
         let check_options =
@@ -183,7 +189,7 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
             visibility::trace::trace(&module_graph, &check_options, &options.kinds, target)?;
         return crate::trace::write(options.format, &traced.human(), &traced);
     }
-    progress.step("Checking the visibility");
+    let phase = progress.phase("Checking the visibility");
     let Some(limits) = options.precise else {
         let mut fast_options = options.clone();
         fast_options.fail_on_issues = scope.enforces(options.fail_on_issues);
@@ -191,11 +197,13 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
             &scope,
             visibility::fast_report(&module_graph, &fast_options, &workspace, &scope).checked(),
         )?;
+        drop(phase);
         return render::single::write(&single, options.format);
     };
     let check_options =
         visibility::check_options(options, workspace.root.clone().into_std_path_buf());
     let mut analysis = visibility::analyze(&module_graph, &check_options);
+    drop(phase);
     progress.step("Deciding the undecided candidates with rust-analyzer");
     let run = visibility::precise::Run {
         manifest: workspace.root.join("Cargo.toml").into_std_path_buf(),

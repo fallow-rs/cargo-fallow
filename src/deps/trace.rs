@@ -111,11 +111,13 @@ pub struct TracedSite {
 pub fn run(options: &Options, target: &str) -> Result<u8, CliError> {
     crate::trace::check_format(options.format, "deps")?;
     let progress = render::Progress::new(options.quiet);
-    progress.step("Resolving the workspace with cargo metadata");
+    let phase = progress.phase("Resolving the workspace with cargo metadata");
     let (workspace, metadata) =
         workspace::load_resolved(options.manifest_path.as_deref(), &options.cargo_flags)?;
-    progress.step("Building the module graph");
+    drop(phase);
+    let phase = progress.phase("Building the module graph");
     let module_graph = graph::build(&workspace, &Production::default());
+    drop(phase);
     progress.step("Tracing the dependency");
     let traced = trace(&workspace, &metadata, &module_graph, target)?;
     crate::trace::write(options.format, &traced.human(), &traced)

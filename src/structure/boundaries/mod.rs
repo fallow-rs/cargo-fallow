@@ -186,11 +186,12 @@ pub struct Summary {
 
 pub fn run(args: &BoundariesArgs) -> Result<crate::part::Single, CliError> {
     let progress = Progress::new(args.common.quiet);
-    progress.step("Reading cargo metadata");
+    let phase = progress.phase("Reading cargo metadata");
     let workspace = workspace::load(
         args.common.manifest_path.as_deref(),
         &args.common.cargo.flags(),
     )?;
+    drop(phase);
     let scope = Scope::load(&workspace, &args.common.scope)?;
     crate::part::Single::new(
         &scope,
@@ -216,8 +217,12 @@ pub fn section(
     // source files. The rules on the graph run after the text rules, so their
     // warnings come after the warnings of the text rules.
     let (module_graph, text) = thread::scope(|threads| {
-        let graph_thread = needs_graph(&settings)
-            .then(|| threads.spawn(|| graph::build(workspace, &graph::Production::default())));
+        let graph_thread = needs_graph(&settings).then(|| {
+            threads.spawn(|| {
+                let _phase = progress.phase("Building the module graph");
+                graph::build(workspace, &graph::Production::default())
+            })
+        });
         let text = text_part(workspace, &settings, progress);
         let module_graph = graph_thread.map(|handle| {
             handle

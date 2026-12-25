@@ -255,11 +255,12 @@ pub fn run_trace(args: &DupesArgs, fingerprint: &str) -> Result<u8, CliError> {
 /// Reads the workspace and the settings.
 fn settings(args: &DupesArgs) -> Result<(workspace::Workspace, Duplication, Progress), CliError> {
     let progress = Progress::new(args.common.quiet);
-    progress.step("Reading cargo metadata");
+    let phase = progress.phase("Reading cargo metadata");
     let workspace = workspace::load(
         args.common.manifest_path.as_deref(),
         &args.common.cargo.flags(),
     )?;
+    drop(phase);
     let mut settings: Duplication = config::section(&workspace, "dupes")?;
     settings.validate()?;
     if let Some(mode) = args.mode {
@@ -288,7 +289,7 @@ fn read_source(
     functions: bool,
     progress: Progress,
 ) -> Loaded {
-    progress.step("Reading the token streams");
+    let _phase = progress.phase("Reading the source files");
     source::load(
         workspace,
         Needs {

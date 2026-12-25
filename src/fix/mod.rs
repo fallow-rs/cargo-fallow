@@ -210,9 +210,10 @@ pub fn run(args: &FixArgs) -> Result<u8, CliError> {
         ));
     }
     let progress = Progress::new(args.quiet);
-    progress.step("Resolving the workspace with cargo metadata");
+    let phase = progress.phase("Resolving the workspace with cargo metadata");
     let (workspace, metadata) =
         workspace::load_resolved(args.manifest_path.as_deref(), &args.cargo_flags(true))?;
+    drop(phase);
     let plan = plan(args, &workspace, &metadata, progress)?;
     let mut fixes: Vec<Fix> = plan
         .deps
@@ -302,7 +303,7 @@ fn plan(
         None
     };
     let scope = Scope::for_fix(workspace, &args.packages)?;
-    progress.step("Building the module graph");
+    let phase = progress.phase("Building the module graph");
     // Only the visibility check reads the production selection.
     let production = crate::graph::Production {
         bins: options
@@ -310,6 +311,7 @@ fn plan(
             .map_or_default(|options| options.production.clone()),
     };
     let module_graph = crate::graph::build(workspace, &production);
+    drop(phase);
     let mut planned = Plan {
         deps: Vec::new(),
         visibility: Vec::new(),
@@ -333,9 +335,10 @@ fn plan(
         // The code of a consumer workspace counts as a use, so the visibility
         // check reads a graph with its crates.
         let extended = crate::visibility::consumers::extend(workspace, options)?;
-        let own = extended
-            .as_ref()
-            .map(|extended| crate::graph::build(&extended.workspace, &production));
+        let own = extended.as_ref().map(|extended| {
+            let _phase = progress.phase("Building the module graph with the consumers");
+            crate::graph::build(&extended.workspace, &production)
+        });
         let module_graph = own.as_ref().unwrap_or(&module_graph);
         planned.consumers = extended.map_or_default(|extended| extended.manifests);
         let (edits, skipped) = plan_visibility(workspace, module_graph, options, &scope, progress);

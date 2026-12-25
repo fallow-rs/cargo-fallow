@@ -32,7 +32,6 @@ use crate::modules::{ModuleDecl, TargetRoot, Visit, matches_prefix};
 use crate::parse::{Edition, ParseOutcome, with_parsed};
 use crate::part::{Body, Part, Single};
 use crate::policy::{CheckPolicy, RunPolicy};
-use crate::render;
 use crate::report::RustGateName;
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
@@ -1264,7 +1263,7 @@ fn parse_section(run: &ResolvedRun<'_>, enforced: bool) -> Checked<Body> {
                         check: CheckName::Parse.as_str(),
                         rule: RustGateName::ParseError.as_str(),
                         severity: Severity::Error,
-                        message: render::parse_message(file).to_owned(),
+                        message: gates::parse_message(file).to_owned(),
                         location: Location {
                             path: file.path.clone(),
                             line: None,

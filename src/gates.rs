@@ -107,6 +107,40 @@ pub fn count_gate(count: usize, enforced: bool) -> GateOutcome {
     }
 }
 
+/// The message of a file that does not parse.
+pub const fn parse_message(file: &GateFile) -> &'static str {
+    file_message(RustGateName::ParseError, file)
+}
+
+/// The message of one gate file for `name`.
+pub const fn file_message(name: RustGateName, file: &GateFile) -> &'static str {
+    match (name, file.reason) {
+        (RustGateName::ParseError, Some(GateFileReason::NestingTooDeep)) => {
+            "The file nests too deep to parse."
+        }
+        (RustGateName::ParseError, None) => "The file does not parse.",
+        (RustGateName::ErrorSeverityFindings, _) => {
+            "The file has a finding with the error severity."
+        }
+        (RustGateName::SurvivingMutants, _) => "The file has a mutant that no test detects.",
+        (RustGateName::VisibilityFindings, _) => {
+            "The file has an item whose visibility can be smaller."
+        }
+        // The structure gates count findings and list no gate files.
+        (
+            RustGateName::ApiRemovals
+            | RustGateName::BoundaryViolations
+            | RustGateName::DuplicationFindings
+            | RustGateName::DuplicationThreshold
+            | RustGateName::FileGrowth
+            | RustGateName::StaleBaseline
+            | RustGateName::HealthFindings
+            | RustGateName::UnusedFiles,
+            _,
+        ) => "The file has a finding of the gate.",
+    }
+}
+
 /// The `parse-error` gate item of one file, or `None` when the gate does not
 /// count the file.
 fn gate_file(path: &str, parsed: ParseOutcome) -> Option<GateFile> {
@@ -175,6 +209,25 @@ mod tests {
                 panicked: true,
                 reason: Some(GateFileReason::NestingTooDeep),
             })
+        );
+    }
+
+    #[test]
+    fn parse_error_message_names_the_reason() {
+        let mut file = GateFile {
+            path: "a.rs".to_owned(),
+            error_count: 1,
+            panicked: true,
+            reason: None,
+        };
+        assert_eq!(
+            file_message(RustGateName::ParseError, &file),
+            "The file does not parse."
+        );
+        file.reason = Some(GateFileReason::NestingTooDeep);
+        assert_eq!(
+            file_message(RustGateName::ParseError, &file),
+            "The file nests too deep to parse."
         );
     }
 }

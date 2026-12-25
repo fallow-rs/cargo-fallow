@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use fallow_report_protocol::{GateFile, GateFileReason, GateOutcome, GateStatus};
+use fallow_report_protocol::{GateOutcome, GateStatus};
 use serde_json::{Value, json};
 
 use crate::finding::{Finding, Location};
@@ -299,7 +299,7 @@ pub fn gate_rows(gates: &BTreeMap<RustGateName, GateOutcome>) -> Log {
             rows.push(Row {
                 rule: name.as_str().to_owned(),
                 level: gate_level,
-                message: file_message(*name, file).to_owned(),
+                message: crate::gates::file_message(*name, file).to_owned(),
                 place: Some(Place {
                     path: file.path.clone(),
                     start_line: None,
@@ -330,34 +330,6 @@ const fn level(outcome: &GateOutcome) -> Option<&'static str> {
     }
 }
 
-pub(super) const fn file_message(name: RustGateName, file: &GateFile) -> &'static str {
-    match (name, file.reason) {
-        (RustGateName::ParseError, Some(GateFileReason::NestingTooDeep)) => {
-            "The file nests too deep to parse."
-        }
-        (RustGateName::ParseError, None) => "The file does not parse.",
-        (RustGateName::ErrorSeverityFindings, _) => {
-            "The file has a finding with the error severity."
-        }
-        (RustGateName::SurvivingMutants, _) => "The file has a mutant that no test detects.",
-        (RustGateName::VisibilityFindings, _) => {
-            "The file has an item whose visibility can be smaller."
-        }
-        // The structure gates count findings and list no gate files.
-        (
-            RustGateName::ApiRemovals
-            | RustGateName::BoundaryViolations
-            | RustGateName::DuplicationFindings
-            | RustGateName::DuplicationThreshold
-            | RustGateName::FileGrowth
-            | RustGateName::StaleBaseline
-            | RustGateName::HealthFindings
-            | RustGateName::UnusedFiles,
-            _,
-        ) => "The file has a finding of the gate.",
-    }
-}
-
 pub(super) const fn rule_description(name: RustGateName) -> &'static str {
     name.description()
 }
@@ -370,25 +342,6 @@ mod tests {
     use crate::part::{Body, Part};
     use crate::policy::CheckPolicy;
     use crate::section::{Facts, Section};
-
-    #[test]
-    fn parse_error_message_names_the_reason() {
-        let mut file = GateFile {
-            path: "a.rs".to_owned(),
-            error_count: 1,
-            panicked: true,
-            reason: None,
-        };
-        assert_eq!(
-            file_message(RustGateName::ParseError, &file),
-            "The file does not parse."
-        );
-        file.reason = Some(GateFileReason::NestingTooDeep);
-        assert_eq!(
-            file_message(RustGateName::ParseError, &file),
-            "The file nests too deep to parse."
-        );
-    }
 
     #[test]
     fn a_failed_gate_becomes_a_notification_and_rules_list_only_used_ids() {

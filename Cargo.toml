@@ -136,7 +136,6 @@ allow = [
     "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace",
     "crate::runner", "crate::part",
     "crate::mutation", "crate::affected",
-    "crate::render", # Debt.
 ]
 
 [[workspace.metadata.fallow.boundaries.modules]]

@@ -345,20 +345,14 @@ struct SourcePart {
     metrics: Metrics,
 }
 
-/// The findings of the `feature-unification-drift` rule, when `deps` runs.
-fn check_drift(run: &ResolvedRun<'_>) -> Result<Option<deps::drift::Drift>, CliError> {
+/// The validated members of the `feature-unification-drift` rule, when `deps` runs.
+fn drift_members(run: &ResolvedRun<'_>) -> Result<Vec<String>, CliError> {
     run.metadata
         .as_ref()
         .filter(|_| run.runs(CheckName::Deps))
-        .map(|metadata| {
-            deps::feature_drift(
-                &run.workspace,
-                metadata,
-                run.spec.manifest_path.as_deref(),
-                &run.spec.cargo_flags,
-            )
-        })
+        .map(|metadata| deps::drift::members(&run.workspace, &metadata.workspace_metadata))
         .transpose()
+        .map(Option::unwrap_or_default)
 }
 
 /// Loads the workspace, with no resolve of the dependencies.
@@ -817,18 +811,29 @@ fn run_threads(run: &ResolvedRun<'_>) -> Result<Results, CliError> {
         .into_iter()
         .any(|check| run.runs(check))
         || (run.counts_health() && (run.runs(CheckName::Deps) || run.runs(CheckName::Boundaries)));
-    let drift = check_drift(run)?;
-    let inputs = GraphInputs {
-        run,
-        drift: drift.as_ref(),
-        share_graph: needs_graph && run.runs(CheckName::Boundaries) && shares_graph(&run.workspace),
-    };
+    let drift_members = drift_members(run)?;
+    let share_graph =
+        needs_graph && run.runs(CheckName::Boundaries) && shares_graph(&run.workspace);
+    let inputs = GraphInputs { run, share_graph };
+    let inputs_ref = &inputs;
     thread::scope(|threads| {
-        let graph_thread = needs_graph.then(|| threads.spawn(|| graph_checks(&inputs)));
+        let drift_thread = (!drift_members.is_empty()).then(|| {
+            let members = &drift_members;
+            threads.spawn(move || {
+                Ok(deps::run_feature_drift(
+                    &run.workspace,
+                    members,
+                    run.spec.manifest_path.as_deref(),
+                    &run.spec.cargo_flags,
+                ))
+            })
+        });
+        let graph_thread =
+            needs_graph.then(|| threads.spawn(move || graph_checks(inputs_ref, drift_thread)));
         let source_thread = needs_source.then(|| threads.spawn(|| source_checks(run)));
         let boundaries_thread = run
             .runs(CheckName::Boundaries)
-            .then(|| threads.spawn(|| boundary_thread(run, inputs.share_graph)));
+            .then(|| threads.spawn(|| boundary_thread(run, share_graph)));
         let files_thread = run
             .runs(CheckName::Files)
             .then(|| threads.spawn(|| files_section(run)));
@@ -971,18 +976,19 @@ fn join<T>(
 /// The inputs of the checks on the module graph.
 struct GraphInputs<'a> {
     run: &'a ResolvedRun<'a>,
-    /// The findings of the `feature-unification-drift` rule, when `deps` runs.
-    drift: Option<&'a deps::drift::Drift>,
     /// True when the graph thread runs the boundary rules on the module graph.
     share_graph: bool,
 }
 
 /// Runs `deps` and `visibility` on the graphs of one session. With
 /// `share_graph`, it also runs the boundary rules on the module graph.
-fn graph_checks(inputs: &GraphInputs<'_>) -> Result<GraphPart, CliError> {
+fn graph_checks(
+    inputs: &GraphInputs<'_>,
+    drift_thread: Option<thread::ScopedJoinHandle<'_, Result<deps::drift::Drift, CliError>>>,
+) -> Result<GraphPart, CliError> {
     let run = inputs.run;
     let mut session = run.session();
-    let mut part = graph_sections(inputs, &mut session)?;
+    let mut part = graph_sections(inputs, &mut session, drift_thread)?;
     // The boundary rules run after `visibility`, so their memory does not
     // add to its peak.
     part.boundary_rules = inputs.share_graph.then(|| {
@@ -997,6 +1003,7 @@ fn graph_checks(inputs: &GraphInputs<'_>) -> Result<GraphPart, CliError> {
 fn graph_sections(
     inputs: &GraphInputs<'_>,
     session: &mut Session<'_>,
+    drift_thread: Option<thread::ScopedJoinHandle<'_, Result<deps::drift::Drift, CliError>>>,
 ) -> Result<GraphPart, CliError> {
     let run = inputs.run;
     let ResolvedRun {
@@ -1006,11 +1013,14 @@ fn graph_sections(
         ..
     } = run;
     let mut part = GraphPart::default();
-    if let (Some(metadata), Some(drift)) = (&run.metadata, inputs.drift) {
+    if let Some(metadata) = &run.metadata
+        && run.runs(CheckName::Deps)
+    {
         let module_graph = session.graph();
+        let drift = join(drift_thread)?.unwrap_or_default();
         let _phase = progress.phase("Checking the dependencies");
         let enforced = run.enforces(RustGateName::ErrorSeverityFindings);
-        let report = deps::report_with(workspace, metadata, module_graph, enforced, scope, drift);
+        let report = deps::report_with(workspace, metadata, module_graph, enforced, scope, &drift);
         part.unused_deps = run.counts_health().then(|| {
             report
                 .findings

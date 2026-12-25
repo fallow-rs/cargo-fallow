@@ -358,7 +358,7 @@ impl CheckReport {
             text.push_str(&line);
             text.push('\n');
         }
-        text.push_str(&crate::hotspots::human(self));
+        text.push_str(&super::hotspots::human(self));
         if self.total_issues == 0 {
             text.push_str("No issues found\n");
         } else {

@@ -18,20 +18,17 @@ use std::fmt::Write as _;
 use fallow_report_protocol::{GateOutcome, GateStatus};
 use serde::Serialize;
 
-use crate::error::{CliError, ErrorCode};
+use crate::error::CliError;
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::RustGateName as Gate;
-use crate::render::{Progress, printable};
+use crate::render::printable;
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
-use crate::structure::SizeArgs;
 use crate::structure::config::{self, matches_prefix};
 use crate::structure::git::{self, Change, Changes};
 use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
-use crate::structure::source::{
-    self, Loaded, Needs, Skipped, count_lines, has_generated_marker, is_generated,
-};
-use crate::workspace::{self, Workspace};
+use crate::structure::source::{Loaded, Skipped, count_lines, has_generated_marker, is_generated};
+use crate::workspace::Workspace;
 
 /// The folders whose files the growth rule skips.
 const SKIPPED_FOLDERS: [&str; 4] = ["tests", "test", "snapshots", "__snapshots__"];
@@ -140,54 +137,6 @@ pub struct Summary {
     /// The files that the check skips, with the reason: a file that did not
     /// parse, or a changed path that is not UTF-8 text.
     pub skipped_files: Vec<Skipped>,
-}
-
-pub fn run(args: &SizeArgs) -> Result<crate::part::Single, CliError> {
-    if args.fail_on_growth && args.base.is_none() && !args.staged {
-        return Err(CliError::new(
-            ErrorCode::InvalidArgument,
-            "`--fail-on-growth` needs an old version to compare with",
-        )
-        .with_help("Add `--base <ref>` or `--staged`."));
-    }
-    let progress = Progress::new(args.common.quiet);
-    let phase = progress.phase("Reading cargo metadata");
-    let workspace = workspace::load(
-        args.common.manifest_path.as_deref(),
-        &args.common.cargo.flags(),
-    )?;
-    drop(phase);
-    let settings: config::Size = config::section(&workspace, "size")?;
-    // A growth finding depends on the old version of the run, so the run
-    // does not judge stale baseline entries.
-    let scope = Scope::load(&workspace, &args.common.scope)?.narrowed(true);
-    let root = workspace.root.as_std_path();
-    let changes = match (&args.base, args.staged) {
-        (Some(base), _) => Some(git::since_base(root, base)?),
-        (None, true) => Some(git::staged(root)?),
-        (None, false) => None,
-    };
-    let phase = progress.phase("Reading the source files");
-    let loaded = source::load(
-        &workspace,
-        Needs {
-            functions: true,
-            tokens: None,
-        },
-    );
-    drop(phase);
-    let _phase = progress.phase("Measuring the files");
-    crate::part::Single::new(
-        &scope,
-        section(&Inputs {
-            workspace: &workspace,
-            loaded: &loaded,
-            settings: &settings,
-            changes: changes.as_ref(),
-            enforced: scope.enforces(args.fail_on_growth || args.fail_on_issues),
-            scope: &scope,
-        })?,
-    )
 }
 
 /// The inputs of one size check.

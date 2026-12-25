@@ -4,12 +4,13 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use crate::deps;
+use crate::error::{CliError, ErrorCode};
 use crate::files::FilesArgs;
 use crate::gates::RustGateName;
 use crate::runner::CheckName;
 use crate::scope::ScopeArgs;
-use crate::structure::BoundariesArgs;
 use crate::structure::crap::CoverageArgs;
+use crate::structure::{BoundariesArgs, CommonArgs, SizeArgs};
 
 /// What one static command wants from the runner. Each intended difference
 /// between `check` and a single command is a field.
@@ -60,15 +61,22 @@ impl RunSpec {
         }
     }
 
+    /// A run of one check with the flags that each structure command has.
+    fn common(command: &'static str, check: CheckName, args: &CommonArgs) -> Self {
+        Self {
+            manifest_path: args.manifest_path.clone(),
+            cargo_flags: args.cargo.flags(),
+            quiet: args.quiet,
+            scope: args.scope.clone(),
+            ..Self::new(command, vec![check])
+        }
+    }
+
     /// The run of `files`.
     pub fn files(args: &FilesArgs) -> Self {
         Self {
-            manifest_path: args.common.manifest_path.clone(),
-            cargo_flags: args.common.cargo.flags(),
-            quiet: args.common.quiet,
-            scope: args.common.scope.clone(),
             enforced: gates([(args.fail_on_issues, RustGateName::UnusedFiles)]),
-            ..Self::new("files", vec![CheckName::Files])
+            ..Self::common("files", CheckName::Files, &args.common)
         }
     }
 
@@ -87,13 +95,36 @@ impl RunSpec {
     /// The run of `boundaries`.
     pub fn boundaries(args: &BoundariesArgs) -> Self {
         Self {
-            manifest_path: args.common.manifest_path.clone(),
-            cargo_flags: args.common.cargo.flags(),
-            quiet: args.common.quiet,
-            scope: args.common.scope.clone(),
             enforced: gates([(args.fail_on_violations, RustGateName::BoundaryViolations)]),
-            ..Self::new("boundaries", vec![CheckName::Boundaries])
+            ..Self::common("boundaries", CheckName::Boundaries, &args.common)
         }
+    }
+
+    /// The run of `size`. `--fail-on-growth` without an old version is an
+    /// input error.
+    pub fn size(args: &SizeArgs) -> Result<Self, CliError> {
+        let growth = Growth {
+            base: args.base.clone(),
+            staged: args.staged,
+        };
+        if args.fail_on_growth && !growth.compares() {
+            return Err(CliError::new(
+                ErrorCode::InvalidArgument,
+                "`--fail-on-growth` needs an old version to compare with",
+            )
+            .with_help("Add `--base <ref>` or `--staged`."));
+        }
+        Ok(Self {
+            enforced: gates([(
+                args.fail_on_growth || args.fail_on_issues,
+                RustGateName::FileGrowth,
+            )]),
+            growth,
+            // A growth finding depends on the old version of the run, so the
+            // run does not judge stale baseline entries.
+            staleness: Staleness::NotJudged,
+            ..Self::common("size", CheckName::Size, &args.common)
+        })
     }
 }
 

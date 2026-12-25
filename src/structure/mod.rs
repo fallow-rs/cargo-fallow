@@ -77,22 +77,22 @@ pub struct BoundariesArgs {
 #[derive(Debug, Clone, Args)]
 pub struct SizeArgs {
     #[command(flatten)]
-    common: CommonArgs,
+    pub common: CommonArgs,
     /// Compare each `.rs` file that HEAD changes with its version at the merge
     /// base of HEAD and this ref.
     #[arg(long, value_name = "REF", conflicts_with = "staged")]
-    base: Option<String>,
+    pub base: Option<String>,
     /// Compare each staged `.rs` file with its version in HEAD.
     #[arg(long)]
-    staged: bool,
+    pub staged: bool,
     /// Exit 1 when a file over the line limit grew, or a new file is over it.
     /// This flag needs `--base` or `--staged`.
     #[arg(long)]
-    fail_on_growth: bool,
+    pub fail_on_growth: bool,
     /// Exit 1 when the growth gate fails. Without `--base` or `--staged` the run
     /// has no growth gate, so this flag changes nothing.
     #[arg(long)]
-    fail_on_issues: bool,
+    pub fail_on_issues: bool,
 }
 
 /// The flags of `complexity`.

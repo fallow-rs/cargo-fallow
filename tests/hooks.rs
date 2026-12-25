@@ -296,7 +296,11 @@ fn the_filter_of_the_script_reads_the_command_only() {
     let commit = r#""tool_input":{"command":"git commit -m x"}"#;
     for (payload, runs) in [
         (payload(folder, "echo $HOME"), false),
+        (payload(folder, "echo \"$HOME\""), false),
         (payload(folder, "git commit -m x"), true),
+        (payload(folder, "git `printf '\\x63ommit'` -m x"), true),
+        (payload(folder, "$CMD commit -m x"), true),
+        (payload(folder, "$CMD com''mit -m x"), true),
         (format!(r#"{{{commit},"cwd":"/w"}}"#), true),
         (format!(r#"{{"x":{{"command":"ls"}},{commit}}}"#), true),
         (format!(r#"{{"x":"{}",{commit}}}"#, "a".repeat(5000)), true),
@@ -911,4 +915,100 @@ fn a_missing_workspace_baseline_config_does_not_bypass_the_gate() {
     let (code, stderr) = gate(dir.path(), "git commit -am 'add helper'");
     assert_eq!(code, 2, "{stderr}");
     assert!(stderr.contains("deps/unused-dependency"), "{stderr}");
+}
+
+#[test]
+fn indirect_and_substituted_git_writes_still_block() {
+    let dir = repo();
+    install(dir.path());
+    add_unused_dependency(dir.path());
+    for command in [
+        "git `printf '\\x63ommit'` -am x",
+        "git com`printf mit` -am x",
+        "`cat cmd` commit -am x",
+        "rest=mit; git com$rest -am x",
+        "x=it; g$x commit -am x",
+        "$CMD commit -am x",
+        "$CMD com''mit -am x",
+        "$'\\x67\\x69\\x74' commit -am x",
+        "env -i FOO=1 $CMD commit -am x",
+        "command -p $CMD commit -am x",
+        "exec $CMD commit -am x",
+        "sh -c '$CMD commit -am x'",
+        "eval \"$CMD commit -am x\"",
+        "{ $CMD commit -am x; }",
+        "! $CMD commit -am x",
+        "if true; then $CMD commit -am x; fi",
+    ] {
+        let (code, stderr) = gate(dir.path(), command);
+        assert_eq!(code, 2, "{command}: {stderr}");
+    }
+}
+
+#[test]
+fn min_version_uses_semver_and_does_not_depend_on_gnu_sort() {
+    let dir = repo();
+    install(dir.path());
+    let bins = tempfile::tempdir().expect("a folder");
+    let make_bin = |name: &str, version: &str| {
+        let path = bins.path().join(name);
+        fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\nif [ \"$3\" = probe ]; then echo \"cargo-fallow-gate-v1 {version}\"; exit 0; fi\nexit 0\n"
+            ),
+        )
+        .expect("write");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod");
+        path
+    };
+    let commit = payload(dir.path(), "git commit -m x");
+
+    let cases = [
+        ("pre_vs_rel", "0.7.0-rc.1", "0.7.0", 2),
+        ("rel_vs_pre", "0.7.0", "0.7.0-rc.1", 0),
+        ("pre_num_lt", "0.7.0-rc.2", "0.7.0-rc.10", 2),
+        ("pre_num_gt", "0.7.0-rc.10", "0.7.0-rc.2", 0),
+        ("pre_num_vs_alpha", "0.7.0-1", "0.7.0-alpha", 2),
+        ("pre_len_lt", "0.7.0-rc", "0.7.0-rc.1", 2),
+        ("build_meta", "0.7.0+build.1", "0.7.0", 0),
+        ("major_gt", "0.10.0", "0.9.0", 0),
+    ];
+    for (name, version, floor, expected) in cases {
+        let bin = make_bin(name, version);
+        let (code, stderr) = gate_with(
+            dir.path(),
+            &commit,
+            bin.to_str().expect("UTF-8"),
+            &[("CARGO_FALLOW_GATE_MIN_VERSION", floor)],
+        );
+        assert_eq!(code, expected, "{version} vs {floor}: {stderr}");
+    }
+
+    // A BSD sort that rejects -V must not break the floor check.
+    let bsd_bin = bins.path().join("bsd-bin");
+    fs::create_dir_all(&bsd_bin).expect("dir");
+    let fake_sort = bsd_bin.join("sort");
+    fs::write(
+        &fake_sort,
+        "#!/bin/sh\nfor a in \"$@\"; do if [ \"$a\" = -V ]; then echo 'sort: illegal option -- V' >&2; exit 2; fi; done\nexec /usr/bin/sort \"$@\"\n",
+    )
+    .expect("write");
+    fs::set_permissions(&fake_sort, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let newer = make_bin("newer", "0.8.0");
+    let path_env = format!(
+        "{}:{}",
+        bsd_bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let (code, stderr) = gate_with(
+        dir.path(),
+        &commit,
+        newer.to_str().expect("UTF-8"),
+        &[
+            ("CARGO_FALLOW_GATE_MIN_VERSION", "0.7.0"),
+            ("PATH", &path_env),
+        ],
+    );
+    assert_eq!(code, 0, "BSD sort rejected -V: {stderr}");
 }

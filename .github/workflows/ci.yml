@@ -171,11 +171,13 @@ jobs:
         with:
           tool: cargo-nextest
       - run: cargo clippy --all-targets --locked --features precise -- -D warnings
-      # Compile only the library and `visibility` integration test binary, and
-      # run them with `ci-release` so `ra_ap_*` executes optimized instead of
-      # at opt-level 0.
+      # Compile only the library and `visibility` integration test binary with
+      # opt-level 2 so `ra_ap_*` runs optimized while keeping debug assertions
+      # for the precise fault-injection tests.
       - name: Run the visibility tests
-        run: cargo nextest run --profile ci --cargo-profile ci-release --locked --features precise --lib --test visibility -E 'binary(visibility) | test(/precise/)'
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: '2'
+        run: cargo nextest run --profile ci --locked --features precise --lib --test visibility -E 'binary(visibility) | test(/precise/)'
       - name: Check for uncommitted changes
         run: git diff --exit-code
 

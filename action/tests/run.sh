@@ -903,6 +903,20 @@ OUT="$(env -i PATH="$WORK/gh-fail-dir:$BASE_PATH" RUNNER_TEMP="$WORK" ACTION_JQ_
   GH_REPO=o/r PR_NUMBER=7 bash "$SCRIPTS/comment.sh" 2>&1)"
 assert_equals "$?" "0" "comment: an API error does not fail the step"
 assert_contains "$OUT" "pull-requests: write" "comment: an API error names the permission"
+jq -n '[range(10000) | {id: (42 + .), body: "<!-- cargo-fallow-comment:complexity -->\nold", user: {login: "github-actions[bot]"}}]' > "$WORK/comments-many.json"
+GH_COMMENTS="$WORK/comments-many.json" run_comment PR_NUMBER=7
+assert_equals "$CODE" "0" "comment: many matching comments do not fail with SIGPIPE"
+assert_contains "$(cat "$GH_LOG")" "-X PATCH repos/o/r/issues/comments/42 " "comment: many matching comments update the first comment"
+jq -n --rawfile body "$WORK/body-first.md" '[{id: 42, body: $body, user: {login: "github-actions[bot]"}}]' > "$WORK/comments-pages-dup.json"
+printf '[{"id": 99, "body": "<!-- cargo-fallow-comment:complexity -->\\nold", "user": {"login": "github-actions[bot]"}}]\n' >> "$WORK/comments-pages-dup.json"
+GH_COMMENTS="$WORK/comments-pages-dup.json" run_comment PR_NUMBER=7
+assert_equals "$CODE" "0" "comment: duplicate comments across pages exit 0"
+assert_equals "$(grep -c -- '-X PATCH\|-X POST' "$GH_LOG")" "0" "comment: an unchanged first match across pages gets no update"
+assert_contains "$OUT" "is unchanged" "comment: an unchanged first match across pages explains the skip"
+printf 'not json\n' > "$WORK/comments-bad.json"
+GH_COMMENTS="$WORK/comments-bad.json" run_comment PR_NUMBER=7
+assert_equals "$CODE" "0" "comment: malformed comment JSON warns instead of failing"
+assert_contains "$OUT" "pull-requests: write" "comment: malformed comment JSON names the permission"
 
 # --- the scope inputs of analyze.sh -------------------------------------------
 

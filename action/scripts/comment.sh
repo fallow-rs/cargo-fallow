@@ -78,11 +78,11 @@ comments="$(gh api --paginate "repos/${GH_REPO}/issues/${PR_NUMBER}/comments")" 
 # true when the body of the comment is the new body. The API can give other
 # line ends and no last newline, so the compare ignores them. jq on Windows
 # ends each line with CRLF, so `tr` removes the CR.
-match="$(printf '%s' "$comments" | jq -r --arg marker "$MARKER" --arg author "$COMMENT_AUTHOR" \
+match="$(printf '%s' "$comments" | jq -rs --arg marker "$MARKER" --arg author "$COMMENT_AUTHOR" \
   --rawfile body "$BODY" \
   'def norm: gsub("\r"; "") | sub("\\s+$"; "");
-   .[] | select(.user.login == $author and ((.body // "") | startswith($marker)))
-   | "\(.id) \((.body | norm) == ($body | norm))"' | tr -d '\r' | head -n 1)"
+   [.[][] | select(.user.login == $author and ((.body // "") | startswith($marker)))
+    | "\(.id) \((.body | norm) == ($body | norm))"] | first // empty' | tr -d '\r')" || api_warning read
 existing="${match%% *}"
 
 # A clean run has no issue, exit code 0 and no gate that fails or warns. Like

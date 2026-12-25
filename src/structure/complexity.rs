@@ -643,13 +643,16 @@ pub fn run(args: &ComplexityArgs) -> Result<Section, CliError> {
     let coverage = lcov
         .map(|lcov| crap::join(&lcov, &loaded, workspace.root.as_std_path()))
         .transpose()?;
-    scope.annotate(section(
-        &loaded,
-        &settings,
-        scope.enforces(args.fail_on_complexity),
+    crate::policy::single(
         &scope,
-        coverage.as_ref(),
-    )?)
+        section(
+            &loaded,
+            &settings,
+            scope.enforces(args.fail_on_complexity),
+            &scope,
+            coverage.as_ref(),
+        )?,
+    )
 }
 
 /// Measures each function of `loaded`. `enforced` is true when a function over

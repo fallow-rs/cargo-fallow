@@ -464,7 +464,6 @@ pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
             .into_iter()
             .filter_map(|(name, section)| section.map(|section| (name, section))),
     );
-    attach_suppressions(&scope, &mut sections);
     let scores = source_part
         .file_scores
         .map(|scores| crate::hotspots::with_dead_counts(scores, graph_part.dead_counts.as_ref()));
@@ -492,14 +491,22 @@ fn selected_checks(options: &Options) -> Result<Vec<CheckName>, CliError> {
 fn finish(
     options: &Options,
     workspace: Workspace,
-    sections: Vec<(CheckName, Section)>,
+    mut sections: Vec<(CheckName, Section)>,
     metrics: Metrics,
     scope: &Scope,
     scores: Option<Vec<crate::hotspots::FileScore>>,
 ) -> Result<report::CheckReport, CliError> {
     let root = workspace.root.clone().into_std_path_buf();
+    let policy = crate::policy::apply(
+        scope,
+        "check",
+        sections.iter_mut().map(|(_, section)| section),
+    )?;
+    for ((_, section), check_policy) in sections.iter_mut().zip(&policy.checks) {
+        crate::policy::write_part(scope, section, check_policy);
+    }
     let report = report::CheckReport::new(workspace, sections, scoped_health(metrics, scope))
-        .with_scope(scope)?;
+        .with_policy(policy);
     crate::hotspots::attach(report, &root, &options.health, scores)
 }
 
@@ -537,16 +544,6 @@ fn scoped_health(metrics: Metrics, scope: &Scope) -> Option<Health> {
             Health::Score(Box::new(health))
         }
     })
-}
-
-/// Adds the suppression results to each section except the parse gate.
-fn attach_suppressions(scope: &Scope, sections: &mut [(CheckName, Section)]) {
-    for (name, section) in sections {
-        if *name != CheckName::Parse {
-            scope.attach_suppressions(section);
-            scope.apply_rules(section);
-        }
-    }
 }
 
 /// The result of a thread, or `None` when the thread did not start. A panic

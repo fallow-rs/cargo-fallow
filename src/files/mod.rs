@@ -151,13 +151,16 @@ pub fn run(args: &FilesArgs) -> Result<Section, CliError> {
         &args.common.cargo.flags(),
     )?;
     let scope = Scope::load(&workspace, &args.common.scope)?;
-    scope.annotate(section(
-        &workspace,
-        scope.enforces(args.fail_on_issues),
+    crate::policy::single(
         &scope,
-        progress,
-        None,
-    )?)
+        section(
+            &workspace,
+            scope.enforces(args.fail_on_issues),
+            &scope,
+            progress,
+            None,
+        )?,
+    )
 }
 
 /// Finds the unused files of the workspace. `enforced` is true when a finding

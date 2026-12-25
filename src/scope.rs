@@ -17,10 +17,9 @@ use crate::diff::{ChangedFiles, member_dirs, owner};
 use crate::error::{CliError, ErrorCode};
 use crate::finding::Finding;
 use crate::gates::RustGateName;
-use crate::render;
-use crate::rules::{Level, Rules};
-use crate::section::{Detail, Section, to_value};
-use crate::suppress::Registry;
+use crate::rules::Rules;
+use crate::section::{Detail, Section};
+use crate::suppress::{Registry, Stale};
 use crate::workspace::Workspace;
 
 /// The flag that scopes a run to the changed files.
@@ -119,15 +118,15 @@ impl Packages {
 }
 
 /// The line of the human output that names the packages.
-pub fn packages_line(packages: &Packages) -> String {
+pub fn packages_line(names: &[String]) -> String {
     format!(
         "Scope: {} {}\n",
-        if packages.names.len() == 1 {
+        if names.len() == 1 {
             "package"
         } else {
             "packages"
         },
-        packages.names.join(", ")
+        names.join(", ")
     )
 }
 
@@ -350,21 +349,16 @@ impl Scope {
         )
     }
 
-    /// Adds the suppression results of the check of `section`: the number of
-    /// hidden findings in `suppressed`, and a `stale-suppression` warning for
-    /// each comment of the check that hid no finding. A scoped run judges only
-    /// the comments in the files of its scope.
-    pub fn attach_suppressions(&self, section: &mut Section) {
-        let Some(check) = crate::suppress::check_name(section.facts.kind) else {
-            return;
-        };
-        insert(
-            &mut section.json,
-            "suppressed",
-            Value::from(self.suppressions.hidden(check)),
-        );
+    /// The number of findings hidden by suppression comments of `check`.
+    pub fn hidden(&self, check: &str) -> usize {
+        self.suppressions.hidden(check)
+    }
+
+    /// The suppression comments of `check` that hid no finding in this run. A
+    /// scoped run judges only the comments in the files of its scope.
+    pub fn stale_suppressions(&self, check: &'static str, section: &Section) -> Vec<Stale> {
         if !self.judges_stale_suppressions(check, section) {
-            return;
+            return Vec::new();
         }
         let unjudged = unjudged_folders(&section.facts.skipped_packages, &self.member_folders);
         let files = self
@@ -391,7 +385,7 @@ impl Scope {
                     .any(|kind| kind != crate::structure::crap::RULE)
             });
         }
-        section.add_stale_suppressions(check, &stale);
+        stale
     }
 
     /// True when a comment of `check` that hid nothing is stale in this run:
@@ -423,13 +417,16 @@ impl Scope {
 
     /// The `_meta` member of a JSON report with these findings, when the run
     /// has `--explain`.
-    pub fn meta(&self, findings: &[Finding]) -> Result<Option<Value>, CliError> {
+    pub fn meta<'a>(
+        &self,
+        findings: impl IntoIterator<Item = &'a Finding>,
+    ) -> Result<Option<Value>, CliError> {
         if !self.explain {
             return Ok(None);
         }
         crate::explain::meta(
             findings
-                .iter()
+                .into_iter()
                 .map(|finding| (finding.check, finding.rule.as_str())),
         )
         .map(Some)
@@ -567,33 +564,6 @@ impl Scope {
         &self.rules
     }
 
-    /// Gives each finding of a configured rule its level: the severity of the
-    /// finding in the shared shape, and the level of its SARIF result.
-    pub fn apply_rules(&self, section: &mut Section) {
-        if self.rules.is_empty() {
-            return;
-        }
-        self.rules.apply(&mut section.findings);
-        let Some(runs) = section.sarif["runs"].as_array_mut() else {
-            return;
-        };
-        for result in runs
-            .iter_mut()
-            .filter_map(|run| run["results"].as_array_mut())
-            .flatten()
-        {
-            let level = result["ruleId"]
-                .as_str()
-                .and_then(|rule| self.rules.level(&[rule]));
-            let text = match level {
-                Some(Level::Error) => "error",
-                Some(Level::Warn) => "warning",
-                _ => continue,
-            };
-            result["level"] = Value::from(text);
-        }
-    }
-
     /// The `baseline` member of a report on `checks`, or `None` without
     /// `--baseline`.
     pub fn baseline_summary(&self, checks: &[&str]) -> Option<baseline::Summary> {
@@ -629,61 +599,6 @@ impl Scope {
         self.recorder
             .as_ref()
             .map_or(Ok(()), |recorder| recorder.write(kind))
-    }
-
-    /// The section of one command with the scope in its JSON and human
-    /// output. `section.facts.kind` names the check.
-    pub fn annotate(&self, mut section: Section) -> Result<Section, CliError> {
-        self.apply_rules(&mut section);
-        if self.explain {
-            insert(&mut section.json, "_meta", Value::Null);
-        }
-        self.attach_suppressions(&mut section);
-        if let Some(meta) = self.meta(&section.findings)? {
-            insert(&mut section.json, "_meta", meta);
-        }
-        let check = section.facts.kind;
-        let mut lines = String::new();
-        if let Some(changed) = &self.changed {
-            insert(&mut section.json, "changed_since", to_value(changed)?);
-            lines.push_str(&changed_line(changed));
-        }
-        if let Some(packages) = &self.packages {
-            insert(&mut section.json, "packages", to_value(&packages.names)?);
-            lines.push_str(&packages_line(packages));
-        }
-        if let Some(summary) = self.baseline_summary(&[check]) {
-            let gate = self.stale_gate(&summary);
-            if let Some(map) = section
-                .json
-                .get_mut("gate_outcomes")
-                .and_then(Value::as_object_mut)
-            {
-                map.insert(
-                    RustGateName::StaleBaseline.as_str().to_owned(),
-                    to_value(&gate)?,
-                );
-            }
-            lines.push_str(&baseline_line(&summary));
-            if gate.fails_run() {
-                lines.push_str("The `stale-baseline` gate fails: remove the stale entries with `--save-baseline`.\n");
-            }
-            section.human = format!(
-                "{}{}\n",
-                section.human.trim_end(),
-                render::gate_block_line(RustGateName::StaleBaseline, &gate)
-            );
-            if let Some(note) = render::gate_notification(RustGateName::StaleBaseline, &gate) {
-                add_notification(&mut section.sarif, note);
-            }
-            section.gates.insert(RustGateName::StaleBaseline, gate);
-            insert(&mut section.json, "baseline", to_value(&summary)?);
-        }
-        section.human.insert_str(0, &lines);
-        if self.saves() {
-            self.save(check)?;
-        }
-        Ok(section)
     }
 }
 
@@ -733,30 +648,4 @@ fn marked_files(workspace: &Workspace) -> Vec<String> {
     files.sort();
     files.dedup();
     files
-}
-
-/// Adds a gate notification to the first run of a SARIF log.
-fn add_notification(sarif: &mut Value, note: Value) {
-    let Some(invocation) = sarif
-        .pointer_mut("/runs/0/invocations/0")
-        .and_then(Value::as_object_mut)
-    else {
-        return;
-    };
-    match invocation.get_mut("toolExecutionNotifications") {
-        Some(Value::Array(notes)) => notes.push(note),
-        _ => {
-            invocation.insert(
-                "toolExecutionNotifications".to_owned(),
-                Value::Array(vec![note]),
-            );
-        }
-    }
-}
-
-/// Adds a member to a JSON object. A value that is not an object stays.
-fn insert(json: &mut Value, key: &str, value: Value) {
-    if let Value::Object(map) = json {
-        map.insert(key.to_owned(), value);
-    }
 }

@@ -232,7 +232,7 @@ pub fn run(args: &DupesArgs) -> Result<Section, CliError> {
         threshold: scope.enforces(args.threshold.is_some()),
     };
     let loaded = read_source(&workspace, &settings, scope.uses_baseline(), progress);
-    scope.annotate(section(&loaded, &settings, gates, &scope, progress)?)
+    crate::policy::single(&scope, section(&loaded, &settings, gates, &scope, progress)?)
 }
 
 /// Runs `dupes --trace` for the fingerprint and writes the trace. The trace

@@ -1,9 +1,9 @@
 //! The journal of one run: one JSON line for each mutant with a result.
 //!
 //! A stopped run leaves the journal, and the next run with the same source and
-//! the same options reads it and runs only the other mutants. Each line reaches
-//! the disk before the worker takes the next mutant. A crash can tear only the
-//! last line.
+//! the same options reads it and runs only the other mutants. Each line is
+//! written to the file immediately. Data syncs run in batches, at batch
+//! boundaries, and before exit.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -120,6 +120,7 @@ pub fn key(tree_key: u64, options: &Options) -> u64 {
         work_dir: _,
         target_cache: _,
         jobs: _,
+        build_jobs: _,
         memory_guard: _,
         time_budget: _,
         max_mutants: _,
@@ -410,6 +411,7 @@ mod tests {
             target_cache: None,
             tier: crate::mutation::run::TierChoice::All,
             jobs: 1,
+            build_jobs: 1,
             memory_limit_mib: 4096,
             low_memory_percent: 25,
             memory_guard: true,
@@ -444,5 +446,19 @@ mod tests {
         };
         assert_ne!(key(42, &base), key(42, &matrix));
         assert_eq!(key(42, &base), key(42, &base));
+    }
+
+    #[test]
+    fn flush_persists_buffered_records() {
+        let (_dir, path) = path();
+        let journal = open(&path);
+        let mut done = row("a", Tier::Schema);
+        done.status = Status::Killed;
+        journal.record(&done);
+        journal.flush();
+        let reopened = open(&path);
+        let mut restored = row("a", Tier::Schema);
+        assert!(reopened.restore(&mut restored));
+        assert_eq!(restored.status, Status::Killed);
     }
 }

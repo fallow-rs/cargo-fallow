@@ -84,6 +84,8 @@ pub struct Options {
     pub tier: TierChoice,
     /// The test processes that run at the same time.
     pub jobs: usize,
+    /// The parallel build jobs for cargo builds.
+    pub build_jobs: usize,
     /// The limit for one test process.
     pub memory_limit_mib: u64,
     /// The floor of the free memory.
@@ -349,7 +351,6 @@ impl<'a> Run<'a> {
             .iter()
             .map(|member| member.name.clone())
             .collect();
-        let cores = std::thread::available_parallelism().map_or(1, usize::from);
         Engine {
             options: self.options,
             guard,
@@ -361,7 +362,6 @@ impl<'a> Run<'a> {
             package: self.member.name.clone(),
             changed: self.changed,
             select: package_selection(self.workspace, self.member),
-            build_jobs: safe_build_jobs(cores),
             target_state: TargetState::new(
                 dirs,
                 &self.options.cargo_flags,
@@ -388,9 +388,7 @@ impl<'a> Run<'a> {
         )
         .map_err(|err| failure("copy the source tree", &err))?;
         let (collected, sites_outside) = self.files(&dirs.scratch)?;
-        let result = self.engine(&guard, dirs, &collected.files).run();
-        guard.sweep_orphans();
-        let (rows, stages) = result?;
+        let (rows, stages) = self.engine(&guard, dirs, &collected.files).run()?;
         Ok(self.report(rows, stages, &collected, sites_outside, guard.kills()))
     }
 
@@ -598,9 +596,7 @@ pub fn inspect(options: &Options, id: &str) -> Result<InspectReport, CliError> {
                 &options.cargo_flags,
             )
             .map_err(|err| failure("copy the source tree", &err))?;
-            let result = run.engine(&guard, &dirs, &files).map_only();
-            guard.sweep_orphans();
-            result
+            run.engine(&guard, &dirs, &files).map_only()
         })()
     };
     drop(dirs);

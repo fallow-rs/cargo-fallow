@@ -399,3 +399,100 @@ fn the_git_variables_of_a_hook_do_not_change_the_selection() {
     let hook: Value = serde_json::from_slice(&output.stdout).expect("a JSON report");
     assert_eq!(hook, direct);
 }
+
+#[test]
+fn print_filter_short_circuits_on_workspace_wide_trigger() {
+    let (dir, _) = repo();
+    write(
+        dir.path(),
+        "crates/core/src/lib.rs",
+        &LIB.replace("text.len()", "text.len() + 1"),
+    );
+    write(dir.path(), "Cargo.lock", "# lock\n");
+    let json_report = report(dir.path());
+    assert_eq!(json_report["all"], true);
+    assert_eq!(json_report["filter"], "all()");
+    assert_eq!(
+        json_report["files"].as_array().expect("files array").len(),
+        2
+    );
+    let filter = select(dir.path(), &["--print-filter"]);
+    assert!(filter.status.success(), "{filter:?}");
+    assert_eq!(String::from_utf8_lossy(&filter.stdout).trim(), "all()");
+}
+
+#[test]
+fn cached_map_lookup_picks_closest_ancestor_on_merge_history() {
+    let (dir, base) = repo();
+    let root = dir.path();
+    let base_map = fs::read_to_string(root.join("map.json")).expect("read base map");
+
+    // Create a feature branch with 3 commits and a main branch with 1 commit, then merge.
+    git(root, &["checkout", "-q", "-b", "feature"]);
+    for step in 1..=3 {
+        write(
+            root,
+            "crates/cli/src/main.rs",
+            &format!("fn main() {{ let _ = {step}; }}\n"),
+        );
+        git(root, &["commit", "-q", "-am", &format!("feature {step}")]);
+    }
+    let feature_tip = git(root, &["rev-parse", "HEAD"]);
+
+    git(root, &["checkout", "-q", "-"]);
+    write(root, "crates/core/src/extra.rs", "pub fn extra() {}\n");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "main 1"]);
+    let main_tip = git(root, &["rev-parse", "HEAD"]);
+
+    git(root, &["merge", "-q", "--no-ff", "feature", "-m", "merge"]);
+
+    // Seed cached maps in the exact folder `tests select` scans.
+    let key = {
+        let canonical = fs::canonicalize(root).expect("canonical root");
+        // Match Dirs::new using `cargo metadata` target dir under `<root>/target`.
+        xxhash_rust::xxh3::xxh3_64(canonical.to_string_lossy().as_bytes())
+    };
+    let maps_dir = root.join("target/fallow/tests").join(format!("{key:016x}"));
+    for commit in [&base, &main_tip, &feature_tip] {
+        let mut map: Value = serde_json::from_str(&base_map).expect("parse map");
+        map["commit"] = json!(commit);
+        let path = maps_dir.join(format!("map-{commit}.json"));
+        fs::create_dir_all(&maps_dir).expect("create maps dir");
+        fs::write(path, map.to_string()).expect("write cached map");
+    }
+
+    let output = Command::new(BIN)
+        .args(["fallow", "tests", "select", "--format", "json", "--offline"])
+        .current_dir(root)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .expect("run cargo-fallow");
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("parse report");
+    // feature_tip..HEAD has 2 commits (merge + main_tip); main_tip..HEAD has 4 commits.
+    assert_eq!(report["commit"], feature_tip.as_str());
+}
+
+#[test]
+fn unborn_head_with_cached_map_reports_no_test_map() {
+    let (dir, base) = repo();
+    let root = dir.path();
+    let base_map = fs::read_to_string(root.join("map.json")).expect("read base map");
+    let canonical = fs::canonicalize(root).expect("canonical root");
+    let key = xxhash_rust::xxh3::xxh3_64(canonical.to_string_lossy().as_bytes());
+    let maps_dir = root.join("target/fallow/tests").join(format!("{key:016x}"));
+    fs::create_dir_all(&maps_dir).expect("create maps dir");
+    fs::write(maps_dir.join(format!("map-{base}.json")), base_map).expect("write cached map");
+
+    git(root, &["checkout", "-q", "--orphan", "unborn"]);
+    let output = Command::new(BIN)
+        .args(["fallow", "tests", "select", "--format", "json", "--offline"])
+        .current_dir(root)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .expect("run cargo-fallow");
+    assert_eq!(output.status.code(), Some(2));
+    let error: Value = serde_json::from_slice(&output.stdout).expect("a JSON error");
+    assert_eq!(error["code"], "CARGO_FALLOW_NO_TEST_MAP");
+}

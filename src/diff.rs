@@ -31,10 +31,10 @@ pub const SCRUBBED_VARIABLES: [&str; 9] = [
 /// The name of the manifest file of a package.
 const MANIFEST: &str = "Cargo.toml";
 
-/// Runs git in `root` with a clean environment: no variable of
+/// Builds a `git` command in `root` with a clean environment: no variable of
 /// [`SCRUBBED_VARIABLES`], and no optional locks, so a read does not write
-/// the index. The error is the spawn error.
-pub fn run_git(root: &Path, args: &[&str]) -> Result<Output, String> {
+/// the index.
+fn git_command(root: &Path) -> Command {
     crate::work::count(crate::work::Work::GitSpawns);
     #[expect(
         clippy::disallowed_methods,
@@ -44,10 +44,15 @@ pub fn run_git(root: &Path, args: &[&str]) -> Result<Output, String> {
     for name in SCRUBBED_VARIABLES {
         command.env_remove(name);
     }
+    command.env("GIT_OPTIONAL_LOCKS", "0").arg("-C").arg(root);
     command
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .arg("-C")
-        .arg(root)
+}
+
+/// Runs git in `root` with a clean environment: no variable of
+/// [`SCRUBBED_VARIABLES`], and no optional locks, so a read does not write
+/// the index. The error is the spawn error.
+pub fn run_git(root: &Path, args: &[&str]) -> Result<Output, String> {
+    git_command(root)
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -61,6 +66,91 @@ pub fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         return Err(String::from_utf8_lossy(&output.stderr).into_owned());
     }
     Ok(output.stdout)
+}
+
+/// Reads each blob in `oids` from git in one `git cat-file --batch` process.
+///
+/// Each entry in the returned list matches the corresponding object id in
+/// `oids`. A missing object or a non-blob object becomes `None`.
+pub fn cat_blobs(root: &Path, oids: &[&str]) -> Result<Vec<Option<Vec<u8>>>, String> {
+    if oids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut child = git_command(root)
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| format!("git does not run: {err}"))?;
+
+    let Some(mut stdin) = child.stdin.take() else {
+        let _ = child.wait();
+        return Err("git cat-file stdin is not piped".to_owned());
+    };
+    let Some(stdout) = child.stdout.take() else {
+        drop(stdin);
+        let _ = child.wait();
+        return Err("git cat-file stdout is not piped".to_owned());
+    };
+
+    let read_result = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            use std::io::Write as _;
+            for oid in oids {
+                if writeln!(stdin, "{oid}").is_err() {
+                    break;
+                }
+            }
+        });
+        parse_batch_blobs(std::io::BufReader::new(stdout), oids.len())
+    });
+
+    let status = child
+        .wait()
+        .map_err(|err| format!("git cat-file did not exit cleanly: {err}"))?;
+    if !status.success() {
+        return Err(format!("git cat-file exited with status {status}"));
+    }
+    read_result
+}
+
+/// Parses `count` responses from `git cat-file --batch`.
+fn parse_batch_blobs<R: std::io::BufRead>(
+    mut reader: R,
+    count: usize,
+) -> Result<Vec<Option<Vec<u8>>>, String> {
+    let mut results = Vec::with_capacity(count);
+    let mut header = String::new();
+    for _ in 0..count {
+        header.clear();
+        let read = reader
+            .read_line(&mut header)
+            .map_err(|err| format!("cannot read git cat-file header: {err}"))?;
+        if read == 0 {
+            results.push(None);
+            continue;
+        }
+        let line = header.trim_end_matches(['\r', '\n']);
+        let parts: Vec<&str> = line.split(' ').collect();
+        if let [_, kind, size_text] = parts.as_slice()
+            && let Ok(size) = size_text.parse::<usize>()
+        {
+            let mut body = vec![0_u8; size];
+            reader
+                .read_exact(&mut body)
+                .map_err(|err| format!("cannot read git cat-file body: {err}"))?;
+            // git writes one trailing LF after the object bytes.
+            let mut trailer = [0_u8; 1];
+            reader
+                .read_exact(&mut trailer)
+                .map_err(|err| format!("cannot read git cat-file trailer: {err}"))?;
+            results.push((*kind == "blob").then_some(body));
+        } else {
+            results.push(None);
+        }
+    }
+    Ok(results)
 }
 
 /// True when the repository is a shallow clone.
@@ -293,5 +383,15 @@ mod tests {
     fn nul_separated_output_gives_each_path() {
         let found: Vec<String> = paths(b"a.rs\0b c.rs\0\0bad\xff.rs\0").collect();
         assert_eq!(found, ["a.rs", "b c.rs", "bad\u{fffd}.rs"]);
+    }
+
+    #[test]
+    fn batch_blob_parser_reads_blobs_and_skips_missing_and_non_blobs() {
+        let stream = b"aaaa blob 5\nhello\nbbbb missing\ncccc commit 3\nabc\ndddd blob 0\n\n";
+        let blobs = parse_batch_blobs(&stream[..], 4);
+        assert_eq!(
+            blobs,
+            Ok(vec![Some(b"hello".to_vec()), None, None, Some(Vec::new()),])
+        );
     }
 }

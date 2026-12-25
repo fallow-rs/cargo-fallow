@@ -624,6 +624,45 @@ fn size_fails_when_git_cannot_read_a_changed_blob() {
 }
 
 #[test]
+fn size_fails_when_old_blob_object_is_missing() {
+    let fixture = committed();
+    fixture.git(&["checkout", "--quiet", "-b", "topic"]);
+    // Shrink an existing file that is still over the 40-line limit.
+    let core = fs::read_to_string(fixture.root().join("crates/core/src/lib.rs")).expect("read");
+    let mut shrunk = core
+        .lines()
+        .take(core.lines().count() - 1)
+        .collect::<Vec<_>>()
+        .join("\n");
+    shrunk.push('\n');
+    fixture.write("crates/core/src/lib.rs", &shrunk);
+    fixture.git(&["commit", "--quiet", "--all", "-m", "shrink"]);
+    // Remove the loose object of the base blob so git cannot read the old version.
+    let oid = StdCommand::new("git")
+        .current_dir(fixture.root())
+        .args(["rev-parse", "main:crates/core/src/lib.rs"])
+        .output()
+        .expect("run git");
+    assert!(oid.status.success());
+    let oid = String::from_utf8_lossy(&oid.stdout).trim().to_owned();
+    let object_path = fixture
+        .root()
+        .join(".git/objects")
+        .join(&oid[..2])
+        .join(&oid[2..]);
+    fs::remove_file(object_path).expect("remove base loose object");
+
+    let (code, report) = fixture.json(&["size", "--base", "main", "--fail-on-growth"]);
+    assert_eq!(code, 2, "{report}");
+    assert!(
+        report["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("cannot read")),
+        "{report}"
+    );
+}
+
+#[test]
 fn size_on_a_shallow_clone_names_the_fetch_in_the_help() {
     let origin = committed();
     origin.git(&["checkout", "--quiet", "-b", "topic"]);

@@ -28,7 +28,7 @@ use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
 use crate::source_set::{has_generated_marker, is_generated};
 use crate::structure::config;
-use crate::structure::git::{self, Change, Changes, MissingSpec};
+use crate::structure::git::{self, Change, Changes};
 use crate::structure::report::{Action, Report, plural, shared_actions};
 use crate::structure::source::{Loaded, Skipped, count_lines};
 use crate::workspace::Workspace;
@@ -304,7 +304,7 @@ fn growth(
         .iter()
         .map(|change| change.new_spec.as_str())
         .collect();
-    let new_blobs = git::blobs(root, &new_specs, MissingSpec::Verify)?;
+    let new_blobs = git::blobs(root, &new_specs)?;
 
     let mut candidates: Vec<(&Change, u32)> = Vec::new();
     for (&change, text) in checked.iter().zip(new_blobs) {
@@ -322,7 +322,7 @@ fn growth(
         .iter()
         .flat_map(|(change, _)| change.old_specs.iter().map(String::as_str))
         .collect();
-    let mut old_blobs = git::blobs(root, &old_specs, MissingSpec::Skip)?.into_iter();
+    let mut old_blobs = git::blobs(root, &old_specs)?.into_iter();
 
     let mut findings: Vec<Finding> = Vec::new();
     for (change, lines) in candidates {

@@ -150,24 +150,12 @@ pub fn staged(root: &Path) -> Result<Changes, CliError> {
     })
 }
 
-/// How [`blobs`] handles a spec that `git cat-file --batch` reports as missing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MissingSpec {
-    /// Treat a missing spec as absent (`None`), without another git call.
-    Skip,
-    /// Confirm with `rev-parse` and `cat-file blob`, so an index or tree entry
-    /// whose object is missing from the object store fails loudly.
-    Verify,
-}
-
 /// Reads the text of each blob in `specs` using one `git cat-file --batch`
-/// process. A spec that contains a line break falls back to [`blob`]. Non-blob
-/// objects return `None`. Invalid UTF-8 bytes become replacement characters.
-pub fn blobs(
-    root: &Path,
-    specs: &[&str],
-    missing: MissingSpec,
-) -> Result<Vec<Option<String>>, CliError> {
+/// process. A spec that contains a line break falls back to [`blob`]. A spec
+/// reported as missing is verified through [`blob`] so a corrupt or missing
+/// object fails instead of looking absent. Non-blob objects return `None`.
+/// Invalid UTF-8 bytes become replacement characters.
+pub fn blobs(root: &Path, specs: &[&str]) -> Result<Vec<Option<String>>, CliError> {
     if specs.is_empty() {
         return Ok(Vec::new());
     }
@@ -188,10 +176,7 @@ pub fn blobs(
         results[index] = match entry {
             BatchBlob::Blob(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
             BatchBlob::NonBlob => None,
-            BatchBlob::Missing => match missing {
-                MissingSpec::Skip => None,
-                MissingSpec::Verify => blob(root, spec)?,
-            },
+            BatchBlob::Missing => blob(root, spec)?,
         };
     }
     Ok(results)

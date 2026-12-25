@@ -105,8 +105,13 @@ pub fn cat_file_blobs(root: &Path, specs: &[&str]) -> Result<Vec<BatchBlob>, Str
         .take()
         .ok_or_else(|| "git cat-file has no stderr pipe".to_owned())?;
 
-    let (read_result, write_result) = std::thread::scope(|scope| {
+    let (read_result, write_result, stderr_bytes) = std::thread::scope(|scope| {
         let writer = scope.spawn(move || write_batch_specs(stdin, specs));
+        let err_reader = scope.spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stderr.read_to_end(&mut bytes);
+            bytes
+        });
         let mut reader = BufReader::new(stdout);
         let read_result = read_batch_blobs(&mut reader, specs);
         drop(reader);
@@ -116,11 +121,10 @@ pub fn cat_file_blobs(root: &Path, specs: &[&str]) -> Result<Vec<BatchBlob>, Str
         let write_result = writer
             .join()
             .unwrap_or_else(|_| Err(io::Error::other("git cat-file writer panicked")));
-        (read_result, write_result)
+        let stderr_bytes = err_reader.join().unwrap_or_default();
+        (read_result, write_result, stderr_bytes)
     });
 
-    let mut stderr_bytes = Vec::new();
-    let _ = stderr.read_to_end(&mut stderr_bytes);
     let status = child
         .wait()
         .map_err(|err| format!("git cat-file wait failed: {err}"))?;
@@ -164,35 +168,35 @@ fn read_batch_blobs(reader: &mut impl BufRead, specs: &[&str]) -> Result<Vec<Bat
         header.clear();
         let read = reader
             .read_until(b'\n', &mut header)
-            .map_err(|err| format!("cannot read git cat-file header: {err}"))?;
+            .map_err(|err| format!("`{spec}`: cannot read git cat-file header: {err}"))?;
         if read == 0 {
-            return Err("unexpected end of git cat-file output".to_owned());
+            return Err(format!("`{spec}`: unexpected end of git cat-file output"));
         }
         let line = header.strip_suffix(b"\n").unwrap_or(&header);
         if is_missing_batch_line(line, spec) {
             results.push(BatchBlob::Missing);
             continue;
         }
-        let (is_blob, size) = parse_batch_header(line)?;
+        let (is_blob, size) = parse_batch_header(line).map_err(|err| format!("`{spec}`: {err}"))?;
         if is_blob {
             let mut content = Vec::new();
             let copied = reader
                 .by_ref()
                 .take(size as u64)
                 .read_to_end(&mut content)
-                .map_err(|err| format!("cannot read git cat-file blob: {err}"))?;
+                .map_err(|err| format!("`{spec}`: cannot read git cat-file blob: {err}"))?;
             if copied != size {
-                return Err("truncated git cat-file blob".to_owned());
+                return Err(format!("`{spec}`: truncated git cat-file blob"));
             }
-            read_trailing_lf(reader)?;
+            read_trailing_lf(reader).map_err(|err| format!("`{spec}`: {err}"))?;
             results.push(BatchBlob::Blob(content));
         } else {
             let copied = io::copy(&mut reader.by_ref().take(size as u64), &mut io::sink())
-                .map_err(|err| format!("cannot skip git cat-file object: {err}"))?;
+                .map_err(|err| format!("`{spec}`: cannot skip git cat-file object: {err}"))?;
             if copied != size as u64 {
-                return Err("truncated git cat-file object".to_owned());
+                return Err(format!("`{spec}`: truncated git cat-file object"));
             }
-            read_trailing_lf(reader)?;
+            read_trailing_lf(reader).map_err(|err| format!("`{spec}`: {err}"))?;
             results.push(BatchBlob::NonBlob);
         }
     }

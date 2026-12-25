@@ -27,11 +27,19 @@ const run = (file, { status = "completed", conclusion = "success", event = "push
   html_url: `https://github.com/${REPO}/actions/runs/${id ?? nextId}`,
 });
 
-// A workflow with no push trigger gets its run from a dispatch.
+// The event of the run that satisfies the gate for a workflow. A workflow
+// with no push trigger gets its run from a dispatch.
+const gateEvent = (workflow) =>
+  workflow.fullRunEvent ?? (workflow.onPush === false ? "workflow_dispatch" : "push");
+
 const allPassed = () =>
-  REQUIRED_WORKFLOWS.map((workflow) =>
-    run(workflow.file, { event: workflow.onPush === false ? "workflow_dispatch" : "push" }),
-  );
+  REQUIRED_WORKFLOWS.map((workflow) => run(workflow.file, { event: gateEvent(workflow) }));
+
+// The runs of `allPassed`, but CI has only the run of its push to main.
+const onlyPushRunOfCi = () => [
+  ...allPassed().filter((entry) => !entry.path.endsWith("ci.yml")),
+  run("ci.yml", { event: "push" }),
+];
 
 const options = (extra = {}) => ({
   sha: SHA,
@@ -354,4 +362,55 @@ test("--dispatch-missing starts nothing when a missing workflow has no workflow_
   });
   assert.equal(code, 1);
   assert.deepEqual(started, []);
+});
+
+test("the CI entry needs a full run while ci.yml skips a job on a push", () => {
+  const text = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  // A condition on the event skips a job, or the macOS leg of a job.
+  const skipsOnPush = /github\.event_name (?:!= 'push'|== 'schedule')/u.test(text);
+  const ci = REQUIRED_WORKFLOWS.find((workflow) => workflow.file === "ci.yml");
+  assert.equal(ci.fullRunEvent !== undefined, skipsOnPush);
+  assert.match(triggers("ci.yml"), new RegExp(`^ {2}${ci.fullRunEvent}:`, "mu"));
+});
+
+test("a push run of CI does not satisfy the gate", () => {
+  const evaluation = evaluateRuns(onlyPushRunOfCi());
+  assert.equal(evaluation.state, "fail");
+  assert.deepEqual(
+    evaluation.missing.map((workflow) => workflow.file),
+    ["ci.yml"],
+  );
+  assert.match(errorLines(evaluation, SHA)[0], /CI \(ci\.yml\) has no workflow_dispatch run/u);
+});
+
+test("a failed push run of CI fails the gate, also with a full run", () => {
+  const runs = [...allPassed(), run("ci.yml", { event: "push", conclusion: "failure" })];
+  const evaluation = evaluateRuns(runs);
+  assert.equal(evaluation.state, "fail");
+  assert.deepEqual(
+    evaluation.failed.map((entry) => entry.name),
+    ["ci.yml (push)"],
+  );
+});
+
+test("--dispatch-missing starts the full CI run at the first poll", async () => {
+  const { now, wait } = clock();
+  const started = [];
+  let polls = 0;
+  const code = await verifyReleaseCi(options({ dispatchMissing: true, missingGraceMinutes: 5 }), {
+    now,
+    wait,
+    log: () => {},
+    readMainSha: () => SHA,
+    dispatch: (workflow) => {
+      started.push({ file: workflow.file, poll: polls });
+      return { ok: true };
+    },
+    readRuns: () => {
+      polls += 1;
+      return started.length === 0 ? onlyPushRunOfCi() : [...onlyPushRunOfCi(), ...allPassed()];
+    },
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(started, [{ file: "ci.yml", poll: 1 }]);
 });

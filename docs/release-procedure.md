@@ -35,8 +35,10 @@ The jobs run in this order:
    problems as warnings.
 
    Last, a release runs `scripts/verify-release-ci.mjs` on the release
-   commit. A pull request runs only part of CI, and the push to `main` runs
-   the rest. The script waits up to 20 minutes for each push run and each
+   commit. A push to `main` runs only the Clippy and Test jobs of `CI`, and a
+   pull request run tests a merge ref. So the gate needs a `workflow_dispatch`
+   run of `CI` on the release commit. That run has each job, also on macOS
+   and Windows. The script waits up to 20 minutes for each push run and each
    manual run of that commit. It does not count pull request runs and
    weekly runs. For each workflow, the newest run decides. A release stops
    when that run failed, or when one of these workflows has no successful
@@ -138,6 +140,9 @@ session and pull request that can merge to `main`, also auto-merge.
    starts it one time with `gh workflow run` after the grace time, while
    `main` is the release commit. `Corpus` has no push trigger, and a weekly
    run does not count, so `--dispatch-missing` starts it at the first poll.
+   `CI` needs a `workflow_dispatch` run, because its push run has only two
+   jobs. `--dispatch-missing` also starts that run at the first poll. The run
+   takes about 10 to 18 minutes.
 
    When `Corpus` fails, read its log:
    - A clone, fetch or tool error: run the job again with

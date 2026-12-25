@@ -29,7 +29,7 @@ use std::thread;
 
 use crate::graph::extract::{
     Binding, CodeInclude, DocInclude, DocPath, FileFacts, ItemFlags, ItemKind, Origin, RawItem,
-    RawRef, RefKind, UNKNOWN_CFG, Vis, doc_refs_of_markdown, extract,
+    RawRef, RefKind, UNKNOWN_CFG, Vis, doc_refs_of_markdown,
 };
 use crate::graph::gaps::{Gap, GapKind, add_include_gaps};
 use crate::macro_modules::{DefinedModules, folder_files};
@@ -39,7 +39,6 @@ use crate::modules::{
 };
 use crate::parse::Edition;
 use crate::source_set::Failure;
-use crate::source_set::{has_generated_marker, is_generated};
 use crate::workspace::parse_edition;
 use crate::workspace::{Link, LinkKind, Member, Target, Workspace};
 
@@ -85,7 +84,8 @@ impl CrateKind {
         }
     }
 
-    fn of(target: &Target) -> Self {
+    /// The crate kind of a Cargo target.
+    pub fn of(target: &Target) -> Self {
         let has = |kind: &str| target.kind.iter().any(|value| value == kind);
         if has("proc-macro") {
             Self::ProcMacro
@@ -361,6 +361,7 @@ struct ParsedFile {
 }
 
 /// The parsed facts and generated flag of one file for [`build_from`].
+#[derive(Debug, Clone)]
 pub struct GraphFile {
     /// The extracted module graph facts of the file.
     pub facts: FileFacts,
@@ -372,7 +373,11 @@ pub struct GraphFile {
 pub type Files<'a> = dyn Fn(&str, Edition) -> Result<GraphFile, Failure> + Sync + 'a;
 
 /// Builds the graph of a workspace by reading and parsing files directly.
+#[cfg(test)]
 pub fn build(workspace: &Workspace, production: &Production) -> Graph {
+    use crate::graph::extract::extract;
+    use crate::source_set::{has_generated_marker, is_generated};
+
     let root = workspace.root.as_std_path();
     build_from(
         workspace,
@@ -397,7 +402,13 @@ pub fn build_from(
     files: &Files<'_>,
     parsed: &dyn Fn(),
 ) -> Graph {
-    build_inner(workspace, production, files, parsed)
+    build_inner(workspace, production, files, parsed, false)
+}
+
+/// Builds the graph of only the library and proc-macro targets of a workspace
+/// using `files` to load each source file.
+pub fn build_libraries_from(workspace: &Workspace, files: &Files<'_>) -> Graph {
+    build_inner(workspace, &Production::default(), files, &|| {}, true)
 }
 
 fn build_inner(
@@ -405,6 +416,7 @@ fn build_inner(
     production: &Production,
     files: &Files<'_>,
     on_parsed: &dyn Fn(),
+    libraries_only: bool,
 ) -> Graph {
     crate::work::count(crate::work::Work::GraphBuilds);
     let root = workspace.root.as_std_path();
@@ -412,6 +424,7 @@ fn build_inner(
         .members
         .iter()
         .flat_map(|member| member.targets.iter().map(move |target| (member, target)))
+        .filter(|(_, target)| !libraries_only || CrateKind::of(target).is_library())
         .collect();
     let parsed = parse_all(root, &targets, files);
     let defined = collect_defined(&parsed);

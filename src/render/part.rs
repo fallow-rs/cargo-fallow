@@ -8,6 +8,7 @@ use fallow_report_protocol::GateOutcome;
 use crate::gates::RustGateName;
 use crate::part::{Body, Part};
 use crate::policy::CheckPolicy;
+use crate::render::printable;
 use crate::render::sarif::{self, Log, Note, Row};
 use crate::rules::Rules;
 use crate::suppress::STALE_RULE;
@@ -50,11 +51,12 @@ fn with_stale(mut body: String, policy: &CheckPolicy) -> String {
         body.push('\n');
     }
     for entry in &policy.stale {
-        let kinds = entry.kinds.join(", ");
+        let kinds = printable(&entry.kinds.join(", "));
         let _ = writeln!(
             body,
             "  {STALE_RULE}: {}:{} ({kinds})",
-            entry.path, entry.line
+            printable(&entry.path),
+            entry.line
         );
     }
     body

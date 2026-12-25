@@ -67,6 +67,26 @@ pub fn printable(text: &str) -> String {
         .collect()
 }
 
+/// The text with each of its lines through [`printable`]. Use this function
+/// for a text that has more than one line by design, such as the output of a
+/// compiler. A line that starts with `::` goes on the line before it, because
+/// GitHub reads such a line as a workflow command.
+pub fn printable_lines(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (index, line) in text.split('\n').enumerate() {
+        let line = printable(line);
+        if index > 0 {
+            out.push(if line.trim_start().starts_with("::") {
+                ' '
+            } else {
+                '\n'
+            });
+        }
+        out.push_str(&line);
+    }
+    out
+}
+
 /// Writes `warning: <message>` to stderr, on one line. `--quiet` does not
 /// hide it.
 pub fn warn(message: &str) {
@@ -142,6 +162,14 @@ impl Drop for Phase {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_of_a_long_text_does_not_start_a_workflow_command() {
+        assert_eq!(
+            printable_lines("a\n  b\u{1b}\n::error::c\n \r::error::d\ne"),
+            "a\n  b  ::error::c   ::error::d\ne"
+        );
+    }
 
     #[test]
     fn a_control_character_becomes_a_space() {

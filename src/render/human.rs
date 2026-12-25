@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use fallow_report_protocol::{GateFileReason, GateOutcome, GateStatus};
 
+use super::printable;
 use crate::baseline;
 use crate::diff::ChangedFiles;
 use crate::gates::RustGateName;
@@ -23,7 +24,7 @@ pub fn gates_block(gates: &BTreeMap<RustGateName, GateOutcome>) -> String {
         }
         for file in &outcome.files {
             // Writing to a String does not fail.
-            let _ = write!(text, "\n    {}", super::printable(&file.path));
+            let _ = write!(text, "\n    {}", printable(&file.path));
             if file.reason == Some(GateFileReason::NestingTooDeep) {
                 text.push_str(" (nests too deep to parse)");
             }
@@ -66,7 +67,7 @@ pub fn changed_line(changed: &ChangedFiles) -> String {
     format!(
         "Scope: {count} {} changed since `{}` (fork point {base})\n",
         plural(count, "file", "files"),
-        changed.reference,
+        printable(&changed.reference),
     )
 }
 
@@ -75,7 +76,7 @@ pub fn packages_line(names: &[String]) -> String {
     format!(
         "Scope: {} {}\n",
         plural(names.len(), "package", "packages"),
-        names.join(", ")
+        printable(&names.join(", "))
     )
 }
 
@@ -83,7 +84,7 @@ pub fn packages_line(names: &[String]) -> String {
 pub fn baseline_line(summary: &baseline::Summary) -> String {
     format!(
         "Baseline: `{}`, {} {} left out, {} stale\n",
-        summary.path,
+        printable(&summary.path),
         summary.matched,
         plural(summary.matched, "finding", "findings"),
         summary.stale.len(),

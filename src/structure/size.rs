@@ -21,7 +21,7 @@ use serde::Serialize;
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::RustGateName as Gate;
-use crate::render::Progress;
+use crate::render::{Progress, printable};
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
 use crate::structure::SizeArgs;
@@ -426,15 +426,16 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
         Some(label) => {
             let _ = writeln!(
                 text,
-                "Growth rule: {} changed {} against {label}",
+                "Growth rule: {} changed {} against {}",
                 summary.checked_changes,
                 plural(summary.checked_changes, "file", "files"),
+                printable(label),
             );
             if report.findings.is_empty() {
                 text.push_str("No file over the limit grew\n");
             }
             for finding in &report.findings {
-                let _ = writeln!(text, "  {}", finding.message);
+                let _ = writeln!(text, "  {}", printable(&finding.message));
             }
         }
         None => text.push_str(
@@ -447,7 +448,7 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
         summary
             .large_files
             .iter()
-            .map(|file| format!("{} ({} lines)", file.path, file.lines)),
+            .map(|file| format!("{} ({} lines)", printable(&file.path), file.lines)),
     );
     hotspots(
         &mut text,
@@ -455,12 +456,20 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
         summary.large_functions.iter().map(|function| {
             format!(
                 "{}:{} {} ({} lines)",
-                function.path, function.line, function.name, function.line_count
+                printable(&function.path),
+                function.line,
+                printable(&function.name),
+                function.line_count
             )
         }),
     );
     for file in &summary.skipped_files {
-        let _ = writeln!(text, "  skipped {}: {}", file.path, file.reason);
+        let _ = writeln!(
+            text,
+            "  skipped {}: {}",
+            printable(&file.path),
+            printable(&file.reason)
+        );
     }
     text
 }

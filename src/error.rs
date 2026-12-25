@@ -156,10 +156,12 @@ impl CliError {
     }
 
     fn emit_text(&self) -> io::Result<()> {
-        let mut text = format!("error: {}", self.message);
+        // A message can hold the last lines of a failed build, so its line
+        // breaks stay.
+        let mut text = format!("error: {}", render::printable_lines(&self.message));
         if let Some(help) = &self.help {
             text.push_str("\nhelp: ");
-            text.push_str(help);
+            text.push_str(&render::printable_lines(help));
         }
         render::write_stderr(&text)
     }

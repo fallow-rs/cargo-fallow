@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use super::human::plural;
+use super::printable;
 use super::sarif::{Place, Row};
 use crate::deps::report::{DepsReport, Finding, Rule, Severity};
 
@@ -61,17 +62,18 @@ pub fn human_body(report: &DepsReport) -> String {
         for row in rows {
             if row.manifest_path != manifest {
                 manifest = &row.manifest_path;
-                let _ = writeln!(out, "  {manifest}");
+                let _ = writeln!(out, "  {}", printable(manifest));
             }
             let line = row.line.map_or_default(|line| format!(":{line} "));
-            let _ = writeln!(out, "    {line}{}", detail(row));
+            let _ = writeln!(out, "    {line}{}", printable(&detail(row)));
         }
     }
     for skipped in &report.skipped {
         let _ = writeln!(
             out,
             "\nNot judged: {} ({})",
-            skipped.package, skipped.reason
+            printable(&skipped.package),
+            printable(&skipped.reason)
         );
     }
     out.push('\n');

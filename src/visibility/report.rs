@@ -9,6 +9,7 @@ use serde::Serialize;
 use crate::gates::RustGateName;
 use crate::graph::Graph;
 use crate::graph::extract::{ItemKind, Vis};
+use crate::render::printable;
 use crate::section::{Checked, Facts, Section};
 use crate::visibility::precise::PreciseSummary;
 use crate::visibility::{Analysis, Finding, FindingKind};
@@ -362,12 +363,12 @@ impl VisibilityReport {
             let _ = writeln!(
                 text,
                 "  {}:{}:{} {} {} `{}`: {}{}",
-                finding.file,
+                printable(&finding.file),
                 finding.line,
                 finding.column,
                 finding.kind,
                 finding.item_kind,
-                finding.item,
+                printable(&finding.item),
                 change,
                 if finding.test_only {
                     " (only tests use it)"
@@ -407,7 +408,7 @@ impl VisibilityReport {
             );
         }
         if let Some(precise) = &self.precise {
-            let _ = writeln!(text, "{}", precise.human_line());
+            let _ = writeln!(text, "{}", printable(&precise.human_line()));
         }
         if !self.graph.skipped_files.is_empty() {
             let _ = writeln!(

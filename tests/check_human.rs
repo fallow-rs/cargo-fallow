@@ -163,3 +163,69 @@ fn a_save_run_does_not_ask_for_the_flag_that_it_has() {
         "{text}"
     );
 }
+
+/// A rule name, a path and a code line of a workspace can hold a line break.
+/// The human text keeps each value on its line, so a value cannot start a
+/// workflow command in the log of a CI job.
+#[cfg(unix)]
+#[test]
+fn a_value_of_the_workspace_does_not_start_a_workflow_command() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let manifest = |paths: &str| {
+        format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+             [target.'cfg(unix)'.dependencies]\n\n[workspace]\n\n\
+             [[workspace.metadata.fallow.boundaries.sources]]\nrule = \"no\\n::error::todo\"\n\
+             paths = [\"{paths}\"]\ndeny = [\"todo!(\"]\n\n\
+             [workspace.metadata.fallow.size]\nmax-file-lines = 5\nmax-function-lines = 3\n\n\
+             [workspace.metadata.fallow.complexity]\nmax-cyclomatic = 1\nmax-cognitive = 1\n"
+        )
+    };
+    write(dir.path(), "Cargo.toml", &manifest("src"));
+    let name = "l\n::error title=x::ib.rs";
+    write(
+        dir.path(),
+        "src/lib.rs",
+        &format!("#[path = {name:?}]\nmod hostile;\n"),
+    );
+    write(
+        dir.path(),
+        &format!("src/{name}"),
+        &format!(
+            "// fallow-ignore-next-line dead-public\nfn quiet() {{ todo!() }}\n\
+             pub fn first() -> i32 {{\n{CLONE}}}\npub fn second() -> i32 {{\n{CLONE}}}\n"
+        ),
+    );
+    write(dir.path(), &format!("src/un{name}"), "");
+    let clean = |text: &str| !text.lines().any(|line| line.trim_start().starts_with("::"));
+    let mut named = 0;
+    for command in [
+        "check",
+        "deps",
+        "files",
+        "visibility",
+        "boundaries",
+        "size",
+        "complexity",
+        "dupes",
+    ] {
+        let (code, text) = run(dir.path(), &[command, "--quiet"]);
+        assert_eq!(code, 0, "{command}: {text}");
+        assert!(clean(&text), "{command}: {text}");
+        named += usize::from(text.contains("l ::error title=x::ib.rs"));
+    }
+    // `deps` is the one command that does not name the file.
+    assert_eq!(named, 7);
+
+    write(dir.path(), "Cargo.toml", &manifest("src/**"));
+    let output = Command::cargo_bin("cargo-fallow")
+        .expect("the binary exists")
+        .current_dir(dir.path())
+        .args(["boundaries", "--quiet"])
+        .output()
+        .expect("run the binary");
+    assert_eq!(output.status.code(), Some(2));
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("no ::error::todo"), "{text}");
+    assert!(clean(&text), "{text}");
+}

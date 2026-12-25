@@ -31,7 +31,7 @@ use serde::Serialize;
 use crate::cli::VisibilityOptions;
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
-use crate::render::{self, Progress};
+use crate::render::{self, Progress, printable_lines};
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::scope::Scope;
 use crate::section::pretty;
@@ -1211,7 +1211,7 @@ fn human(report: &FixReport) -> String {
         text.push_str("No edits\n");
     }
     for fix in &report.fixes {
-        let _ = writeln!(text, "  {}", line(fix));
+        let _ = writeln!(text, "  {}", printable_lines(&line(fix)));
     }
     text
 }

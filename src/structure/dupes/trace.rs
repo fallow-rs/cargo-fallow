@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use super::CloneGroup;
 use crate::error::{CliError, ErrorCode};
+use crate::render::printable;
 
 /// The `kind` of the trace document.
 pub const KIND: &str = "dupes-trace";
@@ -63,7 +64,11 @@ impl DupesTrace {
     /// The trace as text for a person.
     pub fn human(&self) -> String {
         let mut text = String::new();
-        let _ = writeln!(text, "cargo fallow dupes --trace {}", self.fingerprint);
+        let _ = writeln!(
+            text,
+            "cargo fallow dupes --trace {}",
+            printable(&self.fingerprint)
+        );
         for group in &self.clone_groups {
             let _ = writeln!(
                 text,
@@ -74,7 +79,9 @@ impl DupesTrace {
                 let _ = writeln!(
                     text,
                     "  {}:{}-{}",
-                    instance.file, instance.start_line, instance.end_line
+                    printable(&instance.file),
+                    instance.start_line,
+                    instance.end_line
                 );
             }
         }

@@ -6,6 +6,7 @@ use std::fmt::Write;
 use serde_json::Value;
 
 use super::human::plural;
+use super::printable;
 use super::sarif::{Place, Row, rule_description};
 use crate::gates::RustGateName;
 use crate::mutation::kill_matrix::proposal::{Proposal, Weight};
@@ -43,7 +44,8 @@ pub fn human_body(report: &Report) -> String {
     let _ = writeln!(
         out,
         "cargo fallow mutants: {} {}",
-        report.package, report.package_version
+        printable(&report.package),
+        printable(&report.package_version)
     );
     summary_lines(&mut out, report);
     for (status, title) in SECTIONS {
@@ -97,8 +99,9 @@ fn summary_lines(out: &mut String, report: &Report) {
         let base = diff.base.get(..12).unwrap_or(&diff.base);
         let _ = writeln!(
             out,
-            "changed code against {} ({base}): {} changed {}, {} {} outside the diff",
-            diff.reference,
+            "changed code against {} ({}): {} changed {}, {} {} outside the diff",
+            printable(&diff.reference),
+            printable(base),
             diff.changed_files,
             plural(diff.changed_files, "file", "files"),
             diff.mutants_outside,
@@ -143,7 +146,9 @@ fn summary_lines(out: &mut String, report: &Report) {
 fn kill_matrix_lines(out: &mut String, matrix: &KillMatrix) {
     let status = match matrix.status {
         MatrixStatus::Complete => "complete".to_owned(),
-        MatrixStatus::Incomplete => format!("incomplete: {}", matrix.reasons.join(", ")),
+        MatrixStatus::Incomplete => {
+            format!("incomplete: {}", printable(&matrix.reasons.join(", ")))
+        }
     };
     let unique = matrix
         .tests
@@ -162,10 +167,10 @@ fn kill_matrix_lines(out: &mut String, matrix: &KillMatrix) {
             out,
             "Inconclusive tests ({}): selected for an undecided mutant ({}), so none is a candidate and the proposal keeps each one with kills.",
             matrix.inconclusive.len(),
-            matrix.undecided.join(", ")
+            printable(&matrix.undecided.join(", "))
         );
         for test in &matrix.inconclusive {
-            let _ = writeln!(out, "  {test}");
+            let _ = writeln!(out, "  {}", printable(test));
         }
     }
     if !matrix.candidates.is_empty() {
@@ -181,7 +186,7 @@ fn kill_matrix_lines(out: &mut String, matrix: &KillMatrix) {
             );
         }
         for test in &matrix.candidates {
-            let _ = writeln!(out, "  {test}{}", own_note(matrix, test));
+            let _ = writeln!(out, "  {}{}", printable(test), own_note(matrix, test));
         }
     }
     if let Some(proposal) = &matrix.proposal {
@@ -197,7 +202,7 @@ pub fn replay_human(replay: &Replay) -> String {
             .report
             .get(key)
             .and_then(Value::as_str)
-            .unwrap_or("?")
+            .map_or_else(|| "?".to_owned(), printable)
     };
     let mut out = format!(
         "cargo fallow mutants: {} {}, the kill matrix of a saved report\n",
@@ -230,14 +235,18 @@ fn proposal_lines(out: &mut String, matrix: &KillMatrix, proposal: &Proposal) {
             let _ = writeln!(
                 out,
                 "  {}{}, covered by {}",
-                removal.test,
+                printable(&removal.test),
                 own_note(matrix, &removal.test),
-                removal.covered_by.join(", ")
+                printable(&removal.covered_by.join(", "))
             );
         }
     }
     for pin in &proposal.unmatched_pins {
-        let _ = writeln!(out, "`--keep {pin}` matches no test with kills");
+        let _ = writeln!(
+            out,
+            "`--keep {}` matches no test with kills",
+            printable(pin)
+        );
     }
 }
 
@@ -260,7 +269,7 @@ fn gap_lines(out: &mut String, report: &Report) {
             out,
             "the schema build changes the result of {} ({}), so {} ran as a rebuild",
             plural(report.baseline.regressions.len(), "a test", "these tests"),
-            report.baseline.regressions.join(", "),
+            printable(&report.baseline.regressions.join(", ")),
             plural(
                 report.schema.moved_to_rebuild,
                 "1 mutant",
@@ -273,7 +282,7 @@ fn gap_lines(out: &mut String, report: &Report) {
         let _ = writeln!(
             out,
             "these tests fail alone with no mutant, so they decide nothing: {}",
-            alone.join(", ")
+            printable(&alone.join(", "))
         );
     }
     if let Some(workspace) = &report.workspace_tests {
@@ -291,7 +300,7 @@ fn gap_lines(out: &mut String, report: &Report) {
             out,
             "the tests of these members that depend on this package did not run: {}. \
              Pass `--test-workspace` to run them",
-            dependents.join(", ")
+            printable(&dependents.join(", "))
         );
     }
 }
@@ -310,15 +319,20 @@ fn section(out: &mut String, rows: &[MutantRow], status: Status, title: &str) {
     for (file, mut rows) in by_file {
         // A file can have mutants of both tiers, and a person reads by position.
         rows.sort_by_key(|row| (row.line, row.column));
-        let _ = writeln!(out, "  {file}");
+        let _ = writeln!(out, "  {}", printable(file));
         for row in rows {
             let _ = write!(
                 out,
                 "    :{}:{} {} `{}` -> `{}` [{}]",
-                row.line, row.column, row.operator, row.original, row.replacement, row.id
+                row.line,
+                row.column,
+                row.operator,
+                printable(&row.original),
+                printable(&row.replacement),
+                row.id
             );
             if let Some(reason) = &row.reason {
-                let _ = write!(out, ": {reason}");
+                let _ = write!(out, ": {}", printable(reason));
             }
             out.push('\n');
         }
@@ -416,7 +430,13 @@ pub fn inspect_human(report: &InspectReport) -> String {
     let mutant = &report.mutant;
     let mut out = String::new();
     let _ = writeln!(out, "mutant {}", mutant.id);
-    let _ = writeln!(out, "  {}:{}:{}", mutant.file, mutant.line, mutant.column);
+    let _ = writeln!(
+        out,
+        "  {}:{}:{}",
+        printable(&mutant.file),
+        mutant.line,
+        mutant.column
+    );
     let _ = writeln!(out, "  operator: {}", mutant.operator);
     let tier = match mutant.tier {
         Tier::Schema => "schema",
@@ -436,7 +456,7 @@ pub fn inspect_human(report: &InspectReport) -> String {
 fn change_side(out: &mut String, sign: char, text: &str) {
     let total = text.lines().count();
     for line in text.lines().take(MAX_CHANGE_LINES) {
-        let _ = writeln!(out, "  {sign} {line}");
+        let _ = writeln!(out, "  {sign} {}", printable(line));
     }
     if total > MAX_CHANGE_LINES {
         let _ = writeln!(out, "  {sign} ... {} more lines", total - MAX_CHANGE_LINES);
@@ -454,7 +474,7 @@ fn coverage_lines(out: &mut String, report: &InspectReport) {
     match coverage.state {
         CoverageState::Covered => {
             for test in &coverage.tests {
-                let _ = writeln!(out, "  {test}");
+                let _ = writeln!(out, "  {}", printable(test));
             }
         }
         CoverageState::NotCovered => out.push_str("  No test executes these lines.\n"),
@@ -468,7 +488,7 @@ fn coverage_lines(out: &mut String, report: &InspectReport) {
     if !coverage.tests_without_data.is_empty() {
         out.push_str("\nTests with no coverage data (a run has each of them)\n");
         for test in &coverage.tests_without_data {
-            let _ = writeln!(out, "  {test}");
+            let _ = writeln!(out, "  {}", printable(test));
         }
     }
     out.push_str("\nDoctests have no coverage data. A run has them when no other test fails.\n");

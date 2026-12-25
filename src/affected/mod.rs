@@ -33,7 +33,7 @@ use crate::format::Format;
 use crate::gates::parse_edition;
 use crate::mutation::run::shell_word;
 use crate::parse::Edition;
-use crate::render;
+use crate::render::{self, printable};
 use crate::workspace::{LinkKind, Workspace};
 
 pub use map::TestId;
@@ -360,13 +360,13 @@ fn human_select(args: &SelectArgs, report: &SelectReport) -> String {
                 file.tests,
                 file.packages
                     .iter()
-                    .map(|name| format!("`{name}`"))
+                    .map(|name| format!("`{}`", printable(name)))
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
             Outcome::All => "every test".to_owned(),
         };
-        let _ = writeln!(text, "  {}: {what}", file.path);
+        let _ = writeln!(text, "  {}: {what}", printable(&file.path));
     }
     if report.all {
         text.push_str("selected: every test\n");
@@ -379,7 +379,7 @@ fn human_select(args: &SelectArgs, report: &SelectReport) -> String {
             report.unmapped
         );
     }
-    text.push_str(&run_line(args, &report.feature_flags));
+    text.push_str(&printable(&run_line(args, &report.feature_flags)));
     text
 }
 

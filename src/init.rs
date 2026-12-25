@@ -20,7 +20,7 @@ use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
-use crate::render::{self, Progress};
+use crate::render::{self, Progress, printable, printable_lines};
 use crate::report::TOOL_VERSION;
 use crate::section::pretty;
 use crate::workspace;
@@ -402,8 +402,8 @@ fn human(report: &InitReport, write: bool) -> String {
             "# The tables after `cargo fallow init --write`. A key that Cargo.toml has keeps its value."
         );
     }
-    text.push_str(&report.tables);
-    let baseline = &report.baseline;
+    text.push_str(&printable_lines(&report.tables));
+    let baseline = printable(&report.baseline);
     let _ = match (write, report.baseline_findings) {
         (_, Some(findings)) => writeln!(
             text,

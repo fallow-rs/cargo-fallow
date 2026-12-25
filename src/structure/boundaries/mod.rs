@@ -39,7 +39,7 @@ use crate::graph::{self, Graph};
 use crate::macro_modules;
 use crate::modules::{ModuleDecl, TargetRoot, Walk, walk};
 use crate::parse::{Edition, with_parsed};
-use crate::render::{Progress, warn};
+use crate::render::{Progress, printable, warn};
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
 use crate::structure::BoundariesArgs;
@@ -1649,7 +1649,10 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
         let _ = writeln!(
             text,
             "  {}: {} ({}:{})",
-            finding.rule, finding.message, finding.path, finding.line
+            printable(&finding.rule),
+            printable(&finding.message),
+            printable(&finding.path),
+            finding.line
         );
     }
     if summary.unresolved > 0 {

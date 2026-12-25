@@ -51,7 +51,7 @@ use crate::baseline::{Entry, Region};
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::RustGateName as Gate;
-use crate::render::Progress;
+use crate::render::{Progress, printable};
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
 use crate::structure::DupesArgs;
@@ -1346,12 +1346,19 @@ pub fn human_body(report: &Report<Summary, CloneGroup>) -> String {
             let _ = writeln!(
                 text,
                 "    {}:{}-{}",
-                instance.file, instance.start_line, instance.end_line
+                printable(&instance.file),
+                instance.start_line,
+                instance.end_line
             );
         }
     }
     for file in &report.summary.skipped_files {
-        let _ = writeln!(text, "  skipped {}: {}", file.path, file.reason);
+        let _ = writeln!(
+            text,
+            "  skipped {}: {}",
+            printable(&file.path),
+            printable(&file.reason)
+        );
     }
     text
 }

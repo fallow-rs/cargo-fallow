@@ -36,7 +36,7 @@ use crate::api::surface::{CrateApi, Entry, Surface};
 use crate::error::CliError;
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::RustGateName as Gate;
-use crate::render::Progress;
+use crate::render::{Progress, printable};
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
 use crate::structure::CommonArgs;
@@ -581,7 +581,7 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
         "cargo fallow api: {} {} against {} (merge base {short}): {} added, {} removed, {} changed\n",
         summary.crates,
         plural(summary.crates, "published library", "published libraries"),
-        summary.base,
+        printable(&summary.base),
         summary.added,
         summary.removed,
         summary.changed,
@@ -594,19 +594,21 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
         by_crate.entry(&finding.krate).or_default().push(finding);
     }
     for (name, findings) in by_crate {
-        let _ = writeln!(text, "  {name}:");
+        let _ = writeln!(text, "  {}:", printable(name));
         for finding in findings {
             let detail = match (&finding.before, &finding.after) {
-                (Some(before), Some(after)) => format!(": {before} -> {after}"),
-                (Some(before), None) => format!(": {before}"),
+                (Some(before), Some(after)) => {
+                    format!(": {} -> {}", printable(before), printable(after))
+                }
+                (Some(before), None) => format!(": {}", printable(before)),
                 _ => String::new(),
             };
             let _ = writeln!(
                 text,
                 "    {} {}{detail} ({}:{})",
                 finding.change.as_str(),
-                finding.path,
-                finding.file,
+                printable(&finding.path),
+                printable(&finding.file),
                 finding.line
             );
         }

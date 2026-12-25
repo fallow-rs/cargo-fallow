@@ -35,7 +35,7 @@ use serde::Serialize;
 use crate::error::CliError;
 use crate::finding::{self as shared, Category, Draft, Impact, Location};
 use crate::gates::RustGateName as Gate;
-use crate::render::Progress;
+use crate::render::{Progress, printable};
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
 use crate::structure::ComplexityArgs;
@@ -1015,9 +1015,9 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
         let _ = writeln!(
             text,
             "  {}:{} {} cyclomatic {}{} cognitive {}{crap} ({}, {} lines)",
-            finding.path,
+            printable(&finding.path),
             finding.line,
-            finding.name,
+            printable(&finding.name),
             finding.cyclomatic,
             standard_note(finding),
             finding.cognitive,
@@ -1026,7 +1026,12 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
         );
     }
     for file in &summary.skipped_files {
-        let _ = writeln!(text, "  skipped {}: {}", file.path, file.reason);
+        let _ = writeln!(
+            text,
+            "  skipped {}: {}",
+            printable(&file.path),
+            printable(&file.reason)
+        );
     }
     if let Some(without) = summary
         .functions_without_coverage
@@ -1039,7 +1044,7 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
         );
     }
     for path in summary.stale_files.iter().flatten() {
-        let _ = writeln!(text, "  stale coverage data: {path}");
+        let _ = writeln!(text, "  stale coverage data: {}", printable(path));
     }
     text
 }

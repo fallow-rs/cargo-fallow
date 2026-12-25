@@ -22,6 +22,7 @@ use crate::check::{self, report::CheckReport};
 use crate::diff::git;
 use crate::finding::{Finding, Severity};
 use crate::format::Format;
+use crate::render::printable;
 use crate::report::TOOL_VERSION;
 
 /// The name of the protocol between the gate script and the runtime. The
@@ -140,7 +141,7 @@ impl Outcome {
     fn notice(text: &str) -> Self {
         Self {
             block: false,
-            message: format!("{PREFIX}: {}\n", clean(text)),
+            message: format!("{PREFIX}: {}\n", printable(text)),
         }
     }
 }
@@ -476,7 +477,7 @@ fn block_message(root: &Path, report: &CheckReport) -> String {
     let _ = writeln!(
         text,
         "{PREFIX}: blocked by cargo-fallow {TOOL_VERSION} in {}",
-        clean(&root.display().to_string())
+        printable(&root.display().to_string())
     );
     let _ = writeln!(text, "{PREFIX}: failed gates: {}", failed.join(", "));
     if !listed.is_empty() {
@@ -495,9 +496,9 @@ fn block_message(root: &Path, report: &CheckReport) -> String {
             text,
             "  {}/{} {} {}",
             finding.check,
-            clean(&finding.rule),
-            clean(&place),
-            clean(&finding.message)
+            printable(&finding.rule),
+            printable(&place),
+            printable(&finding.message)
         );
     }
     if listed.len() > MAX_LISTED_FINDINGS {
@@ -507,27 +508,12 @@ fn block_message(root: &Path, report: &CheckReport) -> String {
             listed.len() - MAX_LISTED_FINDINGS
         );
     }
-    let _ = writeln!(text, "{PREFIX}: full report: {}", clean(&report_path));
+    let _ = writeln!(text, "{PREFIX}: full report: {}", printable(&report_path));
     let _ = writeln!(
         text,
         "{PREFIX}: fix the findings and try again. `cargo fallow explain <rule>` explains a rule, and `cargo fallow fix --dry-run --format json` lists the fixable actions."
     );
     text
-}
-
-/// Replaces each control character and each Unicode line or paragraph
-/// separator with a space, so that a name from the workspace cannot split a
-/// line or send a terminal escape sequence.
-pub fn clean(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -576,10 +562,5 @@ mod tests {
         let outcome = decide(&payload.to_string());
         assert!(!outcome.block);
         assert!(outcome.message.is_empty());
-    }
-
-    #[test]
-    fn clean_removes_control_characters() {
-        assert_eq!(clean("a\nb\u{1b}[31m\u{2028}c"), "a b [31m c");
     }
 }

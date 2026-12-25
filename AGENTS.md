@@ -31,7 +31,8 @@ cargo metadata -> workspace model -> gates -> report -> render
 
 - `src/lib.rs` holds the modules and the one public function, `run`.
 - `src/main.rs` is a thin binary that calls `run`.
-- `src/workspace.rs` reads `cargo metadata --no-deps` and builds the model.
+- `src/workspace.rs` runs `cargo metadata` and builds the model. It also runs
+  `cargo check` and `rustfmt` for `fix`, and `cargo tree` for `deps`.
 - `src/check/` holds the `check` command: the static checks in one run and
   the combined report.
 - `src/gates.rs` holds the name of each gate, and computes the parse gate.
@@ -40,7 +41,7 @@ cargo metadata -> workspace model -> gates -> report -> render
 - `src/health.rs` computes the health score of the Rust code.
 - `src/report.rs` holds the report versions.
 - `src/render/` writes the human and SARIF output of `deps`, `mutants` and the
-  parse gate.
+  parse gate, and the compact, markdown, GitHub and badge formats.
 - `src/error.rs` holds the CLI errors and their codes.
 - `src/parse.rs` holds the bounded parse. Each parse goes through this module.
 - `src/modules.rs` holds the module walk from `mod` declarations. The
@@ -56,11 +57,28 @@ cargo metadata -> workspace model -> gates -> report -> render
   the crates release together and the API can change in each release.
 - `src/structure/` holds the `boundaries`, `size`, `complexity` and `dupes`
   commands. `src/structure/mod.rs` lists its parts. Their configuration is
-  under `[workspace.metadata.fallow]`. `src/structure/git.rs` spawns `git` for
-  the size check, and only reads.
+  under `[workspace.metadata.fallow]`. `src/structure/git.rs` holds the git
+  reads of the size check.
 - `src/mutation/` holds the `mutants` command. `src/mutation/mod.rs` lists its
   parts. A mutated binary runs only through `process::run_to_files`, under a time
   limit and the memory guard.
+- `src/cli.rs` holds the command-line interface.
+- `src/diff.rs` is the git layer: the one way to run `git`, and only for a
+  read. `src/hooks/base.rs` has the one other `git` call, with its own index.
+- `src/files/` holds the `files` check: the `.rs` files that no target
+  compiles.
+- `src/fsio.rs` replaces a file through a temporary file in the same folder
+  and a rename.
+- `src/macro_modules.rs` reads the module files that a macro call declares:
+  `mod name;` in the tokens of the call, and `automod::dir!`.
+- `src/api/`, `src/fix/`, `src/init.rs`, `src/hooks/` and `src/agent/` each
+  hold the command with that name. `src/affected/` holds the `tests` command.
+- `src/scope.rs`, `src/baseline.rs` and `src/suppress.rs` remove findings from
+  a report: `--changed-since`, `--baseline` and the suppression comments.
+- `src/rules.rs` holds the severity of each rule, `src/explain.rs` its
+  meaning, and `src/schema.rs` the JSON Schema of each JSON document.
+- `src/hotspots/` holds the file scores, the hotspots, the snapshots and the
+  trend of `check`. `src/trace.rs` holds the shared parts of `--trace`.
 
 Internal parts are modules, not crates. Shared wire types come from
 `fallow-report-protocol`. Do not define a second copy of them here.

@@ -9,6 +9,7 @@ bin = "cargo-fallow"
 reason = "The cargo subcommand binary that the package installs"
 
 # fallow also has an `all` profile with `all-features = true`. This package
-# has no Cargo features, so that profile is the same as `default`.
+# has one Cargo feature, `precise`, and it is off by default. The `default`
+# profile audits the build without that feature.
 [[feature-profile]]
 name = "default"

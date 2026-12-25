@@ -1,5 +1,5 @@
-# M0 uses BTreeMap and Vec for sorted output. Use rustc_hash when a map is
-# first needed.
+# Use BTreeMap and Vec where the order of the output matters. For each other
+# map or set, use the rustc_hash types.
 disallowed-types = [
     { path = "std::collections::HashMap", reason = "Use rustc_hash::FxHashMap for better performance" },
     { path = "std::collections::HashSet", reason = "Use rustc_hash::FxHashSet for better performance" },
@@ -7,11 +7,15 @@ disallowed-types = [
 
 # Process spawning is allowed crate-wide in Cargo.toml, then denied again at
 # the crate root in src/lib.rs, the same pattern as the fallow analysis
-# crates. Three modules spawn a process, and each one carries a narrow expectation
-# at its one call site: the workspace loader in src/workspace.rs runs
-# `cargo metadata`, src/mutation/process.rs runs cargo and the memory tools, and
-# src/structure/git.rs runs `git` to read the changed files. fallow also bans `glob::glob`. This crate does not depend
-# on the glob crate, so that entry does not apply.
+# crates. Four modules spawn a process, with an expectation at each call site:
+# - src/workspace.rs runs `cargo metadata`, `cargo check`, `cargo tree` and
+#   `rustfmt`.
+# - src/diff.rs runs `git`.
+# - src/hooks/base.rs runs `git` with its own index file.
+# - src/mutation/process.rs starts the builds, tests and tools of `mutants`
+#   and `tests map`, and the worker of `visibility --precise`.
+# fallow also bans `glob::glob`. This crate does not depend on the glob crate,
+# so that entry does not apply.
 #
 # `MetadataCommand::exec` is in the list because it spawns `cargo` inside the
 # cargo_metadata crate, where the `Command::new` entry cannot see it.
@@ -20,7 +24,7 @@ disallowed-methods = [
     # `parse::parse_source`, so deep nesting cannot overflow the stack. This
     # entry is the Rust form of scripts/check-parse-sites.mjs in fallow.
     { path = "ra_ap_syntax::SourceFile::parse", reason = "Parse workspace source only through parse::parse_source, which limits the nesting and bounds the stack" },
-    { path = "std::process::Command::new", reason = "Only the workspace loader and the mutation runner spawn a process; the deny is scoped by a crate-root attribute" },
+    { path = "std::process::Command::new", reason = "Only src/workspace.rs, src/diff.rs, src/hooks/base.rs and src/mutation/process.rs spawn a process; the deny is scoped by a crate-root attribute" },
     { path = "cargo_metadata::MetadataCommand::exec", reason = "Only the workspace loader spawns `cargo metadata`; the deny is scoped by a crate-root attribute" },
 ]
 

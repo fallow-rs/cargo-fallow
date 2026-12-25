@@ -191,24 +191,15 @@ pub struct Draft<'a> {
     pub impact: Impact,
 }
 
-/// The rule ids that had a snake_case form before, with that form.
-const SNAKE_CASE_RULES: [(&str, &str); 3] = [
-    ("dead-public", "dead_public"),
-    ("unnecessary-public", "unnecessary_public"),
-    (
-        "unnecessary-restricted-visibility",
-        "unnecessary_restricted_visibility",
-    ),
-];
-
 /// The rule name in the hash of a finding id. A rule that had a snake_case
 /// id keeps that form in the hash, so that the ids in a saved baseline still
 /// match.
 pub fn id_rule(rule: &str) -> &str {
-    SNAKE_CASE_RULES
+    crate::registry::RULES
         .iter()
-        .find(|(kebab, _)| *kebab == rule)
-        .map_or(rule, |(_, snake)| snake)
+        .find(|row| row.id == rule)
+        .and_then(|row| row.legacy_id)
+        .unwrap_or(rule)
 }
 
 impl Finding {

@@ -28,7 +28,7 @@ use crate::health::{
 };
 use crate::render::{self, Progress};
 use crate::scope::Scope;
-use crate::section::{Facts, Section};
+use crate::section::{Detail, Facts, Section};
 use crate::structure::complexity::Function;
 use crate::structure::config::{self, matches_prefix};
 use crate::structure::source::{self, Loaded, Needs};
@@ -811,9 +811,15 @@ fn source_checks(
             threshold: enforced,
         };
         part.dupes = Some(dupes::section(&loaded, dupes, gates, scope, progress)?);
-        part.metrics.duplication_percentage = part.dupes.as_ref().and_then(|section| {
-            section.json["summary"]["stats"]["duplication_percentage"].as_f64()
-        });
+        part.metrics.duplication_percentage =
+            part.dupes
+                .as_ref()
+                .and_then(|section| match section.facts.detail {
+                    Detail::Dupes {
+                        duplication_percentage,
+                    } => Some(duplication_percentage),
+                    _ => None,
+                });
     }
     Ok(part)
 }

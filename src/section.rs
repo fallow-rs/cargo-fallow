@@ -30,6 +30,11 @@ pub enum Detail {
         /// The CRAP limit when the run has coverage data.
         crap_limit: Option<f64>,
     },
+    /// The extra facts of `dupes`.
+    Dupes {
+        /// The duplicated lines as a percentage of all lines.
+        duplication_percentage: f64,
+    },
 }
 
 /// The facts of a check that code outside the check reads.

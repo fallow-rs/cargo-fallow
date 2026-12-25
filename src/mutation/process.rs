@@ -249,7 +249,7 @@ fn parse_commands(text: &str) -> Vec<CommandRow> {
 /// The processes with a command line that starts in `folder`, through `pgrep`.
 /// `pgrep` reads less data than `ps` with the command lines. `None` when the search
 /// fails, so the caller reads the whole table.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn processes_from(folder: &Path) -> Option<Vec<u32>> {
     processes_from_pattern(&folder_pattern(folder))
 }

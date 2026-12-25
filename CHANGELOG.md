@@ -11,6 +11,162 @@ it.
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-25
+
+### Added
+
+- The JSON report of `cargo fallow visibility` lists in `graph.gaps` the code
+  that the command cannot read. `summary.held` counts the candidates that this
+  code can use.
+
+- `cargo fallow tests map` records its feature flags in the map. `tests select`
+  gives them in `feature_flags` of the JSON output and in the `run:` line. A map
+  of an older version still loads.
+
+### Changed
+
+- `--save-baseline`, `--save-snapshot <PATH>`, `cargo fallow init` and
+  `cargo fallow hooks install` write a regular file through a temporary file
+  and a rename. A stop during the write leaves the old file. The folder must
+  permit a temporary file and a rename. On Unix, a read-only file is replaced
+  when its folder permits the rename.
+- The report of a blocked commit gets the mode of a plain create. Before, it
+  got the mode `0600`.
+
+- `cargo fallow visibility --trace` writes `graph-gap` in place of
+  `opaque-include` in `holds`.
+
+- `cargo fallow files` reads more packages. A macro with no `#[macro_export]` that
+  declares a module with a name from its input now skips only its own package. An
+  `include!` of the `OUT_DIR` folder skips no package, also with macro input. So the
+  command can report files that it did not read before.
+
+### Fixed
+
+- `cargo fallow visibility` no longer reports a field that only a struct base
+  needs, as in `vec![Config { size: 1, ..Default::default() }]`. This also holds
+  for a documentation example and for the output of a proc-macro. Before,
+  `cargo fallow fix` stopped with an error or broke the documentation test.
+
+- `cargo fallow tests map` now keeps the compiler flags of the project.
+  Before, the map build set `RUSTFLAGS`, so Cargo did not read a `rustflags`
+  key of a Cargo config file. A project that needs such a key, for example
+  for `--cfg tokio_unstable`, did not build its map. With
+  `CARGO_ENCODED_RUSTFLAGS` in the environment, the map had no data. The
+  `cargo-fallow` binary is now the compiler wrapper of the map build. A
+  wrapper from `RUSTC_WRAPPER` or `build.rustc-wrapper` still runs.
+
+- `cargo fallow visibility` no longer reports an item that a glob import brings in
+  for one platform, when the module has an item with the same name for another
+  platform. For example, `#[cfg(windows)] use sys::*;` with
+  `#[cfg(not(windows))] mod net;` gave a finding for `sys::net`.
+
+- The agent gate no longer starts a check for an expansion after a common
+  built-in git subcommand such as `diff`, `log`, `show` or `status`, for
+  example `git diff "$BASE"` or `git log $x`. Before, the gate blocked such
+  commands while the changed files had a finding. An expansion still starts
+  the check in the subcommand position (`git $SUB`), after a value option
+  (`git -C "$DIR" status`) or after another subcommand.
+- The agent gate checks `git commit -m "$MSG"` as a commit. Before, it also
+  compared with the upstream branch, as for a push.
+- `cargo fallow hooks install --target git` prints a hook manager command
+  that names the manifest when the workspace is in a subfolder of the
+  repository. Before, that command checked nothing there.
+
+- `cargo fallow visibility` now reads a `use` in the tokens of a macro call as an
+  import, as in `cfg_if! { if #[cfg(unix)] { pub(crate) use unix::*; } }`. It no
+  longer reports an item that the code reaches only through such an import.
+- `cargo fallow visibility` now resolves an external path in the body of an
+  exported `macro_rules!` macro in each crate that can call the macro. It no
+  longer reports an item that only such a path names.
+- `cargo fallow boundaries` follows the same imports. An item rule or a glob
+  re-export rule can thus report a use that it did not find before.
+
+- `cargo fallow agent install` and `cargo fallow hooks install` keep the file
+  mode of `AGENTS.md`, `.claude/settings.json` and `.codex/hooks.json`.
+  Before, each of these files got the mode `0600`.
+- `cargo fallow agent install` writes a new `SKILL.md` without the executable
+  bit.
+
+- `cargo fallow visibility` puts an item in `undecided` when a file that does
+  not parse can use it. Before, the item got a finding.
+- `cargo fallow visibility` puts an item in `undecided` when the code behind a
+  macro such as `tonic::include_proto!` can use it. Before, the item got a
+  finding.
+- `cargo fallow deps` skips the package that declares a file that does not
+  parse. Before, it skipped the package whose folder holds the file. It also
+  skips a package when an `include!` file, a macro or a function declares it.
+
+- `cargo fallow mutants` now refuses a `--work-dir` inside the workspace, and a
+  temporary folder (`TMPDIR`) inside the workspace. Before, the copy of the
+  workspace held itself, and the run failed with `File name too long`. A path
+  under the `target` folder is valid.
+- `cargo fallow mutants` now resolves a `..` after a missing folder in the path of
+  `--target-cache`. Before, it could accept a path under the `target` folder of the
+  workspace, and it could refuse a valid path.
+- `cargo fallow mutants` now builds a new coverage map and starts a new journal
+  after a change of the config in the Cargo home, of a `CARGO_BUILD_*`,
+  `CARGO_PROFILE_*` or `CARGO_TARGET_*` variable, of `RUSTDOCFLAGS` or of
+  `NEXTEST_PROFILE`. Before, it used the map and the results of the old setting.
+- The first build of `cargo fallow mutants` now has a time limit of 1 hour, as
+  each other build. Before, the command stopped after 10 minutes, and the error
+  said that the package does not build.
+
+- `cargo fallow fix` leaves a file that another process changed during the run.
+  Before, the command wrote its own text or the old text over that change, with no
+  message. After a failed check, it now names the file and exits 2.
+- A checkout with CRLF line ends no longer makes a generated script or skill an
+  edited file. `cargo fallow hooks install` and `cargo fallow agent install`
+  write it again with LF line ends, without `--force`.
+- The filter of the agent gate script reads only the shell command. Before, the
+  session folder counted too, so `echo $HOME` in a folder below `github` started
+  `cargo-fallow`. Run `cargo fallow hooks install --target agent` again to get
+  the new script.
+
+- `cargo fallow files` no longer reports a `.rs` template because
+  `include_str!` reads a text file in the same folder.
+- The advice of `feature-unification-drift` no longer gives a registry
+  version. It now names the features to add to the entry, which is also right
+  for a path crate and for a git crate.
+- `cargo fallow visibility --precise` keeps `test_only: true` from the fast
+  check instead of dropping it. Before, the JSON report gave its action
+  `auto_fixable: true`.
+- A usage error with `--format github-annotations` or `--format github-summary`
+  now writes its `::error` command or its summary to stdout.
+- A report shows the `baseline` key of `[workspace.metadata.fallow]` as
+  written. Before, it showed an absolute path.
+- The job summary of the GitHub Action escapes markdown and HTML in the
+  message and in the path of a finding.
+- The action of a `misplaced-dependency` finding gives the right reason when a
+  feature of the package names the dependency. Before, it said that a feature
+  cannot name a dev-dependency, but Cargo accepts that.
+
+- `cargo fallow mutants --in-diff` finds the changed lines of a file with a
+  space in its path. Before, it listed no mutant for such a file.
+- The `run:` line of `cargo fallow tests select` repeats `--map` and
+  `--manifest-path`. Before, the printed command stopped or read another map.
+- The git calls of `cargo fallow tests` ignore the git variables that a hook
+  sets, such as `GIT_DIR` and `GIT_INDEX_FILE`. Before, `tests select` in a hook
+  of a linked worktree could select each test.
+- The memory guard of `cargo fallow mutants` no longer leaves a process stopped
+  when the resume comes at the same time as the stop, or when the run ends
+  directly after the stop.
+
+- `cargo fallow files` no longer reports a file that a macro of another file
+  declares, as in `macro_rules! modules { () => { mod imp; } }`.
+- `cargo fallow files` no longer reports a file that another package compiles
+  through a symbolic link.
+- `cargo fallow files` no longer reports a file that the code of a doc comment
+  includes.
+- `cargo fallow files` parses the file of an `include!` call with the edition of its
+  crate. Before, it skipped a package of an older edition when the file has a name
+  that is a keyword in edition 2024, for example `gen`.
+
+### Security
+
+- The GitLab CI template now runs `cargo install` without `GITLAB_TOKEN` in
+  its environment.
+
 ## [0.7.2] - 2026-12-24
 
 ### Changed

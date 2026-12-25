@@ -10,7 +10,7 @@ This skill runs `docs/release-procedure.md` from the first check to the
 Marketplace check. The procedure is canonical. When this skill and the
 procedure disagree, follow the procedure and update this skill.
 
-release-contract: d8d46ac3720e064ddee82769a8ff0906dc798b1006503cc467387e0e8dab1ca7
+release-contract: de9b211f611078a05f51db5d9a798e5421c8a2bcf5c2b8c4f41861b514c97a1f
 
 `.github/scripts/release-skill.test.mjs` fails when a contract file changes
 and this pin stays the same. Read the change, update the steps below, then
@@ -38,7 +38,8 @@ ls changelog.d/*.md | grep -v README.md
 ```
 
 The status must be empty, and the CI check must pass. The check starts a
-`Corpus` run on `main`, because a weekly run does not count. Step 8 of the
+`Corpus` run and a full `CI` run on `main`, because a weekly run does not
+count and a push run of `CI` has only two jobs. Step 8 of the
 procedure gives the fix for each cause of a failed `Corpus` run. The last command
 lists the fragments of the release. At least one fragment must exist, except
 in a resume: `Cargo.toml` already has the new version, `CHANGELOG.md` has its

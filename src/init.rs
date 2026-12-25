@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 use clap::{Args, ValueEnum};
 use fallow_report_protocol::exit_code::EXIT_OK;
 use serde::Serialize;
-use serde_json::Value;
 use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::cli::Format;
@@ -122,9 +121,7 @@ pub fn run(args: &InitArgs) -> Result<u8, CliError> {
     let scratch = temp_dir()?;
     let probe = scratch.path().join("probe.json");
     let first = run_check(args, &probe)?;
-    let json = serde_json::to_value(&first)
-        .map_err(|err| CliError::output(&std::io::Error::other(err)))?;
-    let limits = limits(&json);
+    let limits = limits(&first);
     let merged = merge(root, &limits)?;
     let tables = fallow_tables(&merged.doc);
     let mut findings = None;
@@ -167,23 +164,36 @@ pub fn run(args: &InitArgs) -> Result<u8, CliError> {
 
 /// The limits at the current maximum of the `check` report, never under the
 /// defaults.
-fn limits(report: &Value) -> Limits {
-    let sections = &report["sections"];
-    let max_of = |key: &str| {
-        sections["complexity"]["findings"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|finding| finding[key].as_u64())
-            .max()
-            .and_then(|max| u32::try_from(max).ok())
+fn limits(report: &crate::check::report::CheckReport) -> Limits {
+    let (cyclomatic, cognitive) = match report
+        .facts(crate::check::CheckName::Complexity)
+        .map(|facts| &facts.detail)
+    {
+        Some(crate::section::Detail::Complexity {
+            worst_cyclomatic,
+            worst_cognitive,
+            ..
+        }) => (*worst_cyclomatic, *worst_cognitive),
+        _ => (None, None),
     };
-    let percentage = sections["dupes"]["summary"]["stats"]["duplication_percentage"]
-        .as_f64()
-        .unwrap_or(0.0);
+    let percentage = match report
+        .facts(crate::check::CheckName::Dupes)
+        .map(|facts| &facts.detail)
+    {
+        Some(crate::section::Detail::Dupes {
+            duplication_percentage,
+        }) => *duplication_percentage,
+        _ => 0.0,
+    };
+    limits_of(cyclomatic, cognitive, percentage)
+}
+
+/// The limits for the worst complexity counts and the duplication percentage,
+/// never under the defaults.
+fn limits_of(cyclomatic: Option<u32>, cognitive: Option<u32>, percentage: f64) -> Limits {
     Limits {
-        max_cyclomatic: max_of("cyclomatic").unwrap_or(0).max(DEFAULT_CYCLOMATIC),
-        max_cognitive: max_of("cognitive").unwrap_or(0).max(DEFAULT_COGNITIVE),
+        max_cyclomatic: cyclomatic.unwrap_or(0).max(DEFAULT_CYCLOMATIC),
+        max_cognitive: cognitive.unwrap_or(0).max(DEFAULT_COGNITIVE),
         // One decimal up, so the current percentage passes.
         threshold: (percentage * 10.0).ceil() / 10.0,
     }
@@ -473,16 +483,10 @@ mod tests {
 
     #[test]
     fn limits_take_the_maximum_and_keep_the_defaults() {
-        let report = serde_json::json!({
-            "sections": {
-                "complexity": { "findings": [{ "cyclomatic": 31, "cognitive": 9 }] },
-                "size": { "summary": { "large_files": [{ "lines": 2400 }] } },
-                "dupes": { "summary": { "stats": { "duplication_percentage": 3.42 } } },
-            }
-        });
-        assert_eq!(limits(&report), LIMITS);
-        let empty = limits(&serde_json::json!({}));
+        assert_eq!(limits_of(Some(31), Some(9), 3.42), LIMITS);
+        let empty = limits_of(None, None, 0.0);
         assert_eq!(empty.max_cyclomatic, DEFAULT_CYCLOMATIC);
+        assert_eq!(empty.max_cognitive, DEFAULT_COGNITIVE);
         assert!(empty.threshold.abs() < f64::EPSILON);
     }
 

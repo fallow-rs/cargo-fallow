@@ -474,6 +474,7 @@ impl VisibilityReport {
             json: crate::section::to_value(self)?,
             sarif: self.sarif(),
             findings: self.shared_findings(),
+            facts: crate::section::Facts::new(self.kind, self.total_issues),
             gates: self.gate_outcomes.clone(),
         })
     }

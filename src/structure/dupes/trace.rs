@@ -3,7 +3,6 @@
 use std::fmt::Write as _;
 
 use serde::Serialize;
-use serde_json::Value;
 
 use super::CloneGroup;
 use crate::error::{CliError, ErrorCode};
@@ -28,17 +27,15 @@ pub struct DupesTrace {
     pub fingerprint: String,
     /// The clone group with the fingerprint, as in the `findings` of a
     /// `dupes` report.
-    #[schemars(with = "Vec<CloneGroup>")]
-    pub clone_groups: Vec<Value>,
+    pub clone_groups: Vec<CloneGroup>,
 }
 
-/// The trace of `fingerprint` in the JSON of a `dupes` report with no scope.
-pub fn trace(report: &Value, fingerprint: &str) -> Result<DupesTrace, CliError> {
-    let clone_groups: Vec<Value> = report["findings"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|group| group["fingerprint"] == fingerprint)
+/// The trace of `fingerprint` in the clone groups of a `dupes` report with no
+/// scope.
+pub fn trace(groups: &[CloneGroup], fingerprint: &str) -> Result<DupesTrace, CliError> {
+    let clone_groups: Vec<CloneGroup> = groups
+        .iter()
+        .filter(|group| group.fingerprint == fingerprint)
         .cloned()
         .collect();
     if clone_groups.is_empty() {
@@ -71,15 +68,13 @@ impl DupesTrace {
             let _ = writeln!(
                 text,
                 "\n{} lines, {} tokens:",
-                group["line_count"], group["token_count"]
+                group.line_count, group.token_count
             );
-            for instance in group["instances"].as_array().into_iter().flatten() {
+            for instance in &group.instances {
                 let _ = writeln!(
                     text,
                     "  {}:{}-{}",
-                    instance["file"].as_str().unwrap_or_default(),
-                    instance["start_line"],
-                    instance["end_line"]
+                    instance.file, instance.start_line, instance.end_line
                 );
             }
         }

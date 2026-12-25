@@ -38,7 +38,7 @@ use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity
 use crate::gates::RustGateName as Gate;
 use crate::render::Progress;
 use crate::scope::Scope;
-use crate::section::{Section, to_value};
+use crate::section::{Facts, Section, to_value};
 use crate::structure::CommonArgs;
 use crate::structure::report::{Action, Report, count_gate, gates_text, plural, shared_actions};
 use crate::structure::sarif;
@@ -290,6 +290,7 @@ fn section(
         json: to_value(&report)?,
         sarif: sarif_log(&findings, &report),
         findings,
+        facts: Facts::new(report.kind, report.total_issues),
         gates: report.gate_outcomes,
     })
 }

@@ -19,6 +19,68 @@ use crate::gates::RustGateName;
 use crate::render;
 use crate::suppress::{STALE_RULE, Stale};
 
+/// The facts of a check that only that check has.
+#[derive(Debug, Clone, Default)]
+pub enum Detail {
+    /// A check with no extra facts.
+    #[default]
+    None,
+    /// The extra facts of `complexity`.
+    Complexity {
+        /// The CRAP limit when the run has coverage data.
+        crap_limit: Option<f64>,
+        /// The highest cyclomatic complexity among the findings.
+        worst_cyclomatic: Option<u32>,
+        /// The highest cognitive complexity among the findings.
+        worst_cognitive: Option<u32>,
+    },
+    /// The extra facts of `dupes`.
+    Dupes {
+        /// The duplicated lines as a percentage of all lines.
+        duplication_percentage: f64,
+    },
+    /// The extra facts of `mutants`.
+    Mutants {
+        /// The mutation score, or `None` when no mutant decided the score.
+        score: Option<f64>,
+        /// The killed mutants.
+        killed: usize,
+        /// The surviving mutants.
+        survived: usize,
+        /// The mutants with no coverage.
+        no_coverage: usize,
+        /// The mutants that timed out.
+        timeout: usize,
+        /// The mutants that did not run.
+        pending: usize,
+    },
+}
+
+/// The facts of a check that code outside the check reads.
+#[derive(Debug, Clone, Default)]
+pub struct Facts {
+    /// The `kind` of the JSON report. `parse` for the parse gate.
+    pub kind: &'static str,
+    /// The `total_issues` of the JSON report.
+    pub total_issues: usize,
+    /// The packages that the check did not judge.
+    pub skipped_packages: Vec<String>,
+    /// The facts that belong to one check.
+    pub detail: Detail,
+}
+
+impl Facts {
+    /// The facts that each check has.
+    pub const fn new(kind: &'static str, total_issues: usize) -> Self {
+        Self {
+            kind,
+            total_issues,
+            skipped_packages: Vec::new(),
+            detail: Detail::None,
+        }
+    }
+}
+
 /// The output of one check.
 #[derive(Debug, Clone)]
 pub struct Section {
@@ -30,6 +92,8 @@ pub struct Section {
     pub sarif: Value,
     /// The findings in the shared shape.
     pub findings: Vec<Finding>,
+    /// The facts of the check.
+    pub facts: Facts,
     /// The gate outcomes of the check.
     pub gates: BTreeMap<RustGateName, GateOutcome>,
 }
@@ -54,17 +118,17 @@ impl Section {
             )),
             Format::GithubSummary => Ok(render::github::summary(
                 &render::github::Summary {
-                    kind: self.json["kind"].as_str().unwrap_or("check"),
-                    total_issues: self.findings_count(),
+                    kind: self.facts.kind,
+                    total_issues: self.facts.total_issues,
                     exit_code: self.exit_code(),
-                    mutants_line: render::github::mutants_line(&self.json),
+                    mutants_line: render::github::mutants_line(&self.facts.detail),
                     gates: &self.gates,
                     sarif: &self.sarif,
                 },
                 render::github::path_prefix(),
             )),
             Format::Markdown => {
-                let command = self.json["kind"].as_str().unwrap_or("check");
+                let command = self.facts.kind;
                 Ok(render::markdown::render(&render::markdown::Document {
                     command,
                     notes: Vec::new(),
@@ -97,14 +161,6 @@ impl Section {
         } else {
             EXIT_OK
         }
-    }
-
-    /// The `total_issues` of the JSON report, or the number of findings.
-    fn findings_count(&self) -> usize {
-        self.json["total_issues"]
-            .as_u64()
-            .and_then(|count| usize::try_from(count).ok())
-            .unwrap_or(self.findings.len())
     }
 }
 
@@ -208,6 +264,7 @@ mod tests {
             json: Value::Null,
             sarif: Value::Null,
             findings: Vec::new(),
+            facts: Facts::default(),
             gates: gates
                 .iter()
                 .map(|(name, status, enforced)| (*name, GateOutcome::new(*status, *enforced)))

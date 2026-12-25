@@ -169,7 +169,7 @@ impl CheckReport {
                 gate_outcomes.insert(*gate, outcome.clone());
             }
             findings.extend(section.findings.iter().cloned());
-            if !section.json.is_null() {
+            if *name != CheckName::Parse {
                 sections.insert(name.as_str().to_owned(), section.json.clone());
             }
         }
@@ -232,6 +232,14 @@ impl CheckReport {
     /// True when an enforced gate of a check failed.
     pub fn fails_run(&self) -> bool {
         self.gate_outcomes.values().any(GateOutcome::fails_run)
+    }
+
+    /// The facts of the section for `check`, or `None` when `check` did not run.
+    pub fn facts(&self, check: CheckName) -> Option<&crate::section::Facts> {
+        self.parts
+            .iter()
+            .find(|(name, _)| *name == check)
+            .map(|(_, section)| &section.facts)
     }
 
     /// Writes the report to stdout and returns the exit code.

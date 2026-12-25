@@ -307,3 +307,30 @@ fn sarif_names_the_stale_suppression_rule() {
         "{sarif}"
     );
 }
+
+#[test]
+fn comment_in_a_skipped_package_is_not_stale() {
+    let dir = workspace(
+        "",
+        &[
+            ("core/src/lib.rs", "pub fn used() {}\n"),
+            ("app/src/extra.rs", "// fallow-ignore-file unused-file\n"),
+        ],
+    );
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\n# fallow-ignore-next-line unused-dependency\ncore-lib = { path = \"../core\" }\n";
+    write(dir.path(), "app/Cargo.toml", manifest);
+    write(dir.path(), "app/src/main.rs", "fn main( {\n");
+
+    let (deps, _) = run(&dir, &["deps"]);
+    assert_eq!(deps["skipped"][0]["package"], "app", "{deps}");
+    assert_eq!(deps["suppressed"], 0, "{deps}");
+    assert!(deps.get("stale_suppressions").is_none(), "{deps}");
+
+    let (files, _) = run(&dir, &["files"]);
+    assert_eq!(
+        files["summary"]["skipped_packages"][0]["package"], "app",
+        "{files}"
+    );
+    assert_eq!(files["suppressed"], 0, "{files}");
+    assert!(files.get("stale_suppressions").is_none(), "{files}");
+}

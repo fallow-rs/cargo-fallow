@@ -44,7 +44,7 @@ use crate::modules::{SkippedFile, TargetRoot, Walk, normalize, walk};
 use crate::parse::{Edition, with_parsed};
 use crate::render::{Progress, printable};
 use crate::scope::Scope;
-use crate::section::{Section, to_value};
+use crate::section::{Facts, Section, to_value};
 use crate::structure::CommonArgs;
 use crate::structure::config::{self, matches_prefix};
 use crate::structure::report::{Action, Report, count_gate, gates_text, plural, shared_actions};
@@ -242,6 +242,15 @@ pub fn section(
         json: to_value(&report)?,
         sarif: sarif::log(&rules, &findings, &report.gate_outcomes),
         findings,
+        facts: Facts {
+            skipped_packages: report
+                .summary
+                .skipped_packages
+                .iter()
+                .map(|entry| entry.package.clone())
+                .collect(),
+            ..Facts::new(report.kind, report.total_issues)
+        },
         gates: report.gate_outcomes,
     })
 }

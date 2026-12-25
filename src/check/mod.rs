@@ -28,7 +28,7 @@ use crate::health::{
 };
 use crate::render::{self, Progress};
 use crate::scope::Scope;
-use crate::section::Section;
+use crate::section::{Detail, Facts, Section};
 use crate::structure::complexity::Function;
 use crate::structure::config::{self, matches_prefix};
 use crate::structure::source::{self, Loaded, Needs};
@@ -255,7 +255,7 @@ enum Boundaries {
     /// module graph.
     Text(Box<boundaries::Settings>, boundaries::TextPart),
     /// The whole section.
-    Done(Section),
+    Done(Box<Section>),
 }
 
 impl Boundaries {
@@ -278,7 +278,7 @@ impl Boundaries {
                     });
                 boundaries::finish(&settings, text, graph, inputs.enforced, inputs.scope)
             }
-            Self::Done(section) => Ok(section),
+            Self::Done(section) => Ok(*section),
         }
     }
 }
@@ -304,7 +304,8 @@ fn boundary_thread(
         let text = boundaries::text_part(workspace, &settings, progress)?;
         Ok(Boundaries::Text(Box::new(settings), text))
     } else {
-        boundaries::section(workspace, enforced, scope, progress).map(Boundaries::Done)
+        boundaries::section(workspace, enforced, scope, progress)
+            .map(|section| Boundaries::Done(Box::new(section)))
     }
 }
 
@@ -811,8 +812,14 @@ fn source_checks(
             threshold: enforced,
         };
         part.dupes = Some(dupes::section(&loaded, dupes, gates, scope, progress)?);
-        part.metrics.duplication_percentage = part.dupes.as_ref().and_then(|section| {
-            section.json["summary"]["stats"]["duplication_percentage"].as_f64()
+        part.metrics.duplication_percentage = part.dupes.as_ref().and_then(|section| match section
+            .facts
+            .detail
+        {
+            Detail::Dupes {
+                duplication_percentage,
+            } => Some(duplication_percentage),
+            _ => None,
         });
     }
     Ok(part)
@@ -864,7 +871,7 @@ fn parse_section(workspace: &Workspace, enforced: bool) -> Section {
         ));
     }
     let gates = outcomes;
-    let findings = gates
+    let findings: Vec<Finding> = gates
         .get(&RustGateName::ParseError)
         .map_or_default(|outcome| {
             outcome
@@ -894,11 +901,13 @@ fn parse_section(workspace: &Workspace, enforced: bool) -> Section {
                 })
                 .collect()
         });
+    let facts = Facts::new("parse", findings.len());
     Section {
         human: render::parse_human(&gates),
         json: serde_json::Value::Null,
         sarif: render::parse_sarif(&gates),
         findings,
+        facts,
         gates,
     }
 }

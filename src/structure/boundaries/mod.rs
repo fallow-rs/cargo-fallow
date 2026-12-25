@@ -42,7 +42,7 @@ use crate::parse::{Edition, with_parsed};
 use crate::render::{Progress, warn};
 use crate::rules::Level;
 use crate::scope::Scope;
-use crate::section::{Section, to_value};
+use crate::section::{Facts, Section, to_value};
 use crate::structure::BoundariesArgs;
 mod sources;
 
@@ -376,6 +376,7 @@ pub fn finish(
         json: to_value(&report)?,
         sarif,
         findings,
+        facts: Facts::new(report.kind, report.total_issues),
         gates: report.gate_outcomes,
     })
 }

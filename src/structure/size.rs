@@ -23,7 +23,7 @@ use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity
 use crate::gates::RustGateName as Gate;
 use crate::render::Progress;
 use crate::scope::Scope;
-use crate::section::{Section, to_value};
+use crate::section::{Facts, Section, to_value};
 use crate::structure::SizeArgs;
 use crate::structure::config::{self, matches_prefix};
 use crate::structure::git::{self, Change, Changes};
@@ -294,6 +294,7 @@ pub fn section(inputs: &Inputs<'_>) -> Result<Section, CliError> {
         json: to_value(&report)?,
         sarif: sarif_log(&report, &findings),
         findings,
+        facts: Facts::new(report.kind, report.total_issues),
         gates: report.gate_outcomes,
     })
 }

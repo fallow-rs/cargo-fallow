@@ -37,7 +37,7 @@ use crate::finding::{self as shared, Category, Draft, Impact, Location};
 use crate::gates::RustGateName as Gate;
 use crate::render::Progress;
 use crate::scope::Scope;
-use crate::section::{Section, to_value};
+use crate::section::{Detail, Facts, Section, to_value};
 use crate::structure::ComplexityArgs;
 use crate::structure::config::{self, CyclomaticPolicy, matches_prefix};
 use crate::structure::crap::{self, Coverage, CoverageSource, CrapFields, Score};
@@ -707,11 +707,29 @@ pub fn section(
     report
         .gate_outcomes
         .insert(Gate::HealthFindings, count_gate(counted, enforced));
+    let worst_cyclomatic = report
+        .findings
+        .iter()
+        .map(|finding| finding.cyclomatic)
+        .max();
+    let worst_cognitive = report
+        .findings
+        .iter()
+        .map(|finding| finding.cognitive)
+        .max();
     Ok(Section {
         human: human(&report),
         json: to_value(&report)?,
         sarif: sarif_log(&findings, &report),
         findings,
+        facts: Facts {
+            detail: Detail::Complexity {
+                crap_limit: report.summary.max_crap,
+                worst_cyclomatic,
+                worst_cognitive,
+            },
+            ..Facts::new(report.kind, report.total_issues)
+        },
         gates: report.gate_outcomes,
     })
 }

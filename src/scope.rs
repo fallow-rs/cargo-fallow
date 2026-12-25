@@ -19,7 +19,7 @@ use crate::finding::Finding;
 use crate::gates::RustGateName;
 use crate::render;
 use crate::rules::{Level, Rules};
-use crate::section::{Section, to_value};
+use crate::section::{Detail, Section, to_value};
 use crate::suppress::Registry;
 use crate::workspace::Workspace;
 
@@ -355,10 +355,7 @@ impl Scope {
     /// each comment of the check that hid no finding. A scoped run judges only
     /// the comments in the files of its scope.
     pub fn attach_suppressions(&self, section: &mut Section) {
-        let Some(check) = section.json["kind"]
-            .as_str()
-            .and_then(crate::suppress::check_name)
-        else {
+        let Some(check) = crate::suppress::check_name(section.facts.kind) else {
             return;
         };
         insert(
@@ -369,7 +366,7 @@ impl Scope {
         if !self.judges_stale_suppressions(check, section) {
             return;
         }
-        let unjudged = unjudged_folders(&section.json, &self.member_folders);
+        let unjudged = unjudged_folders(&section.facts.skipped_packages, &self.member_folders);
         let files = self
             .marked_files
             .iter()
@@ -379,9 +376,13 @@ impl Scope {
         let mut stale = self.suppressions.stale(check, files);
         // A run without coverage data gives no CRAP finding, so it cannot
         // judge a comment that only names the CRAP rule.
-        let crap_off = section.json["summary"]["max_crap"]
-            .as_f64()
-            .is_none_or(|limit| limit <= 0.0);
+        let crap_off = !matches!(
+            section.facts.detail,
+            Detail::Complexity {
+                crap_limit: Some(limit),
+                ..
+            } if limit > 0.0
+        );
         if check == "complexity" && crap_off {
             stale.retain(|marker| {
                 marker
@@ -625,15 +626,14 @@ impl Scope {
     }
 
     /// The section of one command with the scope in its JSON and human
-    /// output. The `kind` of the JSON report names the check.
+    /// output. `section.facts.kind` names the check.
     pub fn annotate(&self, mut section: Section) -> Result<Section, CliError> {
         self.apply_rules(&mut section);
         if let Some(meta) = self.meta(&section.findings)? {
             insert(&mut section.json, "_meta", meta);
         }
         self.attach_suppressions(&mut section);
-        let check = section.json["kind"].as_str().unwrap_or_default().to_owned();
-        let check = check.as_str();
+        let check = section.facts.kind;
         let mut lines = String::new();
         if let Some(changed) = &self.changed {
             insert(&mut section.json, "changed_since", to_value(changed)?);
@@ -682,15 +682,11 @@ impl Scope {
     }
 }
 
-/// The folders of the packages that the check did not judge: `skipped` of
-/// `deps`, `summary.skipped_packages` of `files`. A comment there is not stale.
-fn unjudged_folders(json: &Value, folders: &BTreeMap<String, String>) -> Vec<String> {
-    let lists = [&json["skipped"], &json["summary"]["skipped_packages"]];
-    lists
-        .into_iter()
-        .filter_map(Value::as_array)
-        .flatten()
-        .filter_map(|entry| entry["package"].as_str())
+/// The folders of the packages that the check did not judge. A comment there is
+/// not stale.
+fn unjudged_folders(skipped: &[String], folders: &BTreeMap<String, String>) -> Vec<String> {
+    skipped
+        .iter()
         .filter_map(|package| folders.get(package))
         // The root package has the folder `""`, which holds each path.
         .cloned()

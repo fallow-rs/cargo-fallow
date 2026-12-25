@@ -123,34 +123,34 @@ pub struct ComplexityArgs {
 #[derive(Debug, Clone, Args)]
 pub struct DupesArgs {
     #[command(flatten)]
-    common: CommonArgs,
+    pub common: CommonArgs,
     /// The normalization mode. The default comes from the config, else `mild`.
     #[arg(long, value_enum)]
-    mode: Option<dupes::Mode>,
+    pub mode: Option<dupes::Mode>,
     /// The smallest clone, in tokens. The default comes from the config, else 50.
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
-    min_tokens: Option<u32>,
+    pub min_tokens: Option<u32>,
     /// The smallest clone, in lines. The default comes from the config, else 5.
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
-    min_lines: Option<u32>,
+    pub min_lines: Option<u32>,
     /// Exit 1 when the duplicated lines are more than this percentage of all
     /// lines.
     #[arg(long, value_name = "PERCENT", value_parser = parse_threshold)]
-    threshold: Option<f64>,
+    pub threshold: Option<f64>,
     /// Exit 1 when the run finds a clone group.
     #[arg(
         long,
         visible_alias = "fail-on-issues",
         overrides_with = "fail_on_clones"
     )]
-    fail_on_clones: bool,
+    pub fail_on_clones: bool,
     /// Leave out test code: test targets, test modules and
     /// items with a test attribute. The default comes from the config.
     #[arg(long, overrides_with = "no_production")]
-    production: bool,
+    pub production: bool,
     /// Keep test code, also when the config sets `production = true`.
     #[arg(long, overrides_with = "production")]
-    no_production: bool,
+    pub no_production: bool,
     /// Show the instances of one clone group instead of the report. Give the
     /// fingerprint of the group, for example `dup:1a2b3c4d`. The trace ignores
     /// the baseline, `--changed-since` and `--fail-on-issues`.

@@ -214,29 +214,6 @@ pub struct Summary {
     pub skipped_files: Vec<Skipped>,
 }
 
-pub fn run(args: &DupesArgs) -> Result<crate::part::Single, CliError> {
-    let (workspace, settings, progress) = settings(args)?;
-    // A flag that changes the clone search narrows the findings.
-    let scope = Scope::load(&workspace, &args.common.scope)?.narrowed(
-        args.mode.is_some()
-            || args.min_tokens.is_some()
-            || args.min_lines.is_some()
-            || args.production
-            || args.no_production,
-    );
-    // `--threshold` is the flag of the threshold gate. A threshold from the
-    // config only reports the gate, the same as each other gate without its flag.
-    let gates = Enforce {
-        clones: scope.enforces(args.fail_on_clones),
-        threshold: scope.enforces(args.threshold.is_some()),
-    };
-    let loaded = read_source(&workspace, &settings, scope.uses_baseline(), progress);
-    crate::part::Single::new(
-        &scope,
-        section(&loaded, &settings, gates, &scope, progress)?,
-    )
-}
-
 /// Runs `dupes --trace` for the fingerprint and writes the trace. The trace
 /// ignores the baseline and `--changed-since`.
 pub fn run_trace(args: &DupesArgs, fingerprint: &str) -> Result<u8, CliError> {

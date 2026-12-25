@@ -9,8 +9,9 @@ use crate::files::FilesArgs;
 use crate::gates::RustGateName;
 use crate::runner::CheckName;
 use crate::scope::ScopeArgs;
+use crate::structure::config::Mode;
 use crate::structure::crap::CoverageArgs;
-use crate::structure::{BoundariesArgs, CommonArgs, ComplexityArgs, SizeArgs};
+use crate::structure::{BoundariesArgs, CommonArgs, ComplexityArgs, DupesArgs, SizeArgs};
 
 /// What one static command wants from the runner. Each intended difference
 /// between `check` and a single command is a field.
@@ -40,6 +41,8 @@ pub struct RunSpec {
     pub coverage: CoverageArgs,
     /// The limit flags of `complexity`.
     pub limits: Limits,
+    /// The search flags of `dupes`.
+    pub clones: CloneSearch,
     /// The counts for the health score.
     pub health: HealthCounts,
 }
@@ -60,6 +63,7 @@ impl RunSpec {
             growth: Growth::default(),
             coverage: CoverageArgs::default(),
             limits: Limits::default(),
+            clones: CloneSearch::default(),
             health: HealthCounts::Off,
         }
     }
@@ -148,6 +152,29 @@ impl RunSpec {
             ..Self::common("complexity", CheckName::Complexity, &args.common)
         }
     }
+
+    /// The run of `dupes`.
+    pub fn dupes(args: &DupesArgs) -> Self {
+        let clones = CloneSearch {
+            mode: args.mode,
+            min_tokens: args.min_tokens,
+            min_lines: args.min_lines,
+            threshold: args.threshold,
+            production: (args.production || args.no_production).then_some(args.production),
+        };
+        Self {
+            // `--threshold` is the flag of the threshold gate. A threshold from
+            // the table only reports the gate, the same as each other gate
+            // without its flag.
+            enforced: gates([
+                (args.fail_on_clones, RustGateName::DuplicationFindings),
+                (args.threshold.is_some(), RustGateName::DuplicationThreshold),
+            ]),
+            staleness: Staleness::unless(clones.narrows()),
+            clones,
+            ..Self::common("dupes", CheckName::Dupes, &args.common)
+        }
+    }
 }
 
 /// The gates whose flag is true.
@@ -204,6 +231,32 @@ pub struct Limits {
     pub max_cyclomatic: Option<u32>,
     /// The value of `--max-cognitive`.
     pub max_cognitive: Option<u32>,
+}
+
+/// The settings of `dupes` that a flag sets. They win over the table.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CloneSearch {
+    /// The value of `--mode`.
+    pub mode: Option<Mode>,
+    /// The value of `--min-tokens`.
+    pub min_tokens: Option<u32>,
+    /// The value of `--min-lines`.
+    pub min_lines: Option<u32>,
+    /// The value of `--threshold`.
+    pub threshold: Option<f64>,
+    /// True with `--production`, and false with `--no-production`.
+    pub production: Option<bool>,
+}
+
+impl CloneSearch {
+    /// True when a flag changes the clone groups. A threshold changes only its
+    /// gate.
+    const fn narrows(&self) -> bool {
+        self.mode.is_some()
+            || self.min_tokens.is_some()
+            || self.min_lines.is_some()
+            || self.production.is_some()
+    }
 }
 
 /// The counts for the health score that a run makes.

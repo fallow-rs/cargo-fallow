@@ -35,7 +35,7 @@ use crate::structure::{boundaries, complexity, crap, dupes, size};
 use crate::workspace::{self, Workspace};
 use crate::{deps, files, visibility};
 use session::Session;
-use spec::{HealthCounts, Limits, RunSpec, Staleness};
+use spec::{CloneSearch, HealthCounts, Limits, RunSpec, Staleness};
 
 /// One check of the run.
 #[derive(
@@ -127,12 +127,9 @@ impl SourceSettings {
         let complexity = runs(CheckName::Complexity)
             .then(|| complexity_settings(workspace, spec.limits))
             .transpose()?;
-        let dupes: Option<config::Duplication> = runs(CheckName::Dupes)
-            .then(|| config::section(workspace, "dupes"))
+        let dupes = runs(CheckName::Dupes)
+            .then(|| clone_settings(workspace, &spec.clones))
             .transpose()?;
-        if let Some(dupes) = &dupes {
-            dupes.validate()?;
-        }
         Ok(Self {
             scores: false,
             changes: None,
@@ -159,6 +156,31 @@ fn complexity_settings(
         settings.max_cognitive = value;
     }
     settings.validate()?;
+    Ok(settings)
+}
+
+/// The settings of `dupes`: the search flags, then the table.
+fn clone_settings(
+    workspace: &Workspace,
+    search: &CloneSearch,
+) -> Result<config::Duplication, CliError> {
+    let mut settings: config::Duplication = config::section(workspace, "dupes")?;
+    settings.validate()?;
+    if let Some(mode) = search.mode {
+        settings.mode = mode;
+    }
+    if let Some(value) = search.min_tokens {
+        settings.min_tokens = value;
+    }
+    if let Some(value) = search.min_lines {
+        settings.min_lines = value;
+    }
+    if let Some(value) = search.threshold {
+        settings.threshold = value;
+    }
+    if let Some(production) = search.production {
+        settings.production = production;
+    }
     Ok(settings)
 }
 

@@ -166,7 +166,7 @@ fn run_structure(command: &structure::Command) -> Result<u8, CliError> {
         Command::Complexity(args) => return run_single(&RunSpec::complexity(args), format),
         Command::Dupes(args) => match &args.trace {
             Some(fingerprint) => return structure::dupes::run_trace(args, fingerprint),
-            None => structure::dupes::run(args),
+            None => return run_single(&RunSpec::dupes(args), format),
         },
         Command::Api(args) => api::run(args),
     }?;

@@ -163,7 +163,7 @@ fn run_structure(command: &structure::Command) -> Result<u8, CliError> {
     let single = match command {
         Command::Boundaries(args) => return run_single(&RunSpec::boundaries(args), format),
         Command::Size(args) => return run_single(&RunSpec::size(args)?, format),
-        Command::Complexity(args) => structure::complexity::run(args),
+        Command::Complexity(args) => return run_single(&RunSpec::complexity(args), format),
         Command::Dupes(args) => match &args.trace {
             Some(fingerprint) => return structure::dupes::run_trace(args, fingerprint),
             None => structure::dupes::run(args),

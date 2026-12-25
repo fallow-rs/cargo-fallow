@@ -99,24 +99,24 @@ pub struct SizeArgs {
 #[derive(Debug, Clone, Args)]
 pub struct ComplexityArgs {
     #[command(flatten)]
-    common: CommonArgs,
+    pub common: CommonArgs,
     /// The cyclomatic limit. A function over it is a finding. The default
     /// comes from the config, else 20.
     #[arg(long, value_name = "N")]
-    max_cyclomatic: Option<u32>,
+    pub max_cyclomatic: Option<u32>,
     /// The cognitive limit. A function over it is a finding. The default comes
     /// from the config, else 15.
     #[arg(long, value_name = "N")]
-    max_cognitive: Option<u32>,
+    pub max_cognitive: Option<u32>,
     /// Exit 1 when a function is over a limit.
     #[arg(
         long,
         visible_alias = "fail-on-issues",
         overrides_with = "fail_on_complexity"
     )]
-    fail_on_complexity: bool,
+    pub fail_on_complexity: bool,
     #[command(flatten)]
-    coverage: crap::CoverageArgs,
+    pub coverage: crap::CoverageArgs,
 }
 
 /// The flags of `dupes`.

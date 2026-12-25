@@ -84,11 +84,7 @@ impl Options {
             scope: self.scope.clone(),
             // A growth finding depends on the old version of the run, so the
             // run does not judge stale baseline entries, the same as `size`.
-            staleness: if growth.compares() {
-                Staleness::NotJudged
-            } else {
-                Staleness::Judged
-            },
+            staleness: Staleness::unless(growth.compares()),
             enforced,
             growth,
             coverage: self.coverage.clone(),

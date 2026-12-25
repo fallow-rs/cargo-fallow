@@ -35,7 +35,7 @@ use crate::structure::{boundaries, complexity, crap, dupes, size};
 use crate::workspace::{self, Workspace};
 use crate::{deps, files, visibility};
 use session::Session;
-use spec::{HealthCounts, RunSpec, Staleness};
+use spec::{HealthCounts, Limits, RunSpec, Staleness};
 
 /// One check of the run.
 #[derive(
@@ -124,12 +124,9 @@ impl SourceSettings {
     /// The tables of the checks of the run.
     fn read(workspace: &Workspace, spec: &RunSpec) -> Result<Self, CliError> {
         let runs = |check: CheckName| spec.checks.contains(&check);
-        let complexity: Option<config::Complexity> = runs(CheckName::Complexity)
-            .then(|| config::section(workspace, "complexity"))
+        let complexity = runs(CheckName::Complexity)
+            .then(|| complexity_settings(workspace, spec.limits))
             .transpose()?;
-        if let Some(complexity) = &complexity {
-            complexity.validate()?;
-        }
         let dupes: Option<config::Duplication> = runs(CheckName::Dupes)
             .then(|| config::section(workspace, "dupes"))
             .transpose()?;
@@ -147,6 +144,22 @@ impl SourceSettings {
             dupes,
         })
     }
+}
+
+/// The settings of `complexity`: the limit flags, then the table.
+fn complexity_settings(
+    workspace: &Workspace,
+    limits: Limits,
+) -> Result<config::Complexity, CliError> {
+    let mut settings: config::Complexity = config::section(workspace, "complexity")?;
+    if let Some(value) = limits.max_cyclomatic {
+        settings.max_cyclomatic = value;
+    }
+    if let Some(value) = limits.max_cognitive {
+        settings.max_cognitive = value;
+    }
+    settings.validate()?;
+    Ok(settings)
 }
 
 /// The changes for the file-growth gate of `size`, with `--base` or

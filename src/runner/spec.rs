@@ -10,7 +10,7 @@ use crate::gates::RustGateName;
 use crate::runner::CheckName;
 use crate::scope::ScopeArgs;
 use crate::structure::crap::CoverageArgs;
-use crate::structure::{BoundariesArgs, CommonArgs, SizeArgs};
+use crate::structure::{BoundariesArgs, CommonArgs, ComplexityArgs, SizeArgs};
 
 /// What one static command wants from the runner. Each intended difference
 /// between `check` and a single command is a field.
@@ -38,6 +38,8 @@ pub struct RunSpec {
     pub growth: Growth,
     /// The LCOV flags of the CRAP score.
     pub coverage: CoverageArgs,
+    /// The limit flags of `complexity`.
+    pub limits: Limits,
     /// The counts for the health score.
     pub health: HealthCounts,
 }
@@ -57,6 +59,7 @@ impl RunSpec {
             enforced: BTreeSet::new(),
             growth: Growth::default(),
             coverage: CoverageArgs::default(),
+            limits: Limits::default(),
             health: HealthCounts::Off,
         }
     }
@@ -126,6 +129,25 @@ impl RunSpec {
             ..Self::common("size", CheckName::Size, &args.common)
         })
     }
+
+    /// The run of `complexity`.
+    pub fn complexity(args: &ComplexityArgs) -> Self {
+        let limits = Limits {
+            max_cyclomatic: args.max_cyclomatic,
+            max_cognitive: args.max_cognitive,
+        };
+        Self {
+            enforced: gates([(args.fail_on_complexity, RustGateName::HealthFindings)]),
+            // A limit flag changes the findings, so a baseline entry can be
+            // stale with no change of the code.
+            staleness: Staleness::unless(
+                limits.max_cyclomatic.is_some() || limits.max_cognitive.is_some(),
+            ),
+            limits,
+            coverage: args.coverage.clone(),
+            ..Self::common("complexity", CheckName::Complexity, &args.common)
+        }
+    }
 }
 
 /// The gates whose flag is true.
@@ -148,6 +170,17 @@ pub enum Staleness {
     NotJudged,
 }
 
+impl Staleness {
+    /// `NotJudged` when a flag changes the findings of the run.
+    pub const fn unless(changed: bool) -> Self {
+        if changed {
+            Self::NotJudged
+        } else {
+            Self::Judged
+        }
+    }
+}
+
 /// The old version for the file-growth gate of `size`.
 #[derive(Debug, Clone, Default)]
 pub struct Growth {
@@ -162,6 +195,15 @@ impl Growth {
     pub const fn compares(&self) -> bool {
         self.base.is_some() || self.staged
     }
+}
+
+/// The limits of `complexity` that a flag sets. They win over the table.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Limits {
+    /// The value of `--max-cyclomatic`.
+    pub max_cyclomatic: Option<u32>,
+    /// The value of `--max-cognitive`.
+    pub max_cognitive: Option<u32>,
 }
 
 /// The counts for the health score that a run makes.

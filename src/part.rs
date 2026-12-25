@@ -14,7 +14,7 @@ use crate::gates::RustGateName;
 use crate::mutation;
 use crate::policy::{self, CheckPolicy, RunPolicy};
 use crate::scope::Scope;
-use crate::section::{Checked, Legacy, Section, to_value};
+use crate::section::{Checked, Section, to_value};
 use crate::structure::boundaries;
 use crate::structure::complexity;
 use crate::structure::dupes;
@@ -27,8 +27,6 @@ use crate::visibility::report::VisibilityReport;
 pub enum Body {
     /// The parse gate. It has no JSON report of its own.
     Parse,
-    /// A pre-rendered check report not yet converted to a typed variant.
-    Legacy(Legacy),
     /// The report of `deps`.
     Deps(DepsReport),
     /// The report of `visibility`.
@@ -47,12 +45,6 @@ pub enum Body {
     Dupes(Box<Report<dupes::Summary, dupes::CloneGroup>>),
     /// The report of `boundaries`.
     Boundaries(Report<boundaries::Summary, boundaries::Finding>),
-}
-
-impl From<Legacy> for Body {
-    fn from(legacy: Legacy) -> Self {
-        Self::Legacy(legacy)
-    }
 }
 
 impl From<DepsReport> for Body {
@@ -135,7 +127,6 @@ impl Part {
     pub fn json(&self, meta: Option<&Value>) -> Result<Value, CliError> {
         let mut value = match &self.body {
             Body::Parse => return Ok(Value::Null),
-            Body::Legacy(legacy) => return Ok(legacy.json.clone()),
             Body::Deps(report) => to_value(report)?,
             Body::Visibility(report) => to_value(report.as_ref())?,
             Body::Mutants(report) => to_value(report.as_ref())?,
@@ -179,14 +170,11 @@ pub struct Single {
 impl Single {
     /// Applies policy to a single command's checked report.
     pub fn new(scope: &Scope, checked: Checked<impl Into<Body>>) -> Result<Self, CliError> {
-        let mut body = checked.report.into();
+        let body = checked.report.into();
         let mut section = checked.section;
         let command = section.facts.kind;
         let (run_policy, mut checks) = policy::apply(scope, command, [&mut section])?;
         let check_policy = checks.pop().unwrap_or_default();
-        if let Body::Legacy(legacy) = &mut body {
-            policy::write_single(scope, &section, legacy, &check_policy, &run_policy)?;
-        }
         Ok(Self {
             part: Part {
                 body,
@@ -232,9 +220,6 @@ impl Single {
     /// `_meta`, `suppressed`, `stale_suppressions`, `changed_since`,
     /// `packages`, `baseline`, with `stale-baseline` last in `gate_outcomes`.
     pub fn json(&self) -> Result<Value, CliError> {
-        if matches!(self.part.body, Body::Legacy(_)) {
-            return self.part.json(None);
-        }
         let mut value = self.part.json(self.policy.meta.as_ref())?;
         if let Some(changed) = &self.policy.changed_since {
             insert(&mut value, "changed_since", to_value(changed)?);

@@ -75,18 +75,6 @@ impl Facts {
     }
 }
 
-/// Pre-rendered text, JSON, and SARIF for checks that have not moved to typed
-/// rendering yet.
-#[derive(Debug, Clone)]
-pub struct Legacy {
-    /// The text for a person.
-    pub human: String,
-    /// The JSON report of the check.
-    pub json: Value,
-    /// The SARIF log of the check.
-    pub sarif: Value,
-}
-
 /// The shared analysis output of one check.
 #[derive(Debug, Clone)]
 pub struct Section {
@@ -105,19 +93,6 @@ pub struct Checked<R> {
     pub report: R,
     /// The shared findings, facts, and gates.
     pub section: Section,
-}
-
-impl<R> Checked<R> {
-    /// Converts the report payload into [`crate::part::Body`].
-    pub fn into_body(self) -> Checked<crate::part::Body>
-    where
-        R: Into<crate::part::Body>,
-    {
-        Checked {
-            report: self.report.into(),
-            section: self.section,
-        }
-    }
 }
 
 /// A value as pretty JSON.

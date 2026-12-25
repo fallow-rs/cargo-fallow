@@ -144,6 +144,29 @@ pub struct Log {
 }
 
 impl Log {
+    /// The log of a run with no result.
+    pub const fn empty() -> Self {
+        Self {
+            rules: Vec::new(),
+            rows: Vec::new(),
+            notes: Vec::new(),
+            successful: true,
+        }
+    }
+
+    /// Adds the rules, the rows and the notes of `other` after its own. A rule
+    /// that both logs have stays at its first place.
+    pub fn merge(&mut self, other: Self) {
+        for rule in other.rules {
+            if !self.rules.iter().any(|(id, _)| *id == rule.0) {
+                self.rules.push(rule);
+            }
+        }
+        self.rows.extend(other.rows);
+        self.notes.extend(other.notes);
+        self.successful &= other.successful;
+    }
+
     /// Serializes this typed log into a SARIF 2.1.0 JSON document.
     pub fn to_value(&self) -> Value {
         let rules: Vec<Value> = self
@@ -279,68 +302,15 @@ pub fn gate_rows(gates: &BTreeMap<RustGateName, GateOutcome>) -> Log {
     }
 }
 
-/// A SARIF log with one run. Each gate in `flagged` becomes a tool execution
-/// notification.
-pub(super) fn document(
-    rules: &[Value],
-    flagged: &[(RustGateName, &GateOutcome, &'static str)],
-    results: &[Value],
-) -> Value {
-    let mut invocation = json!({ "executionSuccessful": true });
-    if !flagged.is_empty() {
-        invocation["toolExecutionNotifications"] = flagged
-            .iter()
-            .map(|(name, outcome, level)| notification(*name, outcome, level))
-            .collect();
-    }
-
-    json!({
-        "$schema": SARIF_SCHEMA,
-        "version": SARIF_VERSION,
-        "runs": [{
-            "tool": {
-                "driver": {
-                    "name": TOOL_NAME,
-                    "version": TOOL_VERSION,
-                    "informationUri": INFORMATION_URI,
-                    "rules": rules,
-                }
-            },
-            "invocations": [invocation],
-            "results": results,
-        }],
-    })
-}
-
 /// The SARIF level of a gate that did not pass, or `None` when it passed or
 /// did not run. Only an enforced failure is an `error`, because only that
 /// failure gives exit code 1.
-pub(super) const fn level(outcome: &GateOutcome) -> Option<&'static str> {
+const fn level(outcome: &GateOutcome) -> Option<&'static str> {
     match outcome.status {
         GateStatus::Fail if outcome.enforced => Some("error"),
         GateStatus::Fail | GateStatus::Warn => Some("warning"),
         GateStatus::Pass | GateStatus::Skipped => None,
     }
-}
-
-pub(super) fn notification(name: RustGateName, outcome: &GateOutcome, level: &str) -> Value {
-    let status = if outcome.status == GateStatus::Warn {
-        "warned"
-    } else {
-        "failed"
-    };
-    let enforced = if outcome.enforced {
-        "enforced"
-    } else {
-        "not enforced"
-    };
-    json!({
-        "level": level,
-        "message": {
-            "text": format!("The `{}` gate {status} ({enforced}).", name.as_str()),
-        },
-        "descriptor": { "id": name.as_str() },
-    })
 }
 
 pub(super) const fn file_message(name: RustGateName, file: &GateFile) -> &'static str {
@@ -469,6 +439,68 @@ mod tests {
             log["runs"][0]["invocations"][0]
                 .get("toolExecutionNotifications")
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn a_log_has_the_sarif_shape_and_a_row_with_a_line_only() {
+        let log = Log {
+            rules: vec![("surviving-mutants".to_owned(), "Text.".to_owned())],
+            rows: vec![Row {
+                rule: "surviving-mutants".to_owned(),
+                level: "error",
+                message: "m".to_owned(),
+                place: Some(Place {
+                    path: "src/lib.rs".to_owned(),
+                    start_line: Some(3),
+                    start_column: None,
+                    end_line: None,
+                }),
+                related: Vec::new(),
+                mutant_id: Some("a1b2".to_owned()),
+            }],
+            notes: vec![Note {
+                level: "error",
+                text: "n".to_owned(),
+                id: "surviving-mutants".to_owned(),
+            }],
+            successful: true,
+        };
+        assert_eq!(
+            log.to_value(),
+            json!({
+                "$schema": SARIF_SCHEMA,
+                "version": "2.1.0",
+                "runs": [{
+                    "tool": { "driver": {
+                        "name": "cargo-fallow",
+                        "version": TOOL_VERSION,
+                        "informationUri": INFORMATION_URI,
+                        "rules": [{
+                            "id": "surviving-mutants",
+                            "shortDescription": { "text": "Text." },
+                        }],
+                    }},
+                    "invocations": [{
+                        "executionSuccessful": true,
+                        "toolExecutionNotifications": [{
+                            "level": "error",
+                            "message": { "text": "n" },
+                            "descriptor": { "id": "surviving-mutants" },
+                        }],
+                    }],
+                    "results": [{
+                        "ruleId": "surviving-mutants",
+                        "level": "error",
+                        "message": { "text": "m" },
+                        "locations": [{ "physicalLocation": {
+                            "artifactLocation": { "uri": "src/lib.rs" },
+                            "region": { "startLine": 3 },
+                        }}],
+                        "partialFingerprints": { "mutantId": "a1b2" },
+                    }],
+                }],
+            })
         );
     }
 }

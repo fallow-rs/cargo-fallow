@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use fallow_report_protocol::GateOutcome;
-use serde_json::Value;
 
 use crate::gates::RustGateName;
 use crate::part::{Body, Part};
@@ -20,7 +19,6 @@ const STALE_DESCRIPTION: &str = "A suppression comment hides no finding.";
 pub fn human_body(part: &Part) -> String {
     match &part.body {
         Body::Parse => String::new(),
-        Body::Legacy(legacy) => without_gates(&legacy.human).to_owned(),
         Body::Deps(report) => with_stale(crate::render::deps::human_body(report), &part.policy),
         Body::Visibility(report) => with_stale(report.human_body(), &part.policy),
         Body::Mutants(report) => {
@@ -103,20 +101,6 @@ pub fn log(part: &Part, levels: &Rules) -> Log {
             part,
             levels,
         ),
-        Body::Legacy(_) => Log {
-            rules: Vec::new(),
-            rows: Vec::new(),
-            notes: Vec::new(),
-            successful: true,
-        },
-    }
-}
-
-/// The SARIF JSON value of one check part.
-pub fn sarif(part: &Part, levels: &Rules) -> Value {
-    match &part.body {
-        Body::Legacy(legacy) => legacy.sarif.clone(),
-        _ => log(part, levels).to_value(),
     }
 }
 
@@ -175,26 +159,4 @@ fn gate_notes(gates: &BTreeMap<RustGateName, GateOutcome>) -> Vec<Note> {
         .iter()
         .filter_map(|(name, outcome)| Note::of_gate(*name, outcome))
         .collect()
-}
-
-/// The text of a check without its gate block. The block starts at the last
-/// line `Gates:` and goes to the end.
-fn without_gates(text: &str) -> &str {
-    match text.rfind("Gates:") {
-        Some(start) if text[..start].is_empty() || text[..start].ends_with('\n') => &text[..start],
-        _ => text,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_gate_block_goes_and_the_body_stays() {
-        assert_eq!(without_gates("a\nb\n\nGates:\n  x: pass\n"), "a\nb\n\n");
-        assert_eq!(without_gates("Gates:\n  x: pass"), "");
-        assert_eq!(without_gates("no block"), "no block");
-        assert_eq!(without_gates("text Gates: inline"), "text Gates: inline");
-    }
 }

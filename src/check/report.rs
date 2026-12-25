@@ -20,6 +20,7 @@ use crate::health::Health;
 use crate::part::Part;
 use crate::policy::RunPolicy;
 use crate::render;
+use crate::render::sarif::{Log, Note};
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::rules::Rules;
 use crate::section::pretty;
@@ -238,12 +239,12 @@ impl CheckReport {
         let text = match format {
             Format::Human => self.human(),
             Format::Json => pretty(self)?,
-            Format::Sarif => pretty(&self.sarif())?,
+            Format::Sarif => pretty(&self.log().to_value())?,
             Format::Codeclimate => pretty(&codeclimate(&self.findings))?,
             Format::Compact => render::compact::lines(&self.findings),
             Format::Markdown => self.markdown(),
             Format::GithubAnnotations => {
-                render::github::annotations(&self.sarif(), render::github::path_prefix())
+                render::github::annotations(&self.log().rows, render::github::path_prefix())
             }
             Format::GithubSummary => render::github::summary(
                 &render::github::Summary {
@@ -256,7 +257,7 @@ impl CheckReport {
                     },
                     mutants_line: None,
                     gates: &self.gate_outcomes,
-                    sarif: &self.sarif(),
+                    rows: &self.log().rows,
                 },
                 render::github::path_prefix(),
             ),
@@ -440,50 +441,17 @@ impl CheckReport {
 
     /// One SARIF log with one run: the results, the rules and the gate
     /// notifications of each check and of the run.
-    pub fn sarif(&self) -> Value {
-        let mut log = render::empty_sarif();
-        let mut rules: Vec<Value> = Vec::new();
-        let mut results: Vec<Value> = Vec::new();
-        let mut notes: Vec<Value> = Vec::new();
-        let mut successful = true;
+    fn log(&self) -> Log {
+        let mut log = Log::empty();
         for (_, part) in &self.parts {
-            let sarif = render::part::sarif(part, &self.levels);
-            let run = &sarif["runs"][0];
-            for rule in array(&run["tool"]["driver"]["rules"]) {
-                if !rules.iter().any(|known| known["id"] == rule["id"]) {
-                    rules.push(rule.clone());
-                }
-            }
-            results.extend(array(&run["results"]).iter().cloned());
-            let invocation = &run["invocations"][0];
-            notes.extend(
-                array(&invocation["toolExecutionNotifications"])
-                    .iter()
-                    .cloned(),
-            );
-            successful &= invocation["executionSuccessful"] != Value::Bool(false);
+            log.merge(render::part::log(part, &self.levels));
         }
-        if let Some(note) = self
-            .gate_outcomes
-            .get(&RustGateName::StaleBaseline)
-            .and_then(|gate| render::gate_notification(RustGateName::StaleBaseline, gate))
-        {
-            notes.push(note);
-        }
-        let run = &mut log["runs"][0];
-        run["tool"]["driver"]["rules"] = Value::Array(rules);
-        run["results"] = Value::Array(results);
-        let invocation = &mut run["invocations"][0];
-        invocation["executionSuccessful"] = Value::Bool(successful);
-        if !notes.is_empty() {
-            invocation["toolExecutionNotifications"] = Value::Array(notes);
+        if let Some(gate) = self.gate_outcomes.get(&RustGateName::StaleBaseline) {
+            log.notes
+                .extend(Note::of_gate(RustGateName::StaleBaseline, gate));
         }
         log
     }
-}
-
-fn array(value: &Value) -> &[Value] {
-    value.as_array().map_or(&[], Vec::as_slice)
 }
 
 const fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {

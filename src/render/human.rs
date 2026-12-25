@@ -15,14 +15,14 @@ use crate::policy::RunPolicy;
 pub fn gates_block(gates: &BTreeMap<RustGateName, GateOutcome>) -> String {
     let mut text = String::from("Gates:");
     for (name, outcome) in gates {
-        // Writing to a String does not fail.
-        let _ = write!(text, "\n  {}: {}", name.as_str(), gate_line(outcome));
+        text.push_str(&gate_entry(*name, outcome));
         // The findings already name the files of the other gates. A file that
         // does not parse has no finding, so only this gate lists its files.
         if *name != RustGateName::ParseError {
             continue;
         }
         for file in &outcome.files {
+            // Writing to a String does not fail.
             let _ = write!(text, "\n    {}", super::printable(&file.path));
             if file.reason == Some(GateFileReason::NestingTooDeep) {
                 text.push_str(" (nests too deep to parse)");
@@ -32,7 +32,12 @@ pub fn gates_block(gates: &BTreeMap<RustGateName, GateOutcome>) -> String {
     text
 }
 
-pub(super) fn gate_line(outcome: &GateOutcome) -> String {
+/// The line of one gate in the gate block, after a line break.
+pub(super) fn gate_entry(name: RustGateName, outcome: &GateOutcome) -> String {
+    format!("\n  {}: {}", name.as_str(), gate_line(outcome))
+}
+
+fn gate_line(outcome: &GateOutcome) -> String {
     let status = match outcome.status {
         GateStatus::Pass => "pass",
         GateStatus::Warn => "warn",

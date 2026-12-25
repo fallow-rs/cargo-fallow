@@ -487,6 +487,7 @@ mod tests {
         WorkspaceTests, survivor_gate,
     };
     use crate::part::Single;
+    use crate::render::sarif::{Log, Note};
 
     use super::*;
 
@@ -588,46 +589,34 @@ mod tests {
              Inspect a mutant: cargo fallow mutants --inspect <id>\n"
         );
         assert_eq!(text(Format::Json), json);
-        let sarif: Value = serde_json::from_str(&text(Format::Sarif)).unwrap_or_default();
+        let log = Log {
+            rules: vec![(
+                "surviving-mutants".to_owned(),
+                "A mutant survived: each test passed with the change.".to_owned(),
+            )],
+            rows: vec![Row {
+                rule: "surviving-mutants".to_owned(),
+                level: "error",
+                message: message.to_owned(),
+                place: Some(Place {
+                    path: "src/lib.rs".to_owned(),
+                    start_line: Some(3),
+                    start_column: None,
+                    end_line: None,
+                }),
+                related: Vec::new(),
+                mutant_id: Some("a1b2".to_owned()),
+            }],
+            notes: vec![Note {
+                level: "error",
+                text: "The `surviving-mutants` gate failed (enforced).".to_owned(),
+                id: "surviving-mutants".to_owned(),
+            }],
+            successful: true,
+        };
         assert_eq!(
-            sarif,
-            json!({
-                "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
-                "version": "2.1.0",
-                "runs": [{
-                    "tool": { "driver": {
-                        "name": "cargo-fallow",
-                        "version": crate::report::TOOL_VERSION,
-                        "informationUri": "https://github.com/fallow-rs/cargo-fallow",
-                        "rules": [{
-                            "id": "surviving-mutants",
-                            "shortDescription": {
-                                "text": "A mutant survived: each test passed with the change."
-                            },
-                        }],
-                    }},
-                    "invocations": [{
-                        "executionSuccessful": true,
-                        "toolExecutionNotifications": [{
-                            "level": "error",
-                            "message": {
-                                "text": "The `surviving-mutants` gate failed (enforced)."
-                            },
-                            "descriptor": { "id": "surviving-mutants" },
-                        }],
-                    }],
-                    "results": [{
-                        "ruleId": "surviving-mutants",
-                        "level": "error",
-                        "message": { "text": message },
-                        "locations": [{ "physicalLocation": {
-                            "artifactLocation": { "uri": "src/lib.rs" },
-                            "region": { "startLine": 3 },
-                        }}],
-                        "partialFingerprints": { "mutantId": "a1b2" },
-                    }],
-                }],
-            })
+            text(Format::Sarif),
+            crate::section::pretty(&log.to_value()).unwrap_or_default()
         );
         let codeclimate: Value =
             serde_json::from_str(&text(Format::Codeclimate)).unwrap_or_default();

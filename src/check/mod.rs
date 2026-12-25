@@ -455,29 +455,31 @@ pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
         boundaries.as_ref(),
     );
     let parts = [
-        (CheckName::Deps, graph_part.deps.map(Checked::into_body)),
-        (CheckName::Files, files.map(Checked::into_body)),
-        (
-            CheckName::Visibility,
-            graph_part.visibility.map(Checked::into_body),
-        ),
-        (CheckName::Boundaries, boundaries.map(Checked::into_body)),
-        (CheckName::Size, source_part.size.map(Checked::into_body)),
-        (
-            CheckName::Complexity,
-            source_part.complexity.map(Checked::into_body),
-        ),
-        (CheckName::Dupes, source_part.dupes.map(Checked::into_body)),
+        (CheckName::Deps, graph_part.deps.map(body)),
+        (CheckName::Files, files.map(body)),
+        (CheckName::Visibility, graph_part.visibility.map(body)),
+        (CheckName::Boundaries, boundaries.map(body)),
+        (CheckName::Size, source_part.size.map(body)),
+        (CheckName::Complexity, source_part.complexity.map(body)),
+        (CheckName::Dupes, source_part.dupes.map(body)),
     ];
     sections.extend(
         parts
             .into_iter()
-            .filter_map(|(name, c)| c.map(|c| (name, c))),
+            .filter_map(|(name, checked)| checked.map(|checked| (name, checked))),
     );
     let scores = source_part
         .file_scores
         .map(|scores| crate::hotspots::with_dead_counts(scores, graph_part.dead_counts.as_ref()));
     finish(options, workspace, sections, metrics, &scope, scores)
+}
+
+/// A checked report as the [`Body`] of a part.
+fn body<R: Into<Body>>(checked: Checked<R>) -> Checked<Body> {
+    Checked {
+        report: checked.report.into(),
+        section: checked.section,
+    }
 }
 
 /// The checks that run, or an input error when the flags leave none or when
@@ -515,12 +517,7 @@ fn finish(
     let parts: Vec<(CheckName, Part)> = sections
         .into_iter()
         .zip(check_policies)
-        .map(|((name, mut checked), check_policy)| {
-            if let Body::Legacy(legacy) = &mut checked.report {
-                crate::policy::write_part(scope, &checked.section, legacy, &check_policy);
-            }
-            (name, Part::new(checked, check_policy))
-        })
+        .map(|((name, checked), check_policy)| (name, Part::new(checked, check_policy)))
         .collect();
     let report = report::CheckReport::new(workspace, parts, scoped_health(metrics, scope))?
         .with_policy(policy);

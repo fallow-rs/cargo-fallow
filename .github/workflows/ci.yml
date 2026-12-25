@@ -25,13 +25,69 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
 
-# fallow has a `changes` job that skips jobs when no input changed. This
-# repository is small, so each job runs on each event.
+# Skip Rust, dependency, and workflow-security jobs on pull requests when none
+# of their inputs changed. Pushes to main, schedules, and manual runs fail open.
 jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      rust: ${{ steps.detect.outputs.rust }}
+      deps: ${{ steps.detect.outputs.deps }}
+      actions_security: ${{ steps.detect.outputs.actions_security }}
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Detect changed areas
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ] || ! git rev-parse -q --verify HEAD^1 > /dev/null; then
+            {
+              echo "rust=true"
+              echo "deps=true"
+              echo "actions_security=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          rust=false
+          deps=false
+          actions_security=false
+          while IFS= read -r file; do
+            case "$file" in
+              src/*|tests/*|skills/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|.config/nextest.toml|.clippy.toml|build.rs|deny.toml|docs/output-schema.json|.github/workflows/ci.yml|.github/actions/setup-rust/*)
+                rust=true
+                ;;
+            esac
+            case "$file" in
+              Cargo.toml|Cargo.lock|deny.toml|.github/workflows/ci.yml)
+                deps=true
+                ;;
+            esac
+            case "$file" in
+              .github/*|action.yml)
+                actions_security=true
+                ;;
+            esac
+          done < <(git diff --name-only HEAD^1 HEAD)
+          {
+            echo "rust=${rust}"
+            echo "deps=${deps}"
+            echo "actions_security=${actions_security}"
+          } >> "$GITHUB_OUTPUT"
+
   fmt:
     name: Format
+    needs: changes
     # A push to main runs only Clippy and Test: the pull request ran this check.
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -49,6 +105,8 @@ jobs:
 
   clippy:
     name: Clippy
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -72,6 +130,8 @@ jobs:
 
   test:
     name: Test (${{ matrix.os }})
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -153,8 +213,9 @@ jobs:
   # proc-macro server of the toolchain, which the `rustc` component ships.
   precise:
     name: Precise mode
+    needs: changes
     # A push to main runs only Clippy and Test: the pull request ran this check.
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     permissions:
@@ -181,8 +242,9 @@ jobs:
   # docs/release-procedure.md.
   package:
     name: Package
+    needs: changes
     # A push to main runs only Clippy and Test: the pull request ran this check.
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
@@ -217,8 +279,9 @@ jobs:
 
   doc:
     name: Documentation
+    needs: changes
     # A push to main runs only Clippy and Test: the pull request ran this check.
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -306,8 +369,9 @@ jobs:
 
   audit:
     name: Security Audit
+    needs: changes
     # A push to main runs only Clippy and Test: the pull request ran this check.
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && needs.changes.outputs.deps == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -324,8 +388,9 @@ jobs:
 
   deny:
     name: Cargo Deny
+    needs: changes
     # A push to main runs only Clippy and Test: the pull request ran this check.
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && needs.changes.outputs.deps == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -341,8 +406,9 @@ jobs:
 
   shear:
     name: Unused Dependencies
+    needs: changes
     # A push to main runs only Clippy and Test: the pull request ran this check.
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -360,8 +426,9 @@ jobs:
 
   zizmor:
     name: Actions Security
+    needs: changes
     # A push to main runs only Clippy and Test: the pull request ran this check.
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && needs.changes.outputs.actions_security == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -382,8 +449,9 @@ jobs:
 
   msrv:
     name: MSRV (1.98)
+    needs: changes
     # A push to main runs only Clippy and Test: the pull request ran this check.
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -424,8 +492,9 @@ jobs:
   # the binary links mimalloc and runs `check` on this repository.
   musl:
     name: Linux musl build
+    needs: changes
     # A push to main runs only Clippy and Test: the pull request ran this check.
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -459,7 +528,7 @@ jobs:
   ci-ok:
     name: CI
     if: always()
-    needs: [fmt, clippy, test, windows, precise, package, doc, typos, scripts, audit, deny, shear, zizmor, msrv, musl]
+    needs: [changes, fmt, clippy, test, windows, precise, package, doc, typos, scripts, audit, deny, shear, zizmor, msrv, musl]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}

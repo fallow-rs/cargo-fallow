@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    paths:
+      - 'ci/**'
+      - '.github/workflows/gitlab-template.yml'
 
 # Deny all permissions by default, grant per-job as needed
 permissions: {}

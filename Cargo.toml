@@ -185,6 +185,14 @@ allow = [
     "crate::structure::source",
 ]
 
+# Extra cycle guards inside one layer.
+
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "structure-does-not-use-api"
+package = "cargo-fallow"
+from = ["crate::structure"]
+deny = ["crate::api"]
+
 # The package installs only `cargo-fallow`. It never installs a binary named
 # `fallow`, because that name belongs to the JavaScript CLI.
 [[bin]]

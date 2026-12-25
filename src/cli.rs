@@ -16,6 +16,42 @@ use crate::mutation::run::{TierChoice, safe_jobs};
 use crate::visibility::config::{VisibilityOptions, parse_production};
 use crate::workspace::CargoArgs;
 
+/// The structure subcommands.
+#[derive(Debug, Subcommand)]
+pub enum StructureCommand {
+    /// Check the crate, module, source, item, re-export and cfg rules in
+    /// `[workspace.metadata.fallow.boundaries]`.
+    Boundaries(crate::structure::BoundariesArgs),
+    /// Report large files and functions. With `--base` or `--staged`, also report
+    /// a file over the line limit that grew.
+    Size(crate::structure::SizeArgs),
+    /// Report functions over the cyclomatic or the cognitive complexity limit.
+    Complexity(crate::structure::ComplexityArgs),
+    /// Find duplicated code in the normalized token streams of the workspace.
+    Dupes(crate::structure::DupesArgs),
+    /// Report the public API changes of the published libraries between the
+    /// merge base of a ref and HEAD: added, removed and changed items, and
+    /// crate and feature changes.
+    Api(crate::api::ApiArgs),
+}
+
+impl StructureCommand {
+    /// The output format of the subcommand.
+    pub const fn format(&self) -> Format {
+        self.common().format
+    }
+
+    const fn common(&self) -> &crate::structure::CommonArgs {
+        match self {
+            Self::Boundaries(args) => &args.common,
+            Self::Size(args) => &args.common,
+            Self::Complexity(args) => &args.common,
+            Self::Dupes(args) => &args.common,
+            Self::Api(args) => &args.common,
+        }
+    }
+}
+
 /// The name that Cargo passes as the first argument to a subcommand binary.
 const CARGO_SUBCOMMAND: &str = "fallow";
 
@@ -41,7 +77,7 @@ pub enum Parsed {
     /// Run the unused file check.
     Files(crate::files::FilesArgs),
     /// Run one structure check: boundaries, size, complexity or dupes.
-    Structure(Box<crate::structure::Command>),
+    Structure(Box<StructureCommand>),
     /// Run the hidden watchdog of the memory guard.
     Watchdog {
         /// The file that lists the root of each process tree.
@@ -140,7 +176,7 @@ enum Command {
     #[command(hide = true, name = "visibility-precise-worker")]
     PreciseWorker(crate::visibility::precise::WorkerArgs),
     #[command(flatten)]
-    Structure(crate::structure::Command),
+    Structure(StructureCommand),
     /// Print the JSON Schema of each JSON document that the tool writes: the
     /// report of each command, the baseline file and the error document.
     Schema,

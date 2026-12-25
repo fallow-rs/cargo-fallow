@@ -164,8 +164,8 @@ fn run_single(spec: &RunSpec, format: Format) -> Result<u8, CliError> {
 }
 
 /// Runs one structure subcommand and writes its report.
-fn run_structure(command: &structure::Command) -> Result<u8, CliError> {
-    use structure::Command;
+fn run_structure(command: &cli::StructureCommand) -> Result<u8, CliError> {
+    use cli::StructureCommand as Command;
     let format = command.format();
     match command {
         Command::Boundaries(args) => run_single(&RunSpec::boundaries(args), format),

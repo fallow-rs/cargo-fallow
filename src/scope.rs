@@ -366,7 +366,7 @@ impl Scope {
         if !self.judges_stale_suppressions(check, section) {
             return;
         }
-        let unjudged = unjudged_folders(&section.json, &self.member_folders);
+        let unjudged = unjudged_folders(&section.facts.skipped_packages, &self.member_folders);
         let files = self
             .marked_files
             .iter()
@@ -678,15 +678,11 @@ impl Scope {
     }
 }
 
-/// The folders of the packages that the check did not judge: `skipped` of
-/// `deps`, `summary.skipped_packages` of `files`. A comment there is not stale.
-fn unjudged_folders(json: &Value, folders: &BTreeMap<String, String>) -> Vec<String> {
-    let lists = [&json["skipped"], &json["summary"]["skipped_packages"]];
-    lists
-        .into_iter()
-        .filter_map(Value::as_array)
-        .flatten()
-        .filter_map(|entry| entry["package"].as_str())
+/// The folders of the packages that the check did not judge. A comment there is
+/// not stale.
+fn unjudged_folders(skipped: &[String], folders: &BTreeMap<String, String>) -> Vec<String> {
+    skipped
+        .iter()
         .filter_map(|package| folders.get(package))
         // The root package has the folder `""`, which holds each path.
         .cloned()

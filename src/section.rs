@@ -26,12 +26,18 @@ pub struct Facts {
     pub kind: &'static str,
     /// The `total_issues` of the JSON report.
     pub total_issues: usize,
+    /// The packages that the check did not judge.
+    pub skipped_packages: Vec<String>,
 }
 
 impl Facts {
     /// The facts that each check has.
     pub const fn new(kind: &'static str, total_issues: usize) -> Self {
-        Self { kind, total_issues }
+        Self {
+            kind,
+            total_issues,
+            skipped_packages: Vec::new(),
+        }
     }
 }
 

@@ -242,7 +242,15 @@ pub fn section(
         json: to_value(&report)?,
         sarif: sarif::log(&rules, &findings, &report.gate_outcomes),
         findings,
-        facts: Facts::new(report.kind, report.total_issues),
+        facts: Facts {
+            skipped_packages: report
+                .summary
+                .skipped_packages
+                .iter()
+                .map(|entry| entry.package.clone())
+                .collect(),
+            ..Facts::new(report.kind, report.total_issues)
+        },
         gates: report.gate_outcomes,
     })
 }

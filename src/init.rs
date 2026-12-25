@@ -18,7 +18,7 @@ use fallow_report_protocol::exit_code::EXIT_OK;
 use serde::Serialize;
 use toml_edit::{DocumentMut, Item, Table, value};
 
-use crate::cli::Format;
+use crate::format::Format;
 use crate::error::{CliError, ErrorCode};
 use crate::render::{self, Progress};
 use crate::report::TOOL_VERSION;
@@ -46,7 +46,7 @@ pub struct InitArgs {
     #[arg(long, value_name = "PATH")]
     manifest_path: Option<PathBuf>,
     /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::cli::human_or_json())]
+    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
     format: Format,
     /// Hide the progress lines on stderr. Warnings stay, and the report on stdout does not change.
     #[arg(long)]

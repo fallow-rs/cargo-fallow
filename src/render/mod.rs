@@ -8,6 +8,7 @@ mod human;
 pub mod markdown;
 pub mod mutants;
 mod sarif;
+pub mod single;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};

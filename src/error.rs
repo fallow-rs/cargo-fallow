@@ -5,7 +5,7 @@ use std::io;
 use fallow_report_protocol::ErrorOutput;
 use fallow_report_protocol::exit_code::EXIT_INVALID_INPUT;
 
-use crate::cli::Format;
+use crate::format::Format;
 use crate::render;
 
 /// The stable machine-readable code of a [`CliError`].

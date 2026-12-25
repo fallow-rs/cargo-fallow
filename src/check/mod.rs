@@ -18,9 +18,10 @@ use clap::ValueEnum;
 use fallow_report_protocol::exit_code::EXIT_INVALID_INPUT;
 use serde::Serialize;
 
-use crate::cli::{Format, VisibilityOptions};
+use crate::cli::VisibilityOptions;
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{Action, Category, Draft, Finding, Impact, Location, Severity};
+use crate::format::Format;
 use crate::gates::{self, RustGateName};
 use crate::graph::{self, Graph, extract::Vis};
 use crate::health::{

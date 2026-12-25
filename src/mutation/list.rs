@@ -106,7 +106,7 @@ mod tests {
     use std::sync::RwLock;
     use std::time::Instant;
 
-    use crate::cli::Format;
+    use crate::format::Format;
     use crate::mutation::coverage::CoverageMap;
     use crate::mutation::engine::Engine;
     use crate::mutation::files::CrateFile;

@@ -28,8 +28,9 @@ use fallow_report_protocol::exit_code::EXIT_OK;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 
-use crate::cli::{Format, VisibilityOptions};
+use crate::cli::VisibilityOptions;
 use crate::error::{CliError, ErrorCode};
+use crate::format::Format;
 use crate::render::{self, Progress};
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::scope::Scope;
@@ -46,7 +47,7 @@ pub struct FixArgs {
     #[arg(long, value_name = "PATH")]
     manifest_path: Option<PathBuf>,
     /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::cli::human_or_json())]
+    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
     format: Format,
     /// Hide the progress lines on stderr. Warnings stay, and the report on stdout does not change.
     #[arg(long)]

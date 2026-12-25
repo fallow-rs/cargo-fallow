@@ -88,7 +88,7 @@ pub struct FilesArgs {
 
 impl FilesArgs {
     /// The output format.
-    pub const fn format(&self) -> crate::cli::Format {
+    pub const fn format(&self) -> crate::format::Format {
         self.common.format
     }
 }

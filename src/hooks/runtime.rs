@@ -19,7 +19,7 @@ use serde::Deserialize;
 use super::classify::{GitWrite, WriteKind, git_write};
 use super::report::{self, ReportTarget};
 use crate::check::{self, report::CheckReport};
-use crate::cli::Format;
+use crate::format::Format;
 use crate::diff::git;
 use crate::finding::{Finding, Severity};
 use crate::report::TOOL_VERSION;

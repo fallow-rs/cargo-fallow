@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
-use crate::cli::Format;
+use crate::format::Format;
 use crate::error::{CliError, ErrorCode};
 use crate::gates::RustGateName;
 use crate::gates::parse_edition;

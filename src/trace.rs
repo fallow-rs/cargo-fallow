@@ -6,7 +6,7 @@
 
 use fallow_report_protocol::exit_code::EXIT_OK;
 
-use crate::cli::Format;
+use crate::format::Format;
 use crate::error::{CliError, ErrorCode};
 use crate::render;
 

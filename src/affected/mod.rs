@@ -27,8 +27,9 @@ use clap::{Args, Subcommand};
 use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
 use serde::Serialize;
 
-use crate::cli::{CargoArgs, Format};
+use crate::cli::CargoArgs;
 use crate::error::{CliError, ErrorCode};
+use crate::format::Format;
 use crate::gates::parse_edition;
 use crate::mutation::run::shell_word;
 use crate::parse::Edition;
@@ -88,7 +89,7 @@ pub struct MapArgs {
     #[arg(long, value_name = "PATH")]
     manifest_path: Option<PathBuf>,
     /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::cli::human_or_json())]
+    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
     format: Format,
     /// Hide the progress lines.
     #[arg(long)]
@@ -142,7 +143,7 @@ pub struct SelectArgs {
     #[arg(long, value_name = "PATH")]
     manifest_path: Option<PathBuf>,
     /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::cli::human_or_json())]
+    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
     format: Format,
     /// Read this map file, not the newest cached map.
     #[arg(long, value_name = "FILE")]

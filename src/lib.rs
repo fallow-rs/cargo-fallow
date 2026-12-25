@@ -23,6 +23,7 @@ mod explain;
 mod files;
 mod finding;
 mod fix;
+mod format;
 mod fsio;
 mod gates;
 mod graph;
@@ -57,6 +58,7 @@ use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
 
 use crate::cli::Parsed;
 use crate::error::CliError;
+use crate::format::Format;
 
 /// Runs the CLI with the process arguments and returns the exit code.
 ///
@@ -109,7 +111,7 @@ fn run_cli(args: Vec<OsString>) -> ExitCode {
         Parsed::Schema => match render::write_stdout(schema::text().trim_end()) {
             Ok(()) => EXIT_OK,
             Err(err) => {
-                CliError::output(&err).emit(cli::Format::Human);
+                CliError::output(&err).emit(Format::Human);
                 EXIT_INVALID_INPUT
             }
         },
@@ -133,7 +135,7 @@ fn refuse_badge(parsed: &Parsed) -> Option<u8> {
         Parsed::Tests(command) => command.format(),
         _ => return None,
     };
-    (format == cli::Format::Badge).then(|| {
+    (format == Format::Badge).then(|| {
         CliError::new(
             error::ErrorCode::InvalidArgument,
             "`--format badge` needs the health score of `cargo fallow check`",
@@ -184,11 +186,11 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
     let Some(limits) = options.precise else {
         let mut fast_options = options.clone();
         fast_options.fail_on_issues = scope.enforces(options.fail_on_issues);
-        return crate::policy::single(
+        let section = crate::policy::single(
             &scope,
             visibility::fast_report(&module_graph, &fast_options, &workspace, &scope).section()?,
-        )?
-        .write(options.format);
+        )?;
+        return render::single::write(&section, options.format);
     };
     let check_options =
         visibility::check_options(options, workspace.root.clone().into_std_path_buf());
@@ -230,13 +232,14 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
         enforced: scope.enforces(options.fail_on_issues),
     });
     report.regate(scope.rules());
-    crate::policy::single(&scope, report.section()?)?.write(options.format)
+    let section = crate::policy::single(&scope, report.section()?)?;
+    render::single::write(&section, options.format)
 }
 
 /// Runs the `files` command and returns the process exit code.
 fn run_files(args: &files::FilesArgs) -> u8 {
     files::run(args)
-        .and_then(|section| section.write(args.format()))
+        .and_then(|section| render::single::write(&section, args.format()))
         .unwrap_or_else(|err| {
             err.emit(args.format());
             EXIT_INVALID_INPUT
@@ -255,7 +258,8 @@ fn deps_report(options: &deps::Options) -> Result<u8, CliError> {
     if let Some(target) = &options.trace {
         return deps::trace::run(options, target);
     }
-    deps::run(options)?.write(options.format)
+    let section = deps::run(options)?;
+    render::single::write(&section, options.format)
 }
 
 /// Runs the `mutants` command and returns the process exit code.
@@ -281,7 +285,8 @@ fn mutants_report(options: &mutation::run::Options) -> Result<u8, CliError> {
         )
         .with_help("Run the command again with more free memory. The journal keeps the results."));
     }
-    render::mutants::report_section(&report)?.write(options.format)
+    let section = render::mutants::report_section(&report)?;
+    render::single::write(&section, options.format)
 }
 
 /// Gives the kill matrix of a saved report the proposal of `--keep`, and prints
@@ -303,7 +308,7 @@ fn replay_report(options: &mutation::run::Options, path: &Path) -> Result<u8, Cl
             )
         })?;
     let text = match options.format {
-        cli::Format::Json => to_json(&replay.report)?,
+        Format::Json => to_json(&replay.report)?,
         _ => render::mutants::replay_human(&replay),
     };
     render::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
@@ -314,7 +319,7 @@ fn inspect_report(options: &mutation::run::Options, id: &str) -> Result<u8, CliE
     human_or_json(options.format, "--inspect")?;
     let report = mutation::run::inspect(options, id)?;
     let text = match options.format {
-        cli::Format::Json => to_json(&report)?,
+        Format::Json => to_json(&report)?,
         _ => render::mutants::inspect_human(&report),
     };
     render::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
@@ -322,16 +327,16 @@ fn inspect_report(options: &mutation::run::Options, id: &str) -> Result<u8, CliE
 }
 
 /// Refuses each format but the human one and JSON for the `flag` of `mutants`.
-fn human_or_json(format: cli::Format, flag: &str) -> Result<(), CliError> {
+fn human_or_json(format: Format, flag: &str) -> Result<(), CliError> {
     if matches!(
         format,
-        cli::Format::Sarif
-            | cli::Format::Codeclimate
-            | cli::Format::Compact
-            | cli::Format::Markdown
-            | cli::Format::GithubAnnotations
-            | cli::Format::GithubSummary
-            | cli::Format::Badge
+        Format::Sarif
+            | Format::Codeclimate
+            | Format::Compact
+            | Format::Markdown
+            | Format::GithubAnnotations
+            | Format::GithubSummary
+            | Format::Badge
     ) {
         return Err(CliError::new(
             error::ErrorCode::InvalidArgument,

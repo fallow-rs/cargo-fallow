@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 use fallow_report_protocol::exit_code::EXIT_INVALID_INPUT;
 
-use crate::cli::Format;
+use crate::format::Format;
 
 /// The structure subcommands.
 #[derive(Debug, Subcommand)]
@@ -208,7 +208,7 @@ pub fn run(command: &Command) -> u8 {
         Command::Api(args) => crate::api::run(args),
     };
     result
-        .and_then(|section| section.write(common.format))
+        .and_then(|section| crate::render::single::write(&section, common.format))
         .unwrap_or_else(|err| {
             err.emit(common.format);
             EXIT_INVALID_INPUT

@@ -376,7 +376,7 @@ mod tests {
             inspect: None,
             no_build: false,
             list: false,
-            format: crate::cli::Format::Human,
+            format: crate::format::Format::Human,
             quiet: false,
         };
         let matrix = Options {

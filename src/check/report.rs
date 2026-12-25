@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 
 use super::CheckName;
 use crate::baseline;
-use crate::cli::Format;
+use crate::format::Format;
 use crate::diff::ChangedFiles;
 use crate::error::CliError;
 use crate::finding::{Finding, codeclimate};

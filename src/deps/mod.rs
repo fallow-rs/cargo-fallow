@@ -40,7 +40,7 @@ use std::path::PathBuf;
 use fallow_report_protocol::{GateOutcome, GateStatus};
 
 use crate::baseline::Entry;
-use crate::cli::Format;
+use crate::format::Format;
 use crate::error::CliError;
 use crate::graph::{self, Production};
 use crate::render;

@@ -14,7 +14,7 @@ use serde::Serialize;
 use super::files::{self, Outcome, ScriptState};
 use super::settings::{self, Harness};
 use super::{InstallArgs, StatusArgs, Target};
-use crate::cli::Format;
+use crate::format::Format;
 use crate::diff::git;
 use crate::error::{CliError, ErrorCode};
 use crate::render;

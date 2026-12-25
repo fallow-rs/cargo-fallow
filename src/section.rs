@@ -10,11 +10,9 @@ use fallow_report_protocol::GateOutcome;
 use fallow_report_protocol::exit_code::{EXIT_GATE_FAILED, EXIT_OK};
 use serde_json::Value;
 
-use crate::cli::Format;
-use crate::error::{CliError, ErrorCode};
-use crate::finding::{Finding, codeclimate};
+use crate::error::CliError;
+use crate::finding::Finding;
 use crate::gates::RustGateName;
-use crate::render;
 
 /// The facts of a check that only that check has.
 #[derive(Debug, Clone, Default)]
@@ -104,56 +102,6 @@ impl Section {
         self.gates.values().any(GateOutcome::fails_run)
     }
 
-    /// The text of the section in `format`.
-    pub fn render(&self, format: Format) -> Result<String, CliError> {
-        match format {
-            Format::Human => Ok(self.human.clone()),
-            Format::Json => pretty(&self.json),
-            Format::Sarif => pretty(&self.sarif),
-            Format::Codeclimate => pretty(&codeclimate(&self.findings)),
-            Format::Compact => Ok(render::compact::lines(&self.findings)),
-            Format::GithubAnnotations => Ok(render::github::annotations(
-                &self.sarif,
-                render::github::path_prefix(),
-            )),
-            Format::GithubSummary => Ok(render::github::summary(
-                &render::github::Summary {
-                    kind: self.facts.kind,
-                    total_issues: self.facts.total_issues,
-                    exit_code: self.exit_code(),
-                    mutants_line: render::github::mutants_line(&self.facts.detail),
-                    gates: &self.gates,
-                    sarif: &self.sarif,
-                },
-                render::github::path_prefix(),
-            )),
-            Format::Markdown => {
-                let command = self.facts.kind;
-                Ok(render::markdown::render(&render::markdown::Document {
-                    command,
-                    notes: self.facts.notes.clone(),
-                    gates: &self.gates,
-                    groups: vec![render::markdown::Group {
-                        check: command,
-                        findings: &self.findings,
-                    }],
-                }))
-            }
-            Format::Badge => Err(CliError::new(
-                ErrorCode::InvalidArgument,
-                "`--format badge` needs the health score of `cargo fallow check`",
-            )
-            .with_help("Run `cargo fallow check --format badge`.")),
-        }
-    }
-
-    /// Writes the section to stdout and returns the exit code.
-    pub fn write(&self, format: Format) -> Result<u8, CliError> {
-        let text = self.render(format)?;
-        render::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
-        Ok(self.exit_code())
-    }
-
     /// The exit code of the section: 1 when an enforced gate failed.
     pub fn exit_code(&self) -> u8 {
         if self.fails() {
@@ -206,11 +154,5 @@ mod tests {
             ])
             .fails()
         );
-    }
-
-    #[test]
-    fn codeclimate_of_a_section_without_findings_is_an_empty_array() {
-        let text = section(&[]).render(Format::Codeclimate).unwrap_or_default();
-        assert_eq!(text, "[]");
     }
 }

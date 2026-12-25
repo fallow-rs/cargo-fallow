@@ -152,11 +152,7 @@ const TEXTS: &[Text] = &[
     Text {
         rule: "module-path",
         meaning: "A module uses a module of the same package that a module rule denies. The finding has the name of the rule.",
-        example: concat!(
-            "A rule `from = [\"crate::parse\"]`, `deny = [\"crate::",
-            "render\"]`, and `use crate::",
-            "render::x` in src/parse.rs.",
-        ),
+        example: "A rule `from = [\"crate::parse\"]`, `deny = [\"crate::render\"]`, and `use crate::render::x` in src/parse.rs.",
         fix: "Move the code, or change the rule.",
     },
     Text {

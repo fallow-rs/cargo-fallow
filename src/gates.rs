@@ -1,4 +1,4 @@
-//! The parse gate of a `check` run.
+//! The parse gate, count gate helper and gate file messages.
 
 use std::collections::BTreeMap;
 

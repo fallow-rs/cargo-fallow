@@ -71,7 +71,8 @@ set of restriction lints. Do not use `#[allow]` without a `reason`. Use
 The top-level modules under `src/` form nine layers (`L0` to `L8`) with no
 import cycle. A module uses only modules of its own layer or of a lower layer.
 The `[[workspace.metadata.fallow.boundaries.modules]]` rules in `Cargo.toml`
-enforce each layer in the `boundaries` self-gate.
+enforce no upward imports across layers in the `boundaries` self-gate. They do
+not check cycles inside one layer without an explicit order rule.
 
 | Layer | Modules |
 | --- | --- |

@@ -113,7 +113,8 @@ allow = [
     # `visibility::precise` runs its worker under the memory guard and process
     # runner of `mutation`, which stays in `mutation` because `guard.rs` reads
     # `mutation::target_cache::LOCK_FILE`.
-    # Imports: `src/visibility/precise/mod.rs:34-35`.
+    # Imports in `src/visibility/precise/mod.rs`: `crate::mutation::guard` and
+    # `crate::mutation::process`.
     "crate::mutation::guard",
     "crate::mutation::process",
 ]

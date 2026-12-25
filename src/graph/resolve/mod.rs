@@ -16,6 +16,7 @@ mod origins;
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -171,7 +172,37 @@ struct Trail<'a> {
 
 /// The items that a name gives through imports, each with the module of the
 /// import.
-type Seen = Vec<(ItemId, ModuleId)>;
+type Seen = Rc<[(ItemId, ModuleId)]>;
+
+/// Compact bitset of workspace crate IDs for O(1) visibility checks.
+#[derive(Default)]
+struct CrateSet {
+    ids: Vec<CrateId>,
+    words: Vec<u64>,
+}
+
+impl CrateSet {
+    fn from_ids(ids: Vec<CrateId>) -> Self {
+        let Some(&max_id) = ids.iter().max() else {
+            return Self::default();
+        };
+        let mut words = vec![0_u64; (max_id / 64) + 1];
+        for &id in &ids {
+            words[id / 64] |= 1_u64 << (id % 64);
+        }
+        Self { ids, words }
+    }
+
+    fn contains(&self, id: CrateId) -> bool {
+        self.words
+            .get(id / 64)
+            .is_some_and(|word| (word & (1_u64 << (id % 64))) != 0)
+    }
+
+    fn iter(&self) -> std::slice::Iter<'_, CrateId> {
+        self.ids.iter()
+    }
+}
 
 /// The resolver. Build it once for a graph.
 pub struct Resolver<'g> {
@@ -188,8 +219,13 @@ pub struct Resolver<'g> {
     named: FxHashMap<(ModuleId, &'g str), Vec<usize>>,
     globs: Vec<Vec<usize>>,
     /// The crates visible to each crate in code and in doc tests.
-    visible_code: Vec<Vec<CrateId>>,
-    visible_doc: Vec<Vec<CrateId>>,
+    visible_code: Vec<CrateSet>,
+    visible_doc: Vec<CrateSet>,
+    /// Pre-indexed extern targets per crate for code and doc tests.
+    extern_code: Vec<FxHashMap<&'g str, Rc<[Target]>>>,
+    extern_doc: Vec<FxHashMap<&'g str, Rc<[Target]>>>,
+    /// Names bound by `extern crate ... as alias;` in each crate root.
+    crate_alias_names: Vec<FxHashSet<&'g str>>,
     /// The names of the crates in the code of the other crates.
     crate_names: FxHashSet<&'g str>,
     /// For each name that an import gives with `as`, the names before `as`.
@@ -197,11 +233,14 @@ pub struct Resolver<'g> {
     /// For each proc-macro crate and each helper crate, the crates where its
     /// output can be.
     expansion: FxHashMap<CrateId, Expansion>,
+    expansion_crates: FxHashMap<CrateId, CrateSet>,
     /// The crates that can call the exported macros of a crate.
     exported_macros: FxHashMap<CrateId, Expansion>,
-    memo: RefCell<FxHashMap<usize, Vec<Target>>>,
-    glob_memo: RefCell<FxHashMap<usize, Vec<Target>>>,
-    lookup_memo: RefCell<Vec<FxHashMap<String, Vec<Target>>>>,
+    caller_crates: FxHashMap<CrateId, CrateSet>,
+    empty_crates: CrateSet,
+    memo: RefCell<FxHashMap<usize, Rc<[Target]>>>,
+    glob_memo: RefCell<FxHashMap<usize, Rc<[Target]>>>,
+    lookup_memo: RefCell<Vec<FxHashMap<String, Rc<[Target]>>>>,
     /// The results of [`Resolver::seen_through`] by module and name.
     seen_memo: RefCell<Vec<FxHashMap<String, Seen>>>,
     active: RefCell<FxHashSet<usize>>,
@@ -359,10 +398,51 @@ impl<'g> Resolver<'g> {
         let member_owners = members.keys().map(|&(_, name)| name).collect();
         let (named, globs) = import_indexes(graph);
         let visible_code = (0..graph.crates.len())
-            .map(|krate| visible_crates(graph, krate, false))
+            .map(|krate| CrateSet::from_ids(visible_crates(graph, krate, false)))
             .collect();
         let visible_doc = (0..graph.crates.len())
-            .map(|krate| visible_crates(graph, krate, true))
+            .map(|krate| CrateSet::from_ids(visible_crates(graph, krate, true)))
+            .collect();
+        let index_externs = |externs: &'g [Extern]| {
+            let mut map: FxHashMap<&'g str, Vec<Target>> = FxHashMap::default();
+            for entry in externs {
+                let target = entry.target.map_or(Target::Outside, |target| {
+                    Target::Module(graph.crates[target].root_module)
+                });
+                map.entry(entry.name.as_str()).or_default().push(target);
+            }
+            map.into_iter()
+                .map(|(name, targets)| (name, Rc::from(targets)))
+                .collect::<FxHashMap<_, _>>()
+        };
+        let extern_code = graph
+            .crates
+            .iter()
+            .map(|krate| index_externs(&krate.externs))
+            .collect();
+        let extern_doc = graph
+            .crates
+            .iter()
+            .map(|krate| index_externs(&krate.doc_externs))
+            .collect();
+        let mut crate_alias_names = vec![FxHashSet::default(); graph.crates.len()];
+        for import in &graph.imports {
+            if import.scope == ImportScope::Crate
+                && import.module == graph.crates[import.krate].root_module
+                && let Binding::Name(alias) = &import.binding
+            {
+                crate_alias_names[import.krate].insert(alias.as_str());
+            }
+        }
+        let expansion = expansions(graph);
+        let expansion_crates = expansion
+            .iter()
+            .map(|(&krate, exp)| (krate, CrateSet::from_ids(exp.crates.clone())))
+            .collect();
+        let exported_macros = exported_macros(graph);
+        let caller_crates = exported_macros
+            .iter()
+            .map(|(&krate, exp)| (krate, CrateSet::from_ids(exp.crates.clone())))
             .collect();
         let resolver = Self {
             graph,
@@ -376,14 +456,20 @@ impl<'g> Resolver<'g> {
             globs,
             visible_code,
             visible_doc,
+            extern_code,
+            extern_doc,
+            crate_alias_names,
             crate_names: graph
                 .crates
                 .iter()
                 .flat_map(|krate| krate.externs.iter().map(|name| name.name.as_str()))
                 .collect(),
             renames: renames(graph),
-            expansion: expansions(graph),
-            exported_macros: exported_macros(graph),
+            expansion,
+            expansion_crates,
+            exported_macros,
+            caller_crates,
+            empty_crates: CrateSet::default(),
             memo: RefCell::new(FxHashMap::default()),
             glob_memo: RefCell::new(FxHashMap::default()),
             lookup_memo: RefCell::new(vec![FxHashMap::default(); graph.modules.len()]),
@@ -424,7 +510,7 @@ impl<'g> Resolver<'g> {
                     import.global,
                     false,
                 );
-                next.insert(index, sources);
+                next.insert(index, Rc::from(sources));
             }
             self.memo.borrow_mut().clear();
             for found in self.lookup_memo.borrow_mut().iter_mut() {
@@ -538,7 +624,7 @@ impl<'g> Resolver<'g> {
         let own = self.graph.imports[index].item;
         let mut items = Vec::new();
         let mut modules = Vec::new();
-        for target in self.import_targets(index) {
+        for &target in self.import_targets(index).iter() {
             match target {
                 Target::Item(item) if Some(item) != own => {
                     items.push(item);
@@ -692,7 +778,7 @@ impl<'g> Resolver<'g> {
                 .filter(|&item| {
                     let entry = &self.graph.items[item];
                     module.map_or_else(
-                        || visible.contains(&entry.krate),
+                        || visible.contains(entry.krate),
                         |module| {
                             self.lookup(module, &entry.name)
                                 .contains(&Target::Item(item))
@@ -701,37 +787,45 @@ impl<'g> Resolver<'g> {
                 })
                 .collect()
         });
-        let found = credits.groups[group].clone();
-        if found.is_empty() {
+        if credits.groups[group].is_empty() {
             return;
         }
-        let site = |group: usize, module: ModuleId| Site {
-            group,
-            credit: Credit {
-                module,
-                class: Class::Untyped,
-                ..base
-            },
+        let untyped = Credit {
+            class: Class::Untyped,
+            ..base
         };
-        credits.sites.push(site(group, base.module));
+        credits.sites.push(Site {
+            group,
+            credit: untyped,
+        });
         let Some(module) = module else {
             return;
         };
         // A glob import leaves out a trait that its module cannot see, so the
         // trait must be visible in each module between the code and the trait.
-        let mut between: BTreeMap<ModuleId, Vec<ItemId>> = BTreeMap::new();
-        for item in found {
-            for (seen, through) in self.seen(module, &self.graph.items[item].name) {
-                if seen == item && through != module {
-                    between.entry(through).or_default().push(item);
+        credits.push_trait_through_sites(
+            group,
+            untyped,
+            |found| {
+                let mut between: BTreeMap<ModuleId, Vec<ItemId>> = BTreeMap::new();
+                for &item in found {
+                    for &(seen, through) in self.seen(module, &self.graph.items[item].name).iter() {
+                        if seen == item && through != module {
+                            between.entry(through).or_default().push(item);
+                        }
+                    }
                 }
-            }
-        }
-        for (through, items) in between {
-            let key = NameFilter::TraitThrough { module, through };
-            let group = credits.group((key, base.krate, scope), name, || items);
-            credits.sites.push(site(group, through));
-        }
+                between.into_iter().collect()
+            },
+            |through| {
+                (
+                    NameFilter::TraitThrough { module, through },
+                    base.krate,
+                    scope,
+                )
+            },
+            name,
+        );
     }
 
     /// True when `item` can be matched by a bare identifier pattern: a
@@ -884,7 +978,7 @@ impl<'g> Resolver<'g> {
                 ..base
             });
         }
-        for (item, module) in self.seen(base.module, name) {
+        for &(item, module) in self.seen(base.module, name).iter() {
             if module != base.module && kept.contains(&item) {
                 credits.direct.push(Credit {
                     item,
@@ -1112,7 +1206,7 @@ impl<'g> Resolver<'g> {
             let items = items
                 .iter()
                 .copied()
-                .filter(|&item| visible.contains(&self.graph.items[item].krate));
+                .filter(|&item| visible.contains(self.graph.items[item].krate));
             match filter {
                 NameFilter::TupleField => items.flat_map(|item| self.tuple_fields(item)).collect(),
                 NameFilter::SpreadField => items
@@ -1134,7 +1228,7 @@ impl<'g> Resolver<'g> {
     }
 
     /// The crates visible to `krate` in code or in doc tests.
-    fn visible(&self, krate: CrateId, doc: bool) -> &[CrateId] {
+    fn visible(&self, krate: CrateId, doc: bool) -> &CrateSet {
         if doc {
             &self.visible_doc[krate]
         } else {
@@ -1144,18 +1238,15 @@ impl<'g> Resolver<'g> {
 
     /// The crates where the items of a name credit from code in `krate` can
     /// be.
-    fn scope_crates(&self, krate: CrateId, scope: Scope) -> Vec<CrateId> {
+    fn scope_crates(&self, krate: CrateId, scope: Scope) -> &CrateSet {
         match scope {
-            Scope::Code => self.visible_code[krate].clone(),
-            Scope::Doc => self.visible_doc[krate].clone(),
+            Scope::Code => &self.visible_code[krate],
+            Scope::Doc => &self.visible_doc[krate],
             Scope::Expansion => self
-                .expansion
+                .expansion_crates
                 .get(&krate)
-                .map_or_default(|expansion| expansion.crates.clone()),
-            Scope::Callers => self
-                .exported_macros
-                .get(&krate)
-                .map_or_default(|expansion| expansion.crates.clone()),
+                .unwrap_or(&self.empty_crates),
+            Scope::Callers => self.caller_crates.get(&krate).unwrap_or(&self.empty_crates),
         }
     }
 
@@ -1459,7 +1550,7 @@ impl<'g> Resolver<'g> {
                 if found.iter().all(hidden) {
                     continue;
                 }
-                for source in self.glob_targets(glob) {
+                for &source in self.glob_targets(glob).iter() {
                     modules.extend(
                         self.module_of(source)
                             .filter(|source| !modules.contains(source)),
@@ -1467,16 +1558,16 @@ impl<'g> Resolver<'g> {
                 }
             }
         }
-        seen
+        Rc::from(seen)
     }
 
     /// [`Resolver::seen_through`], which runs one time for each module and name.
     fn seen(&self, module: ModuleId, name: &str) -> Seen {
         if let Some(seen) = self.seen_memo.borrow()[module].get(name) {
-            return seen.clone();
+            return Rc::clone(seen);
         }
         let seen = self.seen_through(module, name);
-        self.seen_memo.borrow_mut()[module].insert(name.to_owned(), seen.clone());
+        self.seen_memo.borrow_mut()[module].insert(name.to_owned(), Rc::clone(&seen));
         seen
     }
 
@@ -1510,7 +1601,7 @@ impl<'g> Resolver<'g> {
         };
         credits.extend(trail.items.iter().map(|&item| Credit { item, ..through }));
         for &(module, name) in &trail.lookups {
-            for (item, module) in self.seen(module, name) {
+            for &(item, module) in self.seen(module, name).iter() {
                 // The path itself gives the credit from its own module.
                 if module != base.module {
                     credits.push(Credit {
@@ -1534,7 +1625,7 @@ impl<'g> Resolver<'g> {
             .filter(|&&item| {
                 let entry = &self.graph.items[item];
                 entry.parent.is_none()
-                    && visible.contains(&entry.krate)
+                    && visible.contains(entry.krate)
                     && matches!(
                         entry.kind,
                         ItemKind::Module
@@ -1573,39 +1664,51 @@ impl<'g> Resolver<'g> {
             _ => {}
         }
         if !doc {
-            let mut local = self.lookup(module, first);
-            if self.wide && !local.is_empty() {
-                // Where the local name is not in scope, the name is the crate.
-                let crates = self.extern_targets(krate, first, doc);
-                local.extend(crates.iter().filter(|&&found| found != Target::Outside));
-                local.sort_unstable();
-                local.dedup();
-            }
+            let local = self.lookup(module, first);
             if !local.is_empty() {
-                return local;
+                if !self.wide {
+                    return local.to_vec();
+                }
+                // Where the local name is not in scope, the name is the crate.
+                let has_extern = self.extern_code[krate].contains_key(first)
+                    || (!self.crate_alias_names[krate].is_empty()
+                        && self.crate_alias_names[krate].contains(first));
+                if !has_extern {
+                    return local.to_vec();
+                }
+                let mut combined = local.to_vec();
+                let crates = self.extern_targets(krate, first, doc);
+                combined.extend(crates.iter().filter(|&&found| found != Target::Outside));
+                combined.sort_unstable();
+                combined.dedup();
+                return combined;
             }
         }
         self.extern_targets(krate, first, doc)
     }
 
     fn extern_targets(&self, krate: CrateId, name: &str, doc: bool) -> Vec<Target> {
-        let mut found: Vec<Target> = self
-            .externs(krate, doc)
-            .iter()
-            .filter(|entry| entry.name == name)
-            .map(|entry| {
-                entry.target.map_or(Target::Outside, |target| {
-                    Target::Module(self.graph.crates[target].root_module)
-                })
-            })
-            .collect();
-        if found.is_empty() && !doc {
-            found = self.crate_aliases(krate, name);
+        let indexed = if doc {
+            &self.extern_doc[krate]
+        } else {
+            &self.extern_code[krate]
+        };
+        if let Some(found) = indexed.get(name) {
+            return found.to_vec();
         }
-        if found.is_empty() && OUTSIDE_ROOTS.contains(&name) {
-            found.push(Target::Outside);
+        if !doc
+            && !self.crate_alias_names[krate].is_empty()
+            && self.crate_alias_names[krate].contains(name)
+        {
+            let found = self.crate_aliases(krate, name);
+            if !found.is_empty() {
+                return found;
+            }
         }
-        found
+        if OUTSIDE_ROOTS.contains(&name) {
+            return vec![Target::Outside];
+        }
+        Vec::new()
     }
 
     /// The targets of an `extern crate name as alias;` item in the root module
@@ -1618,7 +1721,7 @@ impl<'g> Resolver<'g> {
             .into_iter()
             .flatten()
             .filter(|&&index| self.graph.imports[index].scope == ImportScope::Crate)
-            .flat_map(|&index| self.import_targets(index))
+            .flat_map(|&index| self.import_targets(index).to_vec())
             .collect()
     }
 
@@ -1640,7 +1743,7 @@ impl<'g> Resolver<'g> {
                     .into_iter()
                     .collect(),
                 "self" => vec![Target::Module(module)],
-                _ => self.lookup(module, segment),
+                _ => self.lookup(module, segment).to_vec(),
             };
         }
         let Target::Item(item) = target else {
@@ -1669,9 +1772,9 @@ impl<'g> Resolver<'g> {
     /// The targets of `name` in the scope of `module`, in each namespace. The
     /// result of a call with no glob in progress is kept, because a glob cycle
     /// can cut a result short.
-    fn lookup(&self, module: ModuleId, name: &str) -> Vec<Target> {
+    fn lookup(&self, module: ModuleId, name: &str) -> Rc<[Target]> {
         if let Some(found) = self.lookup_memo.borrow()[module].get(name) {
-            return found.clone();
+            return Rc::clone(found);
         }
         let mut walks: Vec<Vec<Target>> = Vec::new();
         for space in self.namespaces(name) {
@@ -1689,8 +1792,9 @@ impl<'g> Resolver<'g> {
         let mut found: Vec<Target> = walks.into_iter().flatten().collect();
         found.sort_unstable();
         found.dedup();
+        let found: Rc<[Target]> = Rc::from(found);
         if self.active.borrow().is_empty() {
-            self.lookup_memo.borrow_mut()[module].insert(name.to_owned(), found.clone());
+            self.lookup_memo.borrow_mut()[module].insert(name.to_owned(), Rc::clone(&found));
         }
         found
     }
@@ -1747,7 +1851,7 @@ impl<'g> Resolver<'g> {
         depth: usize,
     ) -> Vec<Target> {
         if let Some(found) = self.lookup_memo.borrow()[module].get(name) {
-            let mut found = found.clone();
+            let mut found = found.to_vec();
             self.keep_namespace(&mut found, space);
             return found;
         }
@@ -1774,7 +1878,10 @@ impl<'g> Resolver<'g> {
         let imports = self.named.get(&(module, name)).into_iter().flatten();
         items
             .map(|&item| (Explicit::Item(item), vec![Target::Item(item)]))
-            .chain(imports.map(|&index| (Explicit::Import(index), self.import_targets(index))))
+            .chain(
+                imports
+                    .map(|&index| (Explicit::Import(index), self.import_targets(index).to_vec())),
+            )
             .collect()
     }
 
@@ -1834,7 +1941,7 @@ impl<'g> Resolver<'g> {
                     continue;
                 }
                 self.active.borrow_mut().insert(index);
-                for source in self.glob_targets(index) {
+                for &source in self.glob_targets(index).iter() {
                     found.extend(self.glob_step(source, name, space, depth + 1));
                 }
                 self.active.borrow_mut().remove(&index);
@@ -1851,12 +1958,11 @@ impl<'g> Resolver<'g> {
 
     /// The sources of a glob import. [`Resolver::settle_globs`] resolves
     /// them. In the first round of it, a glob has no sources yet.
-    fn glob_targets(&self, index: usize) -> Vec<Target> {
+    fn glob_targets(&self, index: usize) -> Rc<[Target]> {
         self.glob_memo
             .borrow()
             .get(&index)
-            .cloned()
-            .unwrap_or_default()
+            .map_or_else(|| Rc::from([]), Rc::clone)
     }
 
     fn glob_step(&self, source: Target, name: &str, space: Namespace, depth: usize) -> Vec<Target> {
@@ -1875,13 +1981,13 @@ impl<'g> Resolver<'g> {
 
     /// The targets of a named import. A named `pub` re-export also gives its
     /// own item, so a path through the re-export credits it.
-    fn import_targets(&self, index: usize) -> Vec<Target> {
+    fn import_targets(&self, index: usize) -> Rc<[Target]> {
         if let Some(found) = self.memo.borrow().get(&index) {
-            return found.clone();
+            return Rc::clone(found);
         }
         if !self.active.borrow_mut().insert(index) {
             self.import_cut.set(true);
-            return Vec::new();
+            return Rc::from([]);
         }
         let outer_cut = self.import_cut.replace(false);
         let import = &self.graph.imports[index];
@@ -1897,8 +2003,9 @@ impl<'g> Resolver<'g> {
         self.active.borrow_mut().remove(&index);
         let cut = self.import_cut.get();
         self.import_cut.set(outer_cut || cut);
+        let targets: Rc<[Target]> = Rc::from(targets);
         if !cut || self.active.borrow().is_empty() {
-            self.memo.borrow_mut().insert(index, targets.clone());
+            self.memo.borrow_mut().insert(index, Rc::clone(&targets));
         }
         targets
     }

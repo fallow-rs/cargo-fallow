@@ -115,6 +115,7 @@ pub struct Credits {
     /// The sites of the name credits.
     pub sites: Vec<Site>,
     index: FxHashMap<GroupKey, FxHashMap<String, usize>>,
+    trait_through: FxHashMap<usize, Vec<(ModuleId, usize)>>,
 }
 
 impl Credits {
@@ -139,6 +140,38 @@ impl Credits {
             .or_default()
             .insert(name.to_owned(), group);
         group
+    }
+
+    /// Pushes the intermediate-module sites for a trait group, caching the
+    /// resolved `(through_module, through_group)` pairs per trait group.
+    pub fn push_trait_through_sites(
+        &mut self,
+        group: usize,
+        base: Credit,
+        build: impl FnOnce(&[ItemId]) -> Vec<(ModuleId, Vec<ItemId>)>,
+        key: impl Fn(ModuleId) -> GroupKey,
+        name: &str,
+    ) {
+        if !self.trait_through.contains_key(&group) {
+            let entries = build(&self.groups[group]);
+            let mut pairs = Vec::with_capacity(entries.len());
+            for (through, items) in entries {
+                let through_group = self.group(key(through), name, || items);
+                pairs.push((through, through_group));
+            }
+            self.trait_through.insert(group, pairs);
+        }
+        if let Some(pairs) = self.trait_through.get(&group) {
+            for &(through, through_group) in pairs {
+                self.sites.push(Site {
+                    group: through_group,
+                    credit: Credit {
+                        module: through,
+                        ..base
+                    },
+                });
+            }
+        }
     }
 
     /// The items of the group of a site.

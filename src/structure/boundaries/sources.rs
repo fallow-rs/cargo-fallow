@@ -33,8 +33,8 @@ use crate::workspace::Workspace;
 /// The files of test code: the files of test targets and the files below a
 /// test module declaration. A file that other code also reaches is not in the
 /// set.
-pub fn test_files(workspace: &Workspace) -> BTreeSet<String> {
-    source::load(workspace, Needs::default())
+pub fn test_files(workspace: &Workspace, files: &source::Files<'_>) -> BTreeSet<String> {
+    source::load_from(workspace, Needs::default(), files)
         .files
         .into_iter()
         .filter(|file| file.test_only)

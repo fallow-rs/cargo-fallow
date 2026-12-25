@@ -303,15 +303,24 @@ fn boundary_thread(run: &ResolvedRun<'_>, share_graph: bool) -> Result<Boundarie
         progress,
         ..
     } = run;
+    let source_reader =
+        |path: &str, edition: Edition, take_heavy: bool| read_source_file(run, path, edition, take_heavy);
     if share_graph {
         let settings = boundaries::settings(workspace)?;
-        let text = boundaries::text_part(workspace, &settings, *progress)?;
+        let text = boundaries::text_part(workspace, &settings, *progress, &source_reader)?;
         Ok(Boundaries::Text(Box::new(settings), text))
     } else {
         let enforced = run.enforces(RustGateName::BoundaryViolations);
         let session = run.session();
-        boundaries::section(workspace, enforced, scope, *progress, &|| session.graph())
-            .map(|section| Boundaries::Done(Box::new(section)))
+        boundaries::section(
+            workspace,
+            enforced,
+            scope,
+            *progress,
+            &|| session.graph(),
+            &source_reader,
+        )
+        .map(|section| Boundaries::Done(Box::new(section)))
     }
 }
 
@@ -991,6 +1000,37 @@ fn is_api(krate: &graph::Crate, options: &VisibilityOptions) -> bool {
     krate.consumer || visibility::is_api(krate, &options.exclude, options.public.as_deref())
 }
 
+fn read_source_file(
+    run: &ResolvedRun<'_>,
+    path: &str,
+    edition: Edition,
+    take_heavy: bool,
+) -> Result<source::SourceFileData, Failure> {
+    let entry = run.files.get(path, edition);
+    match entry.as_ref() {
+        Ok(data) => {
+            let Some(facts) = &data.source else {
+                return Err(Failure::Parse(data.outcome));
+            };
+            let heavy = if take_heavy {
+                data.heavy
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+            } else {
+                None
+            };
+            Ok(source::SourceFileData {
+                lines: data.lines,
+                generated: data.generated,
+                facts: facts.clone(),
+                heavy,
+            })
+        }
+        Err(failure) => Err(failure.clone()),
+    }
+}
+
 /// Walks the source once and runs `size`, `complexity` and `dupes` on it.
 fn source_checks(run: &ResolvedRun<'_>) -> Result<SourcePart, CliError> {
     let ResolvedRun {
@@ -1005,7 +1045,7 @@ fn source_checks(run: &ResolvedRun<'_>) -> Result<SourcePart, CliError> {
         || settings.complexity.is_some()
         || (settings.dupes.is_some() && scope.uses_baseline());
     let phase = progress.phase("Reading the source files");
-    let loaded = source::load(
+    let loaded = source::load_from(
         workspace,
         Needs {
             functions: measures,
@@ -1014,6 +1054,7 @@ fn source_checks(run: &ResolvedRun<'_>) -> Result<SourcePart, CliError> {
                 .as_ref()
                 .map(|dupes| (dupes.mode, dupes.ignore_imports)),
         },
+        &|path, edition, take_heavy| read_source_file(run, path, edition, take_heavy),
     );
     drop(phase);
     let mut part = SourcePart {

@@ -18,6 +18,7 @@ use crate::gates::parse_edition;
 use crate::macro_modules;
 use crate::modules::{ModuleDecl, SkippedFile, TargetRoot, Visit, walk};
 use crate::parse::{Edition, ParseOutcome, with_parsed};
+use crate::source_set::Failure;
 use crate::structure::complexity::{Function, functions};
 use crate::structure::config::Mode;
 use crate::structure::dupes::tokens::{Token, is_test_item, test_lines, tokens};
@@ -122,8 +123,33 @@ pub fn source_facts_of(
     )
 }
 
-/// Walks the module tree of each target of each member.
+/// The data of one source file returned by a [`Files`] reader.
+pub struct SourceFileData {
+    /// The line count of the file.
+    pub lines: u32,
+    /// True when the file has a generator header or an `@generated` marker.
+    pub generated: bool,
+    /// The lightweight source walk facts.
+    pub facts: SourceFacts,
+    /// The functions and tokens, when requested and still available.
+    pub heavy: Option<Heavy>,
+}
+
+/// Supplies source facts for one `(path, edition)` key during [`load_from`].
+/// The third argument is true when the caller wants functions or tokens.
+pub type Files<'a> = dyn Fn(&str, Edition, bool) -> Result<SourceFileData, Failure> + Sync + 'a;
+
+/// Walks the module tree of each target of each member by reading files directly.
 pub fn load(workspace: &Workspace, needs: Needs) -> Loaded {
+    let root = workspace.root.as_std_path();
+    load_from(workspace, needs, &|path, edition, _| {
+        read_direct(root, path, edition, needs)
+    })
+}
+
+/// Walks the module tree of each target of each member using `files` to load
+/// each file.
+pub fn load_from(workspace: &Workspace, needs: Needs, files: &Files<'_>) -> Loaded {
     let root = workspace.root.as_std_path();
     let roots: Vec<TargetRoot> = workspace
         .members
@@ -137,27 +163,59 @@ pub fn load(workspace: &Workspace, needs: Needs) -> Loaded {
         .collect();
     // The walk visits test code last, so a file that a test target and
     // another target both reach does not count as test code.
-    let walked = walk(root, &roots, |visit| load_file(root, visit, needs));
+    let walked = walk(root, &roots, |visit| load_file(root, visit, needs, files));
     Loaded {
         files: walked.files,
         skipped: walked.skipped,
     }
 }
 
-fn load_file(root: &Path, visit: &Visit, needs: Needs) -> Result<(File, Vec<ModuleDecl>), String> {
-    let (path, edition) = (visit.path.as_str(), visit.edition);
-    let source = fs::read_to_string(root.join(path))
-        .map_err(|err| format!("cannot read the file: {err}"))?;
+fn read_direct(
+    root: &Path,
+    path: &str,
+    edition: Edition,
+    needs: Needs,
+) -> Result<SourceFileData, Failure> {
+    let source =
+        fs::read_to_string(root.join(path)).map_err(|err| Failure::Read(err.to_string()))?;
     let lines = count_lines(&source);
-    let skip_metrics = is_generated(&source) || has_generated_marker(&source);
+    let generated = is_generated(&source) || has_generated_marker(&source);
     let (facts, heavy) = with_parsed(&source, edition, |file, text| {
-        source_facts_of(file, text, edition, needs, skip_metrics)
+        source_facts_of(file, text, edition, needs, generated)
     })
-    .map_err(parse_reason)?;
+    .map_err(Failure::Parse)?;
+    Ok(SourceFileData {
+        lines,
+        generated,
+        facts,
+        heavy: Some(heavy),
+    })
+}
+
+fn format_failure(failure: Failure) -> String {
+    match failure {
+        Failure::Read(err) => format!("cannot read the file: {err}"),
+        Failure::Parse(outcome) => parse_reason(outcome),
+    }
+}
+
+fn load_file(
+    root: &Path,
+    visit: &Visit,
+    needs: Needs,
+    files: &Files<'_>,
+) -> Result<(File, Vec<ModuleDecl>), String> {
+    let (path, edition) = (visit.path.as_str(), visit.edition);
+    let want_heavy = needs.functions || needs.tokens.is_some();
+    let mut loaded = files(path, edition, want_heavy).map_err(format_failure)?;
+    if want_heavy && loaded.heavy.is_none() {
+        loaded = read_direct(root, path, edition, needs).map_err(format_failure)?;
+    }
+    let heavy = loaded.heavy.unwrap_or_default();
     // An inner `#![cfg(test)]` makes the whole file test code.
-    let test_only = visit.test_only || facts.test_item;
-    let mut modules = facts.modules;
-    for folder in &facts.module_folders {
+    let test_only = visit.test_only || loaded.facts.test_item;
+    let mut modules = loaded.facts.modules;
+    for folder in &loaded.facts.module_folders {
         modules.extend(macro_modules::folder_files(root, visit, folder));
     }
     if test_only {
@@ -168,12 +226,12 @@ fn load_file(root: &Path, visit: &Visit, needs: Needs) -> Result<(File, Vec<Modu
     Ok((
         File {
             path: path.to_owned(),
-            lines,
-            skip_metrics,
+            lines: loaded.lines,
+            skip_metrics: loaded.generated,
             test_only,
             functions: heavy.functions,
             tokens: heavy.tokens,
-            test_lines: facts.test_lines,
+            test_lines: loaded.facts.test_lines,
         },
         modules,
     ))

@@ -48,7 +48,7 @@ use crate::structure::config::{
     self, CrateRule, DependencyKind, ModuleRule, SourceRule, SourceScope, matches_prefix,
 };
 use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
-use crate::structure::source::is_space_or_comment;
+use crate::structure::source::{self, is_space_or_comment};
 use crate::workspace::{self, LinkKind, Member, Workspace};
 
 /// The `deny` value that names each workspace package.
@@ -192,6 +192,7 @@ pub fn section<'g>(
     scope: &Scope,
     progress: Progress,
     graph: &(dyn Fn() -> &'g Graph + Sync),
+    files: &source::Files<'_>,
 ) -> Result<Checked<Report<Summary, Finding>>, CliError> {
     let settings = settings(workspace)?;
     // The graph build runs on its own thread while the text rules read the
@@ -199,7 +200,7 @@ pub fn section<'g>(
     // warnings come after the warnings of the text rules.
     let (module_graph, text) = thread::scope(|threads| {
         let graph_thread = needs_graph(&settings).then(|| threads.spawn(graph));
-        let text = text_part(workspace, &settings, progress);
+        let text = text_part(workspace, &settings, progress, files);
         let module_graph = graph_thread.map(|handle| {
             handle
                 .join()
@@ -241,11 +242,12 @@ pub fn text_part(
     workspace: &Workspace,
     settings: &config::Boundaries,
     progress: Progress,
+    files: &source::Files<'_>,
 ) -> Result<TextPart, CliError> {
     let resolver = Names::new(workspace, &settings.groups)?;
     let _phase = progress.phase("Checking the boundary rules");
     let edges = edges(workspace);
-    let (findings, source_files) = text_rules(workspace, settings, &edges, &resolver)?;
+    let (findings, source_files) = text_rules(workspace, settings, &edges, &resolver, files)?;
     Ok(TextPart {
         edges: edges.len(),
         findings,
@@ -361,6 +363,7 @@ fn text_rules(
     settings: &config::Boundaries,
     edges: &[Edge],
     resolver: &Names<'_>,
+    files: &source::Files<'_>,
 ) -> Result<(Vec<Finding>, usize), CliError> {
     let mut findings = Vec::new();
     for rule in &settings.crates {
@@ -369,7 +372,7 @@ fn text_rules(
     let mut source_files = 0;
     let mut tests = None;
     for rule in &settings.sources {
-        let (found, read) = source_rule(workspace, rule, &mut tests)?;
+        let (found, read) = source_rule(workspace, rule, &mut tests, files)?;
         findings.extend(found);
         source_files += read;
     }
@@ -656,6 +659,7 @@ fn source_rule(
     workspace: &Workspace,
     rule: &SourceRule,
     tests: &mut Option<BTreeSet<String>>,
+    source_files: &source::Files<'_>,
 ) -> Result<(Vec<Finding>, usize), CliError> {
     let patterns: Vec<(String, Vec<String>)> = rule
         .deny
@@ -687,7 +691,7 @@ fn source_rule(
     }
     files.retain(|path: &String| !matches_prefix(path, &rule.exclude));
     if rule.scope == SourceScope::Production {
-        let tests = tests.get_or_insert_with(|| sources::test_files(workspace));
+        let tests = tests.get_or_insert_with(|| sources::test_files(workspace, source_files));
         files.retain(|path| !tests.contains(path));
     }
     let allowed = sources::allowed(rule, &files)?;

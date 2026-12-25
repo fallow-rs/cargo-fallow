@@ -69,14 +69,9 @@ impl Row {
     /// Converts a shared [`Finding`] into a typed SARIF row, applying
     /// configured rule `levels`.
     pub fn of_finding(finding: &Finding, levels: &Rules) -> Self {
-        let level = match levels.level(&[&finding.rule]) {
-            Some(Level::Error) => "error",
-            Some(Level::Warn) => "warning",
-            _ => finding.severity.sarif_level(),
-        };
         Self {
             rule: finding.rule.clone(),
-            level,
+            level: finding.severity.sarif_level(),
             message: finding.message.clone(),
             place: Some(Place::filled(&finding.location)),
             related: finding
@@ -86,6 +81,18 @@ impl Row {
                 .collect(),
             mutant_id: None,
         }
+        .leveled(levels)
+    }
+
+    /// The row with the level that the rules table gives to its rule. A rule
+    /// that the table does not name keeps its level.
+    pub fn leveled(mut self, levels: &Rules) -> Self {
+        match levels.level(&[&self.rule]) {
+            Some(Level::Error) => self.level = "error",
+            Some(Level::Warn) => self.level = "warning",
+            _ => {}
+        }
+        self
     }
 }
 

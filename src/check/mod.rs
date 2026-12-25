@@ -240,7 +240,7 @@ type FilesChecked = Checked<Report<files::Summary, files::Finding>>;
 struct GraphPart {
     /// The `pub` items and the `dead_public` findings of each file.
     dead_counts: Option<crate::hotspots::DeadCounts>,
-    deps: Option<Checked<Legacy>>,
+    deps: Option<Checked<deps::report::DepsReport>>,
     /// The `files` section, from the scans of the graph parse.
     /// The result stays apart, so an error of `files` keeps its place after
     /// the errors of the other checks.
@@ -698,7 +698,7 @@ fn graph_sections(inputs: &GraphInputs<'_>, module_graph: &Graph) -> Result<Grap
                 .filter(|finding| finding.rule != deps::report::Rule::UnusedWorkspaceDependency)
                 .count(),
         );
-        part.deps = Some(deps::section(&report)?);
+        part.deps = Some(deps::section(report));
     }
     if let Some(options) = visibility_options {
         let _phase = progress.phase("Checking the visibility");

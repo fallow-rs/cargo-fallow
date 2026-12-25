@@ -7,6 +7,7 @@ use fallow_report_protocol::exit_code::{EXIT_GATE_FAILED, EXIT_OK};
 use serde_json::{Value, json};
 
 use crate::api;
+use crate::deps::report::DepsReport;
 use crate::error::CliError;
 use crate::files;
 use crate::gates::RustGateName;
@@ -26,6 +27,8 @@ pub enum Body {
     Parse,
     /// A pre-rendered check report not yet converted to a typed variant.
     Legacy(Legacy),
+    /// The report of `deps`.
+    Deps(DepsReport),
     /// The report of `files`.
     Files(Report<files::Summary, files::Finding>),
     /// The report of `api`.
@@ -43,6 +46,12 @@ pub enum Body {
 impl From<Legacy> for Body {
     fn from(legacy: Legacy) -> Self {
         Self::Legacy(legacy)
+    }
+}
+
+impl From<DepsReport> for Body {
+    fn from(report: DepsReport) -> Self {
+        Self::Deps(report)
     }
 }
 
@@ -109,6 +118,7 @@ impl Part {
         let mut value = match &self.body {
             Body::Parse => return Ok(Value::Null),
             Body::Legacy(legacy) => return Ok(legacy.json.clone()),
+            Body::Deps(report) => to_value(report)?,
             Body::Files(report) => to_value(report)?,
             Body::Api(report) => to_value(report)?,
             Body::Size(report) => to_value(report)?,

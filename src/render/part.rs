@@ -3,8 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use fallow_report_protocol::GateOutcome;
 use serde_json::Value;
 
+use crate::gates::RustGateName;
 use crate::part::{Body, Part};
 use crate::policy::CheckPolicy;
 use crate::render::sarif::{self, Log, Note, Row};
@@ -19,6 +21,7 @@ pub fn human_body(part: &Part) -> String {
     match &part.body {
         Body::Parse => String::new(),
         Body::Legacy(legacy) => without_gates(&legacy.human).to_owned(),
+        Body::Deps(report) => with_stale(crate::render::deps::human_body(report), &part.policy),
         Body::Files(report) => with_stale(crate::files::human_body(report), &part.policy),
         Body::Api(report) => with_stale(crate::api::human_body(report), &part.policy),
         Body::Size(report) => with_stale(crate::structure::size::human_body(report), &part.policy),
@@ -59,6 +62,12 @@ fn with_stale(mut body: String, policy: &CheckPolicy) -> String {
 pub fn log(part: &Part, levels: &Rules) -> Log {
     match &part.body {
         Body::Parse => sarif::gate_rows(&part.section.gates),
+        Body::Deps(report) => of_rows(
+            crate::render::deps::rules(report),
+            crate::render::deps::rows(report),
+            part,
+            levels,
+        ),
         Body::Files(_) => of_findings(&crate::files::sarif_rules(), part, levels),
         Body::Api(_) => of_findings(&crate::api::sarif_rules(), part, levels),
         Body::Size(_) => of_findings(&crate::structure::size::sarif_rules(), part, levels),
@@ -105,18 +114,44 @@ pub(super) fn of_findings(rules: &BTreeMap<String, String>, part: &Part, levels:
     if used_ids.contains(STALE_RULE) {
         used.push((STALE_RULE.to_owned(), STALE_DESCRIPTION.to_owned()));
     }
-    let notes: Vec<Note> = part
-        .section
-        .gates
-        .iter()
-        .filter_map(|(name, outcome)| Note::of_gate(*name, outcome))
-        .collect();
+    let notes = gate_notes(&part.section.gates);
     Log {
         rules: used,
         rows,
         notes,
         successful: true,
     }
+}
+
+/// Builds a typed SARIF log from the rows that a check makes from its own
+/// report, with the stale suppressions of the section after them.
+fn of_rows(mut rules: Vec<(String, String)>, rows: Vec<Row>, part: &Part, levels: &Rules) -> Log {
+    let mut rows: Vec<Row> = rows.into_iter().map(|row| row.leveled(levels)).collect();
+    let checked = rows.len();
+    rows.extend(
+        part.section
+            .findings
+            .iter()
+            .filter(|finding| finding.rule == STALE_RULE)
+            .map(|finding| Row::of_finding(finding, levels)),
+    );
+    if rows.len() > checked {
+        rules.push((STALE_RULE.to_owned(), STALE_DESCRIPTION.to_owned()));
+    }
+    Log {
+        rules,
+        rows,
+        notes: gate_notes(&part.section.gates),
+        successful: true,
+    }
+}
+
+/// Converts failing or warning gate outcomes into SARIF notifications.
+fn gate_notes(gates: &BTreeMap<RustGateName, GateOutcome>) -> Vec<Note> {
+    gates
+        .iter()
+        .filter_map(|(name, outcome)| Note::of_gate(*name, outcome))
+        .collect()
 }
 
 /// The text of a check without its gate block. The block starts at the last

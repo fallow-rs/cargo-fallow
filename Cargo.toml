@@ -54,33 +54,155 @@ from = ["crate::report"]
 deny = ["crate"]
 allow = ["crate::report"]
 
-# The renderers must not use check, cli, fix, hooks, runner or scope.
+# The layers of the modules, see "Module layers" in CONTRIBUTING.md. A module
+# uses only its own layer and the lower layers. A line with `# Debt.` is an
+# import that must go. Do not add one.
+
 [[workspace.metadata.fallow.boundaries.modules]]
-rule = "render-is-below-the-commands"
+rule = "layer-l0"
 package = "cargo-fallow"
-from = ["crate::render"]
-deny = [
-    "crate::check",
-    "crate::cli",
-    "crate::fix",
-    "crate::hooks",
-    "crate::runner",
-    "crate::scope",
+from = ["crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format"]
+deny = ["crate"]
+allow = [
+    "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format",
+    "crate::api", # Debt.
+    "crate::deps", # Debt.
+    "crate::files", # Debt.
+    "crate::gates", # Debt.
+    "crate::render", # Debt.
+    "crate::runner", # Debt.
+    "crate::structure", # Debt.
+    "crate::suppress", # Debt.
+    "crate::visibility", # Debt.
 ]
 
-# The graph must not use check, deps, fix, render, runner, scope or visibility.
 [[workspace.metadata.fallow.boundaries.modules]]
-rule = "graph-is-below-the-checks"
+rule = "layer-l1"
 package = "cargo-fallow"
-from = ["crate::graph"]
-deny = [
-    "crate::check",
-    "crate::deps",
-    "crate::fix",
+from = ["crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff"]
+deny = ["crate"]
+allow = [
+    "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format",
+    "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
+    "crate::deps", # Debt.
+    "crate::fix", # Debt.
+]
+
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "layer-l2"
+package = "cargo-fallow"
+from = ["crate::source_set", "crate::graph"]
+deny = ["crate"]
+allow = [
+    "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format",
+    "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
+    "crate::source_set", "crate::graph",
+    "crate::gates", # Debt.
+    "crate::structure", # Debt.
+]
+
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "layer-l3"
+package = "cargo-fallow"
+from = ["crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section"]
+deny = ["crate"]
+allow = [
+    "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format",
+    "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
+    "crate::source_set", "crate::graph",
+    "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section",
+    "crate::explain", # Debt.
+    "crate::files", # Debt.
+    "crate::render", # Debt.
+    "crate::structure", # Debt.
+    "crate::visibility", # Debt.
+]
+
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "layer-l4"
+package = "cargo-fallow"
+from = ["crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace"]
+deny = ["crate"]
+allow = [
+    "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format",
+    "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
+    "crate::source_set", "crate::graph",
+    "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section",
+    "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace",
+    "crate::check", # Debt.
+    "crate::cli", # Debt.
+    "crate::fix", # Debt.
+    "crate::mutation", # Debt.
+    "crate::render", # Debt.
+    "crate::runner", # Debt.
+]
+
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "layer-l5"
+package = "cargo-fallow"
+from = ["crate::runner", "crate::part"]
+deny = ["crate"]
+allow = [
+    "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format",
+    "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
+    "crate::source_set", "crate::graph",
+    "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section",
+    "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace",
+    "crate::runner", "crate::part",
+    "crate::mutation", "crate::affected",
+    "crate::cli", # Debt.
+    "crate::render", # Debt.
+]
+
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "layer-l6"
+package = "cargo-fallow"
+from = ["crate::render"]
+deny = ["crate"]
+allow = [
+    "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format",
+    "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
+    "crate::source_set", "crate::graph",
+    "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section",
+    "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace",
+    "crate::runner", "crate::part",
     "crate::render",
-    "crate::runner",
-    "crate::scope",
-    "crate::visibility",
+    "crate::mutation", "crate::affected",
+]
+
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "layer-l7"
+package = "cargo-fallow"
+from = ["crate::check", "crate::fix", "crate::init", "crate::hooks", "crate::agent"]
+deny = ["crate"]
+allow = [
+    "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format",
+    "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
+    "crate::source_set", "crate::graph",
+    "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section",
+    "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace",
+    "crate::runner", "crate::part",
+    "crate::render",
+    "crate::check", "crate::fix", "crate::init", "crate::hooks", "crate::agent",
+    "crate::mutation", "crate::affected",
+    "crate::cli", # Debt.
+]
+
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "side-trees"
+package = "cargo-fallow"
+from = ["crate::mutation", "crate::affected"]
+deny = ["crate"]
+allow = [
+    "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format",
+    "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
+    "crate::source_set", "crate::graph",
+    "crate::mutation", "crate::affected",
+    "crate::structure::complexity",
+    "crate::structure::source",
+    "crate::cli", # Debt.
+    "crate::gates", # Debt.
+    "crate::render", # Debt.
 ]
 
 # The package installs only `cargo-fallow`. It never installs a binary named

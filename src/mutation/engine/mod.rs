@@ -5,6 +5,7 @@
 //! 3. Run the schema mutants through workers, with one switch value per process.
 //! 4. Run the rebuild mutants one by one in the scratch copy.
 
+mod parallel_confirm;
 mod schema_stage;
 mod workspace_stage;
 
@@ -13,7 +14,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, PoisonError, RwLock};
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -245,9 +246,6 @@ pub struct Engine<'a> {
     pub changed: Option<&'a Changed>,
     /// The flags that select the packages of each build and each doctest run.
     pub select: Vec<String>,
-    /// A normal test run holds this lock for reading. A second look at a kill holds
-    /// it for writing, so no other test of this run can cause the failure.
-    pub alone: RwLock<()>,
     /// Tracks which variant of the selected package currently occupies `dirs.target`.
     pub target_state: TargetState<'a>,
 }
@@ -276,7 +274,7 @@ impl Engine<'_> {
             dir: package,
             target_dir: target,
             logs: &self.dirs.logs,
-            build_jobs: self.options.jobs,
+            build_jobs: self.options.build_jobs,
             guard: self.guard,
             rustflags: "",
             select: &self.select,
@@ -849,7 +847,7 @@ impl Engine<'_> {
     ) -> io::Result<Build> {
         let out = self.dirs.logs.join(format!("{label}.json"));
         let err = self.dirs.logs.join(format!("{label}.err"));
-        let mut command = build_command(tree, self.options.jobs);
+        let mut command = build_command(tree, tree.build_jobs);
         command.args(targets);
         let exit = run_to_files(command, &out, &err, limit, self.guard, Scope::Build)?;
         if let Exit::Killed(reason) = &exit {
@@ -1151,6 +1149,11 @@ impl Engine<'_> {
         {
             return Some(StopReason::TimeBudget);
         }
+        self.wait_for_memory()
+    }
+
+    /// Waits for free memory and returns `LowMemory` when the wait expires.
+    fn wait_for_memory(&self) -> Option<StopReason> {
         let wait = Instant::now();
         while !self.guard.memory_is_free() {
             if wait.elapsed() >= MEMORY_WAIT {
@@ -1162,7 +1165,25 @@ impl Engine<'_> {
     }
 
     /// One worker for each job: at most `jobs` test processes run at a time.
+    ///
+    /// When more than one worker runs with retries enabled, kills wait for an
+    /// isolated serial phase after each parallel batch so sibling workers do not
+    /// block on one another.
     fn run_schema_jobs(
+        &self,
+        jobs: &[Job],
+        setup: &TierRun<'_>,
+        state: RunState<'_>,
+        rows: &mut [MutantRow],
+    ) -> io::Result<Option<StopReason>> {
+        if self.options.jobs <= 1 || !self.options.retry {
+            self.run_schema_direct(jobs, setup, state, rows)
+        } else {
+            self.run_schema_batched(jobs, setup, state, rows)
+        }
+    }
+
+    fn run_schema_direct(
         &self,
         jobs: &[Job],
         setup: &TierRun<'_>,
@@ -1318,7 +1339,7 @@ impl Engine<'_> {
             label,
             picked,
         };
-        let first = self.shared_pass(run, 1)?;
+        let first = self.one_pass(run, 1, false)?;
         let mut done = Done {
             elapsed: start.elapsed(),
             tests_run: first.tests_run,
@@ -1369,7 +1390,7 @@ impl Engine<'_> {
         } else {
             1
         };
-        let retry = self.shared_pass(run, factor)?;
+        let retry = self.one_pass(run, factor, false)?;
         let mut second = Done {
             tests_run: retry.tests_run,
             doctests_run: retry.doctests_run,
@@ -1406,7 +1427,6 @@ impl Engine<'_> {
         done: &mut Done,
     ) -> io::Result<()> {
         let setup = run.setup;
-        let _alone = self.alone.write().unwrap_or_else(PoisonError::into_inner);
         done.retried = true;
         let killers = if self.options.kill_matrix {
             first.failed.as_slice()
@@ -1472,12 +1492,6 @@ impl Engine<'_> {
         } else {
             setup.nextest_limit
         }
-    }
-
-    /// One run next to other test runs of this run.
-    fn shared_pass(&self, run: MutantRun<'_>, factor: u32) -> io::Result<Pass> {
-        let _shared = self.alone.read().unwrap_or_else(PoisonError::into_inner);
-        self.one_pass(run, factor, false)
     }
 
     fn one_pass(&self, run: MutantRun<'_>, factor: u32, one_at_a_time: bool) -> io::Result<Pass> {

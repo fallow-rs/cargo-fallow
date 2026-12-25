@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::RwLock;
 use std::time::{Duration, Instant};
 
 use crate::error::{CliError, ErrorCode};
@@ -85,6 +84,8 @@ pub struct Options {
     pub tier: TierChoice,
     /// The test processes that run at the same time.
     pub jobs: usize,
+    /// The parallel build jobs for cargo builds.
+    pub build_jobs: usize,
     /// The limit for one test process.
     pub memory_limit_mib: u64,
     /// The floor of the free memory.
@@ -149,6 +150,12 @@ pub struct Options {
 /// so a low number limits the damage, and the machine stays usable.
 pub fn safe_jobs(cores: usize) -> usize {
     (cores / 4).clamp(1, 2)
+}
+
+/// The default parallel build jobs for cargo builds: bounded so compilation
+/// uses the host without exhausting memory or starving other work.
+pub fn safe_build_jobs(cores: usize) -> usize {
+    cores.clamp(1, 8)
 }
 
 fn failure(action: &str, err: &io::Error) -> CliError {
@@ -355,7 +362,6 @@ impl<'a> Run<'a> {
             package: self.member.name.clone(),
             changed: self.changed,
             select: package_selection(self.workspace, self.member),
-            alone: RwLock::new(()),
             target_state: TargetState::new(
                 dirs,
                 &self.options.cargo_flags,
@@ -945,6 +951,15 @@ mod tests {
         assert_eq!(safe_jobs(7), 1);
         assert_eq!(safe_jobs(8), 2);
         assert_eq!(safe_jobs(128), 2);
+    }
+
+    #[test]
+    fn build_jobs_scale_up_to_the_cap() {
+        assert_eq!(safe_build_jobs(0), 1);
+        assert_eq!(safe_build_jobs(1), 1);
+        assert_eq!(safe_build_jobs(4), 4);
+        assert_eq!(safe_build_jobs(8), 8);
+        assert_eq!(safe_build_jobs(32), 8);
     }
 
     #[test]

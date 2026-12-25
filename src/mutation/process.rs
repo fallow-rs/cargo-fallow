@@ -8,7 +8,7 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -19,7 +19,9 @@ use crate::mutation::probe::{Row, system_probe};
 use crate::mutation::schema::{MUTANT_FD, mutant_record};
 use crate::mutation::wrapper;
 
-/// The time between two checks of a running child.
+/// The first wait between checks of a running child.
+const INITIAL_POLL_INTERVAL: Duration = Duration::from_millis(1);
+/// The longest wait between two checks of a running child.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// How a child process ended.
@@ -140,6 +142,7 @@ pub fn run_to_files(
     let mut child = command.spawn()?;
     let watch = guard.watch(child.id(), scope);
     let deadline = Instant::now() + limit;
+    let mut poll = INITIAL_POLL_INTERVAL;
     loop {
         if let Some(status) = child.try_wait()? {
             let reason = watch.finish();
@@ -158,7 +161,8 @@ pub fn run_to_files(
             }
             return Ok(reason.map_or(Exit::TimedOut, Exit::Killed));
         }
-        thread::sleep(POLL_INTERVAL);
+        thread::sleep(poll);
+        poll = (poll * 2).min(POLL_INTERVAL);
     }
 }
 
@@ -245,10 +249,24 @@ fn parse_commands(text: &str) -> Vec<CommandRow> {
 /// The processes with a command line that starts in `folder`, through `pgrep`.
 /// `pgrep` reads less data than `ps` with the command lines. `None` when the search
 /// fails, so the caller reads the whole table.
-pub fn processes_from(folder: &Path) -> Option<Vec<u32>> {
+#[cfg(all(test, unix))]
+fn processes_from(folder: &Path) -> Option<Vec<u32>> {
+    processes_from_pattern(&folder_pattern(folder))
+}
+
+/// The processes with a command line that starts in any folder in `folders`,
+/// through one `pgrep` call. `None` when the search fails.
+pub fn processes_from_any(folders: &[PathBuf]) -> Option<Vec<u32>> {
+    if folders.is_empty() {
+        return Some(Vec::new());
+    }
+    processes_from_pattern(&folders_pattern(folders))
+}
+
+fn processes_from_pattern(pattern: &str) -> Option<Vec<u32>> {
     let output = new_command("pgrep")
         .arg("-f")
-        .arg(folder_pattern(folder))
+        .arg(pattern)
         .stdin(Stdio::null())
         .output()
         .ok()?;
@@ -265,9 +283,31 @@ pub fn processes_from(folder: &Path) -> Option<Vec<u32>> {
     }
 }
 
+/// The extended regular expression of a command line that starts in any folder
+/// in `folders`.
+fn folders_pattern(folders: &[PathBuf]) -> String {
+    if let [one] = folders {
+        return folder_pattern(one);
+    }
+    let mut pattern = String::from("^(");
+    for (index, folder) in folders.iter().enumerate() {
+        if index > 0 {
+            pattern.push('|');
+        }
+        push_escaped_folder(&mut pattern, folder);
+    }
+    pattern.push(')');
+    pattern
+}
+
 /// The extended regular expression of a command line that starts in `folder`.
 fn folder_pattern(folder: &Path) -> String {
     let mut pattern = String::from("^");
+    push_escaped_folder(&mut pattern, folder);
+    pattern
+}
+
+fn push_escaped_folder(pattern: &mut String, folder: &Path) {
     for c in folder.to_string_lossy().chars() {
         if ".[]()*+?{}|^$\\".contains(c) {
             pattern.push('\\');
@@ -275,7 +315,6 @@ fn folder_pattern(folder: &Path) -> String {
         pattern.push(c);
     }
     pattern.push('/');
-    pattern
 }
 
 /// The processes that run a program from `folder` and that no tree in `roots` holds.
@@ -350,6 +389,15 @@ mod tests {
         assert_eq!(
             folder_pattern(Path::new("/t/a.b+c(d)[e]{f}|g^h$i*j?k\\l")),
             "^/t/a\\.b\\+c\\(d\\)\\[e\\]\\{f\\}\\|g\\^h\\$i\\*j\\?k\\\\l/"
+        );
+    }
+
+    #[test]
+    fn folders_pattern_joins_multiple_folders_into_one_regex() {
+        assert_eq!(folders_pattern(&[PathBuf::from("/work")]), "^/work/");
+        assert_eq!(
+            folders_pattern(&[PathBuf::from("/work"), PathBuf::from("/cache.dir")]),
+            "^(/work/|/cache\\.dir/)"
         );
     }
 

@@ -12,7 +12,7 @@ use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
 use crate::mutation::guard::{DEFAULT_LIMIT_MIB, DEFAULT_LOW_PERCENT};
 use crate::mutation::kill_matrix::proposal::Weight;
-use crate::mutation::run::{TierChoice, safe_jobs};
+use crate::mutation::run::{TierChoice, safe_build_jobs, safe_jobs};
 use crate::visibility::config::{VisibilityOptions, parse_production};
 use crate::workspace::CargoArgs;
 
@@ -412,6 +412,9 @@ impl From<MutantsArgs> for crate::mutation::run::Options {
             jobs: args
                 .jobs
                 .map_or_else(|| safe_jobs(cores), |jobs| jobs as usize),
+            build_jobs: args
+                .jobs
+                .map_or_else(|| safe_build_jobs(cores), |jobs| jobs as usize),
             memory_limit_mib: args.memory_limit_mib,
             low_memory_percent: args.low_memory_percent,
             memory_guard: !args.no_memory_guard,

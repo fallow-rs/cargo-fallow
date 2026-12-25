@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 
 use crate::mutation::probe::{Probe, Row, system_probe};
 use crate::mutation::process::{
-    descendants, kill_tree, list_commands, new_command, processes_from, processes_under, signal,
+    descendants, kill_tree, list_commands, new_command, processes_from_any, processes_under, signal,
 };
 
 /// The default limit for one test process: 4 GiB.
@@ -531,18 +531,20 @@ fn sweep_orphans(shared: &Shared, probe: Option<&dyn Probe>) {
     if folders.is_empty() {
         return;
     }
-    for folder in &folders {
-        sweep_orphans_in(shared, probe, folder);
-    }
-}
-
-fn sweep_orphans_in(shared: &Shared, probe: Option<&dyn Probe>, folder: &Path) {
     let roots = || -> Vec<u32> { shared.lock().entries.values().map(|e| e.root).collect() };
+    let fallback = || {
+        let table = list_commands();
+        let active_roots = roots();
+        let mut orphans = Vec::new();
+        for folder in &folders {
+            orphans.extend(processes_under(&table, folder, &active_roots));
+        }
+        signal("-KILL", &orphans);
+    };
     // The search and the table come first. A tree that starts later has no
     // process in them. A failed search reads the command line of each process.
-    let Some(found) = processes_from(folder) else {
-        let table = list_commands();
-        signal("-KILL", &processes_under(&table, folder, &roots()));
+    let Some(found) = processes_from_any(&folders) else {
+        fallback();
         return;
     };
     if found.is_empty() {
@@ -551,13 +553,12 @@ fn sweep_orphans_in(shared: &Shared, probe: Option<&dyn Probe>, folder: &Path) {
     // The table of the parents comes after the search, so it holds each process
     // that the search found.
     let Some(rows) = probe.and_then(|probe| probe.table().ok()) else {
-        let table = list_commands();
-        signal("-KILL", &processes_under(&table, folder, &roots()));
+        fallback();
         return;
     };
-    let roots = roots();
-    let mut held = roots.clone();
-    for root in &roots {
+    let active_roots = roots();
+    let mut held = active_roots.clone();
+    for root in &active_roots {
         held.extend(descendants(&rows, *root));
     }
     let me = std::process::id();

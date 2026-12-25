@@ -103,7 +103,6 @@ impl Engine<'_> {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-    use std::sync::RwLock;
     use std::time::Instant;
 
     use crate::format::Format;
@@ -168,6 +167,7 @@ mod tests {
             target_cache: None,
             tier: TierChoice::All,
             jobs: 1,
+            build_jobs: 1,
             memory_limit_mib: 0,
             low_memory_percent: 0,
             memory_guard: false,
@@ -208,7 +208,6 @@ mod tests {
                 package: "p".to_owned(),
                 changed: None,
                 select: Vec::new(),
-                alone: RwLock::new(()),
                 target_state: crate::mutation::target_cache::TargetState::new(
                     &dirs,
                     &opts.cargo_flags,

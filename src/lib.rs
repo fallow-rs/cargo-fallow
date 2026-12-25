@@ -175,49 +175,31 @@ fn run_structure(command: &structure::Command) -> Result<u8, CliError> {
 
 /// Runs the `visibility` command.
 fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
-    if options.trace.is_some() {
-        crate::trace::check_format(options.format, "visibility")?;
-    }
-    let progress = render::Progress::new(options.quiet);
-    let phase = progress.phase("Reading cargo metadata");
-    let workspace = workspace::load(options.manifest_path.as_deref(), &options.cargo_flags)?;
-    drop(phase);
-    let options = &visibility::config::resolve(&workspace, options)?;
-    let scope =
-        scope::Scope::load(&workspace, &options.scope)?.with_visibility_kinds(&options.kinds);
-    let session = runner::session::Session::new(&workspace, options, progress);
-    let module_graph = &*session.visibility_graph()?.graph;
+    let spec = RunSpec::visibility(options);
     if let Some(target) = &options.trace {
-        progress.step("Tracing the item");
-        let check_options =
-            visibility::check_options(options, workspace.root.as_std_path().to_path_buf());
-        let traced =
-            visibility::trace::trace(module_graph, &check_options, &options.kinds, target)?;
-        return crate::trace::write(options.format, &traced.human(), &traced);
+        return visibility_trace(&spec, options.format, target);
     }
-    let phase = progress.phase("Checking the visibility");
     let Some(limits) = options.precise else {
-        let mut fast_options = options.clone();
-        fast_options.fail_on_issues = scope.enforces(options.fail_on_issues);
-        let single = crate::part::Single::new(
-            &scope,
-            visibility::fast_report(module_graph, &fast_options, &workspace, &scope).checked(),
-        )?;
-        drop(phase);
-        return render::single::write(&single, options.format);
+        return run_single(&spec, options.format);
     };
+    let progress = render::Progress::new(options.quiet);
+    let run = runner::resolve(&spec, progress)?;
+    let session = run.session();
+    let module_graph = &*session.visibility_graph()?.graph;
+    let phase = progress.phase("Checking the visibility");
+    let workspace = &run.workspace;
     let check_options =
-        visibility::check_options(options, workspace.root.clone().into_std_path_buf());
+        visibility::check_options(&run.visibility, workspace.root.clone().into_std_path_buf());
     let mut analysis = visibility::analyze(module_graph, &check_options);
     drop(phase);
     progress.step("Deciding the undecided candidates with rust-analyzer");
-    let run = visibility::precise::Run {
+    let precise_run = visibility::precise::Run {
         manifest: workspace.root.join("Cargo.toml").into_std_path_buf(),
         root: workspace.root.as_std_path(),
         target_dir: workspace.target_dir.as_std_path(),
         limits,
     };
-    let summary = visibility::precise::decide(module_graph, &mut analysis, &run)?;
+    let summary = visibility::precise::decide(module_graph, &mut analysis, &precise_run)?;
     visibility::refine(module_graph, &check_options, &mut analysis);
     visibility::skip_generated(module_graph, &mut analysis);
     // A gate must not pass on a part of the decisions.
@@ -238,17 +220,34 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
         render::warn(&summary.human_line());
     }
     let precise = Some(summary);
-    analysis.retain_kinds(&options.kinds);
-    analysis.retain_scope(module_graph, &scope);
+    analysis.retain_kinds(&run.visibility.kinds);
+    analysis.retain_scope(module_graph, &run.scope);
     let mut report = visibility::report::VisibilityReport::new(visibility::report::Inputs {
         graph: module_graph,
         analysis: &analysis,
         precise,
-        enforced: scope.enforces(options.fail_on_issues),
+        enforced: run.enforces(gates::RustGateName::VisibilityFindings),
     });
-    report.regate(scope.rules());
-    let single = crate::part::Single::new(&scope, report.checked())?;
+    report.regate(run.scope.rules());
+    let single = crate::part::Single::new(&run.scope, report.checked())?;
     render::single::write(&single, options.format)
+}
+
+/// Runs `visibility --trace` and writes the trace.
+fn visibility_trace(spec: &RunSpec, format: Format, target: &str) -> Result<u8, CliError> {
+    trace::check_format(format, "visibility")?;
+    let progress = render::Progress::new(spec.quiet);
+    let run = runner::resolve(spec, progress)?;
+    let session = run.session();
+    let module_graph = &*session.visibility_graph()?.graph;
+    progress.step("Tracing the item");
+    let check_options = visibility::check_options(
+        &run.visibility,
+        run.workspace.root.clone().into_std_path_buf(),
+    );
+    let traced =
+        visibility::trace::trace(module_graph, &check_options, &run.visibility.kinds, target)?;
+    trace::write(format, &traced.human(), &traced)
 }
 
 /// Runs the `deps` command.

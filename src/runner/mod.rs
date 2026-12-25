@@ -433,7 +433,7 @@ pub fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, Cl
     let (workspace, metadata) = load_workspace(spec, progress)?;
     let scope =
         Scope::load(&workspace, &spec.scope)?.narrowed(spec.staleness == Staleness::NotJudged);
-    let mut visibility = VisibilityOptions::table_only();
+    let mut visibility = spec.visibility.clone();
     if spec.checks.contains(&CheckName::Visibility) {
         visibility.cargo_flags.clone_from(&spec.cargo_flags);
         visibility.fail_on_issues =

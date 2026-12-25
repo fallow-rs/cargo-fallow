@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use crate::cli::VisibilityOptions;
 use crate::deps;
 use crate::error::{CliError, ErrorCode};
 use crate::files::FilesArgs;
@@ -43,6 +44,8 @@ pub struct RunSpec {
     pub limits: Limits,
     /// The search flags of `dupes`.
     pub clones: CloneSearch,
+    /// The flags of `visibility`.
+    pub visibility: VisibilityOptions,
     /// The counts for the health score.
     pub health: HealthCounts,
 }
@@ -64,6 +67,7 @@ impl RunSpec {
             coverage: CoverageArgs::default(),
             limits: Limits::default(),
             clones: CloneSearch::default(),
+            visibility: VisibilityOptions::table_only(),
             health: HealthCounts::Off,
         }
     }
@@ -96,6 +100,19 @@ impl RunSpec {
             scope: options.scope.clone(),
             enforced: gates([(options.fail_on_issues, RustGateName::ErrorSeverityFindings)]),
             ..Self::new("deps", vec![CheckName::Deps])
+        }
+    }
+
+    /// The run of `visibility`.
+    pub fn visibility(options: &VisibilityOptions) -> Self {
+        Self {
+            manifest_path: options.manifest_path.clone(),
+            cargo_flags: options.cargo_flags.clone(),
+            quiet: options.quiet,
+            scope: options.scope.clone(),
+            enforced: gates([(options.fail_on_issues, RustGateName::VisibilityFindings)]),
+            visibility: options.clone(),
+            ..Self::new("visibility", vec![CheckName::Visibility])
         }
     }
 

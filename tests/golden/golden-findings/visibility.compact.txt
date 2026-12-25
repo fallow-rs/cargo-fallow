@@ -1,0 +1,5 @@
+crates/app/src/lib.rs:7:8: dead-public: No code reaches the function `spawn`. Remove it when no code needs it.
+crates/core/src/lib.rs:4:8: dead-public: No code reaches the function `branchy`. Remove it when no code needs it.
+crates/core/src/lib.rs:22:8: dead-public: No code reaches the function `quiet`. Remove it when no code needs it.
+crates/core/src/lib.rs:40:8: dead-public: No code reaches the function `shared_sum`. Remove it when no code needs it.
+crates/process/src/lib.rs:4:8: dead-public: No code reaches the function `shared_sum`. Remove it when no code needs it.

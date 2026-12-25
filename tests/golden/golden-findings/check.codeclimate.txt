@@ -1,0 +1,335 @@
+[
+  {
+    "type": "issue",
+    "check_name": "fallow/unused-dependency",
+    "description": "Remove `core` from [dependencies].",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "major",
+    "fingerprint": "e5f3a4ba715f5916",
+    "location": {
+      "path": "crates/app/Cargo.toml",
+      "lines": {
+        "begin": 8
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/unused-dev-dependency",
+    "description": "Remove `app` from [dev-dependencies].",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "major",
+    "fingerprint": "77e8b11f584f2ae0",
+    "location": {
+      "path": "crates/core/Cargo.toml",
+      "lines": {
+        "begin": 8
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/unused-dependency",
+    "description": "Remove `core` from [dependencies].",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "major",
+    "fingerprint": "52da15b37e037c52",
+    "location": {
+      "path": "crates/process/Cargo.toml",
+      "lines": {
+        "begin": 8
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/unused-file",
+    "description": "No target compiles this file. No `mod` item, `#[path]` attribute or `include!` call reaches it.",
+    "categories": [
+      "Clarity"
+    ],
+    "severity": "minor",
+    "fingerprint": "e2356700723999dd",
+    "location": {
+      "path": "crates/app/src/orphan.rs",
+      "lines": {
+        "begin": 1
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/dead-public",
+    "description": "No code reaches the function `spawn`. Remove it when no code needs it.",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "minor",
+    "fingerprint": "66b3425eedffedea",
+    "location": {
+      "path": "crates/app/src/lib.rs",
+      "lines": {
+        "begin": 7,
+        "end": 10
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/dead-public",
+    "description": "No code reaches the function `branchy`. Remove it when no code needs it.",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "minor",
+    "fingerprint": "3421ce2da3156908",
+    "location": {
+      "path": "crates/core/src/lib.rs",
+      "lines": {
+        "begin": 4,
+        "end": 19
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/dead-public",
+    "description": "No code reaches the function `quiet`. Remove it when no code needs it.",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "minor",
+    "fingerprint": "68badde6f4cd1cef",
+    "location": {
+      "path": "crates/core/src/lib.rs",
+      "lines": {
+        "begin": 22,
+        "end": 37
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/dead-public",
+    "description": "No code reaches the function `shared_sum`. Remove it when no code needs it.",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "minor",
+    "fingerprint": "071cb6e4a9d4f9c4",
+    "location": {
+      "path": "crates/core/src/lib.rs",
+      "lines": {
+        "begin": 40,
+        "end": 48
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/dead-public",
+    "description": "No code reaches the function `shared_sum`. Remove it when no code needs it.",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "minor",
+    "fingerprint": "de48ac716e8f4f70",
+    "location": {
+      "path": "crates/process/src/lib.rs",
+      "lines": {
+        "begin": 4,
+        "end": 12
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/process-stays-a-leaf",
+    "description": "process must not depend on workspace crate core",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "major",
+    "fingerprint": "5b3a079eac3a6e8e",
+    "location": {
+      "path": "crates/process/Cargo.toml",
+      "lines": {
+        "begin": 8
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/process-tree-in-process",
+    "description": "crates/app/src/lib.rs contains process_group(0), which belongs to process",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "major",
+    "fingerprint": "e3c618f5f2752664",
+    "location": {
+      "path": "crates/app/src/lib.rs",
+      "lines": {
+        "begin": 9
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/render-does-not-run",
+    "description": "crate::render must not use crate::engine::run",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "major",
+    "fingerprint": "4139f93cbf798ef0",
+    "location": {
+      "path": "crates/app/src/render.rs",
+      "lines": {
+        "begin": 1
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/render-does-not-run",
+    "description": "crate::render must not use crate::engine::stop",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "major",
+    "fingerprint": "3a0a930787913fe1",
+    "location": {
+      "path": "crates/app/src/render.rs",
+      "lines": {
+        "begin": 6
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/complexity",
+    "description": "`branchy` has cyclomatic complexity 7 and cognitive complexity 10.",
+    "categories": [
+      "Complexity"
+    ],
+    "severity": "minor",
+    "fingerprint": "86c93bef8fad876d",
+    "location": {
+      "path": "crates/core/src/lib.rs",
+      "lines": {
+        "begin": 4
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/code-duplication",
+    "description": "Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances.",
+    "categories": [
+      "Duplication"
+    ],
+    "severity": "minor",
+    "fingerprint": "4c9d46d02a52ded9",
+    "location": {
+      "path": "crates/core/src/lib.rs",
+      "lines": {
+        "begin": 4,
+        "end": 22
+      }
+    },
+    "other_locations": [
+      {
+        "path": "crates/core/src/lib.rs",
+        "lines": {
+          "begin": 22,
+          "end": 40
+        }
+      }
+    ]
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/code-duplication",
+    "description": "Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances.",
+    "categories": [
+      "Duplication"
+    ],
+    "severity": "minor",
+    "fingerprint": "729527b7e2850749",
+    "location": {
+      "path": "crates/core/src/lib.rs",
+      "lines": {
+        "begin": 22,
+        "end": 40
+      }
+    },
+    "other_locations": [
+      {
+        "path": "crates/core/src/lib.rs",
+        "lines": {
+          "begin": 4,
+          "end": 22
+        }
+      }
+    ]
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/code-duplication",
+    "description": "Clone dup:547bc167: 9 lines, 57 tokens, 2 instances.",
+    "categories": [
+      "Duplication"
+    ],
+    "severity": "minor",
+    "fingerprint": "09905f9b70c71bf5",
+    "location": {
+      "path": "crates/core/src/lib.rs",
+      "lines": {
+        "begin": 40,
+        "end": 48
+      }
+    },
+    "other_locations": [
+      {
+        "path": "crates/process/src/lib.rs",
+        "lines": {
+          "begin": 4,
+          "end": 12
+        }
+      }
+    ]
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/code-duplication",
+    "description": "Clone dup:547bc167: 9 lines, 57 tokens, 2 instances.",
+    "categories": [
+      "Duplication"
+    ],
+    "severity": "minor",
+    "fingerprint": "66f19a1ed89fa157",
+    "location": {
+      "path": "crates/process/src/lib.rs",
+      "lines": {
+        "begin": 4,
+        "end": 12
+      }
+    },
+    "other_locations": [
+      {
+        "path": "crates/core/src/lib.rs",
+        "lines": {
+          "begin": 40,
+          "end": 48
+        }
+      }
+    ]
+  }
+]

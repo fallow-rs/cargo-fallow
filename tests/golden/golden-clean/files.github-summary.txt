@@ -1,0 +1,7 @@
+### cargo fallow files
+
+0 issues, exit code 0.
+
+| Gate | Status | Enforced | Observed |
+| --- | --- | --- | --- |
+| `unused-files` | pass | yes | 0 |

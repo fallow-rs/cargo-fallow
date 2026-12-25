@@ -1,0 +1,6 @@
+Baseline: `fallow-baseline.json`, 4 findings left out, 0 stale
+cargo fallow boundaries: 4 rules, 3 workspace edges, 3 source files
+No violations
+Gates:
+  boundary-violations: pass, not enforced
+  stale-baseline: pass

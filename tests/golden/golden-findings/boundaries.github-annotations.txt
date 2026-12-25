@@ -1,0 +1,4 @@
+::error file=crates/process/Cargo.toml,line=8,col=1,title=cargo-fallow process-stays-a-leaf::process must not depend on workspace crate core
+::error file=crates/app/src/lib.rs,line=9,col=13,title=cargo-fallow process-tree-in-process::crates/app/src/lib.rs contains process_group(0), which belongs to process
+::error file=crates/app/src/render.rs,line=1,col=5,title=cargo-fallow render-does-not-run::crate::render must not use crate::engine::run
+::error file=crates/app/src/render.rs,line=6,col=5,title=cargo-fallow render-does-not-run::crate::render must not use crate::engine::stop

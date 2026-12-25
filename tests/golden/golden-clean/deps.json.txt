@@ -1,0 +1,19 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "deps",
+  "language": "rust",
+  "members": 2,
+  "total_issues": 0,
+  "findings": [],
+  "gate_outcomes": {
+    "error-severity-findings": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
+      "threshold_label": "error"
+    }
+  },
+  "suppressed": 0
+}

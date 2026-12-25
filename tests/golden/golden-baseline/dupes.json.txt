@@ -1,0 +1,51 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "dupes",
+  "language": "rust",
+  "summary": {
+    "mode": "mild",
+    "min_tokens": 50,
+    "min_lines": 5,
+    "production": false,
+    "stats": {
+      "total_files": 5,
+      "files_with_clones": 2,
+      "total_lines": 88,
+      "duplicated_lines": 54,
+      "total_tokens": 357,
+      "duplicated_tokens": 135,
+      "clone_groups": 0,
+      "clone_families": 0,
+      "clone_instances": 0,
+      "duplication_percentage": 61.36,
+      "clone_groups_below_min_occurrences": 0
+    },
+    "generated_files": 0,
+    "clone_families": [],
+    "skipped_files": []
+  },
+  "total_issues": 0,
+  "findings": [],
+  "gate_outcomes": {
+    "duplication-findings": {
+      "status": "pass",
+      "enforced": false,
+      "observed": 0.0,
+      "threshold": 0.0
+    },
+    "stale-baseline": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
+      "threshold": 0.0
+    }
+  },
+  "suppressed": 0,
+  "baseline": {
+    "path": "fallow-baseline.json",
+    "matched": 2,
+    "stale": []
+  }
+}

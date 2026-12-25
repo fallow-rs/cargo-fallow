@@ -1,0 +1,4 @@
+cargo fallow complexity: 5 files, 9 functions, limits cyclomatic 5 and cognitive 5
+  crates/core/src/lib.rs:4 branchy cyclomatic 7 cognitive 10 (moderate, 16 lines)
+Gates:
+  health-findings: fail

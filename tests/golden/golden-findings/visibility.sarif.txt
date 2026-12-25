@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "cargo-fallow",
+          "version": "[VERSION]",
+          "informationUri": "https://github.com/fallow-rs/cargo-fallow",
+          "rules": [
+            {
+              "id": "dead-public",
+              "shortDescription": {
+                "text": "A `pub` item that no code reaches."
+              }
+            }
+          ]
+        }
+      },
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": [
+            {
+              "level": "error",
+              "message": {
+                "text": "The `visibility-findings` gate failed (enforced)."
+              },
+              "descriptor": {
+                "id": "visibility-findings"
+              }
+            }
+          ]
+        }
+      ],
+      "results": [
+        {
+          "ruleId": "dead-public",
+          "level": "error",
+          "message": {
+            "text": "No code reaches the function `spawn`. Remove it when no code needs it."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/app/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 7,
+                  "startColumn": 8
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "dead-public",
+          "level": "error",
+          "message": {
+            "text": "No code reaches the function `branchy`. Remove it when no code needs it."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/core/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 4,
+                  "startColumn": 8
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "dead-public",
+          "level": "error",
+          "message": {
+            "text": "No code reaches the function `quiet`. Remove it when no code needs it."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/core/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 22,
+                  "startColumn": 8
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "dead-public",
+          "level": "error",
+          "message": {
+            "text": "No code reaches the function `shared_sum`. Remove it when no code needs it."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/core/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 40,
+                  "startColumn": 8
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "dead-public",
+          "level": "error",
+          "message": {
+            "text": "No code reaches the function `shared_sum`. Remove it when no code needs it."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/process/src/lib.rs"
+                },
+                "region": {
+                  "startLine": 4,
+                  "startColumn": 8
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

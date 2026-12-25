@@ -1,0 +1,42 @@
+cargo fallow check: 2 members, 3 targets
+Checks: parse, deps, files, visibility, boundaries, size, complexity, dupes
+Health (rust): 100.0 (A), formula version 2
+No issues found
+
+== deps ==
+cargo fallow deps: 2 members
+No issues found
+
+== files ==
+cargo fallow files: 2 packages, 3 files in the target folders, 0 unused
+No unused files
+
+== visibility ==
+cargo fallow visibility (fast mode)
+0 findings: 0 dead-public, 0 unnecessary-public, 0 unnecessary-restricted-visibility
+
+== boundaries ==
+cargo fallow boundaries: 0 rules, 1 workspace edge, 0 source files
+No rules. Add them to `[workspace.metadata.fallow.boundaries]`.
+
+== size ==
+cargo fallow size: 3 files, limits 2000 lines for a file and 60 for a function
+Growth rule: not run. Add `--base <ref>` or `--staged` to `cargo fallow size` or `cargo fallow check`.
+
+== complexity ==
+cargo fallow complexity: 3 files, 3 functions, limits cyclomatic 20 and cognitive 15
+No function is over a limit
+
+== dupes ==
+cargo fallow dupes: 3 files, 0 clone groups, 0 of 14 lines duplicated (0.00%)
+No clones found
+
+Gates:
+  boundary-violations: pass
+  duplication-findings: pass
+  error-severity-findings: pass
+  file-growth: skipped, not enforced
+  health-findings: pass
+  parse-error: pass
+  unused-files: pass
+  visibility-findings: pass

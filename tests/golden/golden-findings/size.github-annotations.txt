@@ -1,0 +1,1 @@
+::error file=crates/core/src/lib.rs,line=1,col=1,title=cargo-fallow new-large-file::crates/core/src/lib.rs: new file with 48 lines. The limit for a new file is 40 lines.

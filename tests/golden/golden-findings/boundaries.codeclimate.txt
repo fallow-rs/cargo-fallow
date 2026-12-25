@@ -1,0 +1,66 @@
+[
+  {
+    "type": "issue",
+    "check_name": "fallow/process-stays-a-leaf",
+    "description": "process must not depend on workspace crate core",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "major",
+    "fingerprint": "5b3a079eac3a6e8e",
+    "location": {
+      "path": "crates/process/Cargo.toml",
+      "lines": {
+        "begin": 8
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/process-tree-in-process",
+    "description": "crates/app/src/lib.rs contains process_group(0), which belongs to process",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "major",
+    "fingerprint": "e3c618f5f2752664",
+    "location": {
+      "path": "crates/app/src/lib.rs",
+      "lines": {
+        "begin": 9
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/render-does-not-run",
+    "description": "crate::render must not use crate::engine::run",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "major",
+    "fingerprint": "4139f93cbf798ef0",
+    "location": {
+      "path": "crates/app/src/render.rs",
+      "lines": {
+        "begin": 1
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/render-does-not-run",
+    "description": "crate::render must not use crate::engine::stop",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "major",
+    "fingerprint": "3a0a930787913fe1",
+    "location": {
+      "path": "crates/app/src/render.rs",
+      "lines": {
+        "begin": 6
+      }
+    }
+  }
+]

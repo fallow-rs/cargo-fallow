@@ -1,0 +1,18 @@
+[
+  {
+    "type": "issue",
+    "check_name": "fallow/complexity",
+    "description": "`branchy` has cyclomatic complexity 7 and cognitive complexity 10.",
+    "categories": [
+      "Complexity"
+    ],
+    "severity": "minor",
+    "fingerprint": "86c93bef8fad876d",
+    "location": {
+      "path": "crates/core/src/lib.rs",
+      "lines": {
+        "begin": 4
+      }
+    }
+  }
+]

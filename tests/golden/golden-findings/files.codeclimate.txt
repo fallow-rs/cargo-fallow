@@ -1,0 +1,18 @@
+[
+  {
+    "type": "issue",
+    "check_name": "fallow/unused-file",
+    "description": "No target compiles this file. No `mod` item, `#[path]` attribute or `include!` call reaches it.",
+    "categories": [
+      "Clarity"
+    ],
+    "severity": "minor",
+    "fingerprint": "e2356700723999dd",
+    "location": {
+      "path": "crates/app/src/orphan.rs",
+      "lines": {
+        "begin": 1
+      }
+    }
+  }
+]

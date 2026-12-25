@@ -1,0 +1,14 @@
+## cargo fallow boundaries: 4 issues
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `boundary-violations` | **fail** | yes |
+
+### boundaries (4)
+
+| Location | Rule | Message |
+| --- | --- | --- |
+| `crates/process/Cargo.toml:8` | `process-stays-a-leaf` | process must not depend on workspace crate core |
+| `crates/app/src/lib.rs:9` | `process-tree-in-process` | crates/app/src/lib.rs contains process\_group(0), which belongs to process |
+| `crates/app/src/render.rs:1` | `render-does-not-run` | crate::render must not use crate::engine::run |
+| `crates/app/src/render.rs:6` | `render-does-not-run` | crate::render must not use crate::engine::stop |

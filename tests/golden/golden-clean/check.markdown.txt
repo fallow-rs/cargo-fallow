@@ -1,0 +1,42 @@
+## cargo fallow check: no issues found
+
+Health (rust): 100.0 (A), formula version 2
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `boundary-violations` | pass | yes |
+| `duplication-findings` | pass | yes |
+| `error-severity-findings` | pass | yes |
+| `file-growth` | skipped | no |
+| `health-findings` | pass | yes |
+| `parse-error` | pass | yes |
+| `unused-files` | pass | yes |
+| `visibility-findings` | pass | yes |
+
+### deps (0)
+
+No issues.
+
+### files (0)
+
+No issues.
+
+### visibility (0)
+
+No issues.
+
+### boundaries (0)
+
+No issues.
+
+### size (0)
+
+No issues.
+
+### complexity (0)
+
+No issues.
+
+### dupes (0)
+
+No issues.

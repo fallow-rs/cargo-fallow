@@ -1,0 +1,7 @@
+### cargo fallow dupes
+
+0 issues, exit code 0.
+
+| Gate | Status | Enforced | Observed |
+| --- | --- | --- | --- |
+| `duplication-findings` | pass | yes | 0 |

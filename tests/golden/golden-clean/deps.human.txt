@@ -1,0 +1,5 @@
+cargo fallow deps: 2 members
+No issues found
+
+Gates:
+  error-severity-findings: pass

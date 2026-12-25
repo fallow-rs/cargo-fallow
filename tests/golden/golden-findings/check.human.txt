@@ -1,0 +1,70 @@
+cargo fallow check: 3 members, 3 targets
+Checks: parse, deps, files, visibility, boundaries, size, complexity, dupes
+Health (rust): 30.0 (F), formula version 2
+18 issues
+
+== deps ==
+cargo fallow deps: 3 members
+
+Unused dependencies (3)
+  crates/app/Cargo.toml
+    :8 core [dependencies]
+  crates/core/Cargo.toml
+    :8 app [dev-dependencies]
+  crates/process/Cargo.toml
+    :8 core [dependencies]
+
+== files ==
+cargo fallow files: 3 packages, 6 files in the target folders, 1 unused
+  unused-file: crates/app/src/orphan.rs
+
+== visibility ==
+cargo fallow visibility (fast mode)
+  crates/app/src/lib.rs:7:8 dead-public function `spawn`: pub -> pub(crate)
+  crates/core/src/lib.rs:4:8 dead-public function `branchy`: pub -> pub(crate)
+  crates/core/src/lib.rs:22:8 dead-public function `quiet`: pub -> pub(crate)
+  crates/core/src/lib.rs:40:8 dead-public function `shared_sum`: pub -> pub(crate)
+  crates/process/src/lib.rs:4:8 dead-public function `shared_sum`: pub -> pub(crate)
+5 findings: 5 dead-public, 0 unnecessary-public, 0 unnecessary-restricted-visibility
+
+== boundaries ==
+cargo fallow boundaries: 4 rules, 3 workspace edges, 4 source files
+  process-stays-a-leaf: process must not depend on workspace crate core (crates/process/Cargo.toml:8)
+  process-tree-in-process: crates/app/src/lib.rs contains process_group(0), which belongs to process (crates/app/src/lib.rs:9)
+  render-does-not-run: crate::render must not use crate::engine::run (crates/app/src/render.rs:1)
+  render-does-not-run: crate::render must not use crate::engine::stop (crates/app/src/render.rs:6)
+
+== size ==
+cargo fallow size: 5 files, limits 40 lines for a file and 10 for a function
+Growth rule: not run. Add `--base <ref>` or `--staged` to `cargo fallow size` or `cargo fallow check`.
+Files over the limit: 1
+  crates/core/src/lib.rs (48 lines)
+Functions over the limit: 2
+  crates/core/src/lib.rs:4 branchy (16 lines)
+  crates/core/src/lib.rs:22 quiet (16 lines)
+
+== complexity ==
+cargo fallow complexity: 5 files, 9 functions, limits cyclomatic 5 and cognitive 5
+  crates/core/src/lib.rs:4 branchy cyclomatic 7 cognitive 10 (moderate, 16 lines)
+
+== dupes ==
+cargo fallow dupes: 5 files, 2 clone groups, 54 of 85 lines duplicated (63.53%)
+  dup:a966ed2f 78 tokens, 19 lines, 2 instances
+    crates/core/src/lib.rs:4-22
+    crates/core/src/lib.rs:22-40
+  dup:547bc167 57 tokens, 9 lines, 2 instances
+    crates/core/src/lib.rs:40-48
+    crates/process/src/lib.rs:4-12
+
+Gates:
+  boundary-violations: fail
+  duplication-findings: fail
+  error-severity-findings: fail
+  file-growth: skipped, not enforced
+  health-findings: fail
+  parse-error: pass
+  unused-files: fail
+  visibility-findings: fail (3 files)
+
+Failed: boundary-violations (4), duplication-findings (2), error-severity-findings (3), health-findings (1), unused-files (1), visibility-findings (5)
+Next: `cargo fallow explain <rule>` explains a rule. `cargo fallow fix --dry-run` shows the automatic edits.

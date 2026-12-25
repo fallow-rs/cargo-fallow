@@ -1,0 +1,12 @@
+cargo fallow deps: 3 members
+
+Unused dependencies (3)
+  crates/app/Cargo.toml
+    :8 core [dependencies]
+  crates/core/Cargo.toml
+    :8 app [dev-dependencies]
+  crates/process/Cargo.toml
+    :8 core [dependencies]
+
+Gates:
+  error-severity-findings: fail

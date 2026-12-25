@@ -1,0 +1,18 @@
+[
+  {
+    "type": "issue",
+    "check_name": "fallow/new-large-file",
+    "description": "crates/core/src/lib.rs: new file with 48 lines. The limit for a new file is 40 lines.",
+    "categories": [
+      "Complexity"
+    ],
+    "severity": "minor",
+    "fingerprint": "f2a0be7a837ae9c2",
+    "location": {
+      "path": "crates/core/src/lib.rs",
+      "lines": {
+        "begin": 1
+      }
+    }
+  }
+]

@@ -1,0 +1,7 @@
+### cargo fallow visibility
+
+0 issues, exit code 0.
+
+| Gate | Status | Enforced | Observed |
+| --- | --- | --- | --- |
+| `visibility-findings` | pass | yes | 0 |

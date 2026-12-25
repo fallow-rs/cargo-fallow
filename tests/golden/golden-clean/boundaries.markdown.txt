@@ -1,0 +1,9 @@
+## cargo fallow boundaries: no issues found
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `boundary-violations` | pass | yes |
+
+### boundaries (0)
+
+No issues.

@@ -1,0 +1,61 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "size",
+  "language": "rust",
+  "summary": {
+    "max_file_lines": 40,
+    "max_function_lines": 10,
+    "compared_with": "HEAD",
+    "checked_changes": 6,
+    "files": 5,
+    "large_files": [
+      {
+        "path": "crates/core/src/lib.rs",
+        "lines": 48
+      }
+    ],
+    "large_functions": [
+      {
+        "path": "crates/core/src/lib.rs",
+        "name": "branchy",
+        "line": 4,
+        "line_count": 16
+      },
+      {
+        "path": "crates/core/src/lib.rs",
+        "name": "quiet",
+        "line": 22,
+        "line_count": 16
+      }
+    ],
+    "skipped_files": []
+  },
+  "total_issues": 1,
+  "findings": [
+    {
+      "kind": "new-large-file",
+      "path": "crates/core/src/lib.rs",
+      "lines": 48,
+      "previous": null,
+      "message": "crates/core/src/lib.rs: new file with 48 lines. The limit for a new file is 40 lines.",
+      "actions": [
+        {
+          "type": "split-file",
+          "auto_fixable": false,
+          "description": "Move the new code to a new module, or remove lines from the file in the same change"
+        }
+      ]
+    }
+  ],
+  "gate_outcomes": {
+    "file-growth": {
+      "status": "fail",
+      "enforced": true,
+      "observed": 1.0,
+      "threshold": 0.0
+    }
+  },
+  "suppressed": 0
+}

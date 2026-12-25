@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "kind": "check",
+  "language": "rust",
+  "identity": "cargo-fallow-finding-id-v1",
+  "findings": [
+    {
+      "check": "boundaries",
+      "rule": "process-stays-a-leaf",
+      "id": "5b3a079eac3a6e8e"
+    },
+    {
+      "check": "boundaries",
+      "rule": "process-tree-in-process",
+      "id": "e3c618f5f2752664"
+    },
+    {
+      "check": "boundaries",
+      "rule": "render-does-not-run",
+      "id": "3a0a930787913fe1"
+    },
+    {
+      "check": "boundaries",
+      "rule": "render-does-not-run",
+      "id": "4139f93cbf798ef0"
+    },
+    {
+      "check": "complexity",
+      "rule": "complexity",
+      "id": "86c93bef8fad876d"
+    },
+    {
+      "check": "deps",
+      "rule": "unused-dependency",
+      "id": "52da15b37e037c52"
+    },
+    {
+      "check": "deps",
+      "rule": "unused-dependency",
+      "id": "e5f3a4ba715f5916"
+    },
+    {
+      "check": "deps",
+      "rule": "unused-dev-dependency",
+      "id": "77e8b11f584f2ae0"
+    },
+    {
+      "check": "dupes",
+      "rule": "code-duplication",
+      "id": "dup:547bc167",
+      "instances": [
+        {
+          "file": "crates/core/src/lib.rs",
+          "start_line": 40,
+          "end_line": 48,
+          "functions": [
+            "shared_sum"
+          ],
+          "tokens": 57
+        },
+        {
+          "file": "crates/process/src/lib.rs",
+          "start_line": 4,
+          "end_line": 12,
+          "functions": [
+            "shared_sum"
+          ],
+          "tokens": 57
+        }
+      ]
+    },
+    {
+      "check": "dupes",
+      "rule": "code-duplication",
+      "id": "dup:a966ed2f",
+      "instances": [
+        {
+          "file": "crates/core/src/lib.rs",
+          "start_line": 4,
+          "end_line": 22,
+          "functions": [
+            "branchy",
+            "quiet"
+          ],
+          "tokens": 78
+        },
+        {
+          "file": "crates/core/src/lib.rs",
+          "start_line": 22,
+          "end_line": 40,
+          "functions": [
+            "quiet",
+            "shared_sum"
+          ],
+          "tokens": 78
+        }
+      ]
+    },
+    {
+      "check": "files",
+      "rule": "unused-file",
+      "id": "e2356700723999dd"
+    },
+    {
+      "check": "visibility",
+      "rule": "dead-public",
+      "id": "071cb6e4a9d4f9c4"
+    },
+    {
+      "check": "visibility",
+      "rule": "dead-public",
+      "id": "3421ce2da3156908"
+    },
+    {
+      "check": "visibility",
+      "rule": "dead-public",
+      "id": "66b3425eedffedea"
+    },
+    {
+      "check": "visibility",
+      "rule": "dead-public",
+      "id": "68badde6f4cd1cef"
+    },
+    {
+      "check": "visibility",
+      "rule": "dead-public",
+      "id": "de48ac716e8f4f70"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+cargo fallow visibility (fast mode)
+  crates/app/src/lib.rs:7:8 dead-public function `spawn`: pub -> pub(crate)
+  crates/core/src/lib.rs:4:8 dead-public function `branchy`: pub -> pub(crate)
+  crates/core/src/lib.rs:22:8 dead-public function `quiet`: pub -> pub(crate)
+  crates/core/src/lib.rs:40:8 dead-public function `shared_sum`: pub -> pub(crate)
+  crates/process/src/lib.rs:4:8 dead-public function `shared_sum`: pub -> pub(crate)
+5 findings: 5 dead-public, 0 unnecessary-public, 0 unnecessary-restricted-visibility
+
+Gates:
+  visibility-findings: fail (3 files)

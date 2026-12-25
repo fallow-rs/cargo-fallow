@@ -1,0 +1,1 @@
+::error file=crates/core/src/lib.rs,line=4,col=8,title=cargo-fallow complexity::`branchy` has cyclomatic complexity 7 and cognitive complexity 10.

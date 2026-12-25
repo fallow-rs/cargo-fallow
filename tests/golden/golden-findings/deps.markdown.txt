@@ -1,0 +1,13 @@
+## cargo fallow deps: 3 issues
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `error-severity-findings` | **fail** | yes |
+
+### deps (3)
+
+| Location | Rule | Message |
+| --- | --- | --- |
+| `crates/app/Cargo.toml:8` | `unused-dependency` | Remove `core` from \[dependencies\]. |
+| `crates/core/Cargo.toml:8` | `unused-dev-dependency` | Remove `app` from \[dev-dependencies\]. |
+| `crates/process/Cargo.toml:8` | `unused-dependency` | Remove `core` from \[dependencies\]. |

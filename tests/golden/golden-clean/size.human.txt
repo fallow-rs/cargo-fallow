@@ -1,0 +1,4 @@
+cargo fallow size: 3 files, limits 2000 lines for a file and 60 for a function
+Growth rule: not run. Add `--base <ref>` or `--staged` to `cargo fallow size` or `cargo fallow check`.
+Gates:
+  file-growth: skipped, not enforced

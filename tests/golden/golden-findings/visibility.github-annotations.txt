@@ -1,0 +1,5 @@
+::error file=crates/app/src/lib.rs,line=7,col=8,title=cargo-fallow dead-public::No code reaches the function `spawn`. Remove it when no code needs it.
+::error file=crates/core/src/lib.rs,line=4,col=8,title=cargo-fallow dead-public::No code reaches the function `branchy`. Remove it when no code needs it.
+::error file=crates/core/src/lib.rs,line=22,col=8,title=cargo-fallow dead-public::No code reaches the function `quiet`. Remove it when no code needs it.
+::error file=crates/core/src/lib.rs,line=40,col=8,title=cargo-fallow dead-public::No code reaches the function `shared_sum`. Remove it when no code needs it.
+::error file=crates/process/src/lib.rs,line=4,col=8,title=cargo-fallow dead-public::No code reaches the function `shared_sum`. Remove it when no code needs it.

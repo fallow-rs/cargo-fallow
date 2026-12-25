@@ -1,0 +1,38 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "complexity",
+  "language": "rust",
+  "summary": {
+    "files": 5,
+    "functions": 10,
+    "max_cyclomatic": 5,
+    "max_cognitive": 5,
+    "suppressed": 1,
+    "generated_files": 0,
+    "skipped_files": []
+  },
+  "total_issues": 0,
+  "findings": [],
+  "gate_outcomes": {
+    "health-findings": {
+      "status": "pass",
+      "enforced": false,
+      "observed": 0.0,
+      "threshold": 0.0
+    },
+    "stale-baseline": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
+      "threshold": 0.0
+    }
+  },
+  "suppressed": 1,
+  "baseline": {
+    "path": "fallow-baseline.json",
+    "matched": 1,
+    "stale": []
+  }
+}

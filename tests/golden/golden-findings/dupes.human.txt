@@ -1,0 +1,9 @@
+cargo fallow dupes: 5 files, 2 clone groups, 54 of 85 lines duplicated (63.53%)
+  dup:a966ed2f 78 tokens, 19 lines, 2 instances
+    crates/core/src/lib.rs:4-22
+    crates/core/src/lib.rs:22-40
+  dup:547bc167 57 tokens, 9 lines, 2 instances
+    crates/core/src/lib.rs:40-48
+    crates/process/src/lib.rs:4-12
+Gates:
+  duplication-findings: fail

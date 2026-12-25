@@ -1,0 +1,41 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "files",
+  "language": "rust",
+  "summary": {
+    "packages": 3,
+    "files": 5,
+    "reached_files": 5,
+    "skipped_packages": []
+  },
+  "total_issues": 0,
+  "findings": [],
+  "gate_outcomes": {
+    "unused-files": {
+      "status": "pass",
+      "enforced": false,
+      "observed": 0.0,
+      "threshold": 0.0
+    },
+    "stale-baseline": {
+      "status": "fail",
+      "enforced": true,
+      "observed": 1.0,
+      "threshold": 0.0
+    }
+  },
+  "suppressed": 0,
+  "baseline": {
+    "path": "fallow-baseline.json",
+    "matched": 0,
+    "stale": [
+      {
+        "check": "files",
+        "rule": "unused-file",
+        "id": "e2356700723999dd"
+      }
+    ]
+  }
+}

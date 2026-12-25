@@ -1,0 +1,40 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "boundaries",
+  "language": "rust",
+  "summary": {
+    "crate_rules": 2,
+    "source_rules": 1,
+    "module_rules": 1,
+    "item_rules": 0,
+    "reexport_rules": 0,
+    "cfg_rules": 0,
+    "unresolved": 0,
+    "workspace_edges": 3,
+    "source_files": 3
+  },
+  "total_issues": 0,
+  "findings": [],
+  "gate_outcomes": {
+    "boundary-violations": {
+      "status": "pass",
+      "enforced": false,
+      "observed": 0.0,
+      "threshold": 0.0
+    },
+    "stale-baseline": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
+      "threshold": 0.0
+    }
+  },
+  "suppressed": 0,
+  "baseline": {
+    "path": "fallow-baseline.json",
+    "matched": 4,
+    "stale": []
+  }
+}

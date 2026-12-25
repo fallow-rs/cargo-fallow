@@ -1,0 +1,14 @@
+### cargo fallow check
+
+0 issues, exit code 0.
+
+| Gate | Status | Enforced | Observed |
+| --- | --- | --- | --- |
+| `boundary-violations` | pass | yes | 0 |
+| `duplication-findings` | pass | yes | 0 |
+| `error-severity-findings` | pass | yes | 0 |
+| `file-growth` | skipped | no |  |
+| `health-findings` | pass | yes | 0 |
+| `parse-error` | pass | yes | 0 |
+| `unused-files` | pass | yes | 0 |
+| `visibility-findings` | pass | yes | 0 |

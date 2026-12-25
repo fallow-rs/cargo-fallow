@@ -1,0 +1,30 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "version": "[VERSION]",
+  "kind": "deps",
+  "language": "rust",
+  "members": 3,
+  "total_issues": 0,
+  "findings": [],
+  "gate_outcomes": {
+    "error-severity-findings": {
+      "status": "pass",
+      "enforced": false,
+      "observed": 0.0,
+      "threshold_label": "error"
+    },
+    "stale-baseline": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
+      "threshold": 0.0
+    }
+  },
+  "suppressed": 0,
+  "baseline": {
+    "path": "fallow-baseline.json",
+    "matched": 3,
+    "stale": []
+  }
+}

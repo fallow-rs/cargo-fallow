@@ -1,0 +1,11 @@
+## cargo fallow complexity: 1 issue
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `health-findings` | **fail** | yes |
+
+### complexity (1)
+
+| Location | Rule | Message |
+| --- | --- | --- |
+| `crates/core/src/lib.rs:4` | `complexity` | `branchy` has cyclomatic complexity 7 and cognitive complexity 10. |

@@ -1,0 +1,22 @@
+### cargo fallow check
+
+2 issues, exit code 1.
+
+| Gate | Status | Enforced | Observed |
+| --- | --- | --- | --- |
+| `boundary-violations` | pass | no | 0 |
+| `duplication-findings` | pass | no | 0 |
+| `error-severity-findings` | pass | no | 0 |
+| `file-growth` | skipped | no |  |
+| `health-findings` | pass | no | 0 |
+| `parse-error` | pass | no | 0 |
+| `stale-baseline` | fail | yes | 1 |
+| `unused-files` | pass | no | 0 |
+| `visibility-findings` | fail | no | 1 |
+
+#### Findings
+
+| Location | Rule | Message |
+| --- | --- | --- |
+| `crates/process/src/lib.rs:14` | `dead-public` | No code reaches the function `fresh`. Remove it when no code needs it. |
+| `crates/app/src/engine.rs:1` | `stale-suppression` | The suppression of `visibility` hides no finding. |

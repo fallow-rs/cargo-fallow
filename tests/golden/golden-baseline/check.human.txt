@@ -1,0 +1,57 @@
+cargo fallow check: 3 members, 3 targets
+Checks: parse, deps, files, visibility, boundaries, size, complexity, dupes
+Baseline: `fallow-baseline.json`, 15 findings left out, 1 stale
+Health (rust): no score. A run with `--baseline` sees only part of the findings.
+2 issues
+
+== deps ==
+cargo fallow deps: 3 members
+No issues found
+
+== files ==
+cargo fallow files: 3 packages, 5 files in the target folders, 0 unused
+No unused files
+
+== visibility ==
+cargo fallow visibility (fast mode)
+  crates/process/src/lib.rs:14:8 dead-public function `fresh`: pub -> pub(crate)
+1 findings: 1 dead-public, 0 unnecessary-public, 0 unnecessary-restricted-visibility
+
+  stale-suppression: crates/app/src/engine.rs:1 (visibility)
+
+== boundaries ==
+cargo fallow boundaries: 4 rules, 3 workspace edges, 3 source files
+No violations
+
+== size ==
+cargo fallow size: 5 files, limits 40 lines for a file and 10 for a function
+Growth rule: not run. Add `--base <ref>` or `--staged` to `cargo fallow size` or `cargo fallow check`.
+Files over the limit: 1
+  crates/core/src/lib.rs (48 lines)
+Functions over the limit: 2
+  crates/core/src/lib.rs:4 branchy (16 lines)
+  crates/core/src/lib.rs:22 quiet (16 lines)
+
+== complexity ==
+cargo fallow complexity: 5 files, 10 functions, limits cyclomatic 5 and cognitive 5
+No function is over a limit
+
+== dupes ==
+cargo fallow dupes: 5 files, 0 clone groups, 54 of 88 lines duplicated (61.36%)
+No clone group to report: the scope, the baseline or an `off` rule hides each group
+
+Gates:
+  boundary-violations: pass, not enforced
+  duplication-findings: pass, not enforced
+  error-severity-findings: pass, not enforced
+  file-growth: skipped, not enforced
+  health-findings: pass, not enforced
+  parse-error: pass, not enforced
+  stale-baseline: fail
+  unused-files: pass, not enforced
+  visibility-findings: fail (1 file), not enforced
+
+Failed: stale-baseline (1)
+
+1 gate fails, not enforced. Add `--fail-on-issues` to fail the run on them.
+Next: `cargo fallow explain <rule>` explains a rule.

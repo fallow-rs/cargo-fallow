@@ -1,0 +1,9 @@
+Baseline: `fallow-baseline.json`, 5 findings left out, 0 stale
+cargo fallow visibility (fast mode)
+  crates/process/src/lib.rs:14:8 dead-public function `fresh`: pub -> pub(crate)
+1 findings: 1 dead-public, 0 unnecessary-public, 0 unnecessary-restricted-visibility
+
+  stale-suppression: crates/app/src/engine.rs:1 (visibility)
+Gates:
+  visibility-findings: fail (1 file), not enforced
+  stale-baseline: pass

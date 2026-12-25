@@ -1,0 +1,7 @@
+cargo fallow boundaries: 4 rules, 3 workspace edges, 4 source files
+  process-stays-a-leaf: process must not depend on workspace crate core (crates/process/Cargo.toml:8)
+  process-tree-in-process: crates/app/src/lib.rs contains process_group(0), which belongs to process (crates/app/src/lib.rs:9)
+  render-does-not-run: crate::render must not use crate::engine::run (crates/app/src/render.rs:1)
+  render-does-not-run: crate::render must not use crate::engine::stop (crates/app/src/render.rs:6)
+Gates:
+  boundary-violations: fail

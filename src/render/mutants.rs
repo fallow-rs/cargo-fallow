@@ -3,11 +3,10 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use fallow_report_protocol::GateOutcome;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::human::{gate_line, plural};
-use super::sarif::{document, level, rule_description};
+use super::human::plural;
+use super::sarif::{Place, Row, rule_description};
 use crate::gates::RustGateName;
 use crate::mutation::kill_matrix::proposal::{Proposal, Weight};
 use crate::mutation::kill_matrix::replay::Replay;
@@ -16,6 +15,7 @@ use crate::mutation::report::{
     CoverageState, InspectReport, MapSource, MutantRow, Report, StopReason, survivor_message,
 };
 use crate::mutation::status::{Status, Tier};
+use crate::section::{Checked, Detail, Facts, Section};
 
 /// The rule of each mutant that survived.
 pub const SURVIVING_RULE: &str = "surviving-mutant";
@@ -35,8 +35,9 @@ const SECTIONS: [(Status, &str); 3] = [
     (Status::RuntimeError, "Runtime error"),
 ];
 
-/// The report for a person: the summary first, then the survivors by file.
-pub fn human(report: &Report) -> String {
+/// The human body of the `mutants` report without its gate block: the summary
+/// first, then the survivors by file.
+pub fn human_body(report: &Report) -> String {
     let mut out = String::new();
     // A write to a `String` cannot fail.
     let _ = writeln!(
@@ -51,14 +52,17 @@ pub fn human(report: &Report) -> String {
     if let Some(matrix) = &report.kill_matrix {
         kill_matrix_lines(&mut out, matrix);
     }
-    out.push_str("\nGates:\n");
-    for (name, outcome) in &report.gate_outcomes {
-        let _ = writeln!(out, "  {}: {}", name.as_str(), gate_line(outcome));
-    }
-    if report.total_issues > 0 {
-        out.push_str("\nInspect a mutant: cargo fallow mutants --inspect <id>\n");
-    }
+    out.push('\n');
     out
+}
+
+/// The text after the gate block: the next step when a mutant survived.
+pub const fn closing(report: &Report) -> &'static str {
+    if report.total_issues > 0 {
+        "\nInspect a mutant: cargo fallow mutants --inspect <id>\n"
+    } else {
+        ""
+    }
 }
 
 fn summary_lines(out: &mut String, report: &Report) {
@@ -321,53 +325,49 @@ fn section(out: &mut String, rows: &[MutantRow], status: Status, title: &str) {
     }
 }
 
-/// The report as a SARIF log. Each survivor is a result at its line. The log gives no
-/// column: the report counts bytes, and a SARIF column counts UTF-16 units.
-pub fn sarif(report: &Report) -> Value {
-    let flagged: Vec<(RustGateName, &GateOutcome, &'static str)> = report
-        .gate_outcomes
-        .iter()
-        .filter_map(|(name, outcome)| level(outcome).map(|level| (*name, outcome, level)))
-        .collect();
-    let name = RustGateName::SurvivingMutants;
-    let results: Vec<Value> = report
+/// The survivors of a report.
+fn survivors(report: &Report) -> impl Iterator<Item = &MutantRow> {
+    report
         .mutants
         .iter()
         .filter(|row| row.status == Status::Survived)
-        .map(|row| {
-            json!({
-                "ruleId": name.as_str(),
-                "level": SURVIVOR_SEVERITY.sarif_level(),
-                "message": { "text": survivor_message(row) },
-                "locations": [{
-                    "physicalLocation": {
-                        "artifactLocation": { "uri": row.file },
-                        "region": { "startLine": row.line },
-                    }
-                }],
-                "partialFingerprints": { "mutantId": row.id },
-            })
+}
+
+/// The SARIF rule of the survivors in `report`.
+pub fn rules(report: &Report) -> Vec<(String, String)> {
+    let name = RustGateName::SurvivingMutants;
+    survivors(report)
+        .next()
+        .map(|_| (name.as_str().to_owned(), rule_description(name).to_owned()))
+        .into_iter()
+        .collect()
+}
+
+/// The typed SARIF rows of the survivors in `report`. A row gives no column:
+/// the report counts bytes, and a SARIF column counts UTF-16 units.
+pub fn rows(report: &Report) -> Vec<Row> {
+    survivors(report)
+        .map(|row| Row {
+            rule: RustGateName::SurvivingMutants.as_str().to_owned(),
+            level: SURVIVOR_SEVERITY.sarif_level(),
+            message: survivor_message(row),
+            place: Some(Place {
+                path: row.file.clone(),
+                start_line: u32::try_from(row.line).ok(),
+                start_column: None,
+                end_line: None,
+            }),
+            related: Vec::new(),
+            mutant_id: Some(row.id.clone()),
         })
-        .collect();
-    let rules: Vec<Value> = if results.is_empty() {
-        Vec::new()
-    } else {
-        vec![json!({
-            "id": name.as_str(),
-            "shortDescription": { "text": rule_description(name) },
-        })]
-    };
-    document(&rules, &flagged, &results)
+        .collect()
 }
 
 /// The survivors in the shared finding shape. The id is the hash of the mutant
 /// id, which stays the same while the source of the mutant stays the same.
 pub fn findings(report: &Report) -> Vec<crate::finding::Finding> {
     use crate::finding::{Category, Draft, Finding, Impact, Location};
-    report
-        .mutants
-        .iter()
-        .filter(|row| row.status == Status::Survived)
+    survivors(report)
         .map(|row| {
             Finding::new(Draft {
                 check: "mutants",
@@ -388,32 +388,27 @@ pub fn findings(report: &Report) -> Vec<crate::finding::Finding> {
         .collect()
 }
 
-/// The section of a report.
-pub fn report_section(
-    report: &Report,
-) -> Result<crate::section::Checked<crate::section::Legacy>, crate::error::CliError> {
-    Ok(crate::section::Checked {
-        report: crate::section::Legacy {
-            human: human(report),
-            json: crate::section::to_value(report)?,
-            sarif: sarif(report),
-        },
-        section: crate::section::Section {
-            findings: findings(report),
-            facts: crate::section::Facts {
-                detail: crate::section::Detail::Mutants {
-                    score: report.summary.score,
-                    killed: report.summary.killed,
-                    survived: report.summary.survived,
-                    no_coverage: report.summary.no_coverage,
-                    timeout: report.summary.timeout,
-                    pending: report.summary.pending,
+/// The report with its section.
+pub fn checked(report: Report) -> Checked<Report> {
+    let summary = &report.summary;
+    Checked {
+        section: Section {
+            findings: findings(&report),
+            facts: Facts {
+                detail: Detail::Mutants {
+                    score: summary.score,
+                    killed: summary.killed,
+                    survived: summary.survived,
+                    no_coverage: summary.no_coverage,
+                    timeout: summary.timeout,
+                    pending: summary.pending,
                 },
-                ..crate::section::Facts::new(report.kind, report.total_issues)
+                ..Facts::new(report.kind, report.total_issues)
             },
             gates: report.gate_outcomes.clone(),
         },
-    })
+        report,
+    }
 }
 
 /// The inspect report for a person.
@@ -483,7 +478,15 @@ fn coverage_lines(out: &mut String, report: &InspectReport) {
 mod tests {
     use std::collections::BTreeMap;
 
+    use serde_json::json;
+
+    use crate::format::Format;
     use crate::mutation::kill_matrix::proposal::Removal;
+    use crate::mutation::report::{
+        Baseline, Gaps, GuardInfo, RebuildInfo, SchemaInfo, SchemaStatus, SelectionInfo, Summary,
+        WorkspaceTests, survivor_gate,
+    };
+    use crate::part::Single;
 
     use super::*;
 
@@ -503,6 +506,176 @@ mod tests {
             own_lines,
             proposal: None,
         }
+    }
+
+    /// The report of a run with `mutants` and an enforced gate.
+    fn report(mutants: Vec<MutantRow>) -> Report {
+        let summary = Summary::of(&mutants);
+        Report {
+            protocol_version: crate::report::PROTOCOL_VERSION,
+            schema_version: 1,
+            version: "0.0.0",
+            kind: "mutants",
+            language: "rust",
+            package: "core-x".to_owned(),
+            package_version: "0.1.0".to_owned(),
+            total_issues: summary.survived,
+            summary,
+            gate_outcomes: BTreeMap::from([(
+                RustGateName::SurvivingMutants,
+                survivor_gate(&mutants, false, true),
+            )]),
+            in_diff: None,
+            stopped_by: None,
+            elapsed_ms: 0,
+            baseline: Baseline::default(),
+            schema: SchemaInfo::default(),
+            rebuild: RebuildInfo::default(),
+            gaps: Gaps::default(),
+            selection: SelectionInfo::default(),
+            workspace_tests: None,
+            guard: GuardInfo {
+                enabled: true,
+                memory_limit_mib: 4096,
+                low_memory_percent: 25,
+                kills: 0,
+                jobs: 1,
+            },
+            kill_matrix: None,
+            mutants,
+        }
+    }
+
+    fn survivor() -> MutantRow {
+        MutantRow {
+            id: "a1b2".to_owned(),
+            tier: Tier::Schema,
+            operator: "binary",
+            file: "src/lib.rs".to_owned(),
+            line: 3,
+            column: 7,
+            original: "+".to_owned(),
+            replacement: "-".to_owned(),
+            status: Status::Survived,
+            reason: None,
+            killed_by: None,
+            killers: Vec::new(),
+            retried: false,
+            removed_from_schema: false,
+            under_cfg: false,
+            duration_ms: 5,
+            tests_run: 1,
+            doctests_run: 0,
+            no_line_data: false,
+            covering: None,
+            actions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_survivor_and_its_gate_are_in_each_format() {
+        let report = report(vec![survivor()]);
+        let json = crate::section::pretty(&report).unwrap_or_default();
+        let single = Single::plain(checked(report));
+        let text = |format| crate::render::single::text(&single, format).unwrap_or_default();
+        let message = "Each test passed when `+` became `-` (binary).";
+        assert_eq!(
+            text(Format::Human),
+            "cargo fallow mutants: core-x 0.1.0\n\
+             1 mutant, score 0.0%: 1 survived\n\n\
+             Survived (1)\n  src/lib.rs\n    :3:7 binary `+` -> `-` [a1b2]\n\n\
+             Gates:\n  surviving-mutants: fail (1 file)\n\n\
+             Inspect a mutant: cargo fallow mutants --inspect <id>\n"
+        );
+        assert_eq!(text(Format::Json), json);
+        let sarif: Value = serde_json::from_str(&text(Format::Sarif)).unwrap_or_default();
+        assert_eq!(
+            sarif,
+            json!({
+                "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+                "version": "2.1.0",
+                "runs": [{
+                    "tool": { "driver": {
+                        "name": "cargo-fallow",
+                        "version": crate::report::TOOL_VERSION,
+                        "informationUri": "https://github.com/fallow-rs/cargo-fallow",
+                        "rules": [{
+                            "id": "surviving-mutants",
+                            "shortDescription": {
+                                "text": "A mutant survived: each test passed with the change."
+                            },
+                        }],
+                    }},
+                    "invocations": [{
+                        "executionSuccessful": true,
+                        "toolExecutionNotifications": [{
+                            "level": "error",
+                            "message": {
+                                "text": "The `surviving-mutants` gate failed (enforced)."
+                            },
+                            "descriptor": { "id": "surviving-mutants" },
+                        }],
+                    }],
+                    "results": [{
+                        "ruleId": "surviving-mutants",
+                        "level": "error",
+                        "message": { "text": message },
+                        "locations": [{ "physicalLocation": {
+                            "artifactLocation": { "uri": "src/lib.rs" },
+                            "region": { "startLine": 3 },
+                        }}],
+                        "partialFingerprints": { "mutantId": "a1b2" },
+                    }],
+                }],
+            })
+        );
+        let codeclimate: Value =
+            serde_json::from_str(&text(Format::Codeclimate)).unwrap_or_default();
+        assert_eq!(
+            codeclimate,
+            json!([{
+                "type": "issue",
+                "check_name": "fallow/surviving-mutant",
+                "description": message,
+                "categories": ["Bug Risk"],
+                "severity": "major",
+                "fingerprint": "443b84d9ac08af0b",
+                "location": { "path": "src/lib.rs", "lines": { "begin": 3 } },
+            }])
+        );
+        assert_eq!(
+            text(Format::Compact),
+            format!("src/lib.rs:3: surviving-mutant: {message}")
+        );
+        assert_eq!(
+            text(Format::Markdown),
+            format!(
+                "## cargo fallow mutants: 1 issue\n\n\
+                 | Gate | Status | Enforced |\n| --- | --- | --- |\n\
+                 | `surviving-mutants` | **fail** | yes |\n\n\
+                 ### mutants (1)\n\n\
+                 | Location | Rule | Message |\n| --- | --- | --- |\n\
+                 | `src/lib.rs:3` | `surviving-mutant` | {message} |\n"
+            )
+        );
+        assert_eq!(
+            text(Format::GithubAnnotations),
+            format!(
+                "::error file=src/lib.rs,line=3,title=cargo-fallow surviving-mutants::{message}"
+            )
+        );
+        assert_eq!(
+            text(Format::GithubSummary),
+            format!(
+                "### cargo fallow mutants\n\n1 issue, exit code 1.\n\n\
+                 Mutation score 0%: 0 killed, 1 survived, 0 no coverage, 0 timeout, 0 pending.\n\n\
+                 | Gate | Status | Enforced | Observed |\n| --- | --- | --- | --- |\n\
+                 | `surviving-mutants` | fail | yes | 1 |\n\n\
+                 #### Findings\n\n\
+                 | Location | Rule | Message |\n| --- | --- | --- |\n\
+                 | `src/lib.rs:3` | `surviving-mutants` | {message} |\n"
+            )
+        );
     }
 
     #[test]
@@ -556,24 +729,7 @@ mod tests {
 
     #[test]
     fn gap_lines_render_each_verdict_caveat() {
-        use crate::mutation::report::{
-            Baseline, Gaps, GuardInfo, RebuildInfo, SchemaInfo, SchemaStatus, SelectionInfo,
-            Summary, WorkspaceTests,
-        };
         let report = Report {
-            protocol_version: crate::report::PROTOCOL_VERSION,
-            schema_version: 1,
-            version: "0.0.0",
-            kind: "mutants",
-            language: "rust",
-            package: "core-x".to_owned(),
-            package_version: "0.1.0".to_owned(),
-            total_issues: 0,
-            summary: Summary::default(),
-            gate_outcomes: BTreeMap::new(),
-            in_diff: None,
-            stopped_by: None,
-            elapsed_ms: 0,
             baseline: Baseline {
                 regressions: vec!["order_kept".to_owned()],
                 ..Baseline::default()
@@ -583,7 +739,6 @@ mod tests {
                 moved_to_rebuild: 1,
                 ..SchemaInfo::default()
             },
-            rebuild: RebuildInfo::default(),
             gaps: Gaps {
                 untested_dependents: vec!["app-x".to_owned()],
                 ..Gaps::default()
@@ -597,15 +752,7 @@ mod tests {
                 detected: 1,
                 ..WorkspaceTests::default()
             }),
-            guard: GuardInfo {
-                enabled: true,
-                memory_limit_mib: 4096,
-                low_memory_percent: 25,
-                kills: 0,
-                jobs: 1,
-            },
-            kill_matrix: None,
-            mutants: Vec::new(),
+            ..report(Vec::new())
         };
         let mut out = String::new();
         gap_lines(&mut out, &report);

@@ -11,6 +11,7 @@ use crate::deps::report::DepsReport;
 use crate::error::CliError;
 use crate::files;
 use crate::gates::RustGateName;
+use crate::mutation;
 use crate::policy::{self, CheckPolicy, RunPolicy};
 use crate::scope::Scope;
 use crate::section::{Checked, Legacy, Section, to_value};
@@ -32,6 +33,8 @@ pub enum Body {
     Deps(DepsReport),
     /// The report of `visibility`.
     Visibility(Box<VisibilityReport>),
+    /// The report of `mutants`.
+    Mutants(Box<mutation::report::Report>),
     /// The report of `files`.
     Files(Report<files::Summary, files::Finding>),
     /// The report of `api`.
@@ -61,6 +64,12 @@ impl From<DepsReport> for Body {
 impl From<VisibilityReport> for Body {
     fn from(report: VisibilityReport) -> Self {
         Self::Visibility(Box::new(report))
+    }
+}
+
+impl From<mutation::report::Report> for Body {
+    fn from(report: mutation::report::Report) -> Self {
+        Self::Mutants(Box::new(report))
     }
 }
 
@@ -129,6 +138,7 @@ impl Part {
             Body::Legacy(legacy) => return Ok(legacy.json.clone()),
             Body::Deps(report) => to_value(report)?,
             Body::Visibility(report) => to_value(report.as_ref())?,
+            Body::Mutants(report) => to_value(report.as_ref())?,
             Body::Files(report) => to_value(report)?,
             Body::Api(report) => to_value(report)?,
             Body::Size(report) => to_value(report)?,

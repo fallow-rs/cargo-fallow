@@ -286,7 +286,7 @@ fn mutants_report(options: &mutation::run::Options) -> Result<u8, CliError> {
         )
         .with_help("Run the command again with more free memory. The journal keeps the results."));
     }
-    let single = crate::part::Single::plain(render::mutants::report_section(&report)?);
+    let single = crate::part::Single::plain(render::mutants::checked(report));
     render::single::write(&single, options.format)
 }
 

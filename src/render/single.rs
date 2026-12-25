@@ -38,6 +38,9 @@ fn human(single: &Single) -> String {
                 text.push_str(&render::gate_block_line(RustGateName::StaleBaseline, gate));
             }
             text.push('\n');
+            if let Body::Mutants(report) = &single.part.body {
+                text.push_str(render::mutants::closing(report));
+            }
             text
         }
     }

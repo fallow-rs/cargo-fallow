@@ -9,8 +9,8 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-pub use crate::modules::{SkippedFile, TargetRoot, normalize};
 use crate::modules::{FolderLists, Visit, walk};
+pub use crate::modules::{SkippedFile, TargetRoot, normalize};
 use crate::mutation::sites::{FileSites, find_sites};
 use crate::parse::Edition;
 

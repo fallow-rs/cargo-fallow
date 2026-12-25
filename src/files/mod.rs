@@ -443,7 +443,11 @@ fn walk_modules(
     root: &Path,
     roots: &[TargetRoot],
     read: &(dyn Fn(&str, Edition) -> Result<Scan, Failure> + Sync),
-) -> (Vec<(String, Edition, Scan)>, Vec<SkippedFile>, DefinedModules) {
+) -> (
+    Vec<(String, Edition, Scan)>,
+    Vec<SkippedFile>,
+    DefinedModules,
+) {
     let mut defined = DefinedModules::default();
     let mut all_files: BTreeMap<String, (String, Edition, Scan)> = BTreeMap::new();
     let mut all_skipped: BTreeMap<String, SkippedFile> = BTreeMap::new();

@@ -122,7 +122,11 @@ struct WarmState {
 
 impl<T: Send + Sync> SourceSet<T> {
     /// Loads the module trees reachable from `roots` on parallel threads.
-    pub fn warm(&self, roots: &[TargetRoot], modules: impl Fn(&Visit, &T) -> Vec<ModuleDecl> + Sync) {
+    pub fn warm(
+        &self,
+        roots: &[TargetRoot],
+        modules: impl Fn(&Visit, &T) -> Vec<ModuleDecl> + Sync,
+    ) {
         if roots.is_empty() {
             return;
         }

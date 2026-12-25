@@ -101,15 +101,16 @@ pub fn source_facts_of(
     } else {
         Vec::new()
     };
-    let (tokens, test_lines) = needs
-        .tokens
-        .filter(|_| !skip_metrics)
-        .map_or_default(|(mode, ignore_imports)| {
-            (
-                tokens(file.syntax(), &index, mode, ignore_imports),
-                test_lines(file.syntax(), &index),
-            )
-        });
+    let (tokens, test_lines) =
+        needs
+            .tokens
+            .filter(|_| !skip_metrics)
+            .map_or_default(|(mode, ignore_imports)| {
+                (
+                    tokens(file.syntax(), &index, mode, ignore_imports),
+                    test_lines(file.syntax(), &index),
+                )
+            });
     let test_item = is_test_item(file.syntax());
     let (modules, module_folders) = declarations(file, edition);
     (

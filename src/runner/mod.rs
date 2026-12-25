@@ -21,8 +21,8 @@ use serde::Serialize;
 
 use crate::cli::VisibilityOptions;
 use crate::error::{CliError, ErrorCode};
-use crate::finding::{Action, Category, Draft, Finding, Impact, Location, Severity};
 use crate::files::{self, Scan};
+use crate::finding::{Action, Category, Draft, Finding, Impact, Location, Severity};
 use crate::gates::{self, RustGateName, parse_edition};
 use crate::graph::extract::{FileFacts, Vis};
 use crate::graph::{self, Graph};
@@ -303,8 +303,9 @@ fn boundary_thread(run: &ResolvedRun<'_>, share_graph: bool) -> Result<Boundarie
         progress,
         ..
     } = run;
-    let source_reader =
-        |path: &str, edition: Edition, take_heavy: bool| read_source_file(run, path, edition, take_heavy);
+    let source_reader = |path: &str, edition: Edition, take_heavy: bool| {
+        read_source_file(run, path, edition, take_heavy)
+    };
     let code_lookup = |path: &str| {
         let entry = run.files.loaded(path)?;
         entry.as_ref().as_ref().ok()?.code.as_ref().map(Arc::clone)
@@ -555,9 +556,7 @@ fn source_needs(
     let boundary_table = runs(CheckName::Boundaries)
         .then(|| boundaries::settings(workspace).ok())
         .flatten();
-    let boundary_graph = boundary_table
-        .as_ref()
-        .is_some_and(boundaries::needs_graph);
+    let boundary_graph = boundary_table.as_ref().is_some_and(boundaries::needs_graph);
     let code = boundary_table.as_ref().is_some_and(|table| {
         table
             .sources
@@ -633,8 +632,8 @@ impl ResolvedRun<'_> {
 
     /// A session of one thread, with no graph.
     pub fn session(&self) -> Session<'_> {
-        let release_first = !self.runs(CheckName::Visibility)
-            || !has_consumers(&self.workspace, &self.visibility);
+        let release_first =
+            !self.runs(CheckName::Visibility) || !has_consumers(&self.workspace, &self.visibility);
         Session::new(
             &self.workspace,
             &self.visibility,
@@ -1190,11 +1189,13 @@ fn parse_section(run: &ResolvedRun<'_>, enforced: bool) -> Checked<Body> {
     let gates::Evaluation {
         outcomes,
         unreadable,
-    } = gates::evaluate(&run.workspace, enforced, &|path, edition| {
-        match run.files.get(path, edition).as_ref() {
-            Ok(data) => Ok(data.outcome),
-            Err(failure) => Err(failure.clone()),
-        }
+    } = gates::evaluate(&run.workspace, enforced, &|path, edition| match run
+        .files
+        .get(path, edition)
+        .as_ref()
+    {
+        Ok(data) => Ok(data.outcome),
+        Err(failure) => Err(failure.clone()),
     });
     for file in &unreadable {
         render::warn(&format!(

@@ -370,9 +370,10 @@ impl<'g> Walker<'g> {
     fn import(&self, index: usize, prefix: &str, depth: usize, walk: &mut Walk<'_>) {
         let import = &self.graph.imports[index];
         let file = &self.graph.paths[import.file as usize];
-        // The graph has no `#[doc(hidden)]` of an import in macro tokens.
-        let in_macro = import.scope == ImportScope::Macro;
-        if import.vis != Vis::Public || in_macro || self.hidden_line(file, import.line) {
+        // The graph has no `#[doc(hidden)]` of an import in macro tokens, and
+        // a block-local `use` is never a public path of the enclosing module.
+        let skipped_scope = matches!(import.scope, ImportScope::Macro | ImportScope::Block);
+        if import.vis != Vis::Public || skipped_scope || self.hidden_line(file, import.line) {
             return;
         }
         match &import.binding {
@@ -499,7 +500,7 @@ fn read_facts(
         }
     }
     let mut found: FxHashMap<String, Arc<Facts>> = FxHashMap::default();
-    let mut missing: Vec<(&str, Edition, Option<ContentKey>)> = Vec::new();
+    let mut missing: Vec<(&str, Edition)> = Vec::new();
     {
         let header_cache = cache
             .header_facts
@@ -515,7 +516,7 @@ fn read_facts(
             if let Some(cached) = key.and_then(|k| header_cache.get(&k)) {
                 found.insert(file.to_owned(), Arc::clone(cached));
             } else {
-                missing.push((file, edition, key));
+                missing.push((file, edition));
             }
         }
     }
@@ -536,13 +537,13 @@ fn read_facts(
                 let mut local = Vec::new();
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(&(file, edition, known_key)) = missing.get(index) else {
+                    let Some(&(file, edition)) = missing.get(index) else {
                         break;
                     };
                     let Ok(text) = fs::read_to_string(root.join(file)) else {
                         continue;
                     };
-                    let key = known_key.unwrap_or_else(|| content_key(edition, &text));
+                    let key = content_key(edition, &text);
                     let facts = Arc::new(headers::facts(&text, edition));
                     local.push((file.to_owned(), key, facts));
                 }

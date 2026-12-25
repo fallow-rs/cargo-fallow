@@ -377,7 +377,7 @@ fn a_glob_cycle_a_hidden_reexport_and_a_rename_give_no_extra_finding() {
     // The base of this branch is the HEAD of the fixture.
     repo.git(&["checkout", "-q", "-b", "second"]);
     let base = format!(
-        "{head}pub mod cycle {{\n    pub use super::*;\n    pub fn inner<T>(value: T) -> T {{\n        value\n    }}\n}}\n#[doc(hidden)]\npub use inner::Moved as HiddenMoved;\nfeature! {{\n#[doc(hidden)]\npub use inner::Moved as HiddenToo;\n}}\n"
+        "{head}pub mod cycle {{\n    pub use super::*;\n    pub fn inner<T>(value: T) -> T {{\n        #[doc(hidden)]\n        pub use crate::inner::Moved as BlockHidden;\n        pub use crate::inner::Moved as BlockPublic;\n        value\n    }}\n}}\n#[doc(hidden)]\npub use inner::Moved as HiddenMoved;\nfeature! {{\n#[doc(hidden)]\npub use inner::Moved as HiddenToo;\n}}\n"
     );
     fs::write(&lib, &base).expect("write lib.rs");
     repo.git(&["commit", "-q", "-am", "base 2"]);
@@ -389,6 +389,10 @@ fn a_glob_cycle_a_hidden_reexport_and_a_rename_give_no_extra_finding() {
         )
         .replace("pub fn fresh() {}\n", "")
         .replace("#[doc(hidden)]\npub use inner::Moved as HiddenMoved;\n", "")
+        .replace(
+            "        #[doc(hidden)]\n        pub use crate::inner::Moved as BlockHidden;\n        pub use crate::inner::Moved as BlockPublic;\n",
+            "",
+        )
         .replace(
             "feature! {\n#[doc(hidden)]\npub use inner::Moved as HiddenToo;\n}\n",
             "",

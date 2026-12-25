@@ -8,6 +8,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use rustc_hash::FxHashSet;
 use tempfile::TempDir;
 
 use crate::diff::git;
@@ -29,15 +30,16 @@ pub struct BaseTree {
 /// Writes the tree of `commit` to a temporary folder. `workspace` is the
 /// workspace root in the working tree.
 pub fn checkout(workspace: &Path, commit: &str) -> Result<BaseTree, CliError> {
-    let top = text(
-        git(workspace, &["rev-parse", "--show-toplevel"]),
+    let paths = text(
+        git(
+            workspace,
+            &["rev-parse", "--show-toplevel", "--show-prefix"],
+        ),
         "the repository root",
     )?;
-    let prefix = text(
-        git(workspace, &["rev-parse", "--show-prefix"]),
-        "the workspace folder",
-    )?;
-    let top = PathBuf::from(top.trim());
+    let (top, rest) = paths.split_once('\n').unwrap_or((paths.as_str(), ""));
+    let top = PathBuf::from(top.trim_end_matches('\r'));
+    let prefix = rest.trim_end_matches(['\r', '\n']);
     let mut args = vec!["archive", "--format=tar", commit, "--"];
     args.extend(PATHSPECS);
     let tar =
@@ -47,7 +49,7 @@ pub fn checkout(workspace: &Path, commit: &str) -> Result<BaseTree, CliError> {
         .tempdir()
         .map_err(|err| fail(&format!("cannot make a temporary folder: {err}")))?;
     untar(&tar, dir.path()).map_err(|detail| fail(&detail))?;
-    let root = dir.path().join(prefix.trim());
+    let root = dir.path().join(prefix);
     Ok(BaseTree { _dir: dir, root })
 }
 
@@ -68,6 +70,7 @@ fn fail(detail: &str) -> CliError {
 fn untar(bytes: &[u8], dest: &Path) -> Result<(), String> {
     let mut position = 0;
     let mut long_name: Option<String> = None;
+    let mut created_dirs: FxHashSet<PathBuf> = FxHashSet::default();
     while position + BLOCK <= bytes.len() {
         let header = &bytes[position..position + BLOCK];
         if header.iter().all(|byte| *byte == 0) {
@@ -91,7 +94,7 @@ fn untar(bytes: &[u8], dest: &Path) -> Result<(), String> {
         });
         match header[156] {
             b'x' => long_name = pax_path(data),
-            b'0' | 0 => write_entry(dest, &name, data)?,
+            b'0' | 0 => write_entry(dest, &name, data, &mut created_dirs)?,
             _ => {}
         }
         position = start + size.div_ceil(BLOCK) * BLOCK;
@@ -99,12 +102,19 @@ fn untar(bytes: &[u8], dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn write_entry(dest: &Path, name: &str, data: &[u8]) -> Result<(), String> {
+fn write_entry(
+    dest: &Path,
+    name: &str,
+    data: &[u8],
+    created_dirs: &mut FxHashSet<PathBuf>,
+) -> Result<(), String> {
     let relative = crate::modules::normalize(Path::new(name))
         .filter(|path| !path.is_empty() && !Path::new(name).is_absolute())
         .ok_or_else(|| format!("the tar stream has the path `{name}` outside the tree"))?;
     let path = dest.join(relative);
-    if let Some(parent) = path.parent() {
+    if let Some(parent) = path.parent()
+        && created_dirs.insert(parent.to_path_buf())
+    {
         fs::create_dir_all(parent).map_err(|err| format!("cannot write `{name}`: {err}"))?;
     }
     fs::write(&path, data).map_err(|err| format!("cannot write `{name}`: {err}"))

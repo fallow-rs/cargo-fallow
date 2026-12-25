@@ -13,14 +13,22 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use xxhash_rust::xxh3::xxh3_128;
 
 use crate::api::headers::{self, Fact, Facts};
-use crate::graph::extract::{Binding, ItemKind, Vis};
+use crate::graph::extract::{Binding, ItemKind, Vis, extract};
 use crate::graph::resolve::Resolver;
-use crate::graph::{self, Graph, ImportScope, ItemId, ModuleId};
-use crate::workspace::Workspace;
+use crate::graph::{self, CrateId, CrateKind, Graph, GraphFile, ImportScope, ItemId, ModuleId};
+use crate::macro_modules::folder_files;
+use crate::modules::TargetRoot;
+use crate::parse::Edition;
+use crate::source_set::{MAX_WORKERS, SourceSet, has_generated_marker, is_generated};
+use crate::workspace::{Workspace, parse_edition};
 
 /// The deepest module chain of a walk. A deeper chain is a cycle of
 /// re-exports.
@@ -110,11 +118,88 @@ impl Selection {
     }
 }
 
+/// A content-addressed key for one parsed file: edition, byte length and
+/// 128-bit content hash.
+type ContentKey = (Edition, usize, u128);
+
+fn content_key(edition: Edition, text: &str) -> ContentKey {
+    (edition, text.len(), xxh3_128(text.as_bytes()))
+}
+
+/// Shared parse caches across the base and head trees so unchanged files parse
+/// at most once.
+#[derive(Default)]
+pub struct Cache {
+    graph_files: Arc<Mutex<FxHashMap<ContentKey, GraphFile>>>,
+    header_facts: Mutex<FxHashMap<ContentKey, Arc<Facts>>>,
+}
+
+struct LoadedFile {
+    key: ContentKey,
+    file: GraphFile,
+}
+
 /// Reads the API of each published library of `workspace`.
-pub fn surface(workspace: &Workspace, selection: &Selection) -> Surface {
-    let module_graph = graph::build(workspace, &graph::Production::default());
+pub fn surface(workspace: &Workspace, selection: &Selection, cache: &Cache) -> Surface {
+    let root = workspace.root.as_std_path();
+    let graph_cache = Arc::clone(&cache.graph_files);
+    let source_set: SourceSet<LoadedFile> = SourceSet::new(
+        root,
+        Box::new(move |_path, edition, source| {
+            let key = content_key(edition, source);
+            let cached = graph_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&key)
+                .cloned();
+            if let Some(cached) = cached {
+                return Ok(LoadedFile { key, file: cached });
+            }
+            let generated = is_generated(source) || has_generated_marker(source);
+            let facts = extract(source, edition)?;
+            let file = GraphFile { facts, generated };
+            graph_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(key, file.clone());
+            Ok(LoadedFile { key, file })
+        }),
+    );
+    let library_roots: Vec<TargetRoot> = workspace
+        .members
+        .iter()
+        .flat_map(|member| member.targets.iter())
+        .filter(|target| CrateKind::of(target).is_library())
+        .map(|target| TargetRoot {
+            path: target.src_path.clone(),
+            edition: parse_edition(&target.edition),
+            test_only: false,
+        })
+        .collect();
+    source_set.warm(&library_roots, |visit, loaded| {
+        let mut modules = loaded.file.facts.modules.clone();
+        for (_, folder) in &loaded.file.facts.module_folders {
+            modules.extend(folder_files(root, visit, folder));
+        }
+        modules
+    });
+    let module_graph = graph::build_libraries_from(workspace, &|path, edition| match source_set
+        .get(path, edition)
+        .as_ref()
+    {
+        Ok(loaded) => Ok(loaded.file.clone()),
+        Err(failure) => Err(failure.clone()),
+    });
+    let reachable = reachable_crates(&module_graph, selection);
     let resolver = Resolver::new(&module_graph);
-    let walker = Walker::new(workspace, &module_graph, &resolver);
+    let walker = Walker::new(
+        workspace,
+        &module_graph,
+        &resolver,
+        &reachable,
+        &source_set,
+        cache,
+    );
     let mut found = Surface::default();
     for member in &workspace.members {
         found
@@ -154,6 +239,28 @@ pub fn surface(workspace: &Workspace, selection: &Selection) -> Surface {
     found
 }
 
+/// The library crates that `selection` reads plus every workspace library they
+/// depend on transitively.
+fn reachable_crates(graph: &Graph, selection: &Selection) -> FxHashSet<CrateId> {
+    let mut visited = FxHashSet::default();
+    let mut stack = Vec::new();
+    for (id, krate) in graph.crates.iter().enumerate() {
+        if selection.reads(krate) && visited.insert(id) {
+            stack.push(id);
+        }
+    }
+    while let Some(id) = stack.pop() {
+        for ext in &graph.crates[id].externs {
+            if let Some(target) = ext.target
+                && visited.insert(target)
+            {
+                stack.push(target);
+            }
+        }
+    }
+    visited
+}
+
 struct Walker<'g> {
     graph: &'g Graph,
     resolver: &'g Resolver<'g>,
@@ -165,15 +272,25 @@ struct Walker<'g> {
     children: FxHashMap<ItemId, Vec<ItemId>>,
     /// The inherent `impl` blocks of each type.
     impls: FxHashMap<ItemId, Vec<ItemId>>,
+    /// The `#[macro_export]` items of each crate.
+    macro_exports: FxHashMap<CrateId, Vec<ItemId>>,
     /// The facts of each file.
-    facts: FxHashMap<String, Facts>,
+    facts: FxHashMap<String, Arc<Facts>>,
 }
 
 impl<'g> Walker<'g> {
-    fn new(workspace: &Workspace, graph: &'g Graph, resolver: &'g Resolver<'g>) -> Self {
+    fn new(
+        workspace: &Workspace,
+        graph: &'g Graph,
+        resolver: &'g Resolver<'g>,
+        reachable: &FxHashSet<CrateId>,
+        source_set: &SourceSet<LoadedFile>,
+        cache: &Cache,
+    ) -> Self {
         let mut declared: FxHashMap<ModuleId, Vec<ItemId>> = FxHashMap::default();
         let mut children: FxHashMap<ItemId, Vec<ItemId>> = FxHashMap::default();
         let mut impls: FxHashMap<ItemId, Vec<ItemId>> = FxHashMap::default();
+        let mut macro_exports: FxHashMap<CrateId, Vec<ItemId>> = FxHashMap::default();
         for (id, item) in graph.items.iter().enumerate() {
             match item.parent {
                 Some(parent) => children.entry(parent).or_default().push(id),
@@ -184,6 +301,9 @@ impl<'g> Walker<'g> {
                 && let Some(owner) = resolver.impl_self(id)
             {
                 impls.entry(owner).or_default().push(id);
+            }
+            if item.flags.macro_export {
+                macro_exports.entry(item.krate).or_default().push(id);
             }
         }
         let mut imports: FxHashMap<ModuleId, Vec<usize>> = FxHashMap::default();
@@ -197,7 +317,8 @@ impl<'g> Walker<'g> {
             imports,
             children,
             impls,
-            facts: read_facts(workspace, graph),
+            macro_exports,
+            facts: read_facts(workspace, graph, reachable, source_set, cache),
         }
     }
 
@@ -213,8 +334,9 @@ impl<'g> Walker<'g> {
         };
         self.module(root, &name, 0, &mut walk);
         // A `#[macro_export]` macro is at the crate root.
-        for (id, item) in self.graph.items.iter().enumerate() {
-            if item.krate == krate && item.flags.macro_export && !self.fact(id).hidden {
+        for &id in self.macro_exports.get(&krate).into_iter().flatten() {
+            if !self.is_hidden(id) {
+                let item = &self.graph.items[id];
                 self.add(&format!("{name}::{}", item.name), id, &mut walk);
             }
         }
@@ -291,7 +413,7 @@ impl<'g> Walker<'g> {
     /// Adds `item` at `key`, with its members, and walks it when it is a
     /// module.
     fn item(&self, key: &str, item: ItemId, depth: usize, walk: &mut Walk<'_>) {
-        if self.fact(item).hidden {
+        if self.is_hidden(item) {
             return;
         }
         let entry = &self.graph.items[item];
@@ -319,7 +441,7 @@ impl<'g> Walker<'g> {
         for member in members {
             let child = &self.graph.items[member];
             let public = trait_like || child.kind == ItemKind::Variant || child.vis == Vis::Public;
-            if public && !self.fact(member).hidden && child.kind != ItemKind::Impl {
+            if public && !self.is_hidden(member) && child.kind != ItemKind::Impl {
                 self.add(&format!("{key}::{}", child.name), member, walk);
             }
         }
@@ -332,19 +454,21 @@ impl<'g> Walker<'g> {
         let entry = &self.graph.items[item];
         walk.entries.entry(key.to_owned()).or_default().push(Entry {
             kind: entry.kind.label(),
-            header: self.fact(item).header,
+            header: self.fact(item).map_or_default(|fact| fact.header.clone()),
             file: entry.file.clone(),
             line: entry.line,
         });
     }
 
-    fn fact(&self, item: ItemId) -> Fact {
+    fn is_hidden(&self, item: ItemId) -> bool {
+        self.fact(item).is_some_and(|fact| fact.hidden)
+    }
+
+    fn fact(&self, item: ItemId) -> Option<&Fact> {
         let entry = &self.graph.items[item];
         self.facts
             .get(&entry.file)
             .and_then(|facts| facts.items.get(&(entry.line, entry.name.clone())))
-            .cloned()
-            .unwrap_or_default()
     }
 }
 
@@ -357,23 +481,96 @@ struct Walk<'a> {
     stack: Vec<ModuleId>,
 }
 
-/// Parses each file with a public item. A published library can re-export
-/// an item of a crate that is not published, so each crate counts.
-fn read_facts(workspace: &Workspace, graph: &Graph) -> FxHashMap<String, Facts> {
-    let mut files: BTreeMap<&str, crate::parse::Edition> = BTreeMap::new();
+/// Parses each file with a public item in a reachable library crate, reusing
+/// cached header facts for unchanged files across base and head.
+fn read_facts(
+    workspace: &Workspace,
+    graph: &Graph,
+    reachable: &FxHashSet<CrateId>,
+    source_set: &SourceSet<LoadedFile>,
+    cache: &Cache,
+) -> FxHashMap<String, Arc<Facts>> {
+    let mut files: BTreeMap<&str, Edition> = BTreeMap::new();
     for item in &graph.items {
-        if item.vis == Vis::Public {
+        if item.vis == Vis::Public && reachable.contains(&item.krate) {
             files
                 .entry(item.file.as_str())
                 .or_insert(graph.crates[item.krate].edition);
         }
     }
+    let mut found: FxHashMap<String, Arc<Facts>> = FxHashMap::default();
+    let mut missing: Vec<(&str, Edition, Option<ContentKey>)> = Vec::new();
+    {
+        let header_cache = cache
+            .header_facts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (file, edition) in files {
+            let key = source_set
+                .get(file, edition)
+                .as_ref()
+                .as_ref()
+                .ok()
+                .map(|loaded| loaded.key);
+            if let Some(cached) = key.and_then(|k| header_cache.get(&k)) {
+                found.insert(file.to_owned(), Arc::clone(cached));
+            } else {
+                missing.push((file, edition, key));
+            }
+        }
+    }
+    if missing.is_empty() {
+        return found;
+    }
     let root = workspace.root.as_std_path();
-    files
-        .into_iter()
-        .filter_map(|(file, edition)| {
-            let text = fs::read_to_string(root.join(file)).ok()?;
-            Some((file.to_owned(), headers::facts(&text, edition)))
-        })
-        .collect()
+    let workers = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .clamp(1, MAX_WORKERS)
+        .min(missing.len());
+    let next = AtomicUsize::new(0);
+    let parsed: Mutex<Vec<(String, ContentKey, Arc<Facts>)>> =
+        Mutex::new(Vec::with_capacity(missing.len()));
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                let mut local = Vec::new();
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&(file, edition, known_key)) = missing.get(index) else {
+                        break;
+                    };
+                    let Ok(text) = fs::read_to_string(root.join(file)) else {
+                        continue;
+                    };
+                    let key = known_key.unwrap_or_else(|| content_key(edition, &text));
+                    let facts = Arc::new(headers::facts(&text, edition));
+                    local.push((file.to_owned(), key, facts));
+                }
+                if !local.is_empty() {
+                    parsed
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .extend(local);
+                }
+            });
+        }
+    });
+    let parsed = parsed
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    {
+        let mut header_cache = cache
+            .header_facts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (_, key, facts) in &parsed {
+            header_cache
+                .entry(*key)
+                .or_insert_with(|| Arc::clone(facts));
+        }
+    }
+    for (file, _, facts) in parsed {
+        found.insert(file, facts);
+    }
+    found
 }

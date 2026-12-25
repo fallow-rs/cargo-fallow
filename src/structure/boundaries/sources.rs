@@ -96,16 +96,50 @@ fn normalize(path: &str) -> String {
         .join("/")
 }
 
-/// The offsets of the matches of one pattern outside the skipped test code.
-fn matches(code: &Code, tokens: Option<&Lexed>, pattern: &str, wanted: &[String]) -> Vec<usize> {
-    let offsets: Vec<usize> = match tokens {
-        Some(tokens) => tokens.find_all(wanted),
-        None => code.text.match_indices(pattern).map(|(at, _)| at).collect(),
-    };
-    offsets
-        .into_iter()
-        .filter(|&at| !code.in_test(at))
-        .collect()
+/// The offset of the first match of one pattern outside the skipped test code.
+fn first_match(
+    code: &Code,
+    tokens: Option<&Lexed>,
+    pattern: &str,
+    wanted: &[String],
+) -> Option<usize> {
+    match tokens {
+        Some(tokens) => tokens
+            .matches(&code.text, wanted)
+            .find(|&at| !code.in_test(at)),
+        None => code
+            .text
+            .match_indices(pattern)
+            .map(|(at, _)| at)
+            .find(|&at| !code.in_test(at)),
+    }
+}
+
+/// Inserts each match of one pattern outside the skipped test code into `places`.
+fn collect_matches<'p>(
+    code: &Code,
+    tokens: Option<&Lexed>,
+    pattern: &'p str,
+    wanted: &[String],
+    places: &mut BTreeMap<usize, &'p str>,
+) {
+    match tokens {
+        Some(tokens) => {
+            for at in tokens
+                .matches(&code.text, wanted)
+                .filter(|&at| !code.in_test(at))
+            {
+                places.entry(at).or_insert(pattern);
+            }
+        }
+        None => {
+            for (at, _) in code.text.match_indices(pattern) {
+                if !code.in_test(at) {
+                    places.entry(at).or_insert(pattern);
+                }
+            }
+        }
+    }
 }
 
 /// The findings of one file. `allow` is the `allow` entry of the file.
@@ -122,14 +156,11 @@ fn judge(
     let mut found = Vec::new();
     let mut places: BTreeMap<usize, &str> = BTreeMap::new();
     for (pattern, wanted) in &prepared.patterns {
-        let mut offsets = matches(code, tokens, pattern, wanted).into_iter();
         // A file outside `allow` gives one finding for each pattern: the first
         // match. A file in `allow` counts each place.
         if max.is_some() {
-            for at in offsets {
-                places.entry(at).or_insert(pattern.as_str());
-            }
-        } else if let Some(at) = offsets.next() {
+            collect_matches(code, tokens, pattern.as_str(), wanted, &mut places);
+        } else if let Some(at) = first_match(code, tokens, pattern, wanted) {
             let (line, col) = line_col(&code.text, at);
             found.push(source_finding(workspace, rule, path, pattern, line, col));
         }
@@ -145,7 +176,14 @@ fn judge(
             path,
             entry,
             count,
-            |pattern| !matches(code, tokens, pattern, &lex(pattern)).is_empty(),
+            |pattern| {
+                let wanted = if tokens.is_some() {
+                    lex(pattern)
+                } else {
+                    Vec::new()
+                };
+                first_match(code, tokens, pattern, &wanted).is_some()
+            },
         ));
     }
     let skip = usize::try_from(max).unwrap_or(usize::MAX);
@@ -424,7 +462,7 @@ fn read_production(root: &Path, path: &str) -> Result<Code, ReadError> {
 }
 
 /// Maps each item on parallel threads and keeps the order of `items`.
-fn parallel_map<T: Sync, R: Send>(items: &[T], map: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub(super) fn parallel_map<T: Sync, R: Send>(items: &[T], map: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let workers = thread::available_parallelism()
         .map_or(1, usize::from)
         .clamp(1, crate::source_set::MAX_WORKERS)

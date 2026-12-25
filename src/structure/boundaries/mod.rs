@@ -28,7 +28,8 @@ use std::thread;
 
 use ra_ap_parser::LexedStr;
 use ra_ap_syntax::ast::{self, AstNode, HasAttrs, HasName};
-use ra_ap_syntax::{NodeOrToken, SyntaxKind, SyntaxNode, T};
+use ra_ap_syntax::{NodeOrToken, SyntaxKind, SyntaxNode, T, TextSize};
+use rustc_hash::FxHashSet;
 use serde::Serialize;
 
 use crate::console::{Progress, printable, warn};
@@ -51,7 +52,7 @@ use crate::structure::config::{
     self, CrateRule, DependencyKind, ModuleRule, SourceRule, SourceScope,
 };
 use crate::structure::report::{Action, Report, plural, shared_actions};
-use crate::structure::source::{self, is_space_or_comment};
+use crate::structure::source::{self, LineIndex, is_space_or_comment};
 use crate::workspace::{self, LinkKind, Member, Workspace};
 
 /// The `deny` value that names each workspace package.
@@ -712,17 +713,22 @@ fn prepare_source_rule<'r>(
         )));
     }
     let root = workspace.root.as_std_path();
+    let pruned_targets = pruned_target_dirs(workspace);
     let mut files = BTreeSet::new();
     for path in &rule.paths {
         let trimmed = path.trim_end_matches('/');
         let absolute = root.join(trimmed);
-        if !absolute.exists() {
+        let Ok(metadata) = fs::metadata(&absolute) else {
             return Err(invalid(&format!(
                 "rule `{}` names `{path}`, which does not exist",
                 rule.rule
             )));
+        };
+        if metadata.is_file() {
+            add_rust_file(root, &absolute, &mut files);
+        } else if metadata.is_dir() {
+            rust_files_in_dir(root, &absolute, &pruned_targets, &mut files);
         }
-        rust_files(root, &absolute, &mut files);
     }
     files.retain(|path: &String| !matches_prefix(path, &rule.exclude));
     if rule.scope == SourceScope::Production {
@@ -803,17 +809,53 @@ fn package_of(workspace: &Workspace, path: &str) -> String {
         .map_or_default(|(_, name)| name.clone())
 }
 
-/// Adds each `.rs` file at or below `path`, relative to `root`, with `/`.
-fn rust_files(root: &Path, path: &Path, found: &mut BTreeSet<String>) {
-    if path.is_file() {
-        if path.extension().is_some_and(|extension| extension == "rs")
-            && let Some(relative) = relative(root, path)
+/// Relative paths of build output `target` directories at the workspace root
+/// and each workspace package root.
+fn pruned_target_dirs(workspace: &Workspace) -> FxHashSet<String> {
+    let mut dirs = FxHashSet::default();
+    dirs.insert("target".to_owned());
+    for member in &workspace.members {
+        if let Some(parent) = Path::new(&member.manifest_path)
+            .parent()
+            .and_then(Path::to_str)
+            .filter(|dir| !dir.is_empty())
         {
-            found.insert(relative);
+            dirs.insert(format!("{parent}/target"));
         }
-        return;
     }
-    let Ok(entries) = fs::read_dir(path) else {
+    dirs
+}
+
+/// Inserts `path` into `found` when it has a `.rs` extension and lies under `root`.
+fn add_rust_file(root: &Path, path: &Path, found: &mut BTreeSet<String>) {
+    if path.extension().is_some_and(|extension| extension == "rs")
+        && let Some(relative) = relative(root, path)
+    {
+        found.insert(relative);
+    }
+}
+
+/// True when `entry_path` is `.git` or a pruned workspace or package `target` directory.
+fn should_skip_dir(
+    root: &Path,
+    entry_path: &Path,
+    name: &std::ffi::OsStr,
+    pruned_targets: &FxHashSet<String>,
+) -> bool {
+    name == ".git"
+        || (name == "target"
+            && relative(root, entry_path).is_some_and(|rel| pruned_targets.contains(&rel)))
+}
+
+/// Adds each `.rs` file below `dir`, relative to `root`, with `/`.
+/// Skips `.git` and workspace or package root `target` directories.
+fn rust_files_in_dir(
+    root: &Path,
+    dir: &Path,
+    pruned_targets: &FxHashSet<String>,
+    found: &mut BTreeSet<String>,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
@@ -821,8 +863,16 @@ fn rust_files(root: &Path, path: &Path, found: &mut BTreeSet<String>) {
             continue;
         };
         // A link can point back to a parent folder, so the walk skips links.
-        if !kind.is_symlink() {
-            rust_files(root, &entry.path(), found);
+        if kind.is_symlink() {
+            continue;
+        }
+        let entry_path = entry.path();
+        if !kind.is_dir() {
+            add_rust_file(root, &entry_path, found);
+            continue;
+        }
+        if !should_skip_dir(root, &entry_path, &entry.file_name(), pruned_targets) {
+            rust_files_in_dir(root, &entry_path, pruned_targets, found);
         }
     }
 }
@@ -847,41 +897,60 @@ fn lex(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The tokens of a file with their offsets.
+/// The byte spans of the non-trivia tokens of a file.
 struct Lexed {
-    tokens: Vec<(String, usize)>,
+    spans: Vec<(usize, usize)>,
 }
 
 impl Lexed {
     fn new(text: &str) -> Self {
         let lexed = LexedStr::new(Edition::CURRENT, text);
-        let tokens = (0..lexed.len())
-            .filter(|&index| {
-                !is_space_or_comment(lexed.kind(index)) && lexed.kind(index) != SyntaxKind::EOF
-            })
-            .map(|index| (lexed.text(index).to_owned(), lexed.text_start(index)))
-            .collect();
-        Self { tokens }
+        let mut spans = Vec::with_capacity(lexed.len() / 2);
+        for index in 0..lexed.len() {
+            let kind = lexed.kind(index);
+            if !is_space_or_comment(kind) && kind != SyntaxKind::EOF {
+                let start = lexed.text_start(index);
+                let end = start + lexed.text(index).len();
+                spans.push((start, end));
+            }
+        }
+        Self { spans }
     }
 
     /// The offset of the first place of `wanted`.
     #[cfg(test)]
-    fn find(&self, wanted: &[String]) -> Option<usize> {
-        self.find_all(wanted).into_iter().next()
+    fn find(&self, text: &str, wanted: &[String]) -> Option<usize> {
+        self.matches(text, wanted).next()
     }
 
     /// The offset of each place of `wanted`, in order.
-    fn find_all(&self, wanted: &[String]) -> Vec<usize> {
-        self.tokens
-            .windows(wanted.len())
-            .filter(|window| {
-                window
-                    .iter()
-                    .zip(wanted)
-                    .all(|((text, _), want)| text == want)
+    fn matches<'a>(
+        &'a self,
+        text: &'a str,
+        wanted: &'a [String],
+    ) -> impl Iterator<Item = usize> + 'a {
+        let len = wanted.len();
+        let first = wanted.first().map(String::as_str);
+        let rest = wanted.get(1..).unwrap_or_default();
+        let windows = if len == 0 {
+            self.spans[..0].windows(1)
+        } else {
+            self.spans.windows(len)
+        };
+        windows
+            .filter(move |window| {
+                let Some(first) = first else {
+                    return false;
+                };
+                let (start, end) = window[0];
+                if end - start != first.len() || text.get(start..end) != Some(first) {
+                    return false;
+                }
+                window[1..].iter().zip(rest).all(|(&(s, e), want)| {
+                    e - s == want.len() && text.get(s..e) == Some(want.as_str())
+                })
             })
-            .map(|window| window[0].1)
-            .collect()
+            .map(|window| window[0].0)
     }
 }
 
@@ -951,11 +1020,15 @@ fn module_rule(
     let walks = walks_by_package
         .entry(member.name.clone())
         .or_insert_with(|| {
-            member
-                .targets
-                .iter()
-                .map(|target| used_paths(root, target))
-                .collect()
+            if member.targets.len() > 1 {
+                sources::parallel_map(&member.targets, |target| used_paths(root, target))
+            } else {
+                member
+                    .targets
+                    .iter()
+                    .map(|target| used_paths(root, target))
+                    .collect()
+            }
         });
     if walks.iter().all(|walked| walked.skipped.is_empty()) {
         validate_module_rule(rule, &paths, walks)?;
@@ -1103,6 +1176,7 @@ fn used_paths(root: &Path, target: &workspace::Target) -> Walk<FileScan> {
         with_parsed(&text, visit.edition, |file, normalized| {
             let mut scan = PathScan {
                 text: normalized,
+                lines: None,
                 used: Vec::new(),
                 decls: Vec::new(),
                 calls: Vec::new(),
@@ -1191,6 +1265,7 @@ fn starts_with(path: &[String], prefix: &[String]) -> bool {
 /// The walk of one file for the module rules.
 struct PathScan<'a> {
     text: &'a str,
+    lines: Option<LineIndex<'a>>,
     used: Vec<UsedPath>,
     decls: Vec<ModuleDecl>,
     /// The macro calls in the place of an item, with the inline modules around
@@ -1341,14 +1416,14 @@ impl PathScan<'_> {
             path.pop();
         }
         let offset = tree.syntax().text_range().start();
-        self.push(module, &path, offset.into());
+        self.push(module, &path, offset);
     }
 
     fn path(&mut self, node: &SyntaxNode, module: &[String]) {
         let Some(path) = ast::Path::cast(node.clone()) else {
             return;
         };
-        self.push(module, &segments(&path), node.text_range().start().into());
+        self.push_path(module, &path, node.text_range().start());
         // A path can hold more paths, for example in generic arguments.
         for child in node.descendants().skip(1) {
             if child.kind() == SyntaxKind::PATH
@@ -1357,13 +1432,20 @@ impl PathScan<'_> {
                     .is_some_and(|parent| parent.kind() != SyntaxKind::PATH)
                 && let Some(inner) = ast::Path::cast(child.clone())
             {
-                self.push(module, &segments(&inner), child.text_range().start().into());
+                self.push_path(module, &inner, child.text_range().start());
             }
         }
     }
 
+    fn push_path(&mut self, module: &[String], path: &ast::Path, offset: TextSize) {
+        if !starts_with_relative_root(path) {
+            return;
+        }
+        self.push(module, &segments(path), offset);
+    }
+
     fn token_paths(&mut self, tree: &SyntaxNode, module: &[String]) {
-        let tokens: Vec<(SyntaxKind, String, usize)> = tree
+        let tokens: Vec<(SyntaxKind, String, TextSize)> = tree
             .descendants_with_tokens()
             .filter_map(NodeOrToken::into_token)
             .filter(|token| !is_space_or_comment(token.kind()))
@@ -1371,7 +1453,7 @@ impl PathScan<'_> {
                 (
                     token.kind(),
                     token.text().to_owned(),
-                    usize::from(token.text_range().start()),
+                    token.text_range().start(),
                 )
             })
             .collect();
@@ -1386,11 +1468,12 @@ impl PathScan<'_> {
         }
     }
 
-    fn push(&mut self, module: &[String], path: &[String], offset: usize) {
+    fn push(&mut self, module: &[String], path: &[String], offset: TextSize) {
         let Some(absolute) = absolute(module, path) else {
             return;
         };
-        let (line, col) = line_col(self.text, offset);
+        let lines = self.lines.get_or_insert_with(|| LineIndex::new(self.text));
+        let (line, col) = lines.position(offset);
         self.used.push(UsedPath {
             module: module.to_vec(),
             path: absolute,
@@ -1468,7 +1551,9 @@ fn has_macro_export(node: &SyntaxNode) -> bool {
 /// The `crate::`, `self::` and `super::` paths in a token stream of a macro
 /// call, with any enclosing inline `mod` names and the start offset of the
 /// first token.
-fn token_chains(tokens: &[(SyntaxKind, String, usize)]) -> Vec<(Vec<String>, Vec<String>, usize)> {
+fn token_chains(
+    tokens: &[(SyntaxKind, String, TextSize)],
+) -> Vec<(Vec<String>, Vec<String>, TextSize)> {
     let mut found = Vec::new();
     let mut index = 0;
     let mut brace_depth: usize = 0;
@@ -1526,7 +1611,7 @@ fn step_brace(
 
 /// Skips `pub(...)` visibility tokens so `pub(in crate::a)` is not read as a
 /// use.
-fn skip_visibility_tokens(tokens: &[(SyntaxKind, String, usize)], at: usize) -> Option<usize> {
+fn skip_visibility_tokens(tokens: &[(SyntaxKind, String, TextSize)], at: usize) -> Option<usize> {
     if tokens.get(at)?.0 != T![pub] || tokens.get(at + 1)?.0 != T!['('] {
         return None;
     }
@@ -1548,7 +1633,10 @@ fn skip_visibility_tokens(tokens: &[(SyntaxKind, String, usize)], at: usize) -> 
 
 /// Matches `mod <ident> {` in a token stream, returning the index after `{`
 /// and the plain module name.
-fn inline_mod_open(tokens: &[(SyntaxKind, String, usize)], at: usize) -> Option<(usize, String)> {
+fn inline_mod_open(
+    tokens: &[(SyntaxKind, String, TextSize)],
+    at: usize,
+) -> Option<(usize, String)> {
     if tokens.get(at)?.0 != T![mod] {
         return None;
     }
@@ -1561,7 +1649,7 @@ fn inline_mod_open(tokens: &[(SyntaxKind, String, usize)], at: usize) -> Option<
 
 /// True when `tokens[at]` is a `crate`, `self` or `super` root not preceded
 /// by a `::` separator.
-fn is_path_root(tokens: &[(SyntaxKind, String, usize)], at: usize) -> bool {
+fn is_path_root(tokens: &[(SyntaxKind, String, TextSize)], at: usize) -> bool {
     let is_root = matches!(tokens[at].0, T![crate] | T![self] | T![super]);
     let after_sep = (at >= 1 && tokens[at - 1].0 == T![::])
         || (at >= 2 && tokens[at - 2].0 == T![:] && tokens[at - 1].0 == T![:]);
@@ -1571,9 +1659,9 @@ fn is_path_root(tokens: &[(SyntaxKind, String, usize)], at: usize) -> bool {
 /// Reads a `::`-separated path starting at `at`, returning the segments, the
 /// start offset, and the index after the path.
 fn read_path_chain(
-    tokens: &[(SyntaxKind, String, usize)],
+    tokens: &[(SyntaxKind, String, TextSize)],
     at: usize,
-) -> (Vec<String>, usize, usize) {
+) -> (Vec<String>, TextSize, usize) {
     let (_, ref text, offset) = tokens[at];
     let mut path = vec![text.clone()];
     let mut cursor = at + 1;
@@ -1591,7 +1679,7 @@ fn read_path_chain(
 }
 
 /// The number of tokens that form a `::` separator at `at`, or `None`.
-fn separator_len(tokens: &[(SyntaxKind, String, usize)], at: usize) -> Option<usize> {
+fn separator_len(tokens: &[(SyntaxKind, String, TextSize)], at: usize) -> Option<usize> {
     if tokens.get(at).is_some_and(|(kind, _, _)| *kind == T![::]) {
         Some(1)
     } else if tokens.get(at).is_some_and(|(kind, _, _)| *kind == T![:])
@@ -1603,6 +1691,17 @@ fn separator_len(tokens: &[(SyntaxKind, String, usize)], at: usize) -> Option<us
     } else {
         None
     }
+}
+
+/// True when `path` starts with `crate`, `self` or `super` without a leading `::`.
+fn starts_with_relative_root(path: &ast::Path) -> bool {
+    let Some(first) = path.segments().next() else {
+        return false;
+    };
+    first.coloncolon_token().is_none()
+        && (first.crate_token().is_some()
+            || first.self_token().is_some()
+            || first.super_token().is_some())
 }
 
 fn segments(path: &ast::Path) -> Vec<String> {

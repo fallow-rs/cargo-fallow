@@ -31,10 +31,10 @@ pub const SCRUBBED_VARIABLES: [&str; 9] = [
 /// The name of the manifest file of a package.
 const MANIFEST: &str = "Cargo.toml";
 
-/// Runs git in `root` with a clean environment: no variable of
+/// Builds a `git` command in `root` with a clean environment: no variable of
 /// [`SCRUBBED_VARIABLES`], and no optional locks, so a read does not write
-/// the index. The error is the spawn error.
-pub fn run_git(root: &Path, args: &[&str]) -> Result<Output, String> {
+/// the index.
+fn git_command(root: &Path) -> Command {
     crate::work::count(crate::work::Work::GitSpawns);
     #[expect(
         clippy::disallowed_methods,
@@ -44,10 +44,15 @@ pub fn run_git(root: &Path, args: &[&str]) -> Result<Output, String> {
     for name in SCRUBBED_VARIABLES {
         command.env_remove(name);
     }
+    command.env("GIT_OPTIONAL_LOCKS", "0").arg("-C").arg(root);
     command
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .arg("-C")
-        .arg(root)
+}
+
+/// Runs git in `root` with a clean environment: no variable of
+/// [`SCRUBBED_VARIABLES`], and no optional locks, so a read does not write
+/// the index. The error is the spawn error.
+pub fn run_git(root: &Path, args: &[&str]) -> Result<Output, String> {
+    git_command(root)
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -71,19 +76,7 @@ pub fn cat_blobs(root: &Path, oids: &[&str]) -> Result<Vec<Option<Vec<u8>>>, Str
     if oids.is_empty() {
         return Ok(Vec::new());
     }
-    crate::work::count(crate::work::Work::GitSpawns);
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the git layer reads the changed files and the old blobs"
-    )]
-    let mut command = Command::new("git");
-    for name in SCRUBBED_VARIABLES {
-        command.env_remove(name);
-    }
-    let mut child = command
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .arg("-C")
-        .arg(root)
+    let mut child = git_command(root)
         .args(["cat-file", "--batch"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

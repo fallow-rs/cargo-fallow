@@ -465,10 +465,34 @@ fn cached_map_lookup_picks_closest_ancestor_on_merge_history() {
     let output = Command::new(BIN)
         .args(["fallow", "tests", "select", "--format", "json", "--offline"])
         .current_dir(root)
+        .env_remove("CARGO_TARGET_DIR")
         .output()
         .expect("run cargo-fallow");
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).expect("parse report");
     // feature_tip..HEAD has 2 commits (merge + main_tip); main_tip..HEAD has 4 commits.
     assert_eq!(report["commit"], feature_tip.as_str());
+}
+
+#[test]
+fn unborn_head_with_cached_map_reports_no_test_map() {
+    let (dir, base) = repo();
+    let root = dir.path();
+    let base_map = fs::read_to_string(root.join("map.json")).expect("read base map");
+    let canonical = fs::canonicalize(root).expect("canonical root");
+    let key = xxhash_rust::xxh3::xxh3_64(canonical.to_string_lossy().as_bytes());
+    let maps_dir = root.join("target/fallow/tests").join(format!("{key:016x}"));
+    fs::create_dir_all(&maps_dir).expect("create maps dir");
+    fs::write(maps_dir.join(format!("map-{base}.json")), base_map).expect("write cached map");
+
+    git(root, &["checkout", "-q", "--orphan", "unborn"]);
+    let output = Command::new(BIN)
+        .args(["fallow", "tests", "select", "--format", "json", "--offline"])
+        .current_dir(root)
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .expect("run cargo-fallow");
+    assert_eq!(output.status.code(), Some(2));
+    let error: Value = serde_json::from_slice(&output.stdout).expect("a JSON error");
+    assert_eq!(error["code"], "CARGO_FALLOW_NO_TEST_MAP");
 }

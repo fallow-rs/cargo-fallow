@@ -991,30 +991,40 @@ mod tests {
 
     #[test]
     fn prune_maps_keeps_newest_maps_and_preserves_other_files() {
+        use std::time::Duration;
+
         let dir = tempfile::tempdir().expect("a temporary directory");
-        let keep = dir.path().join(format!("map-{:040x}.json", 0_usize));
-        fs::write(&keep, "{}").expect("write kept map");
+        let base_time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        // Give the kept map the oldest mtime so pruning must protect it explicitly.
+        let keep_name = format!("map-{:040x}.json", 0_usize);
+        let keep = dir.path().join(&keep_name);
+        fs::File::create(&keep)
+            .expect("create kept map")
+            .set_modified(base_time)
+            .expect("set mtime");
         fs::write(dir.path().join("lock"), "").expect("write lock");
-        for index in 1..=5_usize {
+        for index in 1..=5_u64 {
             let path = dir.path().join(format!("map-{index:040x}.json"));
-            fs::write(&path, "{}").expect("write cached map");
+            fs::File::create(&path)
+                .expect("create cached map")
+                .set_modified(base_time + Duration::from_secs(index * 10))
+                .expect("set mtime");
         }
         prune_maps(dir.path(), &keep, 3);
-        let remaining: Vec<String> = fs::read_dir(dir.path())
+        let mut remaining: Vec<String> = fs::read_dir(dir.path())
             .expect("read dir")
             .flatten()
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect();
-        let map_count = remaining
-            .iter()
-            .filter(|name| {
-                name.strip_prefix("map-")
-                    .and_then(|rest| rest.strip_suffix(".json"))
-                    .is_some()
-            })
-            .count();
-        assert_eq!(map_count, 3);
-        assert!(keep.is_file());
-        assert!(dir.path().join("lock").is_file());
+        remaining.sort();
+        assert_eq!(
+            remaining,
+            vec![
+                "lock".to_owned(),
+                keep_name,
+                format!("map-{:040x}.json", 4_u64),
+                format!("map-{:040x}.json", 5_u64),
+            ]
+        );
     }
 }

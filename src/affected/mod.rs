@@ -422,11 +422,21 @@ fn newest_map(root: &Path, folder: &Path) -> Result<TestMap, CliError> {
     if candidates.is_empty() {
         return Err(no_test_map());
     }
-    let head = git(root, &["rev-parse", "HEAD"])?;
+    let head = git(root, &["rev-parse", "HEAD"]).map_err(|_| no_test_map())?;
     if let Some(path) = candidates.get(&head) {
         return read_cached_map(path);
     }
-    let history = git(root, &["rev-list", "--topo-order", "--parents", "HEAD"])?;
+    if candidates.len() == 1
+        && let Some((commit, path)) = candidates.iter().next()
+    {
+        return if git(root, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_ok() {
+            read_cached_map(path)
+        } else {
+            Err(no_test_map())
+        };
+    }
+    let history =
+        git(root, &["rev-list", "--topo-order", "--parents", "HEAD"]).map_err(|_| no_test_map())?;
     let Some(path) = closest_ancestor(&history, &candidates) else {
         return Err(no_test_map());
     };
@@ -471,61 +481,20 @@ fn cached_maps(folder: &Path) -> BTreeMap<String, PathBuf> {
     maps
 }
 
-/// Bitset of candidate indexes propagated down the commit graph.
-enum BitMask {
-    Inline(u64),
-    Wide(Vec<u64>),
-}
-
-impl BitMask {
-    fn empty(words: usize) -> Self {
-        if words <= 1 {
-            Self::Inline(0)
-        } else {
-            Self::Wide(vec![0; words])
-        }
-    }
-
-    fn set(&mut self, index: usize) {
-        match self {
-            Self::Inline(bits) => *bits |= 1_u64 << index,
-            Self::Wide(words) => {
-                if let Some(word) = words.get_mut(index / 64) {
-                    *word |= 1_u64 << (index % 64);
-                }
-            }
-        }
-    }
-
-    fn or_assign(&mut self, other: &Self) {
-        match (self, other) {
-            (Self::Inline(dst), Self::Inline(src)) => *dst |= *src,
-            (Self::Wide(dst), Self::Wide(src)) => {
-                for (d, s) in dst.iter_mut().zip(src) {
-                    *d |= *s;
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn for_each_set(&self, mut visit: impl FnMut(usize)) {
-        match self {
-            Self::Inline(bits) => visit_word(*bits, 0, &mut visit),
-            Self::Wide(words) => {
-                for (word_index, &word) in words.iter().enumerate() {
-                    visit_word(word, word_index * 64, &mut visit);
-                }
-            }
-        }
+fn set_bit(words: &mut [u64], index: usize) {
+    if let Some(word) = words.get_mut(index / 64) {
+        *word |= 1_u64 << (index % 64);
     }
 }
 
-fn visit_word(mut word: u64, base: usize, visit: &mut impl FnMut(usize)) {
-    while word != 0 {
-        let bit = word.trailing_zeros() as usize;
-        visit(base + bit);
-        word &= word - 1;
+fn visit_set_bits(words: &[u64], mut visit: impl FnMut(usize)) {
+    for (word_index, &(mut word)) in words.iter().enumerate() {
+        let base = word_index * 64;
+        while word != 0 {
+            let bit = word.trailing_zeros() as usize;
+            visit(base + bit);
+            word &= word - 1;
+        }
     }
 }
 
@@ -544,7 +513,7 @@ fn closest_ancestor<'a>(
         .collect();
     let mut seen = vec![false; count];
     let mut ancestors = vec![0_u64; count];
-    let mut reach: FxHashMap<&str, BitMask> = FxHashMap::default();
+    let mut reach: FxHashMap<&str, Vec<u64>> = FxHashMap::default();
     let mut total = 0_u64;
 
     for line in history.lines() {
@@ -561,7 +530,7 @@ fn closest_ancestor<'a>(
             if count == 1 {
                 return candidates.values().next();
             }
-            mask.get_or_insert_with(|| BitMask::empty(words)).set(index);
+            set_bit(mask.get_or_insert_with(|| vec![0_u64; words]), index);
         }
         if let Some(bits) = mask {
             propagate_mask(&bits, parts, words, &mut ancestors, &mut reach);
@@ -581,22 +550,22 @@ fn closest_ancestor<'a>(
 }
 
 fn propagate_mask<'a>(
-    bits: &BitMask,
+    bits: &[u64],
     parents: impl Iterator<Item = &'a str>,
     words: usize,
     ancestors: &mut [u64],
-    reach: &mut FxHashMap<&'a str, BitMask>,
+    reach: &mut FxHashMap<&'a str, Vec<u64>>,
 ) {
-    bits.for_each_set(|index| {
+    visit_set_bits(bits, |index| {
         if let Some(slot) = ancestors.get_mut(index) {
             *slot += 1;
         }
     });
     for parent in parents.filter(|parent| !parent.is_empty()) {
-        reach
-            .entry(parent)
-            .or_insert_with(|| BitMask::empty(words))
-            .or_assign(bits);
+        let entry = reach.entry(parent).or_insert_with(|| vec![0_u64; words]);
+        for (dst, src) in entry.iter_mut().zip(bits) {
+            *dst |= *src;
+        }
     }
 }
 

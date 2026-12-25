@@ -16,9 +16,8 @@ use crate::baseline::{self, Entry, Loaded, Recorder};
 use crate::diff::{ChangedFiles, member_dirs, owner};
 use crate::error::{CliError, ErrorCode};
 use crate::finding::Finding;
-use crate::gates::RustGateName;
 use crate::rules::Rules;
-use crate::section::{Detail, Section};
+use crate::section::{Detail, Facts, Section};
 use crate::suppress::{Registry, Stale};
 use crate::workspace::Workspace;
 
@@ -236,9 +235,11 @@ pub struct Scope {
     /// True when a stale baseline entry fails the run.
     fail_on_stale: bool,
     /// True when a flag of the command narrows the findings, for example
-    /// `visibility --kind`. A baseline entry then can be stale with no change
+    /// `dupes --mode`. A baseline entry then can be stale with no change
     /// of the code, so the run does not judge stale entries.
     narrowed: bool,
+    /// The visibility kinds that the run looks for. Empty means each kind.
+    visibility_kinds: Vec<&'static str>,
     /// True when the JSON report gets `_meta` with the rules of its findings.
     explain: bool,
     /// The suppression comments of the workspace.
@@ -304,6 +305,7 @@ impl Scope {
             recorder: args.save_baseline.clone().map(Recorder::new),
             fail_on_stale: args.fail_on_stale_baseline,
             narrowed: false,
+            visibility_kinds: Vec::new(),
             explain: args.explain,
             rules: Rules::load(workspace, &boundary_rules(workspace))?,
             suppressions: Registry::new(workspace.root.as_std_path(), boundary_rules(workspace)),
@@ -357,7 +359,7 @@ impl Scope {
     /// The suppression comments of `check` that hid no finding in this run. A
     /// scoped run judges only the comments in the files of its scope.
     pub fn stale_suppressions(&self, check: &'static str, section: &Section) -> Vec<Stale> {
-        if !self.judges_stale_suppressions(check, section) {
+        if self.narrowed {
             return Vec::new();
         }
         let unjudged = unjudged_folders(&section.facts.skipped_packages, &self.member_folders);
@@ -368,38 +370,13 @@ impl Scope {
             .filter(|path| self.keeps(path))
             .filter(|path| !crate::structure::config::matches_prefix(path, &unjudged));
         let mut stale = self.suppressions.stale(check, files);
-        // A run without coverage data gives no CRAP finding, so it cannot
-        // judge a comment that only names the CRAP rule.
-        let crap_off = !matches!(
-            section.facts.detail,
-            Detail::Complexity {
-                crap_limit: Some(limit),
-                ..
-            } if limit > 0.0
-        );
-        if check == "complexity" && crap_off {
-            stale.retain(|marker| {
-                marker
-                    .kinds
-                    .iter()
-                    .any(|kind| kind != crate::structure::crap::RULE)
-            });
-        }
+        stale.retain(|marker| {
+            marker
+                .kinds
+                .iter()
+                .all(|kind| self.looks_for(&section.facts, kind))
+        });
         stale
-    }
-
-    /// True when a comment of `check` that hid nothing is stale in this run:
-    /// no flag narrows the findings, and the check ran each of its rules.
-    /// `size` gives its findings only with a growth comparison.
-    fn judges_stale_suppressions(&self, check: &str, section: &Section) -> bool {
-        if self.narrowed {
-            return false;
-        }
-        check != "size"
-            || section
-                .gates
-                .get(&RustGateName::FileGrowth)
-                .is_some_and(|gate| gate.status != fallow_report_protocol::GateStatus::Skipped)
     }
 
     /// The scope of a run in which a flag narrows the findings.
@@ -407,6 +384,35 @@ impl Scope {
     pub const fn narrowed(mut self, narrowed: bool) -> Self {
         self.narrowed = narrowed;
         self
+    }
+
+    /// Records the visibility kinds that the run looks for. Empty means each
+    /// kind.
+    #[must_use]
+    pub fn with_visibility_kinds(mut self, kinds: &[crate::visibility::FindingKind]) -> Self {
+        self.visibility_kinds = kinds.iter().map(|kind| kind.label()).collect();
+        self
+    }
+
+    /// True when the run looks for findings of `rule` in the check described by
+    /// `facts`. A baseline entry or suppression comment for a rule that the run
+    /// does not look for is not stale.
+    fn looks_for(&self, facts: &Facts, rule: &str) -> bool {
+        let rule = rule.replace('_', "-");
+        match facts.kind {
+            "visibility" => {
+                self.visibility_kinds.is_empty() || self.visibility_kinds.contains(&rule.as_str())
+            }
+            "size" => false,
+            "complexity" if rule == crate::structure::crap::RULE => matches!(
+                facts.detail,
+                Detail::Complexity {
+                    crap_limit: Some(limit),
+                    ..
+                } if limit > 0.0
+            ),
+            _ => true,
+        }
     }
 
     /// True when the run can judge stale baseline entries: it has no file
@@ -564,17 +570,28 @@ impl Scope {
         &self.rules
     }
 
-    /// The `baseline` member of a report on `checks`, or `None` without
+    /// The `baseline` member of a report on `sections`, or `None` without
     /// `--baseline`.
-    pub fn baseline_summary(&self, checks: &[&str]) -> Option<baseline::Summary> {
-        self.baseline.as_ref().map(|baseline| baseline::Summary {
-            path: baseline.path.clone(),
-            matched: baseline.matched(),
-            stale: if self.judges_stale() {
-                baseline.stale(checks)
+    pub fn baseline_summary(&self, sections: &[&Facts]) -> Option<baseline::Summary> {
+        self.baseline.as_ref().map(|baseline| {
+            let stale = if self.judges_stale() {
+                let checks: Vec<&str> = sections.iter().map(|facts| facts.kind).collect();
+                let mut stale = baseline.stale(&checks);
+                stale.retain(|entry| {
+                    sections
+                        .iter()
+                        .find(|facts| facts.kind == entry.check)
+                        .is_some_and(|facts| self.looks_for(facts, &entry.rule))
+                });
+                stale
             } else {
                 Vec::new()
-            },
+            };
+            baseline::Summary {
+                path: baseline.path.clone(),
+                matched: baseline.matched(),
+                stale,
+            }
         })
     }
 

@@ -292,6 +292,51 @@ fn a_narrowed_run_and_size_without_a_base_judge_no_stale_comment() {
 }
 
 #[test]
+fn a_run_judges_only_the_comments_of_the_rules_that_it_looks_for() {
+    let core = "\
+pub fn used() {}
+// fallow-ignore-next-line visibility
+fn a() {}
+// fallow-ignore-next-line unnecessary-public
+fn b() {}
+// fallow-ignore-next-line unnecessary_restricted_visibility
+fn c() {}
+// fallow-ignore-next-line dead-public
+fn d() {}
+// fallow-ignore-next-line complexity-crap
+fn e() {}
+// fallow-ignore-next-line complexity
+fn f() {}
+";
+    let dir = workspace(
+        "\n[workspace.metadata.fallow.visibility]\nkinds = [\"dead-public\"]\n",
+        &[("core/src/lib.rs", core)],
+    );
+    let stale_lines = |report: &Value| -> Vec<u64> {
+        report["stale_suppressions"]
+            .as_array()
+            .map(|rows| rows.iter().filter_map(|row| row["line"].as_u64()).collect())
+            .unwrap_or_default()
+    };
+
+    let (vis, _) = run(&dir, &["visibility"]);
+    assert_eq!(stale_lines(&vis), [8], "{vis}");
+
+    let (check_vis, _) = run(&dir, &["check", "--only", "visibility"]);
+    let check_lines: Vec<u64> = check_vis["findings"]
+        .as_array()
+        .expect("findings is an array")
+        .iter()
+        .filter(|finding| finding["rule"] == "stale-suppression")
+        .filter_map(|finding| finding["location"]["line"].as_u64())
+        .collect();
+    assert_eq!(check_lines, [8], "{check_vis}");
+
+    let (complexity, _) = run(&dir, &["complexity"]);
+    assert_eq!(stale_lines(&complexity), [12], "{complexity}");
+}
+
+#[test]
 fn sarif_names_the_stale_suppression_rule() {
     let core = "pub fn used() {}\n// fallow-ignore-next-line visibility\nfn private() {}\n";
     let dir = workspace("", &[("core/src/lib.rs", core)]);

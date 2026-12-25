@@ -160,9 +160,8 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
     progress.step("Reading cargo metadata");
     let workspace = workspace::load(options.manifest_path.as_deref(), &options.cargo_flags)?;
     let options = &visibility::config::resolve(&workspace, options)?;
-    // `--kind` narrows the findings, so a baseline entry of another kind is
-    // not stale.
-    let scope = scope::Scope::load(&workspace, &options.scope)?.narrowed(!options.kinds.is_empty());
+    let scope =
+        scope::Scope::load(&workspace, &options.scope)?.with_visibility_kinds(&options.kinds);
     progress.step("Building the module graph");
     let production = graph::Production {
         bins: options.production.clone(),

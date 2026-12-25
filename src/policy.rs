@@ -16,7 +16,7 @@ use crate::gates::RustGateName;
 use crate::render;
 use crate::rules::Level;
 use crate::scope::Scope;
-use crate::section::{Section, to_value};
+use crate::section::{Facts, Section, to_value};
 use crate::suppress::{STALE_RULE, Stale};
 
 /// The suppression policy results of one check section.
@@ -60,8 +60,8 @@ pub fn apply<'a>(
         .map(|section| check_policy(scope, section))
         .collect();
     let meta = scope.meta(sections.iter().flat_map(|section| section.findings.iter()))?;
-    let check_names: Vec<&str> = sections.iter().map(|section| section.facts.kind).collect();
-    let baseline = scope.baseline_summary(&check_names).map(|summary| {
+    let facts: Vec<&Facts> = sections.iter().map(|section| &section.facts).collect();
+    let baseline = scope.baseline_summary(&facts).map(|summary| {
         let gate = scope.stale_gate(&summary);
         (summary, gate)
     });

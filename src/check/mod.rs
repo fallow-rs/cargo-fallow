@@ -375,6 +375,10 @@ pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
     } else {
         None
     };
+    let scope = match &visibility_options {
+        Some(vis) => scope.with_visibility_kinds(&vis.kinds),
+        None => scope,
+    };
     let settings = SourceSettings {
         scores: options.health.needs_functions(),
         changes: growth_changes(options, &workspace, runs(CheckName::Size))?,

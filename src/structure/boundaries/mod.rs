@@ -195,6 +195,10 @@ pub struct SourceReaders<'a> {
     pub code: &'a sources::CodeLookup<'a>,
 }
 
+/// The checked report of `boundaries`, with its walked file count when every
+/// workspace member was walked or the module graph was built.
+pub type SectionOutcome = (Checked<Report<Summary, Finding>>, Option<usize>);
+
 /// Checks the rules of the workspace. `enforced` is true when a violation
 /// fails the run. The report keeps only the findings in `scope`. `graph` gives
 /// the module graph. The check calls it only when a rule reads the graph.
@@ -205,7 +209,7 @@ pub fn section<'g>(
     progress: Progress,
     graph: &(dyn Fn() -> &'g Graph + Sync),
     readers: &SourceReaders<'_>,
-) -> Result<Checked<Report<Summary, Finding>>, CliError> {
+) -> Result<SectionOutcome, CliError> {
     let settings = settings(workspace)?;
     // The graph build runs on its own thread while the text rules read the
     // source files. The rules on the graph run after the text rules, so their
@@ -221,11 +225,14 @@ pub fn section<'g>(
         (module_graph, text)
     });
     let text = text?;
+    let total_files = module_graph
+        .map(Graph::unique_file_count)
+        .or(text.walked_files);
     let graph = module_graph.map_or_else(
         || Ok(GraphRules::default()),
         |module_graph| graph_rules(workspace, &settings, module_graph, progress),
     );
-    finish(&settings, text, graph, enforced, scope)
+    finish(&settings, text, graph, enforced, scope).map(|checked| (checked, total_files))
 }
 
 /// The settings of the boundary rules.
@@ -241,12 +248,33 @@ pub fn needs_graph(settings: &config::Boundaries) -> bool {
     !(settings.items.is_empty() && settings.reexports.is_empty() && settings.cfg.is_empty())
 }
 
+/// True when module rules cover every member of `workspace`, so the module
+/// walk visits every workspace target.
+pub fn covers_all_members(workspace: &Workspace, settings: &config::Boundaries) -> bool {
+    !workspace.members.is_empty()
+        && workspace.members.iter().all(|member| {
+            settings
+                .modules
+                .iter()
+                .any(|rule| rule.package == member.name)
+        })
+}
+
 /// The result of the crate, source and module rules.
 #[derive(Debug)]
 pub struct TextPart {
     edges: usize,
     findings: Vec<Finding>,
     source_files: usize,
+    walked_files: Option<usize>,
+}
+
+impl TextPart {
+    /// The unique walked file count when module rules walked every workspace
+    /// member.
+    pub const fn walked_files(&self) -> Option<usize> {
+        self.walked_files
+    }
 }
 
 /// Runs the crate, source and module rules.
@@ -259,11 +287,13 @@ pub fn text_part(
     let resolver = Names::new(workspace, &settings.groups)?;
     let _phase = progress.phase("Checking the boundary rules");
     let edges = edges(workspace);
-    let (findings, source_files) = text_rules(workspace, settings, &edges, &resolver, readers)?;
+    let (findings, source_files, walked_files) =
+        text_rules(workspace, settings, &edges, &resolver, readers)?;
     Ok(TextPart {
         edges: edges.len(),
         findings,
         source_files,
+        walked_files,
     })
 }
 
@@ -329,6 +359,7 @@ pub fn finish(
         edges,
         mut findings,
         source_files,
+        ..
     } = text;
     let graph = graph?;
     findings.extend(graph.findings);
@@ -389,7 +420,7 @@ fn text_rules(
     edges: &[Edge],
     resolver: &Names<'_>,
     readers: &SourceReaders<'_>,
-) -> Result<(Vec<Finding>, usize), CliError> {
+) -> Result<(Vec<Finding>, usize, Option<usize>), CliError> {
     let mut findings = Vec::new();
     for rule in &settings.crates {
         findings.extend(crate_rule(workspace, edges, rule, resolver)?);
@@ -415,7 +446,17 @@ fn text_rules(
     for rule in &settings.modules {
         findings.extend(module_rule(workspace, rule, &mut walks)?);
     }
-    Ok((findings, source_files))
+    let walked_files = (!workspace.members.is_empty() && walks.len() == workspace.members.len())
+        .then(|| {
+            let unique: rustc_hash::FxHashSet<&str> = walks
+                .values()
+                .flatten()
+                .flat_map(|walked| walked.files.iter())
+                .map(|file| file.path.as_str())
+                .collect();
+            unique.len()
+        });
+    Ok((findings, source_files, walked_files))
 }
 
 /// The names of a finding in `[workspace.metadata.fallow.rules]`: the rule

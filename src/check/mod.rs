@@ -89,7 +89,15 @@ impl Options {
             enforced,
             growth,
             coverage: self.coverage.clone(),
-            health: if self.health.needs_functions() {
+            health: if self.health.hotspots {
+                HealthCounts::Hotspots {
+                    since: self
+                        .health
+                        .since
+                        .clone()
+                        .unwrap_or_else(|| crate::hotspots::DEFAULT_SINCE.to_owned()),
+                }
+            } else if self.health.needs_functions() {
                 HealthCounts::Files
             } else {
                 HealthCounts::Score
@@ -132,7 +140,7 @@ fn execute_with_baseline_config(
     let health = scoped_health(run.metrics, &run.scope);
     let report =
         report::CheckReport::new(run.workspace, run.parts, health)?.with_policy(run.policy);
-    hotspots::attach(report, &root, &options.health, run.scores)
+    hotspots::attach(report, &root, &options.health, run.scores, run.churn)
 }
 
 /// The checks that run, or an input error when the flags leave none or when

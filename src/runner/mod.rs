@@ -46,7 +46,7 @@ use crate::visibility::config::VisibilityOptions;
 use crate::workspace::{self, Workspace};
 use crate::{deps, visibility};
 use session::Session;
-use spec::{CloneSearch, HealthCounts, Limits, RunSpec, Staleness};
+use spec::{CloneSearch, Limits, RunSpec, Staleness};
 
 /// One check of the run.
 #[derive(
@@ -244,6 +244,8 @@ struct GraphPart {
     public_items: Option<usize>,
     dead_public: Option<usize>,
     unused_deps: Option<usize>,
+    /// Unique parsed source files from the workspace module graph.
+    total_files: Option<usize>,
     /// The boundary rules on the module graph, with `share_graph`. The result
     /// stays apart, so an error keeps its place after the errors of the text
     /// rules.
@@ -258,8 +260,8 @@ enum Boundaries {
     /// The settings and the text rules. The graph thread runs the rules on the
     /// module graph.
     Text(Box<boundaries::Settings>, boundaries::TextPart),
-    /// The whole section.
-    Done(Box<BoundariesChecked>),
+    /// The whole section, and the unique walked file count when available.
+    Done(Box<BoundariesChecked>, Option<usize>),
 }
 
 impl Boundaries {
@@ -268,9 +270,10 @@ impl Boundaries {
         self,
         run: &ResolvedRun<'_>,
         graph_part: Option<&mut GraphPart>,
-    ) -> Result<BoundariesChecked, CliError> {
+    ) -> Result<(BoundariesChecked, Option<usize>), CliError> {
         match self {
             Self::Text(settings, text) => {
+                let walked_files = text.walked_files();
                 // `share_graph` makes the graph thread run these rules.
                 let graph = graph_part
                     .and_then(|part| part.boundary_rules.take())
@@ -282,8 +285,9 @@ impl Boundaries {
                     });
                 let enforced = run.enforces(RustGateName::BoundaryViolations);
                 boundaries::finish(&settings, text, graph, enforced, &run.scope)
+                    .map(|checked| (checked, walked_files))
             }
-            Self::Done(section) => Ok(*section),
+            Self::Done(section, files) => Ok((*section, files)),
         }
     }
 }
@@ -330,7 +334,7 @@ fn boundary_thread(run: &ResolvedRun<'_>, share_graph: bool) -> Result<Boundarie
             &|| session.graph(),
             &readers,
         )
-        .map(|section| Boundaries::Done(Box::new(section)))
+        .map(|(section, files)| Boundaries::Done(Box::new(section), files))
     }
 }
 
@@ -556,13 +560,37 @@ fn skipped_file_data(
     }
 }
 
+/// True when the run needs `source::load_from` for structure checks or to
+/// count `Metrics::total_files` when neither the module graph nor boundary
+/// module rules walk every workspace member.
+fn needs_source_walk(
+    workspace: &Workspace,
+    spec: &RunSpec,
+    boundary_table: Option<&boundaries::Settings>,
+) -> bool {
+    let runs = |check: CheckName| spec.checks.contains(&check);
+    if [CheckName::Size, CheckName::Complexity, CheckName::Dupes]
+        .into_iter()
+        .any(runs)
+    {
+        return true;
+    }
+    if !spec.health.counts() || !runs(CheckName::Boundaries) || runs(CheckName::Deps) {
+        return false;
+    }
+    let covered_by_boundaries = boundary_table.is_some_and(|table| {
+        boundaries::needs_graph(table) || boundaries::covers_all_members(workspace, table)
+    });
+    !covered_by_boundaries
+}
+
 /// Computes the per-file parse needs of one run from its checks and settings.
 fn source_needs(
     workspace: &Workspace,
     spec: &RunSpec,
     scope: &Scope,
     source: &SourceSettings,
-) -> SourceNeeds {
+) -> (SourceNeeds, bool) {
     let runs = |check: CheckName| spec.checks.contains(&check);
     let boundary_table = runs(CheckName::Boundaries)
         .then(|| boundaries::settings(workspace).ok())
@@ -574,12 +602,8 @@ fn source_needs(
             .iter()
             .any(|rule| rule.scope == SourceScope::Production)
     });
-    let counts_health = spec.health != HealthCounts::Off;
-    let needs_source_walk = [CheckName::Size, CheckName::Complexity, CheckName::Dupes]
-        .into_iter()
-        .any(runs)
-        || (counts_health && (runs(CheckName::Deps) || runs(CheckName::Boundaries)));
-    let source_need = if needs_source_walk {
+    let needs_walk = needs_source_walk(workspace, spec, boundary_table.as_ref());
+    let source_need = if needs_walk {
         let measures = source.size.is_some()
             || source.complexity.is_some()
             || (source.dupes.is_some() && scope.uses_baseline());
@@ -595,13 +619,14 @@ fn source_needs(
     } else {
         None
     };
-    SourceNeeds {
+    let needs = SourceNeeds {
         parse: runs(CheckName::Parse),
         graph: runs(CheckName::Deps) || runs(CheckName::Visibility) || boundary_graph,
         scan: runs(CheckName::Files),
         source: source_need,
         code,
-    }
+    };
+    (needs, needs_walk)
 }
 
 /// The values of a run that each check reads. It owns them, so the threads
@@ -621,6 +646,7 @@ pub struct ResolvedRun<'s> {
     /// The shared source file cache for the run.
     pub files: SourceSet<FileData>,
     needs: SourceNeeds,
+    needs_source: bool,
     source: SourceSettings,
     progress: Progress,
 }
@@ -638,7 +664,7 @@ impl ResolvedRun<'_> {
 
     /// True when the run makes the counts for the health score.
     fn counts_health(&self) -> bool {
-        self.spec.health != HealthCounts::Off
+        self.spec.health.counts()
     }
 
     /// A session of one thread, with no graph.
@@ -681,6 +707,8 @@ pub struct Report {
     pub metrics: Metrics,
     /// The file scores, when a flag asks for them.
     pub scores: Option<Vec<crate::hotspots::FileScore>>,
+    /// The git churn read concurrently for `--hotspots`.
+    pub churn: Option<crate::hotspots::PreloadedChurn>,
 }
 
 impl Report {
@@ -736,12 +764,12 @@ pub fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, Cl
     };
     let scope = scope.with_visibility_kinds(visibility_kinds);
     let source = SourceSettings {
-        scores: spec.health == HealthCounts::Files,
+        scores: spec.health.scores(),
         changes: growth_changes(spec, &workspace)?,
         coverage: read_coverage(spec, &workspace)?,
         ..SourceSettings::read(&workspace, spec)?
     };
-    let needs = source_needs(&workspace, spec, &scope, &source);
+    let (needs, needs_source) = source_needs(&workspace, spec, &scope, &source);
     let files = make_source_set(workspace.root.as_std_path(), needs);
     Ok(ResolvedRun {
         spec,
@@ -751,6 +779,7 @@ pub fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, Cl
         visibility,
         files,
         needs,
+        needs_source,
         source,
         progress,
     })
@@ -759,20 +788,29 @@ pub fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, Cl
 /// Runs the checks of `spec` and applies the policy one time.
 pub fn run(spec: &RunSpec) -> Result<Report, CliError> {
     let run = resolve(spec, Progress::new(spec.quiet))?;
-    if !run.needs.is_empty() {
-        let _phase = run.progress.phase("Parsing the source files");
-        let root = run.workspace.root.as_std_path();
-        let roots = target_roots(&run.workspace.members);
-        run.files
-            .warm(&roots, |visit, data| warm_modules(root, visit, data));
-    }
+    let root = run.workspace.root.as_std_path();
     let mut parts: Vec<(CheckName, Part)> = Vec::new();
-    if run.runs(CheckName::Parse) {
-        let _phase = run.progress.phase("Parsing target root files");
-        let checked = parse_section(&run, run.enforces(RustGateName::ParseError));
-        parts.push((CheckName::Parse, part(checked)));
-    }
-    let results = run_threads(&run)?;
+    let (results, churn) = thread::scope(|threads| {
+        let churn_thread = run
+            .spec
+            .health
+            .hotspots_since()
+            .map(|since| threads.spawn(move || crate::hotspots::preload_churn(root, since)));
+        if !run.needs.is_empty() {
+            let _phase = run.progress.phase("Parsing the source files");
+            let roots = target_roots(&run.workspace.members);
+            run.files
+                .warm(&roots, |visit, data| warm_modules(root, visit, data));
+        }
+        if run.runs(CheckName::Parse) {
+            let _phase = run.progress.phase("Parsing target root files");
+            let checked = parse_section(&run, run.enforces(RustGateName::ParseError));
+            parts.push((CheckName::Parse, part(checked)));
+        }
+        let results = run_threads(&run)?;
+        let churn = join(churn_thread)?;
+        Ok::<_, CliError>((results, churn))
+    })?;
     let metrics = run_metrics(&run, &results);
     drop(run.files);
     let scores = join_parts(results, &mut parts);
@@ -791,6 +829,7 @@ pub fn run(spec: &RunSpec) -> Result<Report, CliError> {
         policy,
         metrics,
         scores,
+        churn,
     })
 }
 
@@ -799,18 +838,13 @@ struct Results {
     graph: GraphPart,
     source: SourcePart,
     boundaries: Option<BoundariesChecked>,
+    boundary_files: Option<usize>,
     files: Option<FilesChecked>,
 }
 
 /// Runs the checks on one thread for each group.
 fn run_threads(run: &ResolvedRun<'_>) -> Result<Results, CliError> {
     let needs_graph = run.runs(CheckName::Deps) || run.runs(CheckName::Visibility);
-    // The deps and boundary penalties of the health score count per source
-    // file, so the walk runs for them too.
-    let needs_source = [CheckName::Size, CheckName::Complexity, CheckName::Dupes]
-        .into_iter()
-        .any(|check| run.runs(check))
-        || (run.counts_health() && (run.runs(CheckName::Deps) || run.runs(CheckName::Boundaries)));
     let drift_members = drift_members(run)?;
     let share_graph =
         needs_graph && run.runs(CheckName::Boundaries) && shares_graph(&run.workspace);
@@ -830,7 +864,9 @@ fn run_threads(run: &ResolvedRun<'_>) -> Result<Results, CliError> {
         });
         let graph_thread =
             needs_graph.then(|| threads.spawn(move || graph_checks(inputs_ref, drift_thread)));
-        let source_thread = needs_source.then(|| threads.spawn(|| source_checks(run)));
+        let source_thread = run
+            .needs_source
+            .then(|| threads.spawn(|| source_checks(run)));
         let boundaries_thread = run
             .runs(CheckName::Boundaries)
             .then(|| threads.spawn(|| boundary_thread(run, share_graph)));
@@ -841,14 +877,19 @@ fn run_threads(run: &ResolvedRun<'_>) -> Result<Results, CliError> {
         let source_part = join(source_thread)?;
         // The graph thread gives the result of the boundary rules on the
         // module graph. The section joins it with the text rules.
-        let boundaries = join(boundaries_thread)?
+        let boundaries_done = join(boundaries_thread)?
             .map(|part| part.finish(run, graph_part.as_mut()))
             .transpose()?;
+        let (boundaries, boundary_files) = match boundaries_done {
+            Some((checked, files)) => (Some(checked), files),
+            None => (None, None),
+        };
         let files = join(files_thread)?;
         Ok(Results {
             graph: graph_part.unwrap_or_default(),
             source: source_part.unwrap_or_default(),
             boundaries,
+            boundary_files,
             files,
         })
     })
@@ -865,6 +906,7 @@ fn join_parts(
         source,
         boundaries,
         files,
+        ..
     } = results;
     let checked = [
         (CheckName::Deps, graph.deps.map(part)),
@@ -939,6 +981,12 @@ fn run_metrics(run: &ResolvedRun<'_>, results: &Results) -> Metrics {
     }
     let graph_part = &results.graph;
     let mut metrics = results.source.metrics.clone();
+    if !run.needs_source {
+        metrics.total_files = graph_part
+            .total_files
+            .or(results.boundary_files)
+            .unwrap_or(0);
+    }
     metrics.public_items = graph_part.public_items;
     metrics.dead_public = graph_part.dead_public;
     metrics.unused_deps = graph_part.unused_deps;
@@ -991,10 +1039,15 @@ fn graph_checks(
     let mut part = graph_sections(inputs, &mut session, drift_thread)?;
     // The boundary rules run after `visibility`, so their memory does not
     // add to its peak.
-    part.boundary_rules = inputs.share_graph.then(|| {
-        let settings = boundaries::settings(&run.workspace)?;
-        boundaries::graph_rules(&run.workspace, &settings, session.graph(), run.progress)
-    });
+    if inputs.share_graph {
+        let module_graph = session.graph();
+        if run.counts_health() && part.total_files.is_none() {
+            part.total_files = Some(module_graph.unique_file_count());
+        }
+        part.boundary_rules = Some(boundaries::settings(&run.workspace).and_then(|settings| {
+            boundaries::graph_rules(&run.workspace, &settings, module_graph, run.progress)
+        }));
+    }
     Ok(part)
 }
 
@@ -1018,6 +1071,9 @@ fn graph_sections(
     {
         let module_graph = session.graph();
         let drift = join(drift_thread)?.unwrap_or_default();
+        if run.counts_health() {
+            part.total_files = Some(module_graph.unique_file_count());
+        }
         let _phase = progress.phase("Checking the dependencies");
         let enforced = run.enforces(RustGateName::ErrorSeverityFindings);
         let report = deps::report_with(workspace, metadata, module_graph, enforced, scope, &drift);

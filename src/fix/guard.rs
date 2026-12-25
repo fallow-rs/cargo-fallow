@@ -9,8 +9,8 @@
 
 use std::collections::BTreeSet;
 
-use super::check::Diagnostic;
 use super::deps::{Edit, WORKSPACE_SECTION};
+use crate::workspace::Diagnostic;
 use crate::workspace::Member;
 
 /// The `skip_reason` of a guarded edit when the workspace does not build

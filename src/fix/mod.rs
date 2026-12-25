@@ -430,7 +430,7 @@ fn apply_all(
         progress.step("Writing the edits");
         let mut compiler = None;
         let mut load_error = None;
-        let mut warned: Vec<check::Diagnostic> = Vec::new();
+        let mut warned: Vec<crate::workspace::Diagnostic> = Vec::new();
         let outcome = write_and_check(&planned, || {
             if !deps_kept.is_empty() {
                 workspace::load_resolved(manifest, &flags).map_err(|err| {
@@ -503,7 +503,11 @@ fn apply_all(
 /// The check before the edits: `Some(true)` for an all-features build, or
 /// `None` without a check, the warnings, and the consumer workspaces that
 /// build.
-type Before = (Option<bool>, Vec<check::Diagnostic>, Vec<PathBuf>);
+type Before = (
+    Option<bool>,
+    Vec<crate::workspace::Diagnostic>,
+    Vec<PathBuf>,
+);
 
 /// Runs the check before the edits when a visibility edit or a guarded
 /// dependency edit needs it. Without a visibility edit, a failed build leaves
@@ -581,10 +585,10 @@ fn planned_files(
 /// compiler errors in `compiler`, and new warnings stay in `warned`, so
 /// [`leave_out_round`] can read them. Either one fails the round.
 fn judge(
-    checked: Result<Vec<check::Diagnostic>, String>,
-    known: &[check::Diagnostic],
+    checked: Result<Vec<crate::workspace::Diagnostic>, String>,
+    known: &[crate::workspace::Diagnostic],
     compiler: &mut Option<String>,
-    warned: &mut Vec<check::Diagnostic>,
+    warned: &mut Vec<crate::workspace::Diagnostic>,
 ) -> Result<(), String> {
     let after = checked.map_err(|message| {
         let text = format!(
@@ -601,7 +605,10 @@ fn judge(
     if warned.is_empty() {
         return Ok(());
     }
-    let lines: Vec<String> = warned.iter().map(check::Diagnostic::line).collect();
+    let lines: Vec<String> = warned
+        .iter()
+        .map(crate::workspace::Diagnostic::line)
+        .collect();
     Err(format!(
         "the edits add compiler warnings: {}",
         first_lines(&lines.join("\n"))
@@ -621,7 +628,7 @@ struct Messages<'a> {
     /// The error of the `cargo metadata` call after the edits.
     load_error: Option<&'a str>,
     /// The new compiler warnings.
-    warned: &'a [check::Diagnostic],
+    warned: &'a [crate::workspace::Diagnostic],
 }
 
 /// Leaves out the visibility edits and the guarded dependency edits that the
@@ -657,7 +664,10 @@ fn leave_out_round(
         deps_left = guard::by_package(deps, &error_lines, warned, members);
     }
     if left.is_empty() && deps_left.is_empty() {
-        let lines: Vec<String> = warned.iter().map(check::Diagnostic::line).collect();
+        let lines: Vec<String> = warned
+            .iter()
+            .map(crate::workspace::Diagnostic::line)
+            .collect();
         let message = errors.map_or_else(|| lines.join("\n"), str::to_owned);
         let reason = if errors.is_some() {
             COMPILER_ERROR
@@ -676,7 +686,7 @@ fn leave_out_round(
 fn leave_out(
     kept: &mut Vec<visibility::Edit>,
     errors: Option<&str>,
-    warned: &[check::Diagnostic],
+    warned: &[crate::workspace::Diagnostic],
 ) -> Vec<visibility::Edit> {
     let error_lines: Vec<&str> = errors.map_or_default(|text| text.lines().collect());
     let left = leave_out_named(kept, &error_lines, warned);
@@ -694,7 +704,7 @@ fn leave_out(
 fn leave_out_named(
     kept: &mut Vec<visibility::Edit>,
     error_lines: &[&str],
-    warned: &[check::Diagnostic],
+    warned: &[crate::workspace::Diagnostic],
 ) -> Vec<visibility::Edit> {
     let mut left = Vec::new();
     for line in error_lines {
@@ -737,7 +747,7 @@ fn leave_out_named(
 fn leave_out_by_file(
     kept: &mut Vec<visibility::Edit>,
     error_lines: &[&str],
-    warned: &[check::Diagnostic],
+    warned: &[crate::workspace::Diagnostic],
 ) -> Vec<visibility::Edit> {
     let mut left = Vec::new();
     for line in error_lines {
@@ -807,7 +817,7 @@ fn check_all(
     root: &Path,
     flags: &[String],
     all_features: bool,
-) -> Result<Vec<check::Diagnostic>, String> {
+) -> Result<Vec<crate::workspace::Diagnostic>, String> {
     let mut all = workspace::cargo_check(manifest, root, flags, all_features)?;
     for consumer in consumers {
         let found = workspace::cargo_check(Some(consumer), root, flags, false)?;
@@ -819,7 +829,11 @@ fn check_all(
 /// The messages of a consumer check with paths relative to the workspace
 /// root. rustc writes them relative to the consumer root, for example
 /// `../core/src/lib.rs` for a file of the workspace.
-fn rebased(found: Vec<check::Diagnostic>, consumer: &Path, root: &Path) -> Vec<check::Diagnostic> {
+fn rebased(
+    found: Vec<crate::workspace::Diagnostic>,
+    consumer: &Path,
+    root: &Path,
+) -> Vec<crate::workspace::Diagnostic> {
     let folder = consumer.parent().unwrap_or(root);
     let rebase = |file: &str| {
         if file.is_empty() {
@@ -861,7 +875,7 @@ fn consumer_baseline(
     consumers: &[PathBuf],
     root: &Path,
     flags: &[String],
-) -> (Vec<check::Diagnostic>, Vec<PathBuf>) {
+) -> (Vec<crate::workspace::Diagnostic>, Vec<PathBuf>) {
     let mut warnings = Vec::new();
     let mut kept = Vec::new();
     for consumer in consumers {
@@ -883,7 +897,7 @@ fn consumer_baseline(
 
 /// The result of the check before the edits: true for an all-features
 /// build, the warnings, and the consumer workspaces that build.
-type Baseline = (bool, Vec<check::Diagnostic>, Vec<PathBuf>);
+type Baseline = (bool, Vec<crate::workspace::Diagnostic>, Vec<PathBuf>);
 
 /// Checks that the workspace builds before the edits, with all features when
 /// it can, as the analysis reads it. Checks each consumer workspace too.
@@ -895,7 +909,7 @@ fn baseline(
     consumer_flags: &[String],
 ) -> Result<Baseline, CliError> {
     let (consumer_warnings, kept) = consumer_baseline(consumers, root, consumer_flags);
-    let with_consumers = |all: bool, mut warnings: Vec<check::Diagnostic>| {
+    let with_consumers = |all: bool, mut warnings: Vec<crate::workspace::Diagnostic>| {
         warnings.extend(consumer_warnings.iter().cloned());
         (all, warnings, kept.clone())
     };
@@ -1283,8 +1297,8 @@ mod tests {
         }
     }
 
-    fn warning(code: &str, message: &str, file: &str) -> check::Diagnostic {
-        check::Diagnostic {
+    fn warning(code: &str, message: &str, file: &str) -> crate::workspace::Diagnostic {
+        crate::workspace::Diagnostic {
             error: false,
             code: code.to_owned(),
             message: message.to_owned(),

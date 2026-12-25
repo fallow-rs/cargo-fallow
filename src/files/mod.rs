@@ -282,9 +282,9 @@ fn reach(
     let mut skipped = BTreeMap::new();
     let mut files: BTreeSet<String> = BTreeSet::new();
     let mut undecided_files = BTreeMap::new();
-    let (walked, defined) = walk_modules(root, &roots, read);
+    let (walked_files, walked_skipped, defined) = walk_modules(root, &roots, read);
     let mut workspace_wide = None;
-    for (path, edition, found) in &walked.files {
+    for (path, edition, found) in &walked_files {
         files.insert(path.clone());
         files.extend(found.includes.iter().cloned());
         files.extend(found.credited.iter().cloned());
@@ -301,8 +301,8 @@ fn reach(
             workspace_wide = workspace_wide.or(found.undecided);
         }
     }
-    files.extend(doc_files(root, &walked.files, read));
-    for file in &walked.skipped {
+    files.extend(doc_files(root, &walked_files, read));
+    for file in &walked_skipped {
         files.insert(file.path.clone());
         let reason = format!("`{}` does not parse", file.path);
         record_undecided(
@@ -443,7 +443,7 @@ fn walk_modules(
     root: &Path,
     roots: &[TargetRoot],
     read: &(dyn Fn(&str, Edition) -> Result<Scan, Failure> + Sync),
-) -> (Walk<(String, Edition, Scan)>, DefinedModules) {
+) -> (Vec<(String, Edition, Scan)>, Vec<SkippedFile>, DefinedModules) {
     let mut defined = DefinedModules::default();
     let mut all_files: BTreeMap<String, (String, Edition, Scan)> = BTreeMap::new();
     let mut all_skipped: BTreeMap<String, SkippedFile> = BTreeMap::new();
@@ -460,12 +460,11 @@ fn walk_modules(
             all_skipped.entry(file.path.clone()).or_insert(file);
         }
         if defined.named.len() == before {
-            let result = Walk {
-                files: all_files.into_values().collect(),
-                skipped: all_skipped.into_values().collect(),
-                unreached: walked.unreached,
-            };
-            return (result, defined);
+            return (
+                all_files.into_values().collect(),
+                all_skipped.into_values().collect(),
+                defined,
+            );
         }
     }
 }

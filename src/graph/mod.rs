@@ -34,7 +34,8 @@ use crate::graph::extract::{
 use crate::graph::gaps::{Gap, GapKind, add_include_gaps};
 use crate::macro_modules::{DefinedModules, folder_files};
 use crate::modules::{
-    ModuleDecl, SkippedFile, TargetRoot, Visit, child_dir, normalize, resolve_module, walk,
+    FolderLists, ModuleDecl, SkippedFile, TargetRoot, Visit, child_dir, normalize, resolve_module,
+    walk,
 };
 use crate::parse::Edition;
 use crate::source_set::Failure;
@@ -507,6 +508,7 @@ fn is_production(
 
 /// Parses the files of each target. The targets run on parallel threads.
 fn parse_all(root: &Path, targets: &[(&Member, &Target)], files: &Files<'_>) -> Vec<CrateFiles> {
+    let lists = FolderLists::new(root);
     let workers = thread::available_parallelism()
         .map_or(1, usize::from)
         .clamp(1, crate::source_set::MAX_WORKERS);
@@ -524,7 +526,7 @@ fn parse_all(root: &Path, targets: &[(&Member, &Target)], files: &Files<'_>) -> 
                     let Some((_, target)) = targets.get(index) else {
                         break;
                     };
-                    let parsed = parse_target(root, target, files);
+                    let parsed = parse_target(root, target, files, &lists);
                     if let Ok(mut slots) = results.lock() {
                         slots[index] = Some(parsed);
                     }
@@ -553,7 +555,12 @@ fn format_failure(failure: Failure) -> String {
     }
 }
 
-fn parse_target(root: &Path, target: &Target, files: &Files<'_>) -> CrateFiles {
+fn parse_target(
+    root: &Path,
+    target: &Target,
+    files: &Files<'_>,
+    lists: &FolderLists,
+) -> CrateFiles {
     let edition = parse_edition(&target.edition);
     let roots = [TargetRoot {
         path: target.src_path.clone(),
@@ -581,10 +588,11 @@ fn parse_target(root: &Path, target: &Target, files: &Files<'_>) -> CrateFiles {
             modules,
         ))
     });
+    let unreached = walked.unreached(lists);
     CrateFiles {
         files: walked.files,
         skipped: walked.skipped,
-        unreached: walked.unreached,
+        unreached,
     }
 }
 

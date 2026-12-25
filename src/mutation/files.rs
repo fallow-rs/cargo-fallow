@@ -10,7 +10,7 @@ use std::io;
 use std::path::Path;
 
 pub use crate::modules::{SkippedFile, TargetRoot, normalize};
-use crate::modules::{Visit, walk};
+use crate::modules::{FolderLists, Visit, walk};
 use crate::mutation::sites::{FileSites, find_sites};
 use crate::parse::Edition;
 
@@ -49,10 +49,11 @@ pub fn collect(workspace: &Path, targets: &[TargetRoot]) -> Collected {
         let modules = file.found.modules.clone();
         Ok((file, modules))
     });
+    let unreached = walked.unreached(&FolderLists::new(workspace));
     Collected {
         files: walked.files,
         skipped: walked.skipped,
-        unreached: walked.unreached,
+        unreached,
     }
 }
 

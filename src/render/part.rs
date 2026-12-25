@@ -120,7 +120,7 @@ pub(super) fn of_findings(rules: &BTreeMap<String, String>, part: &Part, levels:
         .filter(|(id, _)| used_ids.contains(id.as_str()))
         .map(|(id, text)| (id.clone(), text.clone()))
         .collect();
-    if used_ids.contains(STALE_RULE) {
+    if !part.policy.stale.is_empty() && !used.iter().any(|(id, _)| id == STALE_RULE) {
         used.push((STALE_RULE.to_owned(), STALE_DESCRIPTION.to_owned()));
     }
     let notes = gate_notes(&part.section.gates);
@@ -144,7 +144,7 @@ fn of_rows(mut rules: Vec<(String, String)>, rows: Vec<Row>, part: &Part, levels
             .filter(|finding| finding.rule == STALE_RULE)
             .map(|finding| Row::of_finding(finding, levels)),
     );
-    if rows.len() > checked {
+    if rows.len() > checked && !rules.iter().any(|(id, _)| id == STALE_RULE) {
         rules.push((STALE_RULE.to_owned(), STALE_DESCRIPTION.to_owned()));
     }
     Log {
@@ -161,4 +161,43 @@ fn gate_notes(gates: &BTreeMap<RustGateName, GateOutcome>) -> Vec<Note> {
         .iter()
         .filter_map(|(name, outcome)| Note::of_gate(*name, outcome))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::finding::{Category, Draft, Finding, Impact, Location, Severity};
+    use crate::part::{Body, Part};
+    use crate::policy::CheckPolicy;
+    use crate::section::{Facts, Section};
+
+    #[test]
+    fn a_rule_named_stale_suppression_is_not_duplicated_in_sarif_rules() {
+        let rules = BTreeMap::from([(
+            STALE_RULE.to_owned(),
+            "A file contains a pattern that a rule denies.".to_owned(),
+        )]);
+        let finding = Finding::new(Draft {
+            check: "boundaries",
+            rule: STALE_RULE,
+            severity: Severity::Error,
+            message: "match".to_owned(),
+            location: Location::at("src/lib.rs", 1, 1),
+            identity: &["src/lib.rs", "1"],
+            category: Category::BugRisk,
+            impact: Impact::Major,
+        });
+        let part = Part {
+            body: Body::Parse,
+            section: Section {
+                facts: Facts::new("boundaries", 1),
+                findings: vec![finding],
+                gates: BTreeMap::new(),
+            },
+            policy: CheckPolicy::default(),
+        };
+        let log = of_findings(&rules, &part, &Rules::default());
+        assert_eq!(log.rules.len(), 1);
+        assert_eq!(log.rules[0].0, STALE_RULE);
+    }
 }

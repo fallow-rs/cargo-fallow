@@ -16,7 +16,7 @@ def hex_digit: if . >= 97 then . - 87 elif . >= 65 then . - 55 else . - 48 end;
 def bytes_of: [ltrimstr("%") | split("%")[] | explode | map(hex_digit) | .[0] * 16 + .[1]];
 def utf8_of:
   reduce .[] as $byte ({text: [], code: 0, left: 0};
-    if $byte < 128 then .text += [$byte]
+    if $byte < 128 then .text += [$byte] | .left = 0
     elif $byte >= 240 then .code = $byte - 240 | .left = 3
     elif $byte >= 224 then .code = $byte - 224 | .left = 2
     elif $byte >= 192 then .code = $byte - 192 | .left = 1

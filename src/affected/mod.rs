@@ -299,7 +299,11 @@ fn run_map(args: &MapArgs) -> Result<(), CliError> {
             .map_err(|err| CliError::output(&std::io::Error::other(err)))?,
         _ => format!(
             "cargo fallow tests map: {} tests with data, {} without, {} functions in {} files\nmap: {}",
-            report.tests, report.unmapped, report.functions, report.files, report.map
+            report.tests,
+            report.unmapped,
+            report.functions,
+            report.files,
+            render::printable(&report.map)
         ),
     };
     render::write_report(&text).map_err(|err| CliError::output(&err))

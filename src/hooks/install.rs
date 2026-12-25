@@ -444,13 +444,19 @@ impl HooksReport {
     fn human(&self) -> String {
         let mut text = String::new();
         for file in &self.files {
-            let _ = writeln!(text, "{} {}", file.outcome.verb(self.dry_run), file.path);
+            let _ = writeln!(
+                text,
+                "{} {}",
+                file.outcome.verb(self.dry_run),
+                render::printable(&file.path)
+            );
         }
         if let Some(step) = &self.manager_step {
             let _ = writeln!(
                 text,
                 "{} runs the git hooks of this repository. Add this command to its pre-commit hook:\n\n  {}",
-                step.manager, step.command
+                render::printable(step.manager),
+                render::printable(&step.command)
             );
         } else if self.action == "install" && !self.dry_run {
             text.push_str(match self.target {
@@ -507,11 +513,13 @@ pub fn status(args: &StatusArgs) -> Result<u8, CliError> {
                 let version = surface
                     .installer_version
                     .as_deref()
-                    .map_or_default(|version| format!(" (cargo-fallow {version})"));
+                    .map_or_default(|version| {
+                        format!(" (cargo-fallow {})", render::printable(version))
+                    });
                 let script = surface
                     .script
                     .as_deref()
-                    .map_or_default(|script| format!(": {script}"));
+                    .map_or_default(|script| format!(": {}", render::printable(script)));
                 let _ = writeln!(
                     text,
                     "{:<7}{}{script}{version}",

@@ -165,6 +165,9 @@ assert_not_contains "$OUT" '"uri"' "the prefix adds no uri where the log has non
 ENCODED='{"runs":[{"results":[{"ruleId":"r","level":"warning","message":{"text":"m"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/%C3%A9%F0%9F%A6%80%20%231%2050%25.rs"},"region":{"startLine":3}}}]}]}]}'
 OUT="$(printf '%s' "$ENCODED" | jq -r --arg max 50 --arg prefix "my app/" -f "$JQ_DIR/annotations.jq")"
 assert_contains "$OUT" "::warning file=my app/src/é🦀 #1 50%25.rs,line=3," "an encoded uri becomes the plain path"
+MALFORMED='{"runs":[{"results":[{"ruleId":"r","level":"warning","message":{"text":"m"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/%C3%20%80.rs"},"region":{"startLine":1}}}]}]}]}'
+OUT="$(printf '%s' "$MALFORMED" | jq -r --arg max 50 --arg prefix "" -f "$JQ_DIR/annotations.jq")"
+assert_equals "$OUT" "::warning file=src/ .rs,line=1,title=cargo-fallow r::m" "a truncated utf-8 lead byte resets on an ascii byte"
 
 # --- summary.jq --------------------------------------------------------------
 

@@ -76,11 +76,24 @@ pub fn printable_lines(text: &str) -> String {
     for (index, line) in text.split('\n').enumerate() {
         let line = printable(line);
         if index > 0 {
-            out.push(if line.trim_start().starts_with("::") {
-                ' '
+            if line.trim_start().starts_with("::") {
+                let on_blank_line = out
+                    .rsplit_once('\n')
+                    .map_or(out.as_str(), |(_, tail)| tail)
+                    .trim()
+                    .is_empty();
+                if on_blank_line {
+                    let end = out
+                        .trim_end_matches(|c: char| c == '\n' || c.is_whitespace())
+                        .len();
+                    out.truncate(end);
+                }
+                if !out.is_empty() {
+                    out.push(' ');
+                }
             } else {
-                '\n'
-            });
+                out.push('\n');
+            }
         }
         out.push_str(&line);
     }
@@ -124,7 +137,7 @@ impl Progress {
             return;
         }
         // Progress is optional. A failed write must not stop the run.
-        let _ = write_stderr(message);
+        let _ = write_stderr(&printable(message));
     }
 
     /// Writes the start line of a phase. The phase writes its time when the
@@ -169,6 +182,15 @@ mod tests {
             printable_lines("a\n  b\u{1b}\n::error::c\n \r::error::d\ne"),
             "a\n  b  ::error::c   ::error::d\ne"
         );
+        assert_eq!(
+            printable_lines("r1\n\n::error::from-rule"),
+            "r1 ::error::from-rule"
+        );
+        assert_eq!(
+            printable_lines("r1\n  \n::error::from-rule"),
+            "r1 ::error::from-rule"
+        );
+        assert_eq!(printable_lines("\n\n::error::first"), "::error::first");
     }
 
     #[test]

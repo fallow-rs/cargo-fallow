@@ -16,6 +16,10 @@ const STD_DERIVES: [&str; 9] = [
     "Default",
 ];
 
+/// FFI export attributes that are always attribute macros and never derive
+/// helpers, also when written as one name next to a non-standard derive.
+const FFI_EXPORT_ATTRS: [&str; 3] = ["napi", "wasm_bindgen", "pyclass"];
+
 /// True when the body of a `derive` attribute names a derive outside the
 /// standard library.
 fn derive_has_helpers(body: &str) -> bool {
@@ -37,6 +41,9 @@ pub struct UnknownAttrs {
     /// An attribute with a path, for example `#[krate::name]`. A derive helper
     /// has one name, so this is an attribute macro.
     pub path: bool,
+    /// A known FFI export attribute macro, for example `#[napi]`. It is never
+    /// a derive helper.
+    pub known_macro: bool,
     /// An attribute with one name.
     pub plain: bool,
     /// An attribute with one name inside `cfg_attr`.
@@ -56,7 +63,10 @@ impl UnknownAttrs {
     pub const fn has_macro(self, helpers: bool, own: &ItemFlags, parent: &ItemFlags) -> bool {
         let plain = helpers && (own.helper_derive || parent.helper_derive);
         let conditional = plain || (helpers && (own.cfg_helper_derive || parent.cfg_helper_derive));
-        self.path || (self.plain && !plain) || (self.conditional && !conditional)
+        self.path
+            || self.known_macro
+            || (self.plain && !plain)
+            || (self.conditional && !conditional)
     }
 }
 
@@ -86,6 +96,8 @@ pub fn read_attribute(
     if !is_builtin_attribute(name) {
         let kind = if name.contains("::") {
             &mut unknown.path
+        } else if FFI_EXPORT_ATTRS.contains(&name) {
+            &mut unknown.known_macro
         } else if conditional {
             &mut unknown.conditional
         } else {
@@ -153,4 +165,48 @@ pub fn is_builtin_attribute(path: &str) -> bool {
     ];
     let first = path.split("::").next().unwrap_or(path);
     BUILTIN.contains(&first) || matches!(first, "rustfmt" | "clippy" | "rustdoc")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn has_macro_with(attrs: &[(&str, bool)]) -> bool {
+        let mut flags = ItemFlags::default();
+        let mut unknown = UnknownAttrs::default();
+        for &(body, conditional) in attrs {
+            read_attribute(body, conditional, &mut flags, &mut unknown);
+        }
+        unknown.has_macro(true, &flags, &ItemFlags::default())
+    }
+
+    #[test]
+    fn ffi_export_attrs_are_macros_even_with_non_std_derive() {
+        for attr in [
+            "napi",
+            "napi(object)",
+            "napi(string_enum=\"lowercase\")",
+            "wasm_bindgen",
+            "wasm_bindgen(getter)",
+            "pyclass",
+            "pyclass(get_all)",
+        ] {
+            assert!(
+                has_macro_with(&[(attr, false), ("derive(serde::Deserialize)", false)]),
+                "{attr} should be treated as an attribute macro"
+            );
+            assert!(
+                has_macro_with(&[(attr, true), ("derive(serde::Deserialize)", false)]),
+                "cfg_attr({attr}) should be treated as an attribute macro"
+            );
+        }
+        assert!(!has_macro_with(&[
+            ("serde(rename_all=\"camelCase\")", false),
+            ("derive(serde::Deserialize)", false),
+        ]));
+        assert!(!has_macro_with(&[
+            ("serde(default)", true),
+            ("derive(serde::Deserialize)", true),
+        ]));
+    }
 }

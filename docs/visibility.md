@@ -128,7 +128,9 @@ expansion:
   [Proc-macro output](#proc-macro-output),
 - items of trait impls, `#[macro_export]` macros and proc-macro entry points,
 - items under an attribute macro, for example the fields of a
-  `#[napi(object)]` struct,
+  `#[napi(object)]` struct. FFI export attributes (`#[napi]`,
+  `#[wasm_bindgen]` and `#[pyclass]`) always count as attribute macros, also
+  when paired with a non-standard derive or wrapped in `cfg_attr`,
 - items under `allow(dead_code)` or `expect(dead_code)`, also when the
   attribute is on an enclosing item, module or file. An attribute inside
   `cfg_attr(..)` counts the same as a plain one,

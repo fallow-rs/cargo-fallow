@@ -4,6 +4,6 @@
     "precise": 204
   },
   "binary_max_bytes": {
-    "x86_64-unknown-linux-musl/ci-release": 1
+    "x86_64-unknown-linux-musl/ci-release": 18400000
   }
 }

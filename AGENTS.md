@@ -29,27 +29,37 @@ task state. Do not commit it.
 cargo metadata -> workspace model -> gates -> report -> render
 ```
 
+See "Module layers" in `CONTRIBUTING.md` for the nine-layer import order and its rules in `Cargo.toml`.
+
 - `src/lib.rs` holds the modules and the one public function, `run`.
 - `src/main.rs` is a thin binary that calls `run`.
-- `src/workspace.rs` runs `cargo metadata` and builds the model. It also runs
+- `src/console.rs` writes stdout, stderr, warnings, progress lines and printable text.
+- `src/workspace.rs` runs `cargo metadata` and builds the model. It also holds
+  `CargoArgs`, `parse_edition`, `Diagnostic` and `diagnostics`, and runs
   `cargo check` and `rustfmt` for `fix`, and `cargo tree` for `deps`.
-- `src/check/` holds the `check` command: the static checks in one run and
-  the combined report.
-- `src/gates.rs` holds the name of each gate, and computes the parse gate.
+- `src/check/` holds the `check` command: the static checks in one run, the
+  combined report and the hotspots attachment.
+- `src/gates.rs` computes the parse gate and holds `count_gate` and gate file
+  messages.
 - `src/runner/` runs the checks of each static command from one `RunSpec`.
 - `src/finding.rs` holds the shared finding shape and the CodeClimate output.
 - `src/section.rs` holds the output of one check in each format.
 - `src/health.rs` computes the health score of the Rust code.
-- `src/report.rs` holds the report versions.
-- `src/render/` writes the human and SARIF output of `deps`, `mutants` and the
-  parse gate, and the compact, markdown, GitHub and badge formats.
+- `src/report.rs` holds the report versions and `RustGateName`.
+- `src/render/` writes CLI errors, the human and SARIF output of `deps`,
+  `mutants` and the parse gate, and the compact, markdown, GitHub and badge
+  formats.
 - `src/error.rs` holds the CLI errors and their codes.
 - `src/parse.rs` holds the bounded parse. Each parse goes through this module.
-- `src/modules.rs` holds the module walk from `mod` declarations. The
-  `mutants` command and the module graph use it. Do not add a second walk.
+- `src/modules.rs` holds the module walk from `mod` declarations, target file
+  listing and path prefix matching. The `mutants` command and the module graph
+  use the walk. Do not add a second walk.
+- `src/source_set.rs` holds the shared source file cache and generated-file
+  checks.
 - `src/attrs.rs` reads attributes and names from the syntax tree.
 - `src/graph/` holds the workspace module graph: crates, modules, items,
-  imports and references, and the name resolution in `resolve/`.
+  imports and references, build-script name scans and the name resolution in
+  `resolve/`.
 - `src/deps/` holds the `deps` command: the unused dependency rules on top of
   the module graph and `cargo metadata` with the resolve.
 - `src/visibility/` holds the `visibility` command. `precise/` holds
@@ -76,8 +86,9 @@ cargo metadata -> workspace model -> gates -> report -> render
   hold the command with that name. `src/affected/` holds the `tests` command.
 - `src/scope.rs`, `src/baseline.rs` and `src/suppress.rs` remove findings from
   a report: `--changed-since`, `--baseline` and the suppression comments.
-- `src/rules.rs` holds the severity of each rule, `src/explain.rs` its
-  meaning, and `src/schema.rs` the JSON Schema of each JSON document.
+- `src/rules.rs` holds the severity of each rule, `src/rule_texts.rs` its prose
+  and `_meta` builder, `src/explain.rs` the `explain` command, and
+  `src/schema.rs` the JSON Schema of each JSON document.
 - `src/hotspots/` holds the file scores, the hotspots, the snapshots and the
   trend of `check`. `src/trace.rs` holds the shared parts of `--trace`.
 

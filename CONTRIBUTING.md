@@ -66,6 +66,35 @@ set of restriction lints. Do not use `#[allow]` without a `reason`. Use
 `src/mutation/process.rs` (each process of `mutants`, `tests map` and
 `visibility --precise`). `.clippy.toml` holds that rule.
 
+## Module layers
+
+The top-level modules under `src/` form nine layers (`L0` to `L8`) with no
+import cycle. A module uses only modules of its own layer or of a lower layer.
+The `[[workspace.metadata.fallow.boundaries.modules]]` rules in `Cargo.toml`
+enforce each layer in the `boundaries` self-gate.
+
+| Layer | Modules |
+| --- | --- |
+| `L8` | `cli`, `schema`, `explain` (and `lib.rs` as dispatch) |
+| `L7` | `check`, `fix`, `init`, `hooks`, `agent` |
+| `L6` | `render` |
+| `L5` | `runner`, `part` |
+| `L4` | `deps`, `files`, `visibility`, `structure`, `api`, `hotspots`, `health`, `trace` |
+| `L3` | `rules`, `suppress`, `baseline`, `gates`, `scope`, `policy`, `section`, `rule_texts` |
+| `L2` | `source_set`, `graph` |
+| `L1` | `parse`, `attrs`, `modules`, `macro_modules`, `workspace`, `diff` |
+| `L0` | `error`, `finding`, `report`, `registry`, `fsio`, `work`, `format`, `console` |
+
+`mutation` and `affected` are side trees. They use `L0` to `L2` (plus
+`structure::complexity` and `structure::source` for `affected`). Only a module
+of `L5` or higher uses a side tree, with one exception: `visibility::precise`
+uses `mutation::guard` and `mutation::process`.
+
+Two rules also guard order inside `L4`: `structure` does not use `api`, and
+`visibility` does not use `deps`.
+
+Add a new module to one layer rule in `Cargo.toml`, and to the rules above it.
+
 ## Mutants command
 
 These rules keep the `mutants` command safe and its output stable:

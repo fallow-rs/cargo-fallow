@@ -13,8 +13,8 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 # The same versions as in the root Cargo.toml.
-ra_ap_parser = "=0.0.359"
-ra_ap_syntax = "=0.0.359"
+ra_ap_parser = "=0.0.358"
+ra_ap_syntax = "=0.0.358"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }

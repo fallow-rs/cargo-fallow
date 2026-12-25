@@ -21,16 +21,6 @@ use crate::workspace::Workspace;
 
 use super::report::{Action, Finding, Rule, SkippedPackage};
 
-/// The arguments of `cargo tree` after the scope.
-pub const TREE_ARGS: [&str; 6] = [
-    "--edges",
-    "normal,build",
-    "--prefix",
-    "none",
-    "--format",
-    "{p} [{f}]",
-];
-
 /// The findings and the members that the rule could not judge.
 #[derive(Debug, Default)]
 pub struct Drift {

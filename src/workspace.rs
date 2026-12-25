@@ -485,6 +485,16 @@ pub fn cargo_check(
     })
 }
 
+/// The arguments of `cargo tree` after the scope.
+const TREE_ARGS: [&str; 6] = [
+    "--edges",
+    "normal,build",
+    "--prefix",
+    "none",
+    "--format",
+    "{p} [{f}]",
+];
+
 /// Runs `cargo tree` with the scope arguments, for example `--workspace`, and
 /// the arguments of the `feature-unification-drift` rule. Returns the output,
 /// or the first error line of cargo. `cargo tree` resolves the dependencies,
@@ -505,11 +515,7 @@ pub fn cargo_tree(
     if manifest_path.is_none() {
         command.current_dir(root);
     }
-    command
-        .arg("tree")
-        .args(scope)
-        .args(crate::deps::drift::TREE_ARGS)
-        .args(flags);
+    command.arg("tree").args(scope).args(TREE_ARGS).args(flags);
     if let Some(path) = manifest_path {
         command.arg("--manifest-path").arg(path);
     }

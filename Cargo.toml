@@ -83,7 +83,6 @@ deny = ["crate"]
 allow = [
     "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format", "crate::console",
     "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
-    "crate::deps", # Debt.
     "crate::fix", # Debt.
 ]
 

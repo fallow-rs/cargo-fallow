@@ -155,7 +155,11 @@ These fallow gates do not apply now:
 - The napi, VS Code, Zed, Docker and npm jobs: the crate has no such
   surface.
 - CodeQL and OpenSSF Scorecard: this repository has no workflow for them yet.
-- Benchmarks: the crate has no hot path to measure yet.
+- Benchmarks: no CI job runs benchmarks yet. Measure `check` locally with
+  `cargo build --profile ci-release --locked` and
+  `perf stat -e instructions:u -- target/ci-release/cargo-fallow fallow check --format json --offline --quiet`.
+  Set `CARGO_FALLOW_WORK_COUNTERS=1` to write `_meta.work` counters into the
+  JSON report.
 - Mutation testing on this crate: `cargo fallow mutants` exists, but no CI job
   runs it on this crate. `github-action.yml` runs it on a fixture crate only.
   `--fail-on-survivors` is the gate flag for such a job.

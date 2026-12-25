@@ -38,39 +38,6 @@ const FILE_MARKER_LINES: u32 = 10;
 /// The rule of a stale marker.
 pub const STALE_RULE: &str = "stale-suppression";
 
-/// The kinds that each check owns, apart from its name and the names of the
-/// boundary rules in the configuration.
-const KINDS: &[(&str, &[&str])] = &[
-    (
-        "deps",
-        &[
-            "unused-dependency",
-            "unused-dev-dependency",
-            "unused-build-dependency",
-            "unused-workspace-dependency",
-            "misplaced-dependency",
-            "unused-optional-dependency",
-            "feature-only-dependency",
-            "redundant-ignore",
-            "unused-feature",
-            "feature-unification-drift",
-        ],
-    ),
-    ("files", &["unused-file"]),
-    (
-        "visibility",
-        &[
-            "dead-public",
-            "unnecessary-public",
-            "unnecessary-restricted-visibility",
-        ],
-    ),
-    ("boundaries", &[]),
-    ("size", &["grown-file", "new-large-file"]),
-    ("complexity", &["complexity-crap"]),
-    ("dupes", &["code-duplication"]),
-];
-
 /// One marker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Marker {
@@ -413,9 +380,13 @@ impl Registry {
     /// The check that owns a kind. A check name or a rule name wins over a
     /// boundary rule with the same name.
     fn owner(&self, kind: &str) -> Option<&'static str> {
-        KINDS
-            .iter()
-            .find_map(|(check, kinds)| (*check == kind || kinds.contains(&kind)).then_some(*check))
+        check_name(kind)
+            .or_else(|| {
+                crate::registry::RULES
+                    .iter()
+                    .find(|rule| rule.suppress_kind && rule.id == kind)
+                    .map(|rule| rule.check)
+            })
             .or_else(|| self.boundary_rules.contains(kind).then_some("boundaries"))
     }
 
@@ -443,9 +414,9 @@ impl Registry {
 
 /// The static name of a check, for the shared finding shape.
 pub fn check_name(name: &str) -> Option<&'static str> {
-    KINDS
+    crate::registry::SUPPRESSIBLE_CHECKS
         .iter()
-        .map(|(check, _)| *check)
+        .copied()
         .find(|check| *check == name)
 }
 
@@ -561,25 +532,5 @@ mod tests {
         let stale = registry.stale("size", ["lib.rs"]);
         assert_eq!(stale.len(), 1);
         assert_eq!(stale[0].line, 3);
-    }
-
-    #[test]
-    fn registry_matches_suppress_kinds() {
-        let checks: Vec<&str> = KINDS.iter().map(|(check, _)| *check).collect();
-        assert_eq!(
-            crate::registry::SUPPRESSIBLE_CHECKS.as_slice(),
-            checks.as_slice()
-        );
-        for (check, kinds) in KINDS {
-            let mut from_registry: Vec<&str> = crate::registry::RULES
-                .iter()
-                .filter(|rule| rule.suppress_kind && rule.check == *check)
-                .map(|rule| rule.id)
-                .collect();
-            let mut expected: Vec<&str> = kinds.to_vec();
-            from_registry.sort_unstable();
-            expected.sort_unstable();
-            assert_eq!(from_registry, expected, "{check}");
-        }
     }
 }

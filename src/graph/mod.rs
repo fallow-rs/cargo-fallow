@@ -24,7 +24,6 @@ mod use_tree;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -732,24 +731,34 @@ fn externs_of(
     names
 }
 
-/// Caches directory entry names per workspace-relative folder to avoid
-/// repeated `stat` syscalls during macro-declared module resolution.
+/// Caches lowercase ASCII entry names per workspace folder to skip repeated
+/// `stat` calls when macro-declared module files do not exist.
 #[derive(Default)]
 struct DirCache {
-    entries: RefCell<FxHashMap<PathBuf, Option<FxHashSet<OsString>>>>,
+    entries: RefCell<FxHashMap<PathBuf, Option<FxHashSet<String>>>>,
 }
 
 impl DirCache {
-    /// Returns false when `folder` exists as a cached listing (or does not
-    /// exist) and contains neither `<name>.rs` nor `<name>`.
+    /// Returns false when `folder` has a cached listing (or does not exist)
+    /// and holds neither `<name>.rs` nor `<name>`.
     fn may_contain_module(&self, root: &Path, folder: &Path, name: &str) -> bool {
+        if !name.is_ascii() {
+            return true;
+        }
         let mut cache = self.entries.borrow_mut();
         let entry = cache.entry(folder.to_path_buf()).or_insert_with(|| {
             match fs::read_dir(root.join(folder)) {
                 Ok(dir) => {
                     let mut names = FxHashSet::default();
-                    for item in dir.flatten() {
-                        names.insert(item.file_name());
+                    for item in dir {
+                        let Ok(item) = item else {
+                            return None;
+                        };
+                        if let Some(entry_name) = item.file_name().to_str()
+                            && entry_name.is_ascii()
+                        {
+                            names.insert(entry_name.to_ascii_lowercase());
+                        }
                     }
                     Some(names)
                 }
@@ -760,11 +769,8 @@ impl DirCache {
         let Some(names) = entry.as_ref() else {
             return true;
         };
-        if names.contains(OsStr::new(name)) {
-            return true;
-        }
-        let flat = OsString::from(format!("{name}.rs"));
-        names.contains(&flat)
+        let lower = name.to_ascii_lowercase();
+        names.contains(&lower) || names.contains(&format!("{lower}.rs"))
     }
 }
 

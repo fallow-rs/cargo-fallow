@@ -12,6 +12,7 @@
 //! and in the crates that those crates can use. The output tokens of a helper
 //! crate of the proc-macro crate count in the same crates.
 
+mod index;
 mod origins;
 
 use std::cell::{Cell, RefCell};
@@ -19,6 +20,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+
+use self::index::{CrateSet, crate_alias_names, index_externs};
 
 use crate::graph::credits::{Credits, NameFilter, Scope, Site};
 use crate::graph::expansion::{Expansion, expansions, exported_macros};
@@ -173,36 +176,6 @@ struct Trail<'a> {
 /// The items that a name gives through imports, each with the module of the
 /// import.
 type Seen = Rc<[(ItemId, ModuleId)]>;
-
-/// Compact bitset of workspace crate IDs for O(1) visibility checks.
-#[derive(Default)]
-struct CrateSet {
-    ids: Vec<CrateId>,
-    words: Vec<u64>,
-}
-
-impl CrateSet {
-    fn from_ids(ids: Vec<CrateId>) -> Self {
-        let Some(&max_id) = ids.iter().max() else {
-            return Self::default();
-        };
-        let mut words = vec![0_u64; (max_id / 64) + 1];
-        for &id in &ids {
-            words[id / 64] |= 1_u64 << (id % 64);
-        }
-        Self { ids, words }
-    }
-
-    fn contains(&self, id: CrateId) -> bool {
-        self.words
-            .get(id / 64)
-            .is_some_and(|word| (word & (1_u64 << (id % 64))) != 0)
-    }
-
-    fn iter(&self) -> std::slice::Iter<'_, CrateId> {
-        self.ids.iter()
-    }
-}
 
 /// The resolver. Build it once for a graph.
 pub struct Resolver<'g> {
@@ -403,37 +376,17 @@ impl<'g> Resolver<'g> {
         let visible_doc = (0..graph.crates.len())
             .map(|krate| CrateSet::from_ids(visible_crates(graph, krate, true)))
             .collect();
-        let index_externs = |externs: &'g [Extern]| {
-            let mut map: FxHashMap<&'g str, Vec<Target>> = FxHashMap::default();
-            for entry in externs {
-                let target = entry.target.map_or(Target::Outside, |target| {
-                    Target::Module(graph.crates[target].root_module)
-                });
-                map.entry(entry.name.as_str()).or_default().push(target);
-            }
-            map.into_iter()
-                .map(|(name, targets)| (name, Rc::from(targets)))
-                .collect::<FxHashMap<_, _>>()
-        };
         let extern_code = graph
             .crates
             .iter()
-            .map(|krate| index_externs(&krate.externs))
+            .map(|krate| index_externs(graph, &krate.externs))
             .collect();
         let extern_doc = graph
             .crates
             .iter()
-            .map(|krate| index_externs(&krate.doc_externs))
+            .map(|krate| index_externs(graph, &krate.doc_externs))
             .collect();
-        let mut crate_alias_names = vec![FxHashSet::default(); graph.crates.len()];
-        for import in &graph.imports {
-            if import.scope == ImportScope::Crate
-                && import.module == graph.crates[import.krate].root_module
-                && let Binding::Name(alias) = &import.binding
-            {
-                crate_alias_names[import.krate].insert(alias.as_str());
-            }
-        }
+        let crate_alias_names = crate_alias_names(graph);
         let expansion = expansions(graph);
         let expansion_crates = expansion
             .iter()
@@ -1671,8 +1624,7 @@ impl<'g> Resolver<'g> {
                 }
                 // Where the local name is not in scope, the name is the crate.
                 let has_extern = self.extern_code[krate].contains_key(first)
-                    || (!self.crate_alias_names[krate].is_empty()
-                        && self.crate_alias_names[krate].contains(first));
+                    || self.crate_alias_names[krate].contains(first);
                 if !has_extern {
                     return local.to_vec();
                 }
@@ -1696,10 +1648,7 @@ impl<'g> Resolver<'g> {
         if let Some(found) = indexed.get(name) {
             return found.to_vec();
         }
-        if !doc
-            && !self.crate_alias_names[krate].is_empty()
-            && self.crate_alias_names[krate].contains(name)
-        {
+        if !doc && self.crate_alias_names[krate].contains(name) {
             let found = self.crate_aliases(krate, name);
             if !found.is_empty() {
                 return found;

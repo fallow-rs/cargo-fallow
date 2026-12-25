@@ -142,8 +142,8 @@ impl Credits {
         group
     }
 
-    /// Pushes the intermediate-module sites for a trait group, caching the
-    /// resolved `(through_module, through_group)` pairs per trait group.
+    /// Pushes the intermediate-module sites for a trait group and caches the
+    /// `(through_module, through_group)` pairs per trait group.
     pub fn push_trait_through_sites(
         &mut self,
         group: usize,

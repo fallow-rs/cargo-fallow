@@ -125,7 +125,6 @@ allow = [
     "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section",
     "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace",
     "crate::check", # Debt.
-    "crate::fix", # Debt.
     "crate::mutation", # Debt.
     "crate::render", # Debt.
     "crate::runner", # Debt.

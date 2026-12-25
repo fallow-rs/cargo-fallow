@@ -12,6 +12,21 @@ use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 /// changes its type increments it.
 pub const SCHEMA_VERSION: u32 = 1;
 
+/// True when `fix` can apply the action of a finding of `rule`. A warning is
+/// not fixed: a person decides it. An entry with a reason in
+/// `Finding::manual`, for example an entry that turns on features, is not
+/// fixed either.
+pub const fn fixes(rule: Rule) -> bool {
+    matches!(
+        rule,
+        Rule::UnusedDependency
+            | Rule::UnusedDevDependency
+            | Rule::UnusedBuildDependency
+            | Rule::UnusedWorkspaceDependency
+            | Rule::MisplacedDependency
+    )
+}
+
 /// The rule of a finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]

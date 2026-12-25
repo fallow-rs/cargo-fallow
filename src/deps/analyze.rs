@@ -1,6 +1,6 @@
 //! The rules of the `deps` command.
 
-use crate::fix::deps::fixes;
+use super::report::fixes;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 

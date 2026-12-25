@@ -26,21 +26,6 @@ const PACKAGE_TABLES: [&str; 5] = [
     "build_dependencies",
 ];
 
-/// True when `fix` can apply the action of a finding of `rule`. A warning is
-/// not fixed: a person decides it. An entry with a reason in
-/// `Finding::manual`, for example an entry that turns on features, is not
-/// fixed either.
-pub const fn fixes(rule: Rule) -> bool {
-    matches!(
-        rule,
-        Rule::UnusedDependency
-            | Rule::UnusedDevDependency
-            | Rule::UnusedBuildDependency
-            | Rule::UnusedWorkspaceDependency
-            | Rule::MisplacedDependency
-    )
-}
-
 /// One planned edit. The field order is the wire order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[schemars(rename = "FixDependencyEdit")]

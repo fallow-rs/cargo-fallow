@@ -282,8 +282,9 @@ jobs:
   precise:
     name: Precise mode
     needs: changes
-    # A push to main runs only Clippy and Test: the pull request ran this check.
-    if: github.event_name != 'push' && needs.changes.outputs.rust == 'true'
+    # Run on pushes to main too so Swatinem/rust-cache keeps the opt-level 2
+    # cache warm across dependency bumps, runner image updates, and evictions.
+    if: github.event_name == 'push' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     permissions:
@@ -295,7 +296,9 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           components: clippy, rust-src
-          cache-key: precise
+          # Include the dev opt-level in the key because CARGO_PROFILE_DEV_OPT_LEVEL
+          # is set on the test step below, after Swatinem/rust-cache computes the key.
+          cache-key: precise-opt2
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest

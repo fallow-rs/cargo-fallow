@@ -14,6 +14,7 @@ use crate::policy::{self, CheckPolicy, RunPolicy};
 use crate::scope::Scope;
 use crate::section::{Checked, Legacy, Section, to_value};
 use crate::structure::complexity;
+use crate::structure::dupes;
 use crate::structure::report::Report;
 use crate::structure::size;
 
@@ -32,6 +33,8 @@ pub enum Body {
     Size(Report<size::Summary, size::Finding>),
     /// The report of `complexity`.
     Complexity(Report<complexity::Summary, complexity::Finding>),
+    /// The report of `dupes`.
+    Dupes(Box<Report<dupes::Summary, dupes::CloneGroup>>),
 }
 
 impl From<Legacy> for Body {
@@ -61,6 +64,12 @@ impl From<Report<size::Summary, size::Finding>> for Body {
 impl From<Report<complexity::Summary, complexity::Finding>> for Body {
     fn from(report: Report<complexity::Summary, complexity::Finding>) -> Self {
         Self::Complexity(report)
+    }
+}
+
+impl From<Report<dupes::Summary, dupes::CloneGroup>> for Body {
+    fn from(report: Report<dupes::Summary, dupes::CloneGroup>) -> Self {
+        Self::Dupes(Box::new(report))
     }
 }
 
@@ -95,6 +104,7 @@ impl Part {
             Body::Api(report) => to_value(report)?,
             Body::Size(report) => to_value(report)?,
             Body::Complexity(report) => to_value(report)?,
+            Body::Dupes(report) => to_value(report.as_ref())?,
         };
         if let Some(meta) = meta {
             insert(&mut value, "_meta", meta.clone());

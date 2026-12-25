@@ -322,7 +322,7 @@ struct SourcePart {
     file_scores: Option<Vec<crate::hotspots::FileScore>>,
     size: Option<Checked<Report<size::Summary, size::Finding>>>,
     complexity: Option<Checked<Report<complexity::Summary, complexity::Finding>>>,
-    dupes: Option<Checked<Legacy>>,
+    dupes: Option<Checked<Report<dupes::Summary, dupes::CloneGroup>>>,
     metrics: Metrics,
 }
 

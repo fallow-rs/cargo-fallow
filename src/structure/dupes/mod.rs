@@ -53,12 +53,11 @@ use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity
 use crate::gates::RustGateName as Gate;
 use crate::render::Progress;
 use crate::scope::Scope;
-use crate::section::{Detail, Facts, Section, to_value};
+use crate::section::{Checked, Detail, Facts, Section};
 use crate::structure::DupesArgs;
 pub use crate::structure::config::Mode;
 use crate::structure::config::{self, Duplication, matches_prefix};
-use crate::structure::report::{Action, Report, count_gate, gates_text, plural, shared_actions};
-use crate::structure::sarif;
+use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
 use crate::structure::source::{self, File, Loaded, Needs, Skipped};
 use crate::workspace;
 
@@ -405,24 +404,22 @@ pub fn section(
     enforced: Enforce,
     scope: &Scope,
     progress: Progress,
-) -> Result<crate::section::Checked<crate::section::Legacy>, CliError> {
+) -> Result<Checked<Report<Summary, CloneGroup>>, CliError> {
     let report = report(loaded, settings, enforced, scope, progress)?;
     let findings = shared_findings(&report);
-    Ok(crate::section::Checked {
-        report: crate::section::Legacy {
-            human: human(&report),
-            json: to_value(&report)?,
-            sarif: sarif_log(&findings, &report),
+    let facts = Facts {
+        detail: Detail::Dupes {
+            duplication_percentage: report.summary.stats.duplication_percentage,
         },
+        ..Facts::new(report.kind, report.total_issues)
+    };
+    let gates = report.gate_outcomes.clone();
+    Ok(Checked {
+        report,
         section: Section {
             findings,
-            facts: Facts {
-                detail: Detail::Dupes {
-                    duplication_percentage: report.summary.stats.duplication_percentage,
-                },
-                ..Facts::new(report.kind, report.total_issues)
-            },
-            gates: report.gate_outcomes,
+            facts,
+            gates,
         },
     })
 }
@@ -1312,7 +1309,8 @@ fn stats(files: &[&File], text: &[u32], groups: &[CloneGroup]) -> Stats {
     }
 }
 
-fn human(report: &Report<Summary, CloneGroup>) -> String {
+/// The human body of the `dupes` report without its gate block.
+pub fn human_body(report: &Report<Summary, CloneGroup>) -> String {
     let stats = &report.summary.stats;
     let mut text = format!(
         "cargo fallow dupes: {} {}, {} clone {}, {} of {} lines duplicated ({:.2}%)\n",
@@ -1355,19 +1353,15 @@ fn human(report: &Report<Summary, CloneGroup>) -> String {
     for file in &report.summary.skipped_files {
         let _ = writeln!(text, "  skipped {}: {}", file.path, file.reason);
     }
-    text.push_str(&gates_text(&report.gate_outcomes));
     text
 }
 
-fn sarif_log(
-    findings: &[shared::Finding],
-    report: &Report<Summary, CloneGroup>,
-) -> serde_json::Value {
-    let rules = BTreeMap::from([(
+/// The SARIF rule descriptions of the `dupes` check.
+pub fn sarif_rules() -> BTreeMap<String, String> {
+    BTreeMap::from([(
         "code-duplication".to_owned(),
         "A block of code has a copy in the workspace.".to_owned(),
-    )]);
-    sarif::log(&rules, findings, &report.gate_outcomes)
+    )])
 }
 
 #[cfg(test)]

@@ -25,6 +25,9 @@ pub fn human_body(part: &Part) -> String {
         Body::Complexity(report) => {
             with_stale(crate::structure::complexity::human_body(report), &part.policy)
         }
+        Body::Dupes(report) => {
+            with_stale(crate::structure::dupes::human_body(report), &part.policy)
+        }
     }
 }
 
@@ -57,6 +60,7 @@ pub fn log(part: &Part, levels: &Rules) -> Log {
         Body::Complexity(_) => {
             of_findings(&crate::structure::complexity::sarif_rules(), part, levels)
         }
+        Body::Dupes(_) => of_findings(&crate::structure::dupes::sarif_rules(), part, levels),
         Body::Legacy(_) => Log {
             rules: BTreeMap::new(),
             rows: Vec::new(),

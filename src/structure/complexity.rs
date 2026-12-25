@@ -712,7 +712,11 @@ pub fn section(
         .iter()
         .map(|finding| finding.cyclomatic)
         .max();
-    let worst_cognitive = report.findings.iter().map(|finding| finding.cognitive).max();
+    let worst_cognitive = report
+        .findings
+        .iter()
+        .map(|finding| finding.cognitive)
+        .max();
     Ok(Section {
         human: human(&report),
         json: to_value(&report)?,

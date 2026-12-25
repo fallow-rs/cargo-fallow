@@ -255,7 +255,7 @@ enum Boundaries {
     /// module graph.
     Text(Box<boundaries::Settings>, boundaries::TextPart),
     /// The whole section.
-    Done(Section),
+    Done(Box<Section>),
 }
 
 impl Boundaries {
@@ -278,7 +278,7 @@ impl Boundaries {
                     });
                 boundaries::finish(&settings, text, graph, inputs.enforced, inputs.scope)
             }
-            Self::Done(section) => Ok(section),
+            Self::Done(section) => Ok(*section),
         }
     }
 }
@@ -304,7 +304,8 @@ fn boundary_thread(
         let text = boundaries::text_part(workspace, &settings, progress)?;
         Ok(Boundaries::Text(Box::new(settings), text))
     } else {
-        boundaries::section(workspace, enforced, scope, progress).map(Boundaries::Done)
+        boundaries::section(workspace, enforced, scope, progress)
+            .map(|section| Boundaries::Done(Box::new(section)))
     }
 }
 
@@ -811,15 +812,15 @@ fn source_checks(
             threshold: enforced,
         };
         part.dupes = Some(dupes::section(&loaded, dupes, gates, scope, progress)?);
-        part.metrics.duplication_percentage =
-            part.dupes
-                .as_ref()
-                .and_then(|section| match section.facts.detail {
-                    Detail::Dupes {
-                        duplication_percentage,
-                    } => Some(duplication_percentage),
-                    _ => None,
-                });
+        part.metrics.duplication_percentage = part.dupes.as_ref().and_then(|section| match section
+            .facts
+            .detail
+        {
+            Detail::Dupes {
+                duplication_percentage,
+            } => Some(duplication_percentage),
+            _ => None,
+        });
     }
     Ok(part)
 }

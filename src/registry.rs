@@ -35,7 +35,9 @@ pub struct Rule {
     pub check: &'static str,
     /// The default severity.
     pub level: DefaultLevel,
-    /// True when `[workspace.metadata.fallow.rules]` cannot change the level.
+    /// True when `[workspace.metadata.fallow.rules]` cannot change the level:
+    /// the parse gate judges each target root file, a surviving mutant has its
+    /// own gate, and a stale suppression comment is a note about the comments.
     pub fixed: bool,
     /// True when a suppression comment can name this rule as a kind of its check.
     pub suppress_kind: bool,
@@ -497,5 +499,58 @@ mod tests {
             .map(|check| check.as_str())
             .collect();
         assert_eq!(SUPPRESSIBLE_CHECKS.as_slice(), checks.as_slice());
+    }
+
+    #[test]
+    fn registry_invariants_hold() {
+        for rule in RULES {
+            if rule.suppress_kind {
+                assert!(
+                    SUPPRESSIBLE_CHECKS.contains(&rule.check),
+                    "`{}` marks suppress_kind on non-suppressible check `{}`",
+                    rule.id,
+                    rule.check
+                );
+            }
+        }
+        for rule in crate::deps::report::Rule::ALL {
+            let row = find(rule.as_str()).expect("deps rule");
+            assert_eq!(row.check, "deps", "{}", row.id);
+            assert!(row.suppress_kind, "{}", row.id);
+        }
+        for kind in crate::visibility::FindingKind::ALL {
+            let row = find(kind.label()).expect("visibility rule");
+            assert_eq!(row.check, "visibility", "{}", row.id);
+            assert!(row.suppress_kind, "{}", row.id);
+        }
+        for kind in crate::structure::size::Kind::ALL {
+            let row = find(crate::structure::size::rule(kind)).expect("size rule");
+            assert_eq!(row.check, "size", "{}", row.id);
+            assert!(row.suppress_kind, "{}", row.id);
+        }
+        let fixed: Vec<&str> = RULES
+            .iter()
+            .filter(|rule| rule.fixed)
+            .map(|rule| rule.id)
+            .collect();
+        assert_eq!(
+            fixed,
+            ["parse-error", "surviving-mutant", "stale-suppression"]
+        );
+        let legacy: Vec<(&str, &str)> = RULES
+            .iter()
+            .filter_map(|rule| rule.legacy_id.map(|id| (rule.id, id)))
+            .collect();
+        assert_eq!(
+            legacy,
+            [
+                ("dead-public", "dead_public"),
+                ("unnecessary-public", "unnecessary_public"),
+                (
+                    "unnecessary-restricted-visibility",
+                    "unnecessary_restricted_visibility"
+                ),
+            ]
+        );
     }
 }

@@ -9,7 +9,6 @@ use fallow_report_protocol::{GateOutcome, GateStatus};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::CheckName;
 use crate::baseline;
 use crate::diff::ChangedFiles;
 use crate::error::CliError;
@@ -23,6 +22,7 @@ use crate::render;
 use crate::render::sarif::{Log, Note};
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::rules::Rules;
+use crate::runner::CheckName;
 use crate::section::pretty;
 use crate::workspace::{Member, Workspace};
 
@@ -224,14 +224,6 @@ impl CheckReport {
     /// True when an enforced gate of a check failed.
     pub fn fails_run(&self) -> bool {
         self.gate_outcomes.values().any(GateOutcome::fails_run)
-    }
-
-    /// The facts of the section for `check`, or `None` when `check` did not run.
-    pub fn facts(&self, check: CheckName) -> Option<&crate::section::Facts> {
-        self.parts
-            .iter()
-            .find(|(name, _)| *name == check)
-            .map(|(_, part)| &part.section.facts)
     }
 
     /// Writes the report to stdout and returns the exit code.

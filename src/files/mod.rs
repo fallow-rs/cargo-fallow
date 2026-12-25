@@ -79,10 +79,10 @@ const FIXTURE_FOLDERS: [&str; 14] = [
 #[derive(Debug, Clone, Args)]
 pub struct FilesArgs {
     #[command(flatten)]
-    common: CommonArgs,
+    pub common: CommonArgs,
     /// Exit 1 when the run finds an unused file.
     #[arg(long)]
-    fail_on_issues: bool,
+    pub fail_on_issues: bool,
 }
 
 impl FilesArgs {
@@ -139,27 +139,6 @@ pub struct Summary {
     pub reached_files: usize,
     /// The packages that the check skips.
     pub skipped_packages: Vec<SkippedPackage>,
-}
-
-/// Runs the `files` command.
-pub fn run(args: &FilesArgs) -> Result<crate::part::Single, CliError> {
-    let progress = Progress::new(args.common.quiet);
-    progress.step("Reading cargo metadata");
-    let workspace = workspace::load(
-        args.common.manifest_path.as_deref(),
-        &args.common.cargo.flags(),
-    )?;
-    let scope = Scope::load(&workspace, &args.common.scope)?;
-    crate::part::Single::new(
-        &scope,
-        section(
-            &workspace,
-            scope.enforces(args.fail_on_issues),
-            &scope,
-            progress,
-            None,
-        )?,
-    )
 }
 
 /// Finds the unused files of the workspace. `enforced` is true when a finding

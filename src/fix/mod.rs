@@ -33,7 +33,9 @@ use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
 use crate::render::{self, Progress, printable, printable_lines};
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
-use crate::scope::Scope;
+use crate::runner::spec::RunSpec;
+use crate::runner::{self, CheckName, ResolvedRun};
+use crate::scope::{Scope, ScopeArgs};
 use crate::section::pretty;
 use crate::workspace::{self, Workspace};
 
@@ -123,6 +125,31 @@ impl FixArgs {
     fn selects(&self, check: FixCheck) -> bool {
         (self.only.is_empty() || self.only.contains(&check)) && !self.skip.contains(&check)
     }
+
+    /// The values that `fix` wants from the runner. `checks` tells which tables
+    /// the run reads.
+    fn spec(&self) -> RunSpec {
+        let checks = [
+            (FixCheck::Deps, CheckName::Deps),
+            (FixCheck::Visibility, CheckName::Visibility),
+        ]
+        .into_iter()
+        .filter(|(check, _)| self.selects(*check))
+        .map(|(_, name)| name)
+        .collect();
+        RunSpec {
+            manifest_path: self.manifest_path.clone(),
+            cargo_flags: self.cargo_flags(true),
+            quiet: self.quiet,
+            resolves: true,
+            reads_baseline: false,
+            scope: ScopeArgs {
+                packages: self.packages.clone(),
+                ..ScopeArgs::default()
+            },
+            ..RunSpec::new("fix", checks)
+        }
+    }
 }
 
 /// One edit of the report.
@@ -210,10 +237,9 @@ pub fn run(args: &FixArgs) -> Result<u8, CliError> {
         ));
     }
     let progress = Progress::new(args.quiet);
-    progress.step("Resolving the workspace with cargo metadata");
-    let (workspace, metadata) =
-        workspace::load_resolved(args.manifest_path.as_deref(), &args.cargo_flags(true))?;
-    let plan = plan(args, &workspace, &metadata, progress)?;
+    let spec = args.spec();
+    let run = runner::resolve(&spec, progress)?;
+    let plan = plan(args, &run, progress)?;
     let mut fixes: Vec<Fix> = plan
         .deps
         .iter()
@@ -223,7 +249,7 @@ pub fn run(args: &FixArgs) -> Result<u8, CliError> {
         .collect();
     let mut skipped = plan.skipped;
     if !args.dry_run && !fixes.is_empty() {
-        let applied = apply_all(args, &workspace, &plan, progress)?;
+        let applied = apply_all(args, &run.workspace, &plan, progress)?;
         mark(&mut fixes, &applied);
         skipped += plan.visibility.len() - applied.kept.len();
         skipped += plan.deps.len() - applied.deps_kept.len();
@@ -289,27 +315,16 @@ fn mark(fixes: &mut [Fix], applied: &Applied) {
     }
 }
 
-/// Runs the selected checks on one module graph and plans their edits.
-fn plan(
-    args: &FixArgs,
-    workspace: &Workspace,
-    metadata: &cargo_metadata::Metadata,
-    progress: Progress,
-) -> Result<Plan, CliError> {
-    let options = if args.selects(FixCheck::Visibility) {
-        Some(visibility_options(args, workspace)?)
-    } else {
-        None
-    };
-    let scope = Scope::for_fix(workspace, &args.packages)?;
-    progress.step("Building the module graph");
-    // Only the visibility check reads the production selection.
-    let production = crate::graph::Production {
-        bins: options
-            .as_ref()
-            .map_or_default(|options| options.production.clone()),
-    };
-    let module_graph = crate::graph::build(workspace, &production);
+/// Runs the selected checks on the graphs of one session and plans their
+/// edits.
+fn plan(args: &FixArgs, run: &ResolvedRun<'_>, progress: Progress) -> Result<Plan, CliError> {
+    let ResolvedRun {
+        workspace,
+        scope,
+        visibility: options,
+        ..
+    } = run;
+    let session = run.session();
     let mut planned = Plan {
         deps: Vec::new(),
         visibility: Vec::new(),
@@ -317,9 +332,12 @@ fn plan(
         skipped: 0,
         skipped_packages: Vec::new(),
     };
-    if args.selects(FixCheck::Deps) {
+    if let Some(metadata) = &run.metadata
+        && run.runs(CheckName::Deps)
+    {
+        let module_graph = session.graph();
         progress.step("Checking the dependencies");
-        let report = crate::deps::report(workspace, metadata, &module_graph, false, &scope);
+        let report = crate::deps::report(workspace, metadata, module_graph, false, scope);
         planned.deps = deps::plan(&report);
         planned.skipped += report.findings.len().saturating_sub(planned.deps.len());
         // A package outside `--package` gets no edit, so its skip is no news.
@@ -329,47 +347,15 @@ fn plan(
             .filter(|skipped| args.packages.is_empty() || args.packages.contains(&skipped.package))
             .collect();
     }
-    if let Some(options) = &options {
-        // The code of a consumer workspace counts as a use, so the visibility
-        // check reads a graph with its crates.
-        let extended = crate::visibility::consumers::extend(workspace, options)?;
-        let own = extended
-            .as_ref()
-            .map(|extended| crate::graph::build(&extended.workspace, &production));
-        let module_graph = own.as_ref().unwrap_or(&module_graph);
-        planned.consumers = extended.map_or_default(|extended| extended.manifests);
-        let (edits, skipped) = plan_visibility(workspace, module_graph, options, &scope, progress);
+    if run.runs(CheckName::Visibility) {
+        let visibility_graph = session.visibility_graph()?;
+        let (edits, skipped) =
+            plan_visibility(workspace, &visibility_graph.graph, options, scope, progress);
+        planned.consumers = visibility_graph.consumers;
         planned.visibility = edits;
         planned.skipped += skipped;
     }
     Ok(planned)
-}
-
-/// The options of the visibility check: the table, with no flags.
-fn visibility_options(
-    args: &FixArgs,
-    workspace: &Workspace,
-) -> Result<VisibilityOptions, CliError> {
-    crate::visibility::config::resolve(
-        workspace,
-        &VisibilityOptions {
-            manifest_path: args.manifest_path.clone(),
-            format: args.format,
-            quiet: args.quiet,
-            production: Vec::new(),
-            exclude: Vec::new(),
-            public: None,
-            uniform_fields: false,
-            consumers: None,
-            kinds: Vec::new(),
-            fail_on_issues: false,
-            scope: crate::scope::ScopeArgs::default(),
-            precise: None,
-            // The `cargo metadata` call of a consumer workspace reads them.
-            cargo_flags: args.cargo_flags(true),
-            trace: None,
-        },
-    )
 }
 
 /// Runs the visibility check and plans its edits. Returns the edits and the

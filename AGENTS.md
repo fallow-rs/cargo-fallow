@@ -36,6 +36,7 @@ cargo metadata -> workspace model -> gates -> report -> render
 - `src/check/` holds the `check` command: the static checks in one run and
   the combined report.
 - `src/gates.rs` holds the name of each gate, and computes the parse gate.
+- `src/runner/` runs the checks of each static command from one `RunSpec`.
 - `src/finding.rs` holds the shared finding shape and the CodeClimate output.
 - `src/section.rs` holds the output of one check in each format.
 - `src/health.rs` computes the health score of the Rust code.

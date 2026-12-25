@@ -53,6 +53,29 @@ pub struct VisibilityOptions {
     pub trace: Option<String>,
 }
 
+impl VisibilityOptions {
+    /// The options of a run with no `visibility` flag: only the table sets a
+    /// value.
+    pub fn table_only() -> Self {
+        Self {
+            manifest_path: None,
+            format: Format::Human,
+            quiet: false,
+            production: Vec::new(),
+            exclude: Vec::new(),
+            public: None,
+            uniform_fields: false,
+            consumers: None,
+            kinds: Vec::new(),
+            fail_on_issues: false,
+            scope: crate::scope::ScopeArgs::default(),
+            precise: None,
+            cargo_flags: Vec::new(),
+            trace: None,
+        }
+    }
+}
+
 /// The result of argument parsing.
 #[derive(Debug)]
 pub enum Parsed {
@@ -643,10 +666,10 @@ struct CheckArgs {
         value_delimiter = ',',
         conflicts_with = "skip"
     )]
-    only: Vec<crate::check::CheckName>,
+    only: Vec<crate::runner::CheckName>,
     /// Do not run these checks. The flag takes a list with commas and can repeat.
     #[arg(long, value_enum, value_name = "CHECK", value_delimiter = ',')]
-    skip: Vec<crate::check::CheckName>,
+    skip: Vec<crate::runner::CheckName>,
     /// Exit 1 when the gate of a check that ran fails: parse-error,
     /// error-severity-findings (deps), unused-files, visibility-findings,
     /// boundary-violations, health-findings (complexity) and

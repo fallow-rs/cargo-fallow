@@ -215,25 +215,13 @@ pub struct Scope {
 }
 
 impl Scope {
-    /// The scope of `fix`: the members of `--package`, the rules table and
-    /// the suppression comments. A baseline does not hide an edit, because
-    /// `fix` must change the old findings too.
-    pub fn for_fix(workspace: &Workspace, packages: &[String]) -> Result<Self, CliError> {
-        let args = ScopeArgs {
-            packages: packages.to_vec(),
-            ..ScopeArgs::default()
-        };
-        Self::read(workspace, &args, false)
-    }
-
-    /// The scope of the flags.
-    pub fn load(workspace: &Workspace, args: &ScopeArgs) -> Result<Self, CliError> {
-        Self::read(workspace, args, true)
-    }
-
     /// The scope of the flags. `baselines` is false when the run reads no
     /// baseline.
-    fn read(workspace: &Workspace, args: &ScopeArgs, baselines: bool) -> Result<Self, CliError> {
+    pub fn load(
+        workspace: &Workspace,
+        args: &ScopeArgs,
+        baselines: bool,
+    ) -> Result<Self, CliError> {
         Ok(Self {
             changed: args
                 .changed_since

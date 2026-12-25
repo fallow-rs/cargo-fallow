@@ -288,6 +288,42 @@ fn each_phase_of_check_writes_its_time_to_stderr() {
     assert_eq!(quiet.stdout, run.stdout);
 }
 
+#[test]
+fn standalone_static_command_writes_phase_times_unless_quiet() {
+    let fixture = Fixture::new("ws-structure");
+    let manifest = fixture.manifest();
+    let manifest = manifest.to_str().expect("the path is UTF-8");
+    let timed = run(
+        cargo_fallow(),
+        &["files", "--manifest-path", manifest, "--format", "json"],
+    );
+    assert_eq!(timed.code, 0);
+    assert!(
+        timed.stderr.lines().any(|line| {
+            line.strip_prefix("Walking the module trees: ")
+                .and_then(|rest| rest.strip_suffix(" s"))
+                .and_then(|seconds| seconds.parse::<f64>().ok())
+                .is_some()
+        }),
+        "expected timed phase on stderr:\n{}",
+        timed.stderr
+    );
+    let quiet = run(
+        cargo_fallow(),
+        &[
+            "files",
+            "--manifest-path",
+            manifest,
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    );
+    assert_eq!(quiet.code, 0);
+    assert!(quiet.stderr.is_empty(), "{}", quiet.stderr);
+    assert_eq!(quiet.stdout, timed.stdout);
+}
+
 /// The `(rule, level)` pairs of the SARIF results, sorted.
 fn sarif_levels(log: &Value) -> Vec<(String, String)> {
     let mut pairs: Vec<(String, String)> = log["runs"][0]["results"]

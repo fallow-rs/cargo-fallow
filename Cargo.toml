@@ -54,14 +54,21 @@ from = ["crate::report"]
 deny = ["crate"]
 allow = ["crate::report"]
 
-# The renderers must not use check, cli, fix, hooks or scope.
+# The renderers must not use check, cli, fix, hooks, runner or scope.
 [[workspace.metadata.fallow.boundaries.modules]]
 rule = "render-is-below-the-commands"
 package = "cargo-fallow"
 from = ["crate::render"]
-deny = ["crate::check", "crate::cli", "crate::fix", "crate::hooks", "crate::scope"]
+deny = [
+    "crate::check",
+    "crate::cli",
+    "crate::fix",
+    "crate::hooks",
+    "crate::runner",
+    "crate::scope",
+]
 
-# The graph must not use check, deps, fix, render, scope or visibility.
+# The graph must not use check, deps, fix, render, runner, scope or visibility.
 [[workspace.metadata.fallow.boundaries.modules]]
 rule = "graph-is-below-the-checks"
 package = "cargo-fallow"
@@ -71,6 +78,7 @@ deny = [
     "crate::deps",
     "crate::fix",
     "crate::render",
+    "crate::runner",
     "crate::scope",
     "crate::visibility",
 ]

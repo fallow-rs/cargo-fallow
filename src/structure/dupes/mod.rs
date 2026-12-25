@@ -54,12 +54,10 @@ use crate::gates::RustGateName as Gate;
 use crate::render::{Progress, printable};
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
-use crate::structure::DupesArgs;
 pub use crate::structure::config::Mode;
-use crate::structure::config::{self, Duplication, matches_prefix};
+use crate::structure::config::{Duplication, matches_prefix};
 use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
-use crate::structure::source::{self, File, Loaded, Needs, Skipped};
-use crate::workspace;
+use crate::structure::source::{File, Loaded, Skipped};
 
 /// The rule of a clone group.
 pub const DUPES_RULE: &str = "code-duplication";
@@ -214,90 +212,6 @@ pub struct Summary {
     pub skipped_files: Vec<Skipped>,
 }
 
-pub fn run(args: &DupesArgs) -> Result<crate::part::Single, CliError> {
-    let (workspace, settings, progress) = settings(args)?;
-    // A flag that changes the clone search narrows the findings.
-    let scope = Scope::load(&workspace, &args.common.scope)?.narrowed(
-        args.mode.is_some()
-            || args.min_tokens.is_some()
-            || args.min_lines.is_some()
-            || args.production
-            || args.no_production,
-    );
-    // `--threshold` is the flag of the threshold gate. A threshold from the
-    // config only reports the gate, the same as each other gate without its flag.
-    let gates = Enforce {
-        clones: scope.enforces(args.fail_on_clones),
-        threshold: scope.enforces(args.threshold.is_some()),
-    };
-    let loaded = read_source(&workspace, &settings, scope.uses_baseline(), progress);
-    crate::part::Single::new(
-        &scope,
-        section(&loaded, &settings, gates, &scope, progress)?,
-    )
-}
-
-/// Runs `dupes --trace` for the fingerprint and writes the trace. The trace
-/// ignores the baseline and `--changed-since`.
-pub fn run_trace(args: &DupesArgs, fingerprint: &str) -> Result<u8, CliError> {
-    crate::trace::check_format(args.common.format, "dupes")?;
-    let (workspace, settings, progress) = settings(args)?;
-    let loaded = read_source(&workspace, &settings, false, progress);
-    let gates = Enforce {
-        clones: false,
-        threshold: false,
-    };
-    let all = report(&loaded, &settings, gates, &Scope::default(), progress)?;
-    let traced = trace::trace(&all.findings, fingerprint)?;
-    crate::trace::write(args.common.format, &traced.human(), &traced)
-}
-
-/// Reads the workspace and the settings.
-fn settings(args: &DupesArgs) -> Result<(workspace::Workspace, Duplication, Progress), CliError> {
-    let progress = Progress::new(args.common.quiet);
-    progress.step("Reading cargo metadata");
-    let workspace = workspace::load(
-        args.common.manifest_path.as_deref(),
-        &args.common.cargo.flags(),
-    )?;
-    let mut settings: Duplication = config::section(&workspace, "dupes")?;
-    settings.validate()?;
-    if let Some(mode) = args.mode {
-        settings.mode = mode;
-    }
-    if let Some(value) = args.min_tokens {
-        settings.min_tokens = value;
-    }
-    if let Some(value) = args.min_lines {
-        settings.min_lines = value;
-    }
-    if let Some(value) = args.threshold {
-        settings.threshold = value;
-    }
-    if args.production || args.no_production {
-        settings.production = args.production;
-    }
-    Ok((workspace, settings, progress))
-}
-
-/// Reads the token streams. `functions` is true when the run reads or saves
-/// a baseline: a baseline entry names the functions of each copy.
-fn read_source(
-    workspace: &workspace::Workspace,
-    settings: &Duplication,
-    functions: bool,
-    progress: Progress,
-) -> Loaded {
-    progress.step("Reading the token streams");
-    source::load(
-        workspace,
-        Needs {
-            functions,
-            tokens: Some((settings.mode, settings.ignore_imports)),
-        },
-    )
-}
-
 /// The gates of the check that fail the run.
 #[derive(Debug, Clone, Copy)]
 pub struct Enforce {
@@ -308,7 +222,7 @@ pub struct Enforce {
 }
 
 /// Finds the clone groups in `loaded` and builds the typed report.
-fn report(
+pub fn report(
     loaded: &Loaded,
     settings: &Duplication,
     enforced: Enforce,

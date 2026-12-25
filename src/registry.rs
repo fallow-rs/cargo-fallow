@@ -493,9 +493,9 @@ mod tests {
 
     #[test]
     fn the_suppressible_checks_are_the_static_checks() {
-        let checks: Vec<&str> = crate::check::CheckName::ALL
+        let checks: Vec<&str> = crate::runner::CheckName::ALL
             .iter()
-            .filter(|check| **check != crate::check::CheckName::Parse)
+            .filter(|check| **check != crate::runner::CheckName::Parse)
             .map(|check| check.as_str())
             .collect();
         assert_eq!(SUPPRESSIBLE_CHECKS.as_slice(), checks.as_slice());

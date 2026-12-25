@@ -35,14 +35,13 @@ use crate::error::{CliError, ErrorCode};
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::RustGateName as Gate;
 use crate::gates::parse_edition;
-use crate::graph::{self, Graph};
+use crate::graph::Graph;
 use crate::macro_modules;
 use crate::modules::{ModuleDecl, TargetRoot, Walk, walk};
 use crate::parse::{Edition, with_parsed};
 use crate::render::{Progress, printable, warn};
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
-use crate::structure::BoundariesArgs;
 mod sources;
 
 use crate::structure::config::{
@@ -184,40 +183,22 @@ pub struct Summary {
     pub source_files: usize,
 }
 
-pub fn run(args: &BoundariesArgs) -> Result<crate::part::Single, CliError> {
-    let progress = Progress::new(args.common.quiet);
-    progress.step("Reading cargo metadata");
-    let workspace = workspace::load(
-        args.common.manifest_path.as_deref(),
-        &args.common.cargo.flags(),
-    )?;
-    let scope = Scope::load(&workspace, &args.common.scope)?;
-    crate::part::Single::new(
-        &scope,
-        section(
-            &workspace,
-            scope.enforces(args.fail_on_violations),
-            &scope,
-            progress,
-        )?,
-    )
-}
-
 /// Checks the rules of the workspace. `enforced` is true when a violation
-/// fails the run. The report keeps only the findings in `scope`.
-pub fn section(
+/// fails the run. The report keeps only the findings in `scope`. `graph` gives
+/// the module graph. The check calls it only when a rule reads the graph.
+pub fn section<'g>(
     workspace: &Workspace,
     enforced: bool,
     scope: &Scope,
     progress: Progress,
+    graph: &(dyn Fn() -> &'g Graph + Sync),
 ) -> Result<Checked<Report<Summary, Finding>>, CliError> {
     let settings = settings(workspace)?;
     // The graph build runs on its own thread while the text rules read the
     // source files. The rules on the graph run after the text rules, so their
     // warnings come after the warnings of the text rules.
     let (module_graph, text) = thread::scope(|threads| {
-        let graph_thread = needs_graph(&settings)
-            .then(|| threads.spawn(|| graph::build(workspace, &graph::Production::default())));
+        let graph_thread = needs_graph(&settings).then(|| threads.spawn(graph));
         let text = text_part(workspace, &settings, progress);
         let module_graph = graph_thread.map(|handle| {
             handle
@@ -229,7 +210,7 @@ pub fn section(
     let text = text?;
     let graph = module_graph.map_or_else(
         || Ok(GraphRules::default()),
-        |module_graph| graph_rules(workspace, &settings, &module_graph, progress),
+        |module_graph| graph_rules(workspace, &settings, module_graph, progress),
     );
     finish(&settings, text, graph, enforced, scope)
 }

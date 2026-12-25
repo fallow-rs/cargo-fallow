@@ -237,7 +237,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::check::CheckName;
+    use crate::runner::CheckName;
 
     #[test]
     fn the_sections_schema_names_each_check_with_a_report() {

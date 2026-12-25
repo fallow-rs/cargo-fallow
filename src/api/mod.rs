@@ -200,8 +200,8 @@ pub struct Summary {
     pub changed: usize,
 }
 
-/// Runs `api`.
-pub fn run(args: &ApiArgs) -> Result<crate::part::Single, CliError> {
+/// Runs `api` and gives its report, with the scope for the policy pass.
+pub fn run(args: &ApiArgs) -> Result<(Scope, Checked<Report<Summary, Finding>>), CliError> {
     let progress = Progress::new(args.common.quiet);
     progress.step("Reading cargo metadata");
     let cargo_flags = args.common.cargo.flags();
@@ -209,7 +209,7 @@ pub fn run(args: &ApiArgs) -> Result<crate::part::Single, CliError> {
     let head = workspace::load(args.common.manifest_path.as_deref(), &cargo_flags)?;
     let root = head.root.as_std_path();
     let merge_base = crate::structure::git::merge_base(root, &args.base)?;
-    let scope = Scope::load(&head, &args.common.scope)?;
+    let scope = Scope::load(&head, &args.common.scope, true)?;
     let mut selection = args.head_selection(&head)?;
     progress.step("Reading the tree of the merge base");
     let tree = tree::checkout(root, &merge_base)?;
@@ -251,15 +251,9 @@ pub fn run(args: &ApiArgs) -> Result<crate::part::Single, CliError> {
             .filter(|f| f.change == Change::Changed)
             .count(),
     };
-    crate::part::Single::new(
-        &scope,
-        section(
-            summary,
-            findings,
-            scope.enforces(args.fail_on_issues),
-            &scope,
-        ),
-    )
+    let enforced = scope.enforces(args.fail_on_issues);
+    let checked = section(summary, findings, enforced, &scope);
+    Ok((scope, checked))
 }
 
 /// Stops a run with a flag that judges one tree: `--baseline`,

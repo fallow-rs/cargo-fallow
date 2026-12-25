@@ -112,6 +112,9 @@ hooks.
 | Dependency policy | `cargo deny check` | none | `ci.yml` |
 | Security advisories | `cargo audit` | none | `ci.yml` |
 | Unused dependencies | `cargo shear` | pre-push | `ci.yml` |
+| Dependency closure budget | `node scripts/check-budgets.mjs closure` | none | `ci.yml`, in the Linux musl build job |
+| Binary size budget | `node scripts/check-budgets.mjs binary-size --binary <path> --key <key>` | none | `ci.yml`, in the Linux musl build job |
+| Equal output of two runs | `node scripts/check-budgets.mjs equal-runs --binary <path>` | none | `ci.yml`, in the Linux musl build job |
 | Workflow syntax | `actionlint` | none | none |
 | Workflow security | `uvx zizmor@1.26.1 --min-confidence medium --format plain .github/ action.yml` | none | `ci.yml` |
 | GitHub Action scripts | `shellcheck -x action/scripts/*.sh action/tests/run.sh` and `bash action/tests/run.sh` | none | `github-action.yml` |
@@ -126,6 +129,12 @@ hooks.
 | Corpus regression | `scripts/corpus-run.sh` and `node scripts/corpus-check.mjs`, see `tests/corpus/README.md` | none | `corpus.yml`, weekly and on each release commit |
 
 A file over 2000 lines must not grow. Move new code to a new module.
+
+`scripts/budgets.json` holds the budgets. The count of the crates in the
+dependency closure must be equal to its budget, for the default features and
+for `--features precise`. The Linux musl binary of the `ci-release` profile
+must not be larger than its budget. To change a budget, edit that file in the
+same pull request and give the reason in the description.
 
 fallow runs `actionlint` by hand only, not in a hook or in CI. Do the same:
 run `actionlint` after you change a workflow. `.github/actionlint.yaml` holds

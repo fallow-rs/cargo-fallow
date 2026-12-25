@@ -1,0 +1,9 @@
+{
+  "dependency_crates": {
+    "default": 93,
+    "precise": 204
+  },
+  "binary_max_bytes": {
+    "x86_64-unknown-linux-musl/ci-release": 1
+  }
+}

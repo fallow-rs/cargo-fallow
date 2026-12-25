@@ -245,8 +245,8 @@ pub fn run_trace(args: &DupesArgs, fingerprint: &str) -> Result<u8, CliError> {
         clones: false,
         threshold: false,
     };
-    let all = section(&loaded, &settings, gates, &Scope::default(), progress)?;
-    let traced = trace::trace(&all.json, fingerprint)?;
+    let all = report(&loaded, &settings, gates, &Scope::default(), progress)?;
+    let traced = trace::trace(&all.findings, fingerprint)?;
     crate::trace::write(args.common.format, &traced.human(), &traced)
 }
 
@@ -305,15 +305,14 @@ pub struct Enforce {
     pub threshold: bool,
 }
 
-/// Finds the clone groups in `loaded`. The load must have the tokens of
-/// `settings`. `enforced` names the gates that fail the run.
-pub fn section(
+/// Finds the clone groups in `loaded` and builds the typed report.
+fn report(
     loaded: &Loaded,
     settings: &Duplication,
     enforced: Enforce,
     scope: &Scope,
     progress: Progress,
-) -> Result<Section, CliError> {
+) -> Result<Report<Summary, CloneGroup>, CliError> {
     let production = production_files(loaded, settings);
     let files: Vec<&File> = production
         .as_ref()
@@ -392,6 +391,19 @@ pub fn section(
             threshold_gate(observed, settings.threshold, enforced.threshold),
         );
     }
+    Ok(report)
+}
+
+/// Finds the clone groups in `loaded`. The load must have the tokens of
+/// `settings`. `enforced` names the gates that fail the run.
+pub fn section(
+    loaded: &Loaded,
+    settings: &Duplication,
+    enforced: Enforce,
+    scope: &Scope,
+    progress: Progress,
+) -> Result<Section, CliError> {
+    let report = report(loaded, settings, enforced, scope, progress)?;
     let findings = shared_findings(&report);
     Ok(Section {
         human: human(&report),

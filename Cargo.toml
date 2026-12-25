@@ -193,6 +193,12 @@ package = "cargo-fallow"
 from = ["crate::structure"]
 deny = ["crate::api"]
 
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "visibility-does-not-use-deps"
+package = "cargo-fallow"
+from = ["crate::visibility"]
+deny = ["crate::deps"]
+
 # The package installs only `cargo-fallow`. It never installs a binary named
 # `fallow`, because that name belongs to the JavaScript CLI.
 [[bin]]

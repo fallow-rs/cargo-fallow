@@ -335,7 +335,7 @@ fn opaque_crates(graph: &Graph, options: &Options) -> FxHashMap<CrateId, Reach> 
     if graph.gaps.is_empty() {
         return open;
     }
-    let generated = crate::deps::usage::build_script_names(graph, &options.root);
+    let generated = crate::graph::build_names::build_script_names(graph, &options.root);
     let build_gaps: FxHashSet<&str> = graph
         .gaps
         .iter()

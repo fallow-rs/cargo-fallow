@@ -11,8 +11,10 @@
 pub mod session;
 pub mod spec;
 
+use std::path::Path;
 use std::thread;
 
+use cargo_metadata::Metadata;
 use clap::ValueEnum;
 use serde::Serialize;
 
@@ -160,7 +162,7 @@ fn complexity_settings(
 }
 
 /// The settings of `dupes`: the search flags, then the table.
-fn clone_settings(
+pub fn clone_settings(
     workspace: &Workspace,
     search: &CloneSearch,
 ) -> Result<config::Duplication, CliError> {
@@ -336,23 +338,24 @@ fn check_drift(run: &ResolvedRun<'_>) -> Result<Option<deps::drift::Drift>, CliE
         .transpose()
 }
 
-/// Loads the workspace, with the resolve of `cargo metadata` when the run needs
-/// it.
-fn load_workspace(
-    spec: &RunSpec,
+/// Loads the workspace, with no resolve of the dependencies.
+pub fn load(
+    manifest_path: Option<&Path>,
+    cargo_flags: &[String],
     progress: Progress,
-) -> Result<(Workspace, Option<cargo_metadata::Metadata>), CliError> {
-    if spec.resolves {
-        let _phase = progress.phase("Resolving the workspace with cargo metadata");
-        let (workspace, metadata) =
-            workspace::load_resolved(spec.manifest_path.as_deref(), &spec.cargo_flags)?;
-        return Ok((workspace, Some(metadata)));
-    }
+) -> Result<Workspace, CliError> {
     let _phase = progress.phase("Reading cargo metadata");
-    Ok((
-        workspace::load(spec.manifest_path.as_deref(), &spec.cargo_flags)?,
-        None,
-    ))
+    workspace::load(manifest_path, cargo_flags)
+}
+
+/// Loads the workspace and the resolve of `cargo metadata`.
+pub fn load_resolved(
+    manifest_path: Option<&Path>,
+    cargo_flags: &[String],
+    progress: Progress,
+) -> Result<(Workspace, Metadata), CliError> {
+    let _phase = progress.phase("Resolving the workspace with cargo metadata");
+    workspace::load_resolved(manifest_path, cargo_flags)
 }
 
 /// The values of a run that each check reads. It owns them, so the threads
@@ -363,7 +366,7 @@ pub struct ResolvedRun<'s> {
     /// The workspace.
     pub workspace: Workspace,
     /// The resolve of `cargo metadata`, when the run needs it.
-    pub metadata: Option<cargo_metadata::Metadata>,
+    pub metadata: Option<Metadata>,
     /// The findings that the report keeps.
     pub scope: Scope,
     /// The options of the visibility check: the flags and the table. A run
@@ -430,7 +433,13 @@ impl Report {
 /// Loads the workspace, and reads the scope and each table that the run needs.
 /// An invalid table stops the run before the work starts.
 pub fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, CliError> {
-    let (workspace, metadata) = load_workspace(spec, progress)?;
+    let manifest_path = spec.manifest_path.as_deref();
+    let (workspace, metadata) = if spec.resolves {
+        let (workspace, metadata) = load_resolved(manifest_path, &spec.cargo_flags, progress)?;
+        (workspace, Some(metadata))
+    } else {
+        (load(manifest_path, &spec.cargo_flags, progress)?, None)
+    };
     let scope =
         Scope::load(&workspace, &spec.scope)?.narrowed(spec.staleness == Staleness::NotJudged);
     let mut visibility = spec.visibility.clone();

@@ -61,6 +61,7 @@ use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
 use crate::cli::Parsed;
 use crate::error::CliError;
 use crate::format::Format;
+use crate::runner::session::Session;
 use crate::runner::spec::RunSpec;
 
 /// Runs the CLI with the process arguments and returns the exit code.
@@ -165,7 +166,7 @@ fn run_structure(command: &structure::Command) -> Result<u8, CliError> {
         Command::Size(args) => return run_single(&RunSpec::size(args)?, format),
         Command::Complexity(args) => return run_single(&RunSpec::complexity(args), format),
         Command::Dupes(args) => match &args.trace {
-            Some(fingerprint) => return structure::dupes::run_trace(args, fingerprint),
+            Some(fingerprint) => return dupes_trace(args, fingerprint),
             None => return run_single(&RunSpec::dupes(args), format),
         },
         Command::Api(args) => api::run(args),
@@ -253,9 +254,56 @@ fn visibility_trace(spec: &RunSpec, format: Format, target: &str) -> Result<u8, 
 /// Runs the `deps` command.
 fn deps_report(options: &deps::Options) -> Result<u8, CliError> {
     if let Some(target) = &options.trace {
-        return deps::trace::run(options, target);
+        return deps_trace(options, target);
     }
     run_single(&RunSpec::deps(options), options.format)
+}
+
+/// Runs `deps --trace` and writes the trace. It reads no scope, no rules table
+/// and no baseline.
+fn deps_trace(options: &deps::Options, target: &str) -> Result<u8, CliError> {
+    trace::check_format(options.format, "deps")?;
+    let progress = render::Progress::new(options.quiet);
+    let (workspace, metadata) = runner::load_resolved(
+        options.manifest_path.as_deref(),
+        &options.cargo_flags,
+        progress,
+    )?;
+    let no_flags = cli::VisibilityOptions::table_only();
+    let session = Session::new(&workspace, &no_flags, progress);
+    let module_graph = session.graph();
+    progress.step("Tracing the dependency");
+    let traced = deps::trace::trace(&workspace, &metadata, module_graph, target)?;
+    trace::write(options.format, &traced.human(), &traced)
+}
+
+/// Runs `dupes --trace` for the fingerprint and writes the trace. It reads no
+/// scope, no rules table and no baseline.
+fn dupes_trace(args: &structure::DupesArgs, fingerprint: &str) -> Result<u8, CliError> {
+    use structure::{dupes, source};
+    let format = args.common.format;
+    trace::check_format(format, "dupes")?;
+    let spec = RunSpec::dupes(args);
+    let progress = render::Progress::new(spec.quiet);
+    let workspace = runner::load(spec.manifest_path.as_deref(), &spec.cargo_flags, progress)?;
+    let settings = runner::clone_settings(&workspace, &spec.clones)?;
+    let phase = progress.phase("Reading the source files");
+    let loaded = source::load(
+        &workspace,
+        source::Needs {
+            functions: false,
+            tokens: Some((settings.mode, settings.ignore_imports)),
+        },
+    );
+    drop(phase);
+    let no_gates = dupes::Enforce {
+        clones: false,
+        threshold: false,
+    };
+    let scope = scope::Scope::default();
+    let all = dupes::report(&loaded, &settings, no_gates, &scope, progress)?;
+    let traced = dupes::trace::trace(&all.findings, fingerprint)?;
+    trace::write(format, &traced.human(), &traced)
 }
 
 /// Runs the `mutants` command and returns the process exit code.

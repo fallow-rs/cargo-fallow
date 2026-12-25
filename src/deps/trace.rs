@@ -8,13 +8,13 @@ use std::fs;
 use cargo_metadata::DependencyKind;
 use serde::Serialize;
 
+use super::analyze;
 use super::manifest::{self, Section, normalize_platform};
 use super::report::{Finding, SkippedPackage};
 use super::usage::{self, Context, Site};
-use super::{Options, analyze};
 use crate::error::{CliError, ErrorCode};
-use crate::graph::{self, Graph, Production, crate_name};
-use crate::render::{self, printable};
+use crate::graph::{Graph, crate_name};
+use crate::render::printable;
 use crate::workspace::{self, Workspace};
 
 /// The `kind` of the trace document.
@@ -105,22 +105,6 @@ pub struct TracedSite {
     /// The crate name in the code. For `macro-crate`, the name of the macro
     /// crate whose output uses the dependency.
     pub name: String,
-}
-
-/// Runs `deps --trace` and writes the trace.
-pub fn run(options: &Options, target: &str) -> Result<u8, CliError> {
-    crate::trace::check_format(options.format, "deps")?;
-    let progress = render::Progress::new(options.quiet);
-    let phase = progress.phase("Resolving the workspace with cargo metadata");
-    let (workspace, metadata) =
-        workspace::load_resolved(options.manifest_path.as_deref(), &options.cargo_flags)?;
-    drop(phase);
-    let phase = progress.phase("Building the module graph");
-    let module_graph = graph::build(&workspace, &Production::default());
-    drop(phase);
-    progress.step("Tracing the dependency");
-    let traced = trace(&workspace, &metadata, &module_graph, target)?;
-    crate::trace::write(options.format, &traced.human(), &traced)
 }
 
 /// Traces the dependency `target`: a key in Cargo.toml or a package name.

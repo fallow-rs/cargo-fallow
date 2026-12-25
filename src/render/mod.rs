@@ -3,6 +3,7 @@
 pub mod badge;
 pub mod compact;
 pub mod deps;
+pub mod error;
 pub mod github;
 pub mod human;
 pub mod markdown;

@@ -108,11 +108,11 @@ fn run_cli(args: Vec<OsString>) -> ExitCode {
         }
         Parsed::Hooks(command) => hooks::run(&command),
         Parsed::Agent(command) => agent::run(&command),
-        Parsed::Tests(command) => affected::run(&command),
+        Parsed::Tests(command) => exit_code(affected::run(&command), command.format()),
         Parsed::Schema => match console::write_stdout(schema::text().trim_end()) {
             Ok(()) => EXIT_OK,
             Err(err) => {
-                CliError::output(&err).emit(Format::Human);
+                render::error::emit(&CliError::output(&err), Format::Human);
                 EXIT_INVALID_INPUT
             }
         },
@@ -137,12 +137,14 @@ fn refuse_badge(parsed: &Parsed) -> Option<u8> {
         _ => return None,
     };
     (format == Format::Badge).then(|| {
-        CliError::new(
-            error::ErrorCode::InvalidArgument,
-            "`--format badge` needs the health score of `cargo fallow check`",
-        )
-        .with_help("Run `cargo fallow check --format badge`.")
-        .emit(format);
+        render::error::emit(
+            &CliError::new(
+                error::ErrorCode::InvalidArgument,
+                "`--format badge` needs the health score of `cargo fallow check`",
+            )
+            .with_help("Run `cargo fallow check --format badge`."),
+            format,
+        );
         EXIT_INVALID_INPUT
     })
 }
@@ -150,7 +152,7 @@ fn refuse_badge(parsed: &Parsed) -> Option<u8> {
 /// The exit code of a command. An error goes to the output of `format`.
 fn exit_code(result: Result<u8, CliError>, format: Format) -> u8 {
     result.unwrap_or_else(|err| {
-        err.emit(format);
+        render::error::emit(&err, format);
         EXIT_INVALID_INPUT
     })
 }

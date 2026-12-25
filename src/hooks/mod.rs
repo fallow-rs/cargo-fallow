@@ -112,7 +112,7 @@ pub fn run(command: &Command) -> u8 {
         Command::Status(args) => install::status(args),
     };
     result.unwrap_or_else(|err| {
-        err.emit(command.format());
+        crate::render::error::emit(&err, command.format());
         fallow_report_protocol::exit_code::EXIT_INVALID_INPUT
     })
 }

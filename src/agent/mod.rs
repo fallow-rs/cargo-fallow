@@ -203,7 +203,7 @@ pub fn run(command: &Command) -> u8 {
         Command::Status(args) => status(args),
     };
     result.unwrap_or_else(|err| {
-        err.emit(command.format());
+        crate::render::error::emit(&err, command.format());
         EXIT_INVALID_INPUT
     })
 }

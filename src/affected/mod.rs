@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use clap::{Args, Subcommand};
-use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
+use fallow_report_protocol::exit_code::EXIT_OK;
 use serde::Serialize;
 
 use crate::cli::CargoArgs;
@@ -215,19 +215,11 @@ pub struct SelectReport {
 }
 
 /// Runs one `tests` subcommand and returns the exit code.
-pub fn run(command: &Command) -> u8 {
-    let format = command.format();
-    let result = match command {
-        Command::Map(args) => run_map(args),
-        Command::Select(args) => run_select(args),
-        Command::ProfileRunner { args } => return runner::run(args),
-    };
-    match result {
-        Ok(()) => EXIT_OK,
-        Err(err) => {
-            err.emit(format);
-            EXIT_INVALID_INPUT
-        }
+pub fn run(command: &Command) -> Result<u8, CliError> {
+    match command {
+        Command::Map(args) => run_map(args).map(|()| EXIT_OK),
+        Command::Select(args) => run_select(args).map(|()| EXIT_OK),
+        Command::ProfileRunner { args } => Ok(runner::run(args)),
     }
 }
 

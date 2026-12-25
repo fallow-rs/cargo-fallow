@@ -103,7 +103,7 @@ pub fn run(options: &Options) -> u8 {
     execute(options)
         .and_then(|report| report.write(options.format))
         .unwrap_or_else(|err| {
-            err.emit(options.format);
+            crate::render::error::emit(&err, options.format);
             EXIT_INVALID_INPUT
         })
 }

@@ -804,9 +804,11 @@ fn report_usage_error(err: &clap::Error, args: &[OsString]) -> u8 {
     // These formats have the error on stdout. For each other format, clap
     // writes its message and the usage line to stderr.
     if let Some(format) = requested_format(args, rejected_format(err)) {
-        CliError::new(ErrorCode::InvalidArgument, first_line(err))
-            .with_help("Run `cargo fallow --help` for the list of flags.")
-            .emit(format);
+        crate::render::error::emit(
+            &CliError::new(ErrorCode::InvalidArgument, first_line(err))
+                .with_help("Run `cargo fallow --help` for the list of flags."),
+            format,
+        );
     } else {
         // The exit code is 2 also when the write to stderr fails.
         let _ = err.print();

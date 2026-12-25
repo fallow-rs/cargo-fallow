@@ -772,3 +772,60 @@ fn a_large_payload_is_fast_and_home_can_be_unset() {
         "{output:?}"
     );
 }
+
+#[test]
+fn clean_and_docs_only_commits_skip_the_base_export() {
+    let dir = repo();
+    install(dir.path());
+    write(dir.path(), "README.md", "# Docs\n");
+    let (code, stderr) = gate(dir.path(), "git commit -am 'docs'");
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
+    assert!(
+        !dir.path().join(".git/cargo-fallow-gate").exists(),
+        "docs-only commit must not compute a base baseline"
+    );
+    write(
+        dir.path(),
+        "app/src/main.rs",
+        "fn main() {\n    let _x = 1;\n}\n",
+    );
+    let (code, stderr) = gate(dir.path(), "git commit -am 'clean'");
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
+    assert!(
+        !dir.path().join(".git/cargo-fallow-gate").exists(),
+        "clean commit must not compute a base baseline"
+    );
+}
+
+#[test]
+fn quoted_and_escaped_git_commands_still_block() {
+    let dir = repo();
+    install(dir.path());
+    add_unused_dependency(dir.path());
+    for command in [
+        "g''it commit -am x",
+        "g\"\"it commit -am x",
+        "g\\it commit -am x",
+    ] {
+        let (code, stderr) = gate(dir.path(), command);
+        assert_eq!(code, 2, "{command}: {stderr}");
+    }
+}
+
+#[test]
+fn a_missing_workspace_baseline_config_does_not_bypass_the_gate() {
+    let dir = repo();
+    write(
+        dir.path(),
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\", \"helper\"]\nresolver = \"3\"\n\n[workspace.metadata.fallow]\nbaseline = \"missing-baseline.json\"\n",
+    );
+    git(dir.path(), &["commit", "-q", "-am", "configure baseline"]);
+    install(dir.path());
+    add_unused_dependency(dir.path());
+    let (code, stderr) = gate(dir.path(), "git commit -am 'add helper'");
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("deps/unused-dependency"), "{stderr}");
+}

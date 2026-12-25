@@ -111,7 +111,23 @@ pub fn run(options: &Options) -> u8 {
 
 /// Runs the selected checks and joins their sections.
 pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
-    let run = runner::run(&options.spec()?)?;
+    execute_with_baseline_config(options, true)
+}
+
+/// Runs the selected checks without reading a configured baseline from
+/// `[workspace.metadata.fallow]`.
+pub fn execute_without_config_baseline(options: &Options) -> Result<report::CheckReport, CliError> {
+    execute_with_baseline_config(options, false)
+}
+
+/// Runs the selected checks and joins their sections.
+fn execute_with_baseline_config(
+    options: &Options,
+    reads_baseline: bool,
+) -> Result<report::CheckReport, CliError> {
+    let mut spec = options.spec()?;
+    spec.reads_baseline = reads_baseline;
+    let run = runner::run(&spec)?;
     let root = run.workspace.root.clone().into_std_path_buf();
     let health = scoped_health(run.metrics, &run.scope);
     let report =

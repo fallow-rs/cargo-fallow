@@ -241,9 +241,19 @@ impl CheckReport {
         self.gate_outcomes.values().any(GateOutcome::fails_run)
     }
 
-    /// Writes the report to stdout and returns the exit code.
-    pub fn write(&self, format: Format) -> Result<u8, CliError> {
-        let text = match format {
+    /// The exit code of the report in `format`.
+    pub fn exit_code(&self, format: Format) -> u8 {
+        // A badge job uploads the badge, so a failed gate does not stop it.
+        if self.fails_run() && format != Format::Badge {
+            EXIT_GATE_FAILED
+        } else {
+            EXIT_OK
+        }
+    }
+
+    /// The text of the report in `format`.
+    pub fn text(&self, format: Format) -> Result<String, CliError> {
+        Ok(match format {
             Format::Human => self.human(),
             Format::Json => pretty(self)?,
             Format::Sarif => pretty(&self.log().to_value())?,
@@ -269,14 +279,14 @@ impl CheckReport {
                 render::github::path_prefix(),
             ),
             Format::Badge => render::badge::health(self.health.as_ref()),
-        };
-        crate::console::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
-        // A badge job uploads the badge, so a failed gate does not stop it.
-        Ok(if self.fails_run() && format != Format::Badge {
-            EXIT_GATE_FAILED
-        } else {
-            EXIT_OK
         })
+    }
+
+    /// Writes the report to stdout and returns the exit code.
+    pub fn write(&self, format: Format) -> Result<u8, CliError> {
+        let text = self.text(format)?;
+        crate::console::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
+        Ok(self.exit_code(format))
     }
 
     /// The report as markdown: the health score, the gate table and one table

@@ -75,6 +75,20 @@ const MEMORY_POLL: Duration = Duration::from_secs(2);
 /// took this many times the baseline, and it cannot explain more.
 const LOAD_FACTOR: u32 = 10;
 
+/// The rebuild-limit floor of this process. Debug builds accept
+/// `CARGO_FALLOW_MUTATION_TEST_MIN_REBUILD_LIMIT_SECONDS` so compiler-hang
+/// tests do not wait for the full production floor.
+fn min_rebuild_limit() -> Duration {
+    if cfg!(debug_assertions)
+        && let Ok(raw) = std::env::var("CARGO_FALLOW_MUTATION_TEST_MIN_REBUILD_LIMIT_SECONDS")
+        && let Ok(secs) = raw.parse::<u64>()
+        && secs > 0
+    {
+        return Duration::from_secs(secs).min(BUILD_LIMIT);
+    }
+    MIN_REBUILD_LIMIT
+}
+
 /// True when a retry can give another result for a timeout at this limit.
 fn retry_can_change_a_timeout(limit: Duration, baseline_ms: u64) -> bool {
     limit <= Duration::from_millis(baseline_ms) * LOAD_FACTOR && baseline_ms > 0
@@ -1729,7 +1743,7 @@ fn fail_alone_tests(selector: Option<&Selector>) -> BTreeSet<String> {
 
 /// The limit of one rebuild of a mutant, from the time of the clean build.
 fn rebuild_limit(clean_build: Duration) -> Duration {
-    (clean_build * REBUILD_FACTOR).clamp(MIN_REBUILD_LIMIT, BUILD_LIMIT)
+    (clean_build * REBUILD_FACTOR).clamp(min_rebuild_limit(), BUILD_LIMIT)
 }
 
 #[cfg(test)]

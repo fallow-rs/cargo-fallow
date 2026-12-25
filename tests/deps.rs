@@ -92,7 +92,7 @@ fn run(dir: &TempDir, extra: &[&str]) -> (i32, Value) {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["deps", "--format", "json", "--quiet"])
+        .args(["deps", "--format", "json", "--quiet", "--offline"])
         .args(extra)
         .output()
         .expect("run the binary");
@@ -641,7 +641,7 @@ fn optional_and_feature_only_dependencies_are_warnings() {
     let sarif = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["deps", "--quiet", "--format", "sarif"])
+        .args(["deps", "--quiet", "--offline", "--format", "sarif"])
         .output()
         .expect("run the binary");
     let log: Value = serde_json::from_slice(&sarif.stdout).expect("SARIF is JSON");
@@ -993,7 +993,7 @@ fn human_and_sarif_forms_name_the_finding() {
     let human = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["deps", "--quiet"])
+        .args(["deps", "--quiet", "--offline"])
         .output()
         .expect("run the binary");
     let text = String::from_utf8_lossy(&human.stdout);
@@ -1001,7 +1001,7 @@ fn human_and_sarif_forms_name_the_finding() {
     let sarif = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["deps", "--quiet", "--format", "sarif"])
+        .args(["deps", "--quiet", "--offline", "--format", "sarif"])
         .output()
         .expect("run the binary");
     let log: Value = serde_json::from_slice(&sarif.stdout).expect("SARIF is JSON");

@@ -51,6 +51,19 @@ const STDERR_LINES: usize = 20;
 /// The most bytes at the end of the worker's stderr that a failure reads.
 const STDERR_TAIL_BYTES: u64 = 8 * 1024;
 
+/// The stop grace of this process. Debug builds accept
+/// `CARGO_FALLOW_PRECISE_TEST_STOP_GRACE_SECONDS` so timeout tests do not wait
+/// for the full production grace.
+fn stop_grace() -> Duration {
+    if cfg!(debug_assertions)
+        && let Ok(raw) = std::env::var("CARGO_FALLOW_PRECISE_TEST_STOP_GRACE_SECONDS")
+        && let Ok(secs) = raw.parse::<u64>()
+    {
+        return Duration::from_secs(secs);
+    }
+    STOP_GRACE
+}
+
 /// The limits of one run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -431,7 +444,7 @@ fn run_worker(
         command,
         &folder.join("stdout.log"),
         &folder.join("stderr.log"),
-        limits.timeout + STOP_GRACE,
+        limits.timeout + stop_grace(),
         &guard,
         Scope::Tests,
     )

@@ -83,13 +83,23 @@ static ONE_RUN: Mutex<()> = Mutex::new(());
 
 /// Runs the command in `folder` of a new tree that has `files`.
 fn run_in(folder: &str, files: &[(&str, &str)], flags: &[&str]) -> Run {
+    run_in_with_env(folder, files, flags, &[])
+}
+
+/// Runs the command in `folder` of a new tree that has `files`, with extra
+/// environment variables.
+fn run_in_with_env(
+    folder: &str,
+    files: &[(&str, &str)],
+    flags: &[&str],
+    envs: &[(&str, &str)],
+) -> Run {
     let _one_run = ONE_RUN.lock().unwrap_or_else(PoisonError::into_inner);
     let source = tempfile::tempdir().expect("create a temporary directory");
     let work = tempfile::tempdir().expect("create a temporary directory");
     write_files(source.path(), files);
-    let output = Command::cargo_bin("cargo-fallow")
-        .expect("the binary exists")
-        .env("MBX_DISABLE", "1")
+    let mut cmd = Command::cargo_bin("cargo-fallow").expect("the binary exists");
+    cmd.env("MBX_DISABLE", "1")
         // An outer nextest run names its own profile, and a fixture has no such profile.
         .env_remove("NEXTEST_PROFILE")
         // The cache of a fixture goes to the target folder. A shared folder of the
@@ -99,9 +109,11 @@ fn run_in(folder: &str, files: &[(&str, &str)], flags: &[&str]) -> Run {
         .args(["mutants", "--no-cache", "--format", "json", "--work-dir"])
         .arg(work.path().join("run"))
         .args(flags)
-        .timeout(RUN_TIMEOUT)
-        .output()
-        .expect("the binary runs");
+        .timeout(RUN_TIMEOUT);
+    for (key, value) in envs {
+        cmd.env(key, value);
+    }
+    let output = cmd.output().expect("the binary runs");
     Run {
         report: serde_json::from_slice(&output.stdout).unwrap_or(Value::Null),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -114,9 +126,15 @@ fn run_in(folder: &str, files: &[(&str, &str)], flags: &[&str]) -> Run {
 
 /// Runs the command on a crate with the manifest of one package.
 fn run(files: &[(&str, &str)], flags: &[&str]) -> Run {
+    run_with_env(files, flags, &[])
+}
+
+/// Runs the command on a crate with the manifest of one package and extra
+/// environment variables.
+fn run_with_env(files: &[(&str, &str)], flags: &[&str], envs: &[(&str, &str)]) -> Run {
     let mut all = vec![("Cargo.toml", MANIFEST)];
     all.extend_from_slice(files);
-    run_in(".", &all, flags)
+    run_in_with_env(".", &all, flags, envs)
 }
 
 /// A switch that allocates fails a test that counts allocations.
@@ -982,9 +1000,10 @@ pub const X: i64 = up(0);
 #[test]
 fn t() { assert_eq!(X, 10); }
 ";
-    let run = run(
+    let run = run_with_env(
         &[("src/lib.rs", lib)],
         &["--tier", "rebuild", "--no-selection"],
+        &[("CARGO_FALLOW_MUTATION_TEST_MIN_REBUILD_LIMIT_SECONDS", "3")],
     );
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     let hang = run

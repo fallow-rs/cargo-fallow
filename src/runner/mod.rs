@@ -717,7 +717,7 @@ pub fn run(spec: &RunSpec) -> Result<Report, CliError> {
     let mut parts: Vec<(CheckName, Part)> = Vec::new();
     if run.runs(CheckName::Parse) {
         let _phase = run.progress.phase("Parsing target root files");
-        let checked = parse_section(&run.workspace, run.enforces(RustGateName::ParseError));
+        let checked = parse_section(&run, run.enforces(RustGateName::ParseError));
         parts.push((CheckName::Parse, part(checked)));
     }
     let results = run_threads(&run)?;
@@ -1149,11 +1149,16 @@ fn function_metrics(loaded: &Loaded, settings: &SourceSettings) -> Metrics {
 }
 
 /// The section of the parse gate.
-fn parse_section(workspace: &Workspace, enforced: bool) -> Checked<Body> {
+fn parse_section(run: &ResolvedRun<'_>, enforced: bool) -> Checked<Body> {
     let gates::Evaluation {
         outcomes,
         unreadable,
-    } = gates::evaluate(workspace, enforced);
+    } = gates::evaluate(&run.workspace, enforced, &|path, edition| {
+        match run.files.get(path, edition).as_ref() {
+            Ok(data) => Ok(data.outcome),
+            Err(failure) => Err(failure.clone()),
+        }
+    });
     for file in &unreadable {
         render::warn(&format!(
             "cannot read `{}`, so the parse-error gate does not judge it: {}",

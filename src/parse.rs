@@ -153,6 +153,10 @@ pub fn parse_count() -> u64 {
 /// Parses `source` as a Rust file of `edition` without a stack overflow.
 ///
 /// See [`ParseOutcome`] for the results.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "fuzz target calls parse_source directly")
+)]
 pub fn parse_source(source: &str, edition: Edition) -> ParseOutcome {
     match with_parsed(source, edition, |_, _| ()) {
         Ok(()) => ParseOutcome::Parsed,

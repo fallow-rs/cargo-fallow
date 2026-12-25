@@ -6,7 +6,7 @@
 //! platform file. The caller loads each file and returns the module
 //! declarations of that file, so the mutation command and the module graph use
 //! one walk. The parser gives the input of a macro call as tokens, so
-//! [`crate::macro_modules`] reads the declarations in a macro call.
+//! [`super::macro_modules`] reads the declarations in a macro call.
 //!
 //! A `path` attribute on an inline module sets the folder of the modules in
 //! it, like rustc does: `#[path = "imp"] mod outer { mod inner; }` loads

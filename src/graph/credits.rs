@@ -105,7 +105,7 @@ pub enum Scope {
 /// name is the inner key.
 type GroupKey = (NameFilter, CrateId, Scope);
 
-/// The credits of every import and every reference of the graph.
+/// The credits of imports and references in the module graph.
 #[derive(Debug, Default)]
 pub struct Credits {
     /// The credits of one item each.

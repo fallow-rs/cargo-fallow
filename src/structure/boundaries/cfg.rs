@@ -258,30 +258,13 @@ fn target_has_cfg(
 type Groups = BTreeMap<(u8, usize), (bool, CrateId, Vec<ItemId>)>;
 
 fn credit_groups(graph: &Graph, resolver: &Resolver<'_>) -> Groups {
-    let imports: Vec<usize> = graph
-        .imports
-        .iter()
-        .enumerate()
-        .filter_map(|(index, import)| {
-            (anchored(&import.path, import.global)
-                && import.line > 0
-                && graph.paths.get(import.file as usize).is_some())
-            .then_some(index)
-        })
+    let imports: Vec<usize> = (0..graph.imports.len())
+        .filter(|&index| place(graph, 0, index).is_some())
         .collect();
-    let refs: Vec<usize> = graph
-        .refs
-        .iter()
-        .enumerate()
-        .filter_map(|(index, reference)| {
-            let RefKind::Path { segments, global } = &reference.kind else {
-                return None;
-            };
-            (matches!(reference.origin, Origin::Body | Origin::Signature)
-                && anchored(segments, *global)
-                && reference.line > 0
-                && graph.paths.get(reference.file as usize).is_some())
-            .then_some(index)
+    let refs: Vec<usize> = (0..graph.refs.len())
+        .filter(|&index| {
+            matches!(graph.refs[index].origin, Origin::Body | Origin::Signature)
+                && place(graph, 1, index).is_some()
         })
         .collect();
     let credits = resolver.credits_for(&imports, &refs);

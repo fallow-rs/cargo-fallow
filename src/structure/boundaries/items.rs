@@ -45,9 +45,6 @@ pub fn check(
     reexports: &[ReexportRule],
     names: &Names<'_>,
 ) -> Result<Outcome, CliError> {
-    if items.is_empty() && reexports.is_empty() {
-        return Ok(Outcome::default());
-    }
     let context = Context {
         graph: module_graph,
         resolver,

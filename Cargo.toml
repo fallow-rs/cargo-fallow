@@ -20,6 +20,61 @@ include = ["/src/**/*.rs", "/src/hooks/gate.sh", "/skills/cargo-fallow/SKILL.md"
 [workspace]
 exclude = ["tests/fixtures", "fuzz"]
 
+# The module rules of this repository. `cargo fallow boundaries` reads them,
+# and the `boundaries` step of github-action.yml fails on a violation.
+#
+# Each of the next four modules uses only the modules in `allow`, so it cannot
+# enter an import cycle. Add a module to `allow` only when that module is also
+# outside each import cycle.
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "parse-uses-only-allowed-modules"
+package = "cargo-fallow"
+from = ["crate::parse"]
+deny = ["crate"]
+allow = ["crate::parse"]
+
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "attrs-uses-only-allowed-modules"
+package = "cargo-fallow"
+from = ["crate::attrs"]
+deny = ["crate"]
+allow = ["crate::attrs"]
+
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "finding-uses-only-allowed-modules"
+package = "cargo-fallow"
+from = ["crate::finding"]
+deny = ["crate"]
+allow = ["crate::finding", "crate::registry"]
+
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "report-uses-only-allowed-modules"
+package = "cargo-fallow"
+from = ["crate::report"]
+deny = ["crate"]
+allow = ["crate::report"]
+
+# The renderers must not use check, cli, fix, hooks or scope.
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "render-is-below-the-commands"
+package = "cargo-fallow"
+from = ["crate::render"]
+deny = ["crate::check", "crate::cli", "crate::fix", "crate::hooks", "crate::scope"]
+
+# The graph must not use check, deps, fix, render, scope or visibility.
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "graph-is-below-the-checks"
+package = "cargo-fallow"
+from = ["crate::graph"]
+deny = [
+    "crate::check",
+    "crate::deps",
+    "crate::fix",
+    "crate::render",
+    "crate::scope",
+    "crate::visibility",
+]
+
 # The package installs only `cargo-fallow`. It never installs a binary named
 # `fallow`, because that name belongs to the JavaScript CLI.
 [[bin]]

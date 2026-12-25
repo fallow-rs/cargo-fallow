@@ -34,6 +34,7 @@ mod macro_modules;
 mod modules;
 mod mutation;
 mod parse;
+mod registry;
 mod render;
 mod report;
 mod rules;

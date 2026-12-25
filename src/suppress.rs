@@ -562,4 +562,24 @@ mod tests {
         assert_eq!(stale.len(), 1);
         assert_eq!(stale[0].line, 3);
     }
+
+    #[test]
+    fn registry_matches_suppress_kinds() {
+        let checks: Vec<&str> = KINDS.iter().map(|(check, _)| *check).collect();
+        assert_eq!(
+            crate::registry::SUPPRESSIBLE_CHECKS.as_slice(),
+            checks.as_slice()
+        );
+        for (check, kinds) in KINDS {
+            let mut from_registry: Vec<&str> = crate::registry::RULES
+                .iter()
+                .filter(|rule| rule.suppress_kind && rule.check == *check)
+                .map(|rule| rule.id)
+                .collect();
+            let mut expected: Vec<&str> = kinds.to_vec();
+            from_registry.sort_unstable();
+            expected.sort_unstable();
+            assert_eq!(from_registry, expected, "{check}");
+        }
+    }
 }

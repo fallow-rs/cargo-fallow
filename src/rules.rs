@@ -197,4 +197,14 @@ mod tests {
         assert!(rules.is_off(&["process-stays-a-leaf", "crate-dependency"]));
         assert!(!rules.is_off(&["process-stays-a-leaf"]));
     }
+
+    #[test]
+    fn registry_matches_fixed_rules() {
+        let fixed: Vec<&str> = crate::registry::RULES
+            .iter()
+            .filter(|rule| rule.fixed)
+            .map(|rule| rule.id)
+            .collect();
+        assert_eq!(fixed, FIXED);
+    }
 }

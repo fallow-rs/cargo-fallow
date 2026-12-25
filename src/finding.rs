@@ -418,4 +418,13 @@ mod tests {
         assert_eq!(report[0]["location"]["lines"], json!({ "begin": 1 }));
         assert_eq!(report[0]["check_name"], "fallow/dead-public");
     }
+
+    #[test]
+    fn registry_matches_snake_case_rules() {
+        let legacy: Vec<(&str, &str)> = crate::registry::RULES
+            .iter()
+            .filter_map(|rule| rule.legacy_id.map(|id| (rule.id, id)))
+            .collect();
+        assert_eq!(legacy, SNAKE_CASE_RULES);
+    }
 }

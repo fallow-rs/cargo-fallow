@@ -233,3 +233,22 @@ fn result(finding: &Finding) -> Value {
         "locations": [{ "physicalLocation": location }],
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_deps_rule_is_in_one_section() {
+        let total: usize = SECTIONS.iter().map(|(_, rules)| rules.len()).sum();
+        assert_eq!(total, Rule::ALL.len());
+        for rule in Rule::ALL {
+            let count = SECTIONS
+                .iter()
+                .flat_map(|(_, rules)| rules.iter())
+                .filter(|listed| **listed == rule)
+                .count();
+            assert_eq!(count, 1, "{}", rule.as_str());
+        }
+    }
+}

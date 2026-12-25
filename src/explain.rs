@@ -566,4 +566,16 @@ mod tests {
         assert_eq!(meta["rules"]["my-boundary-rule"]["rule"], "boundaries");
         assert!(meta["rules"].get("nothing").is_none());
     }
+
+    #[test]
+    fn registry_matches_explain_rules() {
+        assert_eq!(crate::registry::RULES.len(), RULES.len());
+        for explanation in RULES {
+            let row = crate::registry::find(explanation.rule).expect("rule in registry");
+            assert_eq!(row.id, explanation.rule);
+            assert_eq!(row.check, explanation.check);
+            assert_eq!(row.level.as_str(), explanation.severity);
+            assert_eq!(row.docs, explanation.docs);
+        }
+    }
 }

@@ -35,7 +35,6 @@ use crate::console::{Progress, printable};
 use crate::error::CliError;
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::RustGateName as Gate;
-use crate::gates::parse_edition;
 use crate::macro_modules::{DefinedModules, folder_files};
 use crate::modules::{SkippedFile, TargetRoot, Walk, normalize, walk};
 use crate::parse::Edition;
@@ -46,6 +45,7 @@ use crate::structure::CommonArgs;
 use crate::structure::config::{self, matches_prefix};
 use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
 use crate::structure::source::{has_generated_marker, is_generated, parse_reason};
+use crate::workspace::parse_edition;
 use crate::workspace::{self, Workspace};
 
 /// The rule of each finding.

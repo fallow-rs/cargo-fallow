@@ -97,7 +97,6 @@ allow = [
     "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format", "crate::console",
     "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
     "crate::source_set", "crate::graph",
-    "crate::gates", # Debt.
     "crate::structure", # Debt.
 ]
 

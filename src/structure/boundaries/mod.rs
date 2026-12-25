@@ -35,13 +35,13 @@ use crate::console::{Progress, printable, warn};
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::RustGateName as Gate;
-use crate::gates::parse_edition;
 use crate::graph::Graph;
 use crate::macro_modules;
 use crate::modules::{ModuleDecl, TargetRoot, Walk, walk};
 use crate::parse::{Edition, with_parsed};
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
+use crate::workspace::parse_edition;
 pub mod sources;
 
 use crate::structure::config::{

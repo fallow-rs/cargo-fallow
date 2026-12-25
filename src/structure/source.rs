@@ -14,7 +14,6 @@ use ra_ap_syntax::{AstNode, SyntaxKind, TextSize};
 use serde::Serialize;
 
 use crate::attrs::{AttrClass, attributes_of, plain_name};
-use crate::gates::parse_edition;
 use crate::macro_modules;
 use crate::modules::{ModuleDecl, SkippedFile, TargetRoot, Visit, walk};
 use crate::parse::{Edition, ParseOutcome, with_parsed};
@@ -23,6 +22,7 @@ use crate::structure::complexity::{Function, functions};
 use crate::structure::config::Mode;
 use crate::structure::dupes::tokens::{Token, is_test_item, test_lines, tokens};
 use crate::workspace::Workspace;
+use crate::workspace::parse_edition;
 
 /// What a load computes for each file.
 #[derive(Debug, Clone, Copy, Default)]

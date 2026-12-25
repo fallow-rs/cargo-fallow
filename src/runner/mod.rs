@@ -23,7 +23,7 @@ use crate::console::{self, Progress};
 use crate::error::{CliError, ErrorCode};
 use crate::files::{self, Scan};
 use crate::finding::{Action, Category, Draft, Finding, Impact, Location, Severity};
-use crate::gates::{self, RustGateName, parse_edition};
+use crate::gates::{self, RustGateName};
 use crate::graph::extract::{FileFacts, Vis};
 use crate::graph::{self, Graph};
 use crate::health::{CRITICAL_CYCLOMATIC, LARGE_FUNCTION_LINES, Metrics};
@@ -444,7 +444,7 @@ pub fn target_roots<'a>(
         .flat_map(|member| &member.targets)
         .map(|target| TargetRoot {
             path: target.src_path.clone(),
-            edition: parse_edition(&target.edition),
+            edition: crate::workspace::parse_edition(&target.edition),
             test_only: false,
         })
         .collect()

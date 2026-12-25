@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
 use crate::gates::RustGateName;
-use crate::gates::parse_edition;
 use crate::mutation::coverage::{CoverageMap, LineTests};
 use crate::mutation::diff::Changed;
 use crate::mutation::engine::{Coverage, Engine, Stages};
@@ -27,6 +26,7 @@ use crate::mutation::report::{
 use crate::mutation::target_cache::{TargetState, WorkspaceTarget};
 use crate::mutation::workdir::{WorkDirs, prepare_copies};
 use crate::report::{PROTOCOL_VERSION, SCHEMA_VERSION, TOOL_VERSION};
+use crate::workspace::parse_edition;
 use crate::workspace::{self, Member, Workspace};
 
 /// The target kinds that the engine mutates. A proc-macro runs in the compiler,

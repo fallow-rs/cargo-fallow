@@ -11,6 +11,7 @@ use clap::Args;
 use serde::Serialize;
 
 use crate::error::{CliError, ErrorCode};
+use crate::parse::Edition;
 
 /// The flags that the command gives to each of its cargo calls.
 #[derive(Debug, Clone, Copy, Default, Args)]
@@ -583,6 +584,18 @@ pub fn rustfmt(text: &str, edition: &str, folder: &Path) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// The parser edition for the edition name in the Cargo metadata. A name that
+/// this version of the parser does not know gets its newest edition.
+pub fn parse_edition(name: &str) -> Edition {
+    match name {
+        "2015" => Edition::Edition2015,
+        "2018" => Edition::Edition2018,
+        "2021" => Edition::Edition2021,
+        "2024" => Edition::Edition2024,
+        _ => Edition::CURRENT,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -638,5 +651,14 @@ mod tests {
             relative_path(root, Utf8Path::new(r"C:\work\repo\crates\a\lib.rs")),
             "crates/a/lib.rs"
         );
+    }
+
+    #[test]
+    fn edition_names_map_to_the_parser_editions() {
+        assert_eq!(parse_edition("2015"), Edition::Edition2015);
+        assert_eq!(parse_edition("2018"), Edition::Edition2018);
+        assert_eq!(parse_edition("2021"), Edition::Edition2021);
+        assert_eq!(parse_edition("2024"), Edition::Edition2024);
+        assert_eq!(parse_edition("2099"), Edition::CURRENT);
     }
 }

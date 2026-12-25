@@ -169,7 +169,7 @@ fn parse_error(
     let mut files = Vec::new();
     let mut unreadable = Vec::new();
     for (path, edition) in roots {
-        match read(path, parse_edition(edition)) {
+        match read(path, crate::workspace::parse_edition(edition)) {
             Ok(outcome) | Err(Failure::Parse(outcome)) => {
                 files.extend(gate_file(path, outcome));
             }
@@ -185,18 +185,6 @@ fn parse_error(
         GateStatus::Fail
     };
     (GateOutcome::with_files(status, enforced, files), unreadable)
-}
-
-/// The parser edition for the edition name in the Cargo metadata. A name that
-/// this version of the parser does not know gets its newest edition.
-pub fn parse_edition(name: &str) -> Edition {
-    match name {
-        "2015" => Edition::Edition2015,
-        "2018" => Edition::Edition2018,
-        "2021" => Edition::Edition2021,
-        "2024" => Edition::Edition2024,
-        _ => Edition::CURRENT,
-    }
 }
 
 /// The `parse-error` gate item of one file, or `None` when the gate does not
@@ -268,15 +256,6 @@ mod tests {
                 reason: Some(GateFileReason::NestingTooDeep),
             })
         );
-    }
-
-    #[test]
-    fn edition_names_map_to_the_parser_editions() {
-        assert_eq!(parse_edition("2015"), Edition::Edition2015);
-        assert_eq!(parse_edition("2018"), Edition::Edition2018);
-        assert_eq!(parse_edition("2021"), Edition::Edition2021);
-        assert_eq!(parse_edition("2024"), Edition::Edition2024);
-        assert_eq!(parse_edition("2099"), Edition::CURRENT);
     }
 
     #[test]

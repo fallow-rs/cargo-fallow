@@ -30,10 +30,10 @@ use serde::Serialize;
 use crate::console::{self, printable};
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
-use crate::gates::parse_edition;
 use crate::mutation::run::shell_word;
 use crate::parse::Edition;
 use crate::workspace::CargoArgs;
+use crate::workspace::parse_edition;
 use crate::workspace::{LinkKind, Workspace};
 
 pub use map::TestId;

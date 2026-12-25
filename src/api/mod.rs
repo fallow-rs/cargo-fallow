@@ -33,10 +33,10 @@ use clap::Args;
 use serde::Serialize;
 
 use crate::api::surface::{CrateApi, Entry, Surface};
+use crate::console::{Progress, printable};
 use crate::error::CliError;
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::RustGateName as Gate;
-use crate::render::{Progress, printable};
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
 use crate::structure::CommonArgs;

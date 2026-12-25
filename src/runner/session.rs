@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use crate::cli::VisibilityOptions;
+use crate::console::Progress;
 use crate::error::CliError;
 use crate::graph::{self, Graph, GraphFile};
 use crate::parse::{Edition, ParseOutcome};
-use crate::render::Progress;
 use crate::runner::FileData;
 use crate::source_set::{Failure, SourceSet};
 use crate::visibility;

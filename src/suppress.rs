@@ -344,7 +344,7 @@ impl Registry {
                 .warned
                 .insert((path.to_owned(), marker.line, kind.clone()))
             {
-                crate::render::warn(&format!(
+                crate::console::warn(&format!(
                     "`{path}:{}`: the suppression kind `{kind}` names no check or rule",
                     marker.line
                 ));

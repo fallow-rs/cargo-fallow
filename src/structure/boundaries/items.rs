@@ -17,11 +17,11 @@ use std::collections::BTreeMap;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::console::warn;
 use crate::error::CliError;
 use crate::graph::extract::{Binding, ItemKind, Origin, RefKind, Vis};
 use crate::graph::resolve::{PathResolution, Resolver};
 use crate::graph::{self, Graph, ImportScope, ItemId, ModuleId};
-use crate::render::warn;
 use crate::structure::boundaries::{Finding, Kind, Names, Origin as FindingOrigin, fill, invalid};
 use crate::structure::config::{ItemRule, ReexportRule};
 use crate::structure::report::Action;

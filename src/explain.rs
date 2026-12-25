@@ -12,10 +12,10 @@ use fallow_report_protocol::exit_code::EXIT_OK;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::console;
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
 use crate::registry::{self, DOCS};
-use crate::render;
 use crate::section::{pretty, to_value};
 
 /// The flags of `explain`.
@@ -298,7 +298,7 @@ pub fn run(args: &ExplainArgs) -> Result<u8, CliError> {
         Format::Json => pretty(&rule)?,
         _ => human(&rule),
     };
-    render::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
+    console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
     Ok(EXIT_OK)
 }
 

@@ -31,6 +31,7 @@ use std::path::Path;
 use clap::Args;
 use serde::{Deserialize, Serialize};
 
+use crate::console::{Progress, printable};
 use crate::error::CliError;
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::RustGateName as Gate;
@@ -38,7 +39,6 @@ use crate::gates::parse_edition;
 use crate::macro_modules::{DefinedModules, folder_files};
 use crate::modules::{SkippedFile, TargetRoot, Walk, normalize, walk};
 use crate::parse::Edition;
-use crate::render::{Progress, printable};
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
 use crate::source_set::Failure;

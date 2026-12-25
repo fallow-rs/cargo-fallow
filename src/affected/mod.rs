@@ -28,12 +28,12 @@ use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
 use serde::Serialize;
 
 use crate::cli::CargoArgs;
+use crate::console::{self, printable};
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
 use crate::gates::parse_edition;
 use crate::mutation::run::shell_word;
 use crate::parse::Edition;
-use crate::render::{self, printable};
 use crate::workspace::{LinkKind, Workspace};
 
 pub use map::TestId;
@@ -248,7 +248,7 @@ fn run_map(args: &MapArgs) -> Result<(), CliError> {
         .with_help("Commit or stash the changes, then run `cargo fallow tests map` again."));
     }
     let dirs = Dirs::new(workspace.target_dir.as_std_path(), root);
-    let progress = render::Progress::new(args.quiet || args.format == Format::Json);
+    let progress = console::Progress::new(args.quiet || args.format == Format::Json);
     let _phase = progress.phase("cargo fallow tests map: running each test with coverage");
     let package_dirs: Vec<PathBuf> = std::iter::once(root.to_path_buf())
         .chain(workspace.members.iter().filter_map(|member| {
@@ -287,7 +287,7 @@ fn run_map(args: &MapArgs) -> Result<(), CliError> {
         elapsed_ms: u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
     };
     if report.lost_profiles > 0 && args.format != Format::Json {
-        render::warn(&format!(
+        console::warn(&format!(
             "{} child processes ran with an empty environment, so the map does not have \
              their lines. Keep `LLVM_PROFILE_FILE` in the environment of a child that a test \
              starts.",
@@ -303,10 +303,10 @@ fn run_map(args: &MapArgs) -> Result<(), CliError> {
             report.unmapped,
             report.functions,
             report.files,
-            render::printable(&report.map)
+            console::printable(&report.map)
         ),
     };
-    render::write_report(&text).map_err(|err| CliError::output(&err))
+    console::write_report(&text).map_err(|err| CliError::output(&err))
 }
 
 fn run_select(args: &SelectArgs) -> Result<(), CliError> {
@@ -330,7 +330,7 @@ fn run_select(args: &SelectArgs) -> Result<(), CliError> {
     let selection = select::select(&map, &packages, &inputs, &changed);
     let filter = select::filter(&selection);
     if args.print_filter {
-        return render::write_report(&filter).map_err(|err| CliError::output(&err));
+        return console::write_report(&filter).map_err(|err| CliError::output(&err));
     }
     let report = SelectReport {
         schema_version: 1,
@@ -350,7 +350,7 @@ fn run_select(args: &SelectArgs) -> Result<(), CliError> {
             .map_err(|err| CliError::output(&std::io::Error::other(err)))?,
         _ => human_select(args, &report),
     };
-    render::write_report(&text).map_err(|err| CliError::output(&err))
+    console::write_report(&text).map_err(|err| CliError::output(&err))
 }
 
 fn human_select(args: &SelectArgs, report: &SelectReport) -> String {

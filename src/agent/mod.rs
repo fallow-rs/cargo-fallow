@@ -18,12 +18,12 @@ use clap::{Args, Subcommand, ValueEnum};
 use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
 use serde::Serialize;
 
+use crate::console;
 use crate::error::CliError;
 use crate::format::Format;
 use crate::hooks::files::{self, Outcome, ScriptState};
 use crate::hooks::install::{self as hooks, FileOutcome, file_error};
 use crate::hooks::settings::{self, Harness};
-use crate::render;
 use crate::report::TOOL_VERSION;
 use crate::section::pretty;
 
@@ -358,7 +358,7 @@ pub fn status(args: &StatusArgs) -> Result<u8, CliError> {
     } else {
         report.human()
     };
-    render::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
+    console::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
     Ok(EXIT_OK)
 }
 
@@ -389,7 +389,7 @@ impl AgentReport {
                     text,
                     "{} {}",
                     file.outcome.verb(self.dry_run),
-                    render::printable(&file.path)
+                    console::printable(&file.path)
                 );
             }
             if self.action == "install" && !self.dry_run {
@@ -397,7 +397,7 @@ impl AgentReport {
             }
             text
         };
-        render::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
+        console::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
         Ok(EXIT_OK)
     }
 }
@@ -407,7 +407,7 @@ impl AgentStatus {
         let mut text = format!(
             "guide  {}: {}\n",
             self.guide.state,
-            render::printable(self.guide.path)
+            console::printable(self.guide.path)
         );
         for skill in &self.skills {
             let _ = writeln!(
@@ -415,14 +415,14 @@ impl AgentStatus {
                 "skill  {} ({}): {}",
                 skill.state,
                 skill.harness,
-                render::printable(&skill.path)
+                console::printable(&skill.path)
             );
         }
         for surface in &self.gate.surfaces {
             let script = surface
                 .script
                 .as_deref()
-                .map_or_default(|script| format!(": {}", render::printable(script)));
+                .map_or_default(|script| format!(": {}", console::printable(script)));
             let _ = writeln!(
                 text,
                 "gate   {} ({}){script}",

@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
+use crate::console;
 use crate::mutation::coverage::{CoverageMap, MAP_FORMAT};
-use crate::render;
 
 /// The prefix of a map file. The folder keeps one map for each package.
 const MAP_PREFIX: &str = "coverage-";
@@ -137,7 +137,7 @@ impl Cache {
     /// Writes the map of `key`, and removes the maps of older sources.
     pub fn write_map(&self, key: u64, map: &CoverageMap) {
         if let Err(err) = self.try_write_map(key, map) {
-            render::warn(&format!("cannot write the coverage map: {err}"));
+            console::warn(&format!("cannot write the coverage map: {err}"));
         }
     }
 

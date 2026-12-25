@@ -6,8 +6,8 @@ use std::fmt::Write;
 use serde_json::Value;
 
 use super::human::plural;
-use super::printable;
 use super::sarif::{Place, Row, rule_description};
+use crate::console::printable;
 use crate::gates::RustGateName;
 use crate::mutation::kill_matrix::proposal::{Proposal, Weight};
 use crate::mutation::kill_matrix::replay::Replay;

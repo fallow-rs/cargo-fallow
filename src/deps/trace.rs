@@ -12,9 +12,9 @@ use super::analyze;
 use super::manifest::{self, Section, normalize_platform};
 use super::report::{Finding, SkippedPackage};
 use super::usage::{self, Context, Site};
+use crate::console::printable;
 use crate::error::{CliError, ErrorCode};
 use crate::graph::{Graph, crate_name};
-use crate::render::printable;
 use crate::workspace::{self, Workspace};
 
 /// The `kind` of the trace document.

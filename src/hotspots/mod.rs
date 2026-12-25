@@ -20,8 +20,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
+use crate::console::{self, printable};
 use crate::error::{CliError, ErrorCode};
-use crate::render::{self, printable};
 use crate::structure::config::matches_prefix;
 use crate::structure::source::Loaded;
 
@@ -289,7 +289,7 @@ pub fn attach(
             Some((previous, count)) => {
                 report.health_trend = Some(snapshot::trend(&previous, &current, count));
             }
-            None => render::warn(&format!(
+            None => console::warn(&format!(
                 "`--trend` found no snapshot in `{}`. Run with `--save-snapshot` first.",
                 snapshot::FOLDER
             )),
@@ -376,7 +376,7 @@ pub fn rank(
     let churn = match churn::read(root, &churn::git_since(&since)?, now) {
         Ok(churn) => churn,
         Err(detail) => {
-            render::warn(&format!(
+            console::warn(&format!(
                 "cannot read the git history, so the run ranks no hotspot: {}",
                 detail.trim()
             ));
@@ -384,7 +384,7 @@ pub fn rank(
         }
     };
     if churn.shallow_clone {
-        render::warn(
+        console::warn(
             "the repository is a shallow clone, so the run ranks no hotspot. Fetch the full \
              history, for example with `fetch-depth: 0`.",
         );

@@ -31,6 +31,7 @@ use ra_ap_syntax::ast::{self, AstNode, HasAttrs, HasName};
 use ra_ap_syntax::{NodeOrToken, SyntaxKind, SyntaxNode, T};
 use serde::Serialize;
 
+use crate::console::{Progress, printable, warn};
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::RustGateName as Gate;
@@ -39,7 +40,6 @@ use crate::graph::Graph;
 use crate::macro_modules;
 use crate::modules::{ModuleDecl, TargetRoot, Walk, walk};
 use crate::parse::{Edition, with_parsed};
-use crate::render::{Progress, printable, warn};
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
 pub mod sources;

@@ -19,10 +19,10 @@ use serde::Deserialize;
 use super::classify::{GitWrite, WriteKind, git_write};
 use super::report::{self, ReportTarget};
 use crate::check::{self, report::CheckReport};
+use crate::console::printable;
 use crate::diff::git;
 use crate::finding::{Finding, Severity};
 use crate::format::Format;
-use crate::render::printable;
 use crate::report::TOOL_VERSION;
 
 /// The name of the protocol between the gate script and the runtime. The

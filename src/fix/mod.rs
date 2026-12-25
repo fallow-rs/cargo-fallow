@@ -29,9 +29,9 @@ use rustc_hash::FxHashMap;
 use serde::Serialize;
 
 use crate::cli::VisibilityOptions;
+use crate::console::{self, Progress, printable, printable_lines};
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
-use crate::render::{self, Progress, printable, printable_lines};
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::runner::spec::RunSpec;
 use crate::runner::{self, CheckName, ResolvedRun};
@@ -271,7 +271,7 @@ pub fn run(args: &FixArgs) -> Result<u8, CliError> {
         Format::Json => pretty(&report)?,
         _ => human(&report),
     };
-    render::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
+    console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
     Ok(EXIT_OK)
 }
 
@@ -538,7 +538,7 @@ fn check_before(
                 "`cargo check --workspace --all-targets --all-features` fails before the edits",
             );
             if !deps_left.is_empty() {
-                crate::render::warn(
+                crate::console::warn(
                     "the workspace does not build with `--all-features` before the edits, so \
                      the guarded dependency edits stay for a person.",
                 );
@@ -549,7 +549,7 @@ fn check_before(
             Ok((Some(false), warnings, consumers))
         }
         Err(error) if plan.visibility.is_empty() => {
-            crate::render::warn(&format!(
+            crate::console::warn(&format!(
                 "{}\nThe guarded dependency edits stay for a person. The other edits apply \
                  without a check.",
                 error.message
@@ -870,7 +870,7 @@ fn consumer_baseline(
                 warnings.extend(rebased(found, consumer, root));
                 kept.push(consumer.clone());
             }
-            Err(message) => crate::render::warn(&format!(
+            Err(message) => crate::console::warn(&format!(
                 "the consumer workspace `{}` does not build before the edits, so `fix` does \
                  not check it: {}",
                 consumer.display(),

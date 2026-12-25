@@ -14,10 +14,10 @@ use serde::Serialize;
 use super::files::{self, Outcome, ScriptState};
 use super::settings::{self, Harness};
 use super::{InstallArgs, StatusArgs, Target};
+use crate::console;
 use crate::diff::git;
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
-use crate::render;
 use crate::report::TOOL_VERSION;
 use crate::section::pretty;
 
@@ -437,7 +437,7 @@ impl HooksReport {
         } else {
             self.human()
         };
-        render::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
+        console::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
         Ok(EXIT_OK)
     }
 
@@ -448,15 +448,15 @@ impl HooksReport {
                 text,
                 "{} {}",
                 file.outcome.verb(self.dry_run),
-                render::printable(&file.path)
+                console::printable(&file.path)
             );
         }
         if let Some(step) = &self.manager_step {
             let _ = writeln!(
                 text,
                 "{} runs the git hooks of this repository. Add this command to its pre-commit hook:\n\n  {}",
-                render::printable(step.manager),
-                render::printable(&step.command)
+                console::printable(step.manager),
+                console::printable(&step.command)
             );
         } else if self.action == "install" && !self.dry_run {
             text.push_str(match self.target {
@@ -514,12 +514,12 @@ pub fn status(args: &StatusArgs) -> Result<u8, CliError> {
                     .installer_version
                     .as_deref()
                     .map_or_default(|version| {
-                        format!(" (cargo-fallow {})", render::printable(version))
+                        format!(" (cargo-fallow {})", console::printable(version))
                     });
                 let script = surface
                     .script
                     .as_deref()
-                    .map_or_default(|script| format!(": {}", render::printable(script)));
+                    .map_or_default(|script| format!(": {}", console::printable(script)));
                 let _ = writeln!(
                     text,
                     "{:<7}{}{script}{version}",
@@ -528,7 +528,7 @@ pub fn status(args: &StatusArgs) -> Result<u8, CliError> {
                 text
             })
     };
-    render::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
+    console::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
     Ok(EXIT_OK)
 }
 

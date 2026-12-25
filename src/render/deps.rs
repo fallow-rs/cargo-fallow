@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use super::human::plural;
-use super::printable;
 use super::sarif::{Place, Row};
+use crate::console::printable;
 use crate::deps::report::{DepsReport, Finding, Rule, Severity};
 
 /// The sections of the human form, in output order.

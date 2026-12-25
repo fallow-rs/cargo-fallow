@@ -162,7 +162,7 @@ pub fn report_with(
         }
     }
     for skipped in &analysis.skipped {
-        render::warn(&format!(
+        crate::console::warn(&format!(
             "the `deps` command does not judge the package `{}`: {}",
             skipped.package, skipped.reason
         ));

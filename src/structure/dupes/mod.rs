@@ -48,10 +48,10 @@ use serde::Serialize;
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::baseline::{Entry, Region};
+use crate::console::{Progress, printable};
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::RustGateName as Gate;
-use crate::render::{Progress, printable};
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
 pub use crate::structure::config::Mode;

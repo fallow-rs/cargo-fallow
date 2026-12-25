@@ -5,10 +5,10 @@ use std::fmt::Write as _;
 
 use fallow_report_protocol::GateOutcome;
 
+use crate::console::printable;
 use crate::gates::RustGateName;
 use crate::part::{Body, Part};
 use crate::policy::CheckPolicy;
-use crate::render::printable;
 use crate::render::sarif::{self, Log, Note, Row};
 use crate::rules::Rules;
 use crate::suppress::STALE_RULE;

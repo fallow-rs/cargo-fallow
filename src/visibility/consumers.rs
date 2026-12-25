@@ -90,7 +90,7 @@ fn load(
         Ok(members) => Ok(Some(members)),
         Err(err) if explicit => Err(invalid(name, &err)),
         Err(err) => {
-            crate::render::warn(&format!(
+            crate::console::warn(&format!(
                 "`{name}` does not load, so its uses do not count: {}",
                 err.message
             ));
@@ -108,7 +108,7 @@ fn add(extended: &mut Workspace, members: Vec<Member>, name: &str) {
             .iter()
             .any(|known| known.name == member.name)
         {
-            crate::render::warn(&format!(
+            crate::console::warn(&format!(
                 "the consumer package `{}` of `{name}` has the name of another package, so its \
                  uses do not count",
                 member.name

@@ -6,10 +6,10 @@ use std::fmt::Write as _;
 use fallow_report_protocol::{GateFile, GateOutcome, GateStatus};
 use serde::Serialize;
 
+use crate::console::printable;
 use crate::gates::RustGateName;
 use crate::graph::Graph;
 use crate::graph::extract::{ItemKind, Vis};
-use crate::render::printable;
 use crate::section::{Checked, Facts, Section};
 use crate::visibility::precise::PreciseSummary;
 use crate::visibility::{Analysis, Finding, FindingKind};

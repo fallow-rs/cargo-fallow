@@ -20,6 +20,7 @@ use clap::ValueEnum;
 use serde::Serialize;
 
 use crate::cli::VisibilityOptions;
+use crate::console::{self, Progress};
 use crate::error::{CliError, ErrorCode};
 use crate::files::{self, Scan};
 use crate::finding::{Action, Category, Draft, Finding, Impact, Location, Severity};
@@ -32,7 +33,7 @@ use crate::modules::{ModuleDecl, TargetRoot, Visit};
 use crate::parse::{Edition, ParseOutcome, with_parsed};
 use crate::part::{Body, Part, Single};
 use crate::policy::{CheckPolicy, RunPolicy};
-use crate::render::{self, Progress};
+use crate::render;
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
 use crate::source_set::{Failure, SourceSet};
@@ -1236,7 +1237,7 @@ fn parse_section(run: &ResolvedRun<'_>, enforced: bool) -> Checked<Body> {
         Err(failure) => Err(failure.clone()),
     });
     for file in &unreadable {
-        render::warn(&format!(
+        console::warn(&format!(
             "cannot read `{}`, so the parse-error gate does not judge it: {}",
             file.path, file.error
         ));

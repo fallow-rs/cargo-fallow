@@ -70,7 +70,7 @@ pub fn run(args: &[OsString]) -> u8 {
     match run_inner(args) {
         Ok(code) => code,
         Err(err) => {
-            crate::render::warn(&format!("the test map runner failed: {err}"));
+            crate::console::warn(&format!("the test map runner failed: {err}"));
             101
         }
     }

@@ -32,9 +32,9 @@ use ra_ap_syntax::ast::{self, BinaryOp, ElseBranch, HasLoopBody, HasName};
 use ra_ap_syntax::{AstNode, NodeOrToken, SyntaxKind, SyntaxNode};
 use serde::Serialize;
 
+use crate::console::printable;
 use crate::finding::{self as shared, Category, Draft, Impact, Location};
 use crate::gates::RustGateName as Gate;
-use crate::render::printable;
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
 use crate::structure::config::{self, CyclomaticPolicy, matches_prefix};

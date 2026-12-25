@@ -51,7 +51,7 @@ pub fn path_prefix() -> &'static str {
             // Outside a work tree each path stays relative to the workspace.
             Err(detail) if detail.contains("not a git repository") => String::new(),
             Err(detail) => {
-                super::warn(&format!(
+                crate::console::warn(&format!(
                     "git cannot give the path from the repository root, so the paths stay relative to the workspace root: {}",
                     detail.trim()
                 ));

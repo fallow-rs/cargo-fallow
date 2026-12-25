@@ -595,7 +595,7 @@ pub fn run_worker_command(args: &WorkerArgs) -> u8 {
         Ok(()) => EXIT_OK,
         Err(message) => {
             // The parent reads the stderr file. A failed write changes nothing.
-            let _ = crate::render::write_stderr(&format!("error: {message}"));
+            let _ = crate::console::write_stderr(&format!("error: {message}"));
             EXIT_INVALID_INPUT
         }
     }

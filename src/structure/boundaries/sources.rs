@@ -23,9 +23,9 @@ use ra_ap_syntax::{AstNode, WalkEvent};
 
 use super::{Finding, Kind, Lexed, invalid, lex, line_col, package_of, source_finding};
 use crate::attrs::{AttrClass, attributes_of};
+use crate::console::warn;
 use crate::error::CliError;
 use crate::parse::{Edition, with_parsed};
-use crate::render::warn;
 use crate::structure::config::{AllowedFile, Matching, SourceRule, SourceScope};
 use crate::structure::report::Action;
 use crate::structure::source::{self, Needs};

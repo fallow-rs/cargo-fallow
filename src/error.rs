@@ -5,6 +5,7 @@ use std::io;
 use fallow_report_protocol::ErrorOutput;
 use fallow_report_protocol::exit_code::EXIT_INVALID_INPUT;
 
+use crate::console;
 use crate::format::Format;
 use crate::render;
 
@@ -120,7 +121,7 @@ impl CliError {
             .with_code(Some(self.code.as_str().to_owned()))
             .with_help(self.help.clone());
         let text = serde_json::to_string_pretty(&document).map_err(io::Error::other)?;
-        render::write_stdout(&text)
+        console::write_stdout(&text)
     }
 
     /// The error as a workflow command on stdout, so the job shows it, and as
@@ -131,7 +132,7 @@ impl CliError {
             text.push(' ');
             text.push_str(help);
         }
-        render::write_stdout(&format!(
+        console::write_stdout(&format!(
             "::error title=cargo-fallow {}::{}",
             self.code.as_str(),
             render::github::data_escape(&text)
@@ -151,18 +152,18 @@ impl CliError {
             text.push_str("\n- Help: ");
             text.push_str(&render::markdown::escape(help));
         }
-        render::write_stdout(&text)?;
+        console::write_stdout(&text)?;
         self.emit_text()
     }
 
     fn emit_text(&self) -> io::Result<()> {
         // A message can hold the last lines of a failed build, so its line
         // breaks stay.
-        let mut text = format!("error: {}", render::printable_lines(&self.message));
+        let mut text = format!("error: {}", console::printable_lines(&self.message));
         if let Some(help) = &self.help {
             text.push_str("\nhelp: ");
-            text.push_str(&render::printable_lines(help));
+            text.push_str(&console::printable_lines(help));
         }
-        render::write_stderr(&text)
+        console::write_stderr(&text)
     }
 }

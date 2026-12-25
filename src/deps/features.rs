@@ -27,8 +27,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread;
 
 use cargo_metadata::{Metadata, Package, TargetKind};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The start of the variable that Cargo sets for each feature in the
 /// environment of a build script.
@@ -39,7 +42,14 @@ const SKIPPED_FOLDERS: [&str; 2] = [".git", "node_modules"];
 /// The file that Cargo writes in each target folder.
 const CACHE_TAG: &str = "CACHEDIR.TAG";
 /// The size of one read of a file, in bytes.
-const CHUNK_BYTES: usize = 1024 * 1024;
+const CHUNK_BYTES: usize = 64 * 1024;
+/// The most worker threads that scan files in parallel.
+const MAX_WORKERS: usize = 8;
+/// Above this number of open candidates, scan words in one pass instead of
+/// running one substring search per candidate.
+const WORD_SCAN_THRESHOLD: usize = 16;
+/// The number of bytes sampled to detect UTF-16 text without a BOM.
+const UTF16_SAMPLE_BYTES: usize = 512;
 /// The tables of a manifest whose words give no credit: the ignore lists,
 /// which a finding names.
 const SKIPPED_TABLES: [&str; 6] = [
@@ -75,13 +85,25 @@ impl FeatureRule {
             return Self::default();
         };
         let excluded = Excluded { exclude, public };
-        let candidates: BTreeMap<String, Vec<String>> = metadata
-            .workspace_packages()
-            .into_iter()
+        let packages = metadata.workspace_packages();
+        let has_eligible = packages.iter().any(|package| {
+            !crate::workspace::is_published(package)
+                && !is_excluded(package, &excluded)
+                && package
+                    .features
+                    .iter()
+                    .any(|(name, values)| values.is_empty() && name.as_str() != "default")
+        });
+        if !has_eligible {
+            return Self::default();
+        }
+        let enabled = EnabledFeatures::from_metadata(&packages);
+        let candidates: BTreeMap<String, Vec<String>> = packages
+            .iter()
             .map(|package| {
                 (
                     package.id.repr.clone(),
-                    candidates_of(metadata, package, &excluded),
+                    candidates_of(package, &excluded, &enabled),
                 )
             })
             .filter(|(_, names)| !names.is_empty())
@@ -90,28 +112,23 @@ impl FeatureRule {
             return Self::default();
         }
         let names: BTreeSet<&str> = candidates.values().flatten().map(String::as_str).collect();
-        let members: BTreeSet<PathBuf> = metadata
-            .workspace_packages()
+        let members: FxHashSet<PathBuf> = packages
             .iter()
             .map(|package| real_path(package.manifest_path.as_std_path()))
             .collect();
         let root = repository_root(metadata.workspace_root.as_std_path());
         let mut roots = vec![real_path(&root)];
         roots.extend(
-            metadata
-                .workspace_packages()
+            packages
                 .iter()
                 .filter_map(|package| package.manifest_path.parent())
                 .map(|folder| real_path(folder.as_std_path())),
         );
-        let mut scan = Scan::new(&names, &members, &roots);
-        for folder in roots.clone() {
-            scan.folder(&folder);
-        }
+        let outcome = scan_roots(&names, &members, &roots);
         Self {
-            credited: scan.credited,
-            generic_read: scan.generic_read,
-            incomplete: scan.incomplete,
+            credited: outcome.credited,
+            generic_read: outcome.generic_read,
+            incomplete: outcome.incomplete,
             candidates,
         }
     }
@@ -134,14 +151,17 @@ impl FeatureRule {
 
 /// The features of `package` that only the scan can still credit: an empty
 /// list, not `default`, and no feature, member or target names it.
-fn candidates_of(metadata: &Metadata, package: &Package, excluded: &Excluded) -> Vec<String> {
+fn candidates_of(
+    package: &Package,
+    excluded: &Excluded,
+    enabled: &EnabledFeatures<'_>,
+) -> Vec<String> {
     // Users outside the workspace can turn on the features of a published
     // package, with a dependency entry or with `cargo install --features`.
     if crate::workspace::is_published(package) || is_excluded(package, excluded) {
         return Vec::new();
     }
-    let enabled = enabled_by_members(metadata, package);
-    let required: BTreeSet<&str> = package
+    let required: FxHashSet<&str> = package
         .targets
         .iter()
         .flat_map(|target| target.required_features.iter().map(String::as_str))
@@ -152,7 +172,7 @@ fn candidates_of(metadata: &Metadata, package: &Package, excluded: &Excluded) ->
         .filter(|(name, values)| {
             values.is_empty()
                 && name.as_str() != "default"
-                && !enabled.contains(name.as_str())
+                && !enabled.contains(package, name.as_str())
                 && !required.contains(name.as_str())
         })
         .map(|(name, _)| name.clone())
@@ -174,194 +194,370 @@ fn real_path(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// The scan of the files for the candidate names.
-struct Scan<'a> {
-    names: &'a BTreeSet<&'a str>,
-    /// The real paths of the member manifests.
-    members: &'a BTreeSet<PathBuf>,
-    /// The real folders that the scan can enter. A symlink to a folder
-    /// outside them is not followed.
-    roots: &'a [PathBuf],
-    /// The variable name of each candidate, for `CARGO_FEATURE_<NAME>`.
-    variables: BTreeMap<String, &'a str>,
-    /// The real folders that the scan read.
-    seen: BTreeSet<PathBuf>,
+/// One file queued for scanning, with its canonical path.
+struct ScanFile {
+    path: PathBuf,
+    is_manifest: bool,
+}
+
+/// The result of scanning all files under the roots.
+struct ScanOutcome {
     credited: BTreeSet<String>,
     generic_read: bool,
     incomplete: bool,
 }
 
-impl<'a> Scan<'a> {
-    fn new(
-        names: &'a BTreeSet<&'a str>,
-        members: &'a BTreeSet<PathBuf>,
-        roots: &'a [PathBuf],
-    ) -> Self {
+/// Reusable per-worker byte buffers for chunked file reads.
+struct WorkerBuf {
+    chunk: Vec<u8>,
+    buffer: Vec<u8>,
+    nul_stripped: Vec<u8>,
+}
+
+impl WorkerBuf {
+    fn new() -> Self {
         Self {
-            names,
-            members,
-            roots,
-            variables: names
-                .iter()
-                .map(|name| (variable_of(name), *name))
-                .collect(),
-            seen: BTreeSet::new(),
-            credited: BTreeSet::new(),
-            generic_read: false,
-            incomplete: false,
+            chunk: vec![0_u8; CHUNK_BYTES],
+            buffer: Vec::with_capacity(CHUNK_BYTES),
+            nul_stripped: Vec::new(),
         }
     }
+}
 
-    /// Scans each file under `folder`. A folder counts once. A Cargo target
-    /// folder and a folder outside the roots are not read.
-    fn folder(&mut self, folder: &Path) {
-        if self.done() {
-            return;
-        }
-        let real = real_path(folder);
-        if !self.inside_roots(&real) || !self.seen.insert(real) {
-            return;
+/// Collects every readable file under `roots` and scans them in parallel.
+fn scan_roots(
+    names: &BTreeSet<&str>,
+    members: &FxHashSet<PathBuf>,
+    roots: &[PathBuf],
+) -> ScanOutcome {
+    let mut files = Vec::new();
+    let mut walk_incomplete = false;
+    collect_files(roots, &mut files, &mut walk_incomplete);
+
+    let scan = Scan::new(names, members, walk_incomplete);
+    if !files.is_empty() && !scan.done() {
+        let workers = thread::available_parallelism()
+            .map_or(1, usize::from)
+            .clamp(1, MAX_WORKERS)
+            .min(files.len());
+        let next = AtomicUsize::new(0);
+        thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    let mut buf = WorkerBuf::new();
+                    while !scan.done() {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(file) = files.get(index) else {
+                            break;
+                        };
+                        scan.file(file, &mut buf);
+                    }
+                });
+            }
+        });
+    }
+    scan.into_outcome()
+}
+
+/// Walks each folder under `roots` once and appends its regular files.
+/// Symlinks are resolved and skipped when their target lies outside `roots`.
+fn collect_files(roots: &[PathBuf], files: &mut Vec<ScanFile>, incomplete: &mut bool) {
+    let mut seen: FxHashSet<PathBuf> = FxHashSet::default();
+    let mut queue: Vec<PathBuf> = roots.to_vec();
+    while let Some(folder) = queue.pop() {
+        if !seen.insert(folder.clone()) {
+            continue;
         }
         if folder.join(CACHE_TAG).is_file() {
-            return;
+            continue;
         }
-        let Ok(entries) = fs::read_dir(folder) else {
-            self.incomplete = true;
-            return;
+        let Ok(entries) = fs::read_dir(&folder) else {
+            *incomplete = true;
+            continue;
         };
         for entry in entries {
             match entry {
-                Ok(entry) => self.scan_entry(&entry.path()),
-                Err(_) => self.incomplete = true,
+                Ok(entry) => collect_entry(&entry, &folder, roots, &mut queue, files, incomplete),
+                Err(_) => *incomplete = true,
             }
         }
     }
+}
 
-    /// Scans one entry of a folder: a subfolder or a regular file.
-    fn scan_entry(&mut self, path: &Path) {
-        let Ok(meta) = fs::metadata(path) else {
-            // A broken symlink holds no text.
-            if fs::symlink_metadata(path).is_err() {
-                self.incomplete = true;
-            }
-            return;
-        };
-        if meta.is_dir() {
-            let skipped = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| SKIPPED_FOLDERS.contains(&name));
-            if !skipped {
-                self.folder(path);
-            }
-        } else if meta.is_file()
-            && path.file_name().is_some_and(|name| name != "Cargo.lock")
-            && self.inside_roots(path)
-        {
-            // A FIFO, a socket or a device holds no source, and a read of
-            // it can block or never end.
-            self.file(path);
-        }
+/// Classifies one directory entry using `DirEntry::file_type` and only calls
+/// `fs::canonicalize` when the entry is a symlink.
+fn collect_entry(
+    entry: &fs::DirEntry,
+    parent: &Path,
+    roots: &[PathBuf],
+    queue: &mut Vec<PathBuf>,
+    files: &mut Vec<ScanFile>,
+    incomplete: &mut bool,
+) {
+    let Ok(file_type) = entry.file_type() else {
+        *incomplete = true;
+        return;
+    };
+    let name = entry.file_name();
+    if file_type.is_symlink() {
+        collect_symlink(&parent.join(&name), roots, queue, files);
+        return;
     }
+    if file_type.is_dir() {
+        let skipped = name
+            .to_str()
+            .is_some_and(|text| SKIPPED_FOLDERS.contains(&text));
+        if !skipped {
+            queue.push(parent.join(name));
+        }
+        return;
+    }
+    #[expect(
+        clippy::filetype_is_file,
+        reason = "symlinks are handled in the branch above before checking regular files"
+    )]
+    if file_type.is_file() && name != "Cargo.lock" {
+        files.push(ScanFile {
+            is_manifest: name == "Cargo.toml",
+            path: parent.join(name),
+        });
+    }
+}
 
-    /// True when the real path of `path` is under one of the roots.
-    fn inside_roots(&self, path: &Path) -> bool {
+/// Follows a symlink only when its real target lies inside `roots`.
+fn collect_symlink(
+    path: &Path,
+    roots: &[PathBuf],
+    queue: &mut Vec<PathBuf>,
+    files: &mut Vec<ScanFile>,
+) {
+    // A broken symlink holds no text, and `file_type` already proved the link exists.
+    let Ok(meta) = fs::metadata(path) else {
+        return;
+    };
+    if meta.is_dir() {
+        let skipped = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| SKIPPED_FOLDERS.contains(&name));
+        if !skipped {
+            let real = real_path(path);
+            if inside_roots(roots, &real) {
+                queue.push(real);
+            }
+        }
+    } else if meta.is_file() && path.file_name().is_some_and(|name| name != "Cargo.lock") {
         let real = real_path(path);
-        self.roots.iter().any(|root| real.starts_with(root))
+        if inside_roots(roots, &real) {
+            files.push(ScanFile {
+                is_manifest: path.file_name().is_some_and(|name| name == "Cargo.toml"),
+                path: real,
+            });
+        }
+    }
+}
+
+/// True when the canonical path `real` is under one of the roots.
+fn inside_roots(roots: &[PathBuf], real: &Path) -> bool {
+    roots.iter().any(|root| real.starts_with(root))
+}
+
+/// Shared scan state for parallel workers.
+struct Scan<'a> {
+    names: Vec<&'a str>,
+    name_index: FxHashMap<&'a str, usize>,
+    /// The real paths of the member manifests.
+    members: &'a FxHashSet<PathBuf>,
+    /// The variable name of each candidate, mapped to its index in `names`.
+    variables: FxHashMap<String, usize>,
+    credited: Vec<AtomicBool>,
+    remaining: AtomicUsize,
+    generic_read: AtomicBool,
+    incomplete: AtomicBool,
+}
+
+impl<'a> Scan<'a> {
+    fn new(names: &BTreeSet<&'a str>, members: &'a FxHashSet<PathBuf>, incomplete: bool) -> Self {
+        let names: Vec<&'a str> = names.iter().copied().collect();
+        let name_index: FxHashMap<&'a str, usize> = names
+            .iter()
+            .enumerate()
+            .map(|(index, &name)| (name, index))
+            .collect();
+        let variables: FxHashMap<String, usize> = names
+            .iter()
+            .enumerate()
+            .map(|(index, &name)| (variable_of(name), index))
+            .collect();
+        let credited = std::iter::repeat_with(|| AtomicBool::new(false))
+            .take(names.len())
+            .collect();
+        let remaining = AtomicUsize::new(names.len());
+        Self {
+            names,
+            name_index,
+            members,
+            variables,
+            credited,
+            remaining,
+            generic_read: AtomicBool::new(false),
+            incomplete: AtomicBool::new(incomplete),
+        }
+    }
+
+    fn into_outcome(self) -> ScanOutcome {
+        let credited = self
+            .names
+            .into_iter()
+            .zip(self.credited)
+            .filter_map(|(name, flag)| flag.into_inner().then(|| name.to_owned()))
+            .collect();
+        ScanOutcome {
+            credited,
+            generic_read: self.generic_read.into_inner(),
+            incomplete: self.incomplete.into_inner(),
+        }
     }
 
     /// True when each candidate has credit, so that no file can change the
     /// result.
     fn done(&self) -> bool {
-        self.credited.len() == self.names.len()
+        self.remaining.load(Ordering::Relaxed) == 0
+    }
+
+    fn is_credited(&self, index: usize) -> bool {
+        self.credited
+            .get(index)
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    }
+
+    fn credit(&self, index: usize) {
+        if let Some(flag) = self.credited.get(index)
+            && !flag.swap(true, Ordering::Relaxed)
+        {
+            self.remaining.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 
     /// Scans one file. A manifest is read whole, so that its tables can be
-    /// left out. Any other file is read in chunks.
-    fn file(&mut self, path: &Path) {
-        if path.file_name().is_some_and(|name| name == "Cargo.toml") {
-            let Ok(bytes) = fs::read(path) else {
-                self.incomplete = true;
-                return;
-            };
-            let member = self.members.contains(&real_path(path));
-            self.text(&without_skipped_tables(
-                &String::from_utf8_lossy(&bytes),
-                member,
-            ));
-            return;
+    /// left out. Any other file is read in chunks using `buf`.
+    fn file(&self, file: &ScanFile, buf: &mut WorkerBuf) {
+        if file.is_manifest {
+            self.manifest(&file.path);
+        } else {
+            self.stream(&file.path, buf);
         }
-        let Ok(mut file) = fs::File::open(path) else {
-            self.incomplete = true;
+    }
+
+    /// Scans one `Cargo.toml` file after stripping its skipped tables.
+    fn manifest(&self, path: &Path) {
+        let Ok(bytes) = fs::read(path) else {
+            self.incomplete.store(true, Ordering::Relaxed);
             return;
         };
-        let mut buffer: Vec<u8> = Vec::new();
-        let mut chunk = vec![0_u8; CHUNK_BYTES];
+        let member = self.members.contains(path);
+        self.text(&without_skipped_tables(
+            &String::from_utf8_lossy(&bytes),
+            member,
+        ));
+    }
+
+    /// Scans a non-manifest file in 64 KiB chunks, reusing `buf`.
+    fn stream(&self, path: &Path, buf: &mut WorkerBuf) {
+        let Ok(mut handle) = fs::File::open(path) else {
+            self.incomplete.store(true, Ordering::Relaxed);
+            return;
+        };
+        buf.buffer.clear();
+        let mut is_utf16 = false;
+        let mut first_chunk = true;
         while !self.done() {
-            let Ok(read) = file.read(&mut chunk) else {
-                self.incomplete = true;
+            let Ok(read) = handle.read(&mut buf.chunk) else {
+                self.incomplete.store(true, Ordering::Relaxed);
                 return;
             };
             if read == 0 {
                 break;
             }
-            buffer.extend_from_slice(&chunk[..read]);
-            // Cut after the last separator, so that no word spans two parts.
-            // A big part without a separator is scanned whole.
-            let cut = if buffer.len() > 2 * CHUNK_BYTES {
-                buffer.len()
-            } else {
-                buffer
-                    .iter()
-                    .rposition(|byte| !is_word_byte(*byte))
-                    .map_or(0, |at| at + 1)
-            };
-            let rest = buffer.split_off(cut);
-            self.bytes(&buffer);
-            buffer = rest;
+            if first_chunk {
+                is_utf16 = has_utf16_bom(&buf.chunk[..read]);
+                first_chunk = false;
+            }
+            buf.buffer.extend_from_slice(&buf.chunk[..read]);
+            let cut = chunk_cut(&buf.buffer);
+            if cut > 0 {
+                self.bytes(&buf.buffer[..cut], is_utf16, &mut buf.nul_stripped);
+                buf.buffer.copy_within(cut.., 0);
+                buf.buffer.truncate(buf.buffer.len() - cut);
+            }
         }
-        self.bytes(&buffer);
+        if !self.done() && !buf.buffer.is_empty() {
+            self.bytes(&buf.buffer, is_utf16, &mut buf.nul_stripped);
+        }
     }
 
-    /// Scans raw bytes. A text with NUL bytes, for example UTF-16, is also
-    /// scanned without them.
-    fn bytes(&mut self, bytes: &[u8]) {
+    /// Scans raw bytes without allocating for invalid UTF-8. UTF-16 text is
+    /// also scanned without its NUL bytes.
+    fn bytes(&self, bytes: &[u8], is_utf16: bool, nul_stripped: &mut Vec<u8>) {
         if bytes.is_empty() {
             return;
         }
-        self.text(&String::from_utf8_lossy(bytes));
-        if bytes.contains(&0) {
-            let kept: Vec<u8> = bytes.iter().copied().filter(|byte| *byte != 0).collect();
-            self.text(&String::from_utf8_lossy(&kept));
+        self.utf8_chunks(bytes);
+        if !self.done() && (is_utf16 || (bytes.contains(&0) && looks_like_utf16(bytes))) {
+            nul_stripped.clear();
+            nul_stripped.extend(bytes.iter().copied().filter(|&byte| byte != 0));
+            self.utf8_chunks(nul_stripped);
+        }
+    }
+
+    /// Scans each valid UTF-8 segment of `bytes`. Invalid UTF-8 sequences act
+    /// as word separators, matching lossy UTF-8 decoding with no allocation.
+    fn utf8_chunks(&self, bytes: &[u8]) {
+        for chunk in bytes.utf8_chunks() {
+            let valid = chunk.valid();
+            if !valid.is_empty() {
+                self.text(valid);
+                if self.done() {
+                    break;
+                }
+            }
         }
     }
 
     /// Credits each candidate that the text names as a word or as a variable.
-    fn text(&mut self, text: &str) {
-        // A whole-word match needs a substring match, which is much faster.
-        let open: BTreeSet<&str> = self
-            .names
-            .iter()
-            .copied()
-            .filter(|name| !self.credited.contains(*name) && text.contains(name))
-            .collect();
-        if !open.is_empty() {
+    fn text(&self, text: &str) {
+        let open_count = self.remaining.load(Ordering::Relaxed);
+        if open_count == 0 {
+            return;
+        }
+        let scan_words = if open_count <= WORD_SCAN_THRESHOLD {
+            // A whole-word match needs a substring match, which is much faster.
+            self.names
+                .iter()
+                .enumerate()
+                .any(|(index, name)| !self.is_credited(index) && text.contains(name))
+        } else {
+            true
+        };
+        if scan_words {
             for word in words(text) {
-                if open.contains(word) {
-                    self.credited.insert(word.to_owned());
+                if let Some(&index) = self.name_index.get(word) {
+                    self.credit(index);
                 }
             }
         }
-        for (at, _) in text.match_indices(FEATURE_VARIABLE) {
-            self.variable(&text[at + FEATURE_VARIABLE.len()..]);
+        if !self.done() {
+            for (at, _) in text.match_indices(FEATURE_VARIABLE) {
+                self.variable(&text[at + FEATURE_VARIABLE.len()..]);
+            }
         }
     }
 
     /// Credits the feature of one `CARGO_FEATURE_` variable. The text starts
     /// after the prefix. A read without a name is a generic read.
-    fn variable(&mut self, rest: &str) {
+    fn variable(&self, rest: &str) {
         let Some(rest) = rest.strip_prefix('_') else {
-            self.generic_read = true;
+            self.generic_read.store(true, Ordering::Relaxed);
             return;
         };
         let name: String = rest
@@ -371,14 +567,14 @@ impl<'a> Scan<'a> {
             })
             .collect();
         if name.is_empty() {
-            self.generic_read = true;
+            self.generic_read.store(true, Ordering::Relaxed);
             return;
         }
         // A `.` or `+` at the end can end a sentence, not the name.
         let mut name = name.as_str();
         loop {
-            if let Some(feature) = self.variables.get(name) {
-                self.credited.insert((*feature).to_owned());
+            if let Some(&index) = self.variables.get(name) {
+                self.credit(index);
                 break;
             }
             match name.strip_suffix(['.', '+']) {
@@ -387,6 +583,58 @@ impl<'a> Scan<'a> {
             }
         }
     }
+}
+
+/// Cuts `buffer` after the last separator so no word spans two parts.
+/// A large buffer without a separator is scanned whole.
+fn chunk_cut(buffer: &[u8]) -> usize {
+    if buffer.len() > 2 * CHUNK_BYTES {
+        return buffer.len();
+    }
+    buffer
+        .iter()
+        .rposition(|byte| !is_word_byte(*byte))
+        .map_or(0, |at| at + 1)
+}
+
+/// True when `bytes` starts with a UTF-16LE or UTF-16BE byte order mark.
+fn has_utf16_bom(bytes: &[u8]) -> bool {
+    matches!(bytes, [0xFF, 0xFE, ..] | [0xFE, 0xFF, ..])
+}
+
+/// True when a byte is printable ASCII or common whitespace in UTF-16 text.
+const fn is_utf16_ascii(byte: u8) -> bool {
+    byte.is_ascii_graphic() || matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
+}
+
+/// True when a sample of `bytes` matches the alternating-NUL pattern of
+/// UTF-16LE or UTF-16BE text rather than general binary data.
+fn looks_like_utf16(bytes: &[u8]) -> bool {
+    let sample_len = bytes.len().min(UTF16_SAMPLE_BYTES) & !1;
+    let pairs = sample_len / 2;
+    if pairs == 0 {
+        return false;
+    }
+    let mut le_ascii = 0_usize;
+    let mut be_ascii = 0_usize;
+    let mut double_nul = 0_usize;
+    for &pair in bytes[..sample_len].as_chunks::<2>().0 {
+        match pair {
+            [0, 0] => double_nul += 1,
+            [a, 0] if is_utf16_ascii(a) => le_ascii += 1,
+            [0, b] if is_utf16_ascii(b) => be_ascii += 1,
+            _ => {}
+        }
+    }
+    let is_le = le_ascii > 0
+        && le_ascii * 4 >= pairs
+        && be_ascii * 4 <= le_ascii
+        && double_nul * 4 <= le_ascii;
+    let is_be = be_ascii > 0
+        && be_ascii * 4 >= pairs
+        && le_ascii * 4 <= be_ascii
+        && double_nul * 4 <= be_ascii;
+    is_le || is_be
 }
 
 /// True for a byte that can be part of a word of [`words`]. A byte of a
@@ -484,46 +732,67 @@ fn has_build_script(package: &Package) -> bool {
         .any(|target| target.kind.contains(&TargetKind::CustomBuild))
 }
 
-/// The features of `package` that a feature of the package, `default`, a
-/// dependency entry of a member or a feature of a member turns on.
-fn enabled_by_members<'a>(metadata: &'a Metadata, package: &Package) -> BTreeSet<&'a str> {
-    let mut enabled = BTreeSet::new();
-    for member in metadata.workspace_packages() {
-        let own = member.id == package.id;
-        for dependency in &member.dependencies {
-            if dependency.name == package.name.as_str() {
-                enabled.extend(dependency.features.iter().map(String::as_str));
-            }
-        }
-        enabled.extend(
-            member
-                .features
-                .values()
-                .flatten()
-                .filter_map(|value| enabled_by_value(member, package, own, value)),
-        );
-    }
-    enabled
+/// Inverted index of features enabled by any workspace member.
+struct EnabledFeatures<'a> {
+    /// Features enabled by another feature of the same package, keyed by package id.
+    own: FxHashMap<&'a str, FxHashSet<&'a str>>,
+    /// Features enabled on a package name by dependency entries or `dep/feat` values.
+    by_name: FxHashMap<&'a str, FxHashSet<&'a str>>,
 }
 
-/// The feature of `package` that one feature value of `member` turns on.
-/// `own` is true when `member` is `package`.
-fn enabled_by_value<'a>(
-    member: &Package,
-    package: &Package,
-    own: bool,
-    value: &'a str,
-) -> Option<&'a str> {
-    if own && !value.contains(['/', ':']) {
-        return Some(value);
+impl<'a> EnabledFeatures<'a> {
+    /// Builds the index in one pass over workspace members and their dependencies.
+    fn from_metadata(packages: &[&'a Package]) -> Self {
+        let mut index = Self {
+            own: FxHashMap::default(),
+            by_name: FxHashMap::default(),
+        };
+        for member in packages {
+            index.add_member(member);
+        }
+        index
     }
-    let (key, feature) = value.split_once('/')?;
-    let key = key.trim_end_matches('?');
-    let names_package = member.dependencies.iter().any(|dependency| {
-        dependency.name == package.name.as_str()
-            && dependency.rename.as_deref().unwrap_or(&dependency.name) == key
-    });
-    names_package.then_some(feature)
+
+    /// Indexes features enabled by `member` through dependency entries and feature values.
+    fn add_member(&mut self, member: &'a Package) {
+        let mut key_to_names: FxHashMap<&'a str, Vec<&'a str>> = FxHashMap::default();
+        for dependency in &member.dependencies {
+            if !dependency.features.is_empty() {
+                self.by_name
+                    .entry(dependency.name.as_str())
+                    .or_default()
+                    .extend(dependency.features.iter().map(String::as_str));
+            }
+            let key = dependency.rename.as_deref().unwrap_or(&dependency.name);
+            key_to_names
+                .entry(key)
+                .or_default()
+                .push(dependency.name.as_str());
+        }
+        let own_set = self.own.entry(member.id.repr.as_str()).or_default();
+        for value in member.features.values().flatten() {
+            if !value.contains(['/', ':']) {
+                own_set.insert(value.as_str());
+            } else if let Some((key, feature)) = value.split_once('/')
+                && let Some(dep_names) = key_to_names.get(key.trim_end_matches('?'))
+            {
+                for &dep_name in dep_names {
+                    self.by_name.entry(dep_name).or_default().insert(feature);
+                }
+            }
+        }
+    }
+
+    /// True when any workspace member enables `name` on `package`.
+    fn contains(&self, package: &Package, name: &str) -> bool {
+        self.own
+            .get(package.id.repr.as_str())
+            .is_some_and(|set| set.contains(name))
+            || self
+                .by_name
+                .get(package.name.as_str())
+                .is_some_and(|set| set.contains(name))
+    }
 }
 
 /// The one-based line of the key `name` in the `[features]` table.
@@ -542,10 +811,44 @@ mod tests {
 
     fn found(text: &str, names: &[&str]) -> (BTreeSet<String>, bool) {
         let names: BTreeSet<&str> = names.iter().copied().collect();
-        let members = BTreeSet::new();
-        let mut scan = Scan::new(&names, &members, &[]);
+        let members = FxHashSet::default();
+        let scan = Scan::new(&names, &members, false);
         scan.text(text);
-        (scan.credited, scan.generic_read)
+        let outcome = scan.into_outcome();
+        (outcome.credited, outcome.generic_read)
+    }
+
+    #[test]
+    fn utf16_detection_matches_text_and_skips_binary() {
+        let le: Vec<u8> = "cargo build --features fast\n"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let be: Vec<u8> = "cargo build --features fast\n"
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        assert!(looks_like_utf16(&le));
+        assert!(looks_like_utf16(&be));
+
+        let binary: Vec<u8> = (0..512_usize)
+            .map(|i| {
+                if i % 5 == 0 {
+                    0
+                } else {
+                    ((i * 31 + 7) % 256) as u8
+                }
+            })
+            .collect();
+        assert!(!looks_like_utf16(&binary));
+        assert!(!looks_like_utf16(&[0; 64]));
+
+        let names: BTreeSet<&str> = BTreeSet::from(["fast"]);
+        let members = FxHashSet::default();
+        let scan = Scan::new(&names, &members, false);
+        let mut nul_stripped = Vec::new();
+        scan.bytes(&le, false, &mut nul_stripped);
+        assert!(scan.into_outcome().credited.contains("fast"));
     }
 
     #[test]

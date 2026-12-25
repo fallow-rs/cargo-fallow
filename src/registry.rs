@@ -4,8 +4,6 @@
 //! this table. Unit tests verify that this table agrees with the rule enums
 //! and check lists of the crate.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "consumed by unit tests"))]
-
 /// The base address of the documentation pages. `README.md` there is the index.
 pub const DOCS: &str = "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/";
 

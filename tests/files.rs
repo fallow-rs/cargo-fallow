@@ -902,7 +902,7 @@ fn check_reuses_the_graph_parse_and_gives_the_same_files_section() {
 
 #[test]
 fn an_error_of_files_comes_after_an_error_of_boundaries_in_check() {
-    // The files check runs on the graph thread. Its error keeps the place that
+    // The files check runs on its own thread. Its error keeps the place that
     // it had before: after the error of an earlier check.
     let dir = workspace("", &[]);
     let manifest = dir.path().join("Cargo.toml");

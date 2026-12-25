@@ -166,22 +166,36 @@ impl<T: Send + Sync> SourceSet<T> {
         modules: &(impl Fn(&Visit, &T) -> Vec<ModuleDecl> + Sync),
     ) {
         while let Some(visit) = next_visit(state, ready) {
-            let entry = self.get(&visit.path, visit.edition);
-            let next = match entry.as_ref() {
-                Ok(data) => {
-                    let decls = modules(&visit, data);
-                    children(&self.root, &visit, &decls)
-                }
-                Err(_) => Vec::new(),
+            let mut active = ActiveGuard {
+                state,
+                ready,
+                pending: Vec::new(),
             };
-            let mut guard = state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.queue.extend(next);
-            guard.active -= 1;
-            drop(guard);
-            ready.notify_all();
+            let entry = self.get(&visit.path, visit.edition);
+            if let Ok(data) = entry.as_ref() {
+                let decls = modules(&visit, data);
+                active.pending = children(&self.root, &visit, &decls);
+            }
         }
+    }
+}
+
+struct ActiveGuard<'a> {
+    state: &'a Mutex<WarmState>,
+    ready: &'a Condvar,
+    pending: Vec<Visit>,
+}
+
+impl Drop for ActiveGuard<'_> {
+    fn drop(&mut self) {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.queue.append(&mut self.pending);
+        guard.active -= 1;
+        drop(guard);
+        self.ready.notify_all();
     }
 }
 

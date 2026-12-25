@@ -413,7 +413,6 @@ fn build_inner(
         .flat_map(|member| member.targets.iter().map(move |target| (member, target)))
         .collect();
     let parsed = parse_all(root, &targets, files);
-    on_parsed();
     let defined = collect_defined(&parsed);
     let mut graph = Graph::default();
     let libs = libraries(&targets, true);
@@ -474,6 +473,7 @@ fn build_inner(
         };
         add_files(&mut graph, &context, crate_files);
     }
+    on_parsed();
     add_include_gaps(&mut graph);
     graph
         .gaps

@@ -453,6 +453,9 @@ pub fn target_roots<'a>(
 pub struct FileData {
     /// The result of the parse. `Parsed` also for a file that got no parse.
     pub outcome: ParseOutcome,
+    /// True when the loader skipped the parse for a generated file whose text
+    /// reaches nothing.
+    pub skipped_parse: bool,
     /// The line count of the file.
     pub lines: u32,
     /// True when the text has a generator header or an `@generated` marker.
@@ -490,7 +493,12 @@ fn load_file_data(
     let skip_scan = needs.scan && files::skips_the_parse(text, generated);
     let other_need = needs.parse || needs.graph || needs.source.is_some() || needs.code;
     if skip_scan && !other_need {
-        return Ok(skipped_file_data(ParseOutcome::Parsed, lines, generated));
+        return Ok(skipped_file_data(
+            ParseOutcome::Parsed,
+            true,
+            lines,
+            generated,
+        ));
     }
     let parsed = with_parsed(text, edition, |file, normalized| {
         let facts = needs
@@ -516,6 +524,7 @@ fn load_file_data(
             .then(|| Arc::new(boundaries::sources::code_of(file, normalized)));
         FileData {
             outcome: ParseOutcome::Parsed,
+            skipped_parse: false,
             lines,
             generated,
             facts: Mutex::new(facts),
@@ -527,14 +536,20 @@ fn load_file_data(
     });
     match parsed {
         Ok(data) => Ok(data),
-        Err(outcome) if skip_scan => Ok(skipped_file_data(outcome, lines, generated)),
+        Err(outcome) if skip_scan => Ok(skipped_file_data(outcome, false, lines, generated)),
         Err(outcome) => Err(outcome),
     }
 }
 
-fn skipped_file_data(outcome: ParseOutcome, lines: u32, generated: bool) -> FileData {
+fn skipped_file_data(
+    outcome: ParseOutcome,
+    skipped_parse: bool,
+    lines: u32,
+    generated: bool,
+) -> FileData {
     FileData {
         outcome,
+        skipped_parse,
         lines,
         generated,
         facts: Mutex::new(None),
@@ -632,8 +647,11 @@ impl ResolvedRun<'_> {
 
     /// A session of one thread, with no graph.
     pub fn session(&self) -> Session<'_> {
-        let release_first =
-            !self.runs(CheckName::Visibility) || !has_consumers(&self.workspace, &self.visibility);
+        let share_graph = self.runs(CheckName::Boundaries) && shares_graph(&self.workspace);
+        let consumers =
+            self.runs(CheckName::Visibility) && has_consumers(&self.workspace, &self.visibility);
+        let release_first = !consumers || (share_graph && !self.runs(CheckName::Deps));
+        let release_consumer = !share_graph || self.runs(CheckName::Deps);
         Session::new(
             &self.workspace,
             &self.visibility,
@@ -641,6 +659,7 @@ impl ResolvedRun<'_> {
             &self.files,
         )
         .release_facts_on_first_graph(release_first)
+        .release_facts_on_consumer_graph(release_consumer)
     }
 }
 
@@ -863,17 +882,36 @@ fn files_section(run: &ResolvedRun<'_>) -> Result<FilesChecked, CliError> {
         run.enforces(RustGateName::UnusedFiles),
         &run.scope,
         run.progress,
-        &|path, edition| scan_file(run, path, edition),
+        &|path, edition, included| scan_file(run, path, edition, included),
     )
 }
 
-fn scan_file(run: &ResolvedRun<'_>, path: &str, edition: Edition) -> Result<Scan, Failure> {
+fn scan_file(
+    run: &ResolvedRun<'_>,
+    path: &str,
+    edition: Edition,
+    included: bool,
+) -> Result<Scan, Failure> {
     let entry = run.files.get(path, edition);
     match entry.as_ref() {
-        Ok(data) => match &data.scan {
-            Some(scan) => Ok(scan.clone()),
-            None => Err(Failure::Parse(data.outcome)),
-        },
+        Ok(data) => {
+            if included {
+                if data.outcome != ParseOutcome::Parsed {
+                    return Err(Failure::Parse(data.outcome));
+                }
+                if data.skipped_parse {
+                    let source =
+                        std::fs::read_to_string(run.workspace.root.as_std_path().join(path))
+                            .map_err(|err| Failure::Read(err.to_string()))?;
+                    return with_parsed(&source, edition, |file, _| files::scan_file(file, path))
+                        .map_err(Failure::Parse);
+                }
+            }
+            match &data.scan {
+                Some(scan) => Ok(scan.clone()),
+                None => Err(Failure::Parse(data.outcome)),
+            }
+        }
         Err(failure) => Err(failure.clone()),
     }
 }
@@ -1242,5 +1280,65 @@ fn parse_section(run: &ResolvedRun<'_>, enforced: bool) -> Checked<Body> {
             facts,
             gates,
         },
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "unit tests assert loader skip invariants directly"
+)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_file_reaching_nothing_skips_parse_when_scan_is_only_need() {
+        let broken_generated = "// @generated by a tool\npub fn f( {\n";
+        let needs = SourceNeeds {
+            scan: true,
+            ..Default::default()
+        };
+        let data = load_file_data("src/gen.rs", Edition::Edition2024, broken_generated, needs)
+            .expect("scan-only load skips the parse");
+        assert_eq!(data.outcome, ParseOutcome::Parsed);
+        assert!(data.skipped_parse);
+        assert!(data.generated);
+        assert_eq!(data.scan, Some(Scan::default()));
+    }
+
+    #[test]
+    fn generated_file_reaching_nothing_parses_when_another_need_is_set() {
+        let valid_generated = "// @generated by a tool\npub static W: &[&str] = &[\"a\"];\n";
+        let needs = SourceNeeds {
+            scan: true,
+            graph: true,
+            ..Default::default()
+        };
+        let data = load_file_data("src/gen.rs", Edition::Edition2024, valid_generated, needs)
+            .expect("graph need parses the file");
+        assert_eq!(data.outcome, ParseOutcome::Parsed);
+        assert!(!data.skipped_parse);
+        assert_eq!(data.scan, Some(Scan::default()));
+        assert!(data.facts.lock().expect("lock facts").as_ref().is_some());
+    }
+
+    #[test]
+    fn generated_file_parse_failure_still_returns_scan_when_other_need_is_set() {
+        let broken_generated = "// @generated by a tool\npub fn f( {\n";
+        let needs = SourceNeeds {
+            parse: true,
+            scan: true,
+            graph: true,
+            ..Default::default()
+        };
+        let data = load_file_data("src/gen.rs", Edition::Edition2024, broken_generated, needs)
+            .expect("generated skip preserves scan on parse failure");
+        assert!(matches!(data.outcome, ParseOutcome::Failed { .. }));
+        assert!(!data.skipped_parse);
+        assert!(data.generated);
+        assert_eq!(data.scan, Some(Scan::default()));
+        assert!(data.facts.lock().expect("lock facts").is_none());
+        assert!(data.source.is_none());
+        assert!(data.code.is_none());
     }
 }

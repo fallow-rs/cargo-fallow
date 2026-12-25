@@ -139,13 +139,14 @@ pub struct Summary {
 }
 
 /// Finds the unused files of the workspace. `enforced` is true when a finding
-/// fails the run. `read` supplies the scan for each `(path, edition)` key.
+/// fails the run. `read` supplies the scan for each `(path, edition)` key; its
+/// third argument is true when checking an `include!` target file.
 pub fn section(
     workspace: &Workspace,
     enforced: bool,
     scope: &Scope,
     progress: Progress,
-    read: &(dyn Fn(&str, Edition) -> Result<Scan, Failure> + Sync),
+    read: &(dyn Fn(&str, Edition, bool) -> Result<Scan, Failure> + Sync),
 ) -> Result<Checked<Report<Summary, Finding>>, CliError> {
     let settings: Settings = config::section(workspace, "files")?;
     let _phase = progress.phase("Walking the module trees");
@@ -276,7 +277,7 @@ fn reach(
     root: &Path,
     workspace: &Workspace,
     packages: &Packages<'_>,
-    read: &(dyn Fn(&str, Edition) -> Result<Scan, Failure> + Sync),
+    read: &(dyn Fn(&str, Edition, bool) -> Result<Scan, Failure> + Sync),
 ) -> Reached {
     let roots = member_roots(workspace.members.iter());
     let mut skipped = BTreeMap::new();
@@ -372,7 +373,7 @@ fn skip_shared_packages(
     skipped: &mut BTreeMap<String, String>,
     undecided: &BTreeMap<String, String>,
     defined: &DefinedModules,
-    read: &(dyn Fn(&str, Edition) -> Result<Scan, Failure> + Sync),
+    read: &(dyn Fn(&str, Edition, bool) -> Result<Scan, Failure> + Sync),
 ) {
     for member in &workspace.members {
         if skipped.contains_key(&member.name) {
@@ -417,10 +418,10 @@ fn walk_once(
     root: &Path,
     roots: &[TargetRoot],
     defined: &DefinedModules,
-    read: &(dyn Fn(&str, Edition) -> Result<Scan, Failure> + Sync),
+    read: &(dyn Fn(&str, Edition, bool) -> Result<Scan, Failure> + Sync),
 ) -> Walk<(String, Edition, Scan)> {
     walk(root, roots, |visit| {
-        let found = read(&visit.path, visit.edition).map_err(format_failure)?;
+        let found = read(&visit.path, visit.edition, false).map_err(format_failure)?;
         // Put speculative macro declarations first because `walk` pops from
         // the end, so real `mod` items visit files before a `#[path]` guess.
         let mut modules = Vec::new();
@@ -442,7 +443,7 @@ fn walk_once(
 fn walk_modules(
     root: &Path,
     roots: &[TargetRoot],
-    read: &(dyn Fn(&str, Edition) -> Result<Scan, Failure> + Sync),
+    read: &(dyn Fn(&str, Edition, bool) -> Result<Scan, Failure> + Sync),
 ) -> (
     Vec<(String, Edition, Scan)>,
     Vec<SkippedFile>,
@@ -479,7 +480,7 @@ fn walk_modules(
 fn doc_files(
     root: &Path,
     walked: &[(String, Edition, Scan)],
-    read: &(dyn Fn(&str, Edition) -> Result<Scan, Failure> + Sync),
+    read: &(dyn Fn(&str, Edition, bool) -> Result<Scan, Failure> + Sync),
 ) -> BTreeSet<String> {
     let mut queue: Vec<(String, Edition)> = walked
         .iter()
@@ -497,7 +498,7 @@ fn doc_files(
             continue;
         }
         if is_rust_file(&path)
-            && let Ok(inner) = read(&path, edition)
+            && let Ok(inner) = read(&path, edition, false)
         {
             for next in inner.includes.into_iter().chain(inner.doc_includes) {
                 if root.join(&next).is_file() {
@@ -523,12 +524,12 @@ pub fn skips_the_parse(source: &str, generated: bool) -> bool {
 fn included_reach(
     path: &str,
     edition: Edition,
-    read: &(dyn Fn(&str, Edition) -> Result<Scan, Failure> + Sync),
+    read: &(dyn Fn(&str, Edition, bool) -> Result<Scan, Failure> + Sync),
 ) -> Option<&'static str> {
     if !is_rust_file(path) {
         return None;
     }
-    match read(path, edition) {
+    match read(path, edition, true) {
         Ok(found)
             if found.modules.is_empty()
                 && found.module_folders.is_empty()

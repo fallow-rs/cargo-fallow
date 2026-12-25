@@ -28,6 +28,7 @@ pub struct Session<'r> {
     progress: Progress,
     files: &'r SourceSet<FileData>,
     release_first: bool,
+    release_consumer: bool,
     graph: OnceLock<Graph>,
 }
 
@@ -54,6 +55,7 @@ impl<'r> Session<'r> {
             progress,
             files,
             release_first: true,
+            release_consumer: true,
             graph: OnceLock::new(),
         }
     }
@@ -62,6 +64,13 @@ impl<'r> Session<'r> {
     /// parse stage. Set to `false` when a consumer graph follows in the same run.
     pub const fn release_facts_on_first_graph(mut self, release: bool) -> Self {
         self.release_first = release;
+        self
+    }
+
+    /// Controls whether [`Self::visibility_graph`] releases cached graph facts.
+    /// Set to `false` when [`Self::graph`] still runs afterwards.
+    pub const fn release_facts_on_consumer_graph(mut self, release: bool) -> Self {
+        self.release_consumer = release;
         self
     }
 
@@ -114,7 +123,11 @@ impl<'r> Session<'r> {
             &extended.workspace,
             &self.production(),
             &|path, edition| graph_file(root, self.files, path, edition),
-            &|| release_facts(self.files),
+            &|| {
+                if self.release_consumer {
+                    release_facts(self.files);
+                }
+            },
         );
         Ok(VisibilityGraph {
             graph: Cow::Owned(module_graph),
@@ -164,8 +177,9 @@ fn graph_file(
             if data.outcome != ParseOutcome::Parsed {
                 return Err(Failure::Parse(data.outcome));
             }
-            // Cached facts were released after `parse_all`; re-extract on demand
-            // for `include!` files read during graph assembly.
+            // Cached facts were released; re-extract on demand for any later
+            // graph read.
+            crate::work::count(crate::work::Work::FilesRead);
             let source = fs::read_to_string(root.join(path))
                 .map_err(|err| Failure::Read(err.to_string()))?;
             let facts = graph::extract::extract(&source, edition).map_err(Failure::Parse)?;

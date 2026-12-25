@@ -10,12 +10,13 @@ fallow also has an `agent` mode that scans local editor instruction files from
 a session start hook. This repository has no such hook, so only the
 `committed` mode stays. The flag stays the same as in fallow.
 
-Exit code: 0 when the scan finds no hit, 1 on a hit, 2 on a usage error.
+Exit code: 0 when the scan finds no hit, 1 on a hit, 2 on a usage or read error.
 The scanner uses only the Python standard library.
 """
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -89,12 +90,17 @@ def codepoint_hits(text: str) -> list[tuple[int, int, str]]:
     return hits
 
 
-def read_text(path: Path) -> str | None:
-    """Return the UTF-8 text of `path`, or None for a binary or unreadable file."""
-    try:
-        data = path.read_bytes()
-    except (OSError, ValueError):
-        return None
+class GitReadError(RuntimeError):
+    """Raised when git cannot read a staged blob."""
+
+
+def display_path(rel: str) -> str:
+    """Return a printable UTF-8 path string without raising on surrogate escapes."""
+    return os.fsencode(rel).decode("utf-8", errors="replace")
+
+
+def decode_text(data: bytes) -> str | None:
+    """Return UTF-8 text from `data`, or None for binary or non-UTF-8 bytes."""
     if b"\x00" in data[:4096]:
         return None
     try:
@@ -103,34 +109,102 @@ def read_text(path: Path) -> str | None:
         return None
 
 
-def git_lines(args: list[str]) -> list[Path]:
-    """Run git in the repository root and return each output line as a path."""
+def read_text(path: Path) -> str | None:
+    """Return the UTF-8 text of `path`, or None for a binary or unreadable file."""
+    try:
+        data = path.read_bytes()
+    except (OSError, ValueError):
+        return None
+    return decode_text(data)
+
+
+def read_staged_blob(oid: str, rel: str) -> str | None:
+    """Return the UTF-8 text of staged blob `oid`, or None for binary or non-UTF-8 bytes."""
+    proc = subprocess.run(
+        ["git", "cat-file", "blob", oid],
+        cwd=REPO_ROOT,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise GitReadError(f"error: {display_path(rel)}: failed to read staged blob: {detail}")
+    return decode_text(proc.stdout)
+
+
+def staged_surface() -> list[tuple[str, str]]:
+    """Return (rel_path, blob_oid) pairs for staged text blobs."""
     out = subprocess.run(
-        ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=True
+        [
+            "git",
+            "diff",
+            "--cached",
+            "--raw",
+            "-z",
+            "--no-abbrev",
+            "--no-renames",
+            "--diff-filter=ACMRT",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=True,
     ).stdout
-    return [REPO_ROOT / line for line in out.splitlines() if line]
+    fields = out.split(b"\0")
+    entries: list[tuple[str, str]] = []
+    index = 0
+    while index < len(fields) and fields[index]:
+        header = fields[index].decode("ascii").lstrip(":")
+        parts = header.split()
+        if len(parts) < 5:
+            break
+        _, new_mode, _, new_oid, status = parts[:5]
+        if status.startswith(("R", "C")):
+            rel = os.fsdecode(fields[index + 2])
+            index += 3
+        else:
+            rel = os.fsdecode(fields[index + 1])
+            index += 2
+        if new_mode == "160000":
+            continue
+        if Path(rel).suffix in COMMITTED_EXTS:
+            entries.append((rel, new_oid))
+    return entries
 
 
-def committed_surface(staged_only: bool) -> list[Path]:
-    """Return the tracked or staged text files that the scanner reads."""
-    if staged_only:
-        files = git_lines(["diff", "--cached", "--name-only", "--diff-filter=ACMR"])
-    else:
-        files = git_lines(["ls-files"])
-    return [p for p in files if p.suffix in COMMITTED_EXTS and p.is_file()]
+def tracked_surface() -> list[str]:
+    """Return the repository-relative paths of tracked text files."""
+    out = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=True,
+    ).stdout
+    paths = [os.fsdecode(entry) for entry in out.split(b"\0") if entry]
+    return [
+        rel
+        for rel in paths
+        if Path(rel).suffix in COMMITTED_EXTS and (REPO_ROOT / rel).is_file()
+    ]
 
 
 def scan_committed(staged_only: bool) -> int:
     """Print each hit and return the exit code."""
     errors = 0
-    for path in committed_surface(staged_only):
-        text = read_text(path)
+    try:
+        items = (
+            [(rel, read_staged_blob(oid, rel)) for rel, oid in staged_surface()]
+            if staged_only
+            else [(rel, read_text(REPO_ROOT / rel)) for rel in tracked_surface()]
+        )
+    except GitReadError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    for rel, text in items:
         if text is None:
             continue
+        shown = display_path(rel)
         for line, col, label in codepoint_hits(text):
             errors += 1
-            rel = path.relative_to(REPO_ROOT).as_posix()
-            print(f"error: {rel}:{line}:{col}: hidden code point ({label})", file=sys.stderr)
+            print(f"error: {shown}:{line}:{col}: hidden code point ({label})", file=sys.stderr)
     if errors:
         print(
             f"\n{errors} hidden code point(s) found. Remove them from the source.\n"

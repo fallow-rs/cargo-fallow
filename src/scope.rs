@@ -390,7 +390,19 @@ impl Scope {
     /// kind.
     #[must_use]
     pub fn with_visibility_kinds(mut self, kinds: &[crate::visibility::FindingKind]) -> Self {
-        self.visibility_kinds = kinds.iter().map(|kind| kind.label()).collect();
+        use crate::visibility::FindingKind;
+        let all = [
+            FindingKind::DeadPublic,
+            FindingKind::UnnecessaryPublic,
+            FindingKind::UnnecessaryRestricted,
+        ]
+        .iter()
+        .all(|kind| kinds.contains(kind));
+        self.visibility_kinds = if all {
+            Vec::new()
+        } else {
+            kinds.iter().map(|kind| kind.label()).collect()
+        };
         self
     }
 

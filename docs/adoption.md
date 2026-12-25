@@ -277,8 +277,10 @@ A run does not report a comment as stale in these cases:
 - The run has a flag that limits the findings. These are the same flags as
   for stale baseline entries.
 - The comment names a rule that the run does not look for:
-  - A `visibility` comment or a kind outside `--kind` or
-    `[workspace.metadata.fallow.visibility].kinds`.
+  - A `visibility` comment when `--kind` or
+    `[workspace.metadata.fallow.visibility].kinds` leaves out a kind.
+  - A comment for a kind that `--kind` or
+    `[workspace.metadata.fallow.visibility].kinds` leaves out.
   - A `size` comment.
   - A `complexity-crap` comment in a run without `--coverage`.
 - The comment is in a package that `deps` or `files` skipped, and the comment

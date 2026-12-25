@@ -305,8 +305,10 @@ fn c() {}
 fn d() {}
 // fallow-ignore-next-line complexity-crap
 fn e() {}
-// fallow-ignore-next-line complexity
+// fallow-ignore-next-line complexity, complexity-crap
 fn f() {}
+// fallow-ignore-next-line complexity
+fn g() {}
 ";
     let dir = workspace(
         "\n[workspace.metadata.fallow.visibility]\nkinds = [\"dead-public\"]\n",
@@ -332,7 +334,15 @@ fn f() {}
     assert_eq!(check_lines, [8], "{check_vis}");
 
     let (complexity, _) = run(&dir, &["complexity"]);
-    assert_eq!(stale_lines(&complexity), [12], "{complexity}");
+    assert_eq!(stale_lines(&complexity), [14], "{complexity}");
+
+    // Listing every visibility kind still judges the check-level `visibility` comment.
+    let all_kinds = workspace(
+        "\n[workspace.metadata.fallow.visibility]\nkinds = [\"dead-public\", \"unnecessary-public\", \"unnecessary-restricted-visibility\"]\n",
+        &[("core/src/lib.rs", core)],
+    );
+    let (vis_all, _) = run(&all_kinds, &["visibility"]);
+    assert_eq!(stale_lines(&vis_all), [2, 4, 6, 8], "{vis_all}");
 }
 
 #[test]

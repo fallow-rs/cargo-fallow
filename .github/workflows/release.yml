@@ -238,6 +238,53 @@ jobs:
           cat "${archive}.sha256"
           echo "archive=${archive}" >> "$GITHUB_OUTPUT"
 
+      # The next jobs attest, sign and publish the archive, so this step runs
+      # the binary from the archive. A binary that does not start, or that
+      # reports another version, stops the job before the upload. The step
+      # reads the version from Cargo.toml, because a dry run can have another
+      # version as its input. The x86_64 macOS leg runs on an arm64 runner and
+      # needs Rosetta. Without Rosetta, a release stops.
+      - name: Run the packed binary
+        shell: bash
+        env:
+          ARCHIVE: ${{ steps.archive.outputs.archive }}
+          PUBLISH_MODE: ${{ needs.plan.outputs.publish }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          unpacked="${RUNNER_TEMP}/smoke"
+          mkdir -p "$unpacked"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            7z x "-o${unpacked}" "dist/${ARCHIVE}" > /dev/null
+            binary="${unpacked}/${ARCHIVE%.zip}/cargo-fallow.exe"
+          else
+            tar -C "$unpacked" -xzf "dist/${ARCHIVE}"
+            binary="${unpacked}/${ARCHIVE%.tar.gz}/cargo-fallow"
+          fi
+          if [ "${TARGET}" = "x86_64-apple-darwin" ] && [ "$(uname -m)" = "arm64" ] \
+            && ! arch -x86_64 /usr/bin/true 2> /dev/null; then
+            sudo softwareupdate --install-rosetta --agree-to-license || true
+            if ! arch -x86_64 /usr/bin/true 2> /dev/null; then
+              if [ "$PUBLISH_MODE" = "true" ]; then
+                echo "::error::This runner cannot run the binary of ${TARGET}, so the release stops."
+                exit 1
+              fi
+              echo "::notice::This runner cannot run the binary of ${TARGET}. The step did not run it."
+              exit 0
+            fi
+          fi
+          version="$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)"
+          reported="$("$binary" --version | tr -d '\r')"
+          if [ "$reported" != "cargo-fallow ${version}" ]; then
+            echo "::error::The binary reports '${reported}', not 'cargo-fallow ${version}'."
+            exit 1
+          fi
+          "$binary" fallow check --quiet --offline --format json \
+            --manifest-path tests/fixtures/ws-ok/Cargo.toml > "${RUNNER_TEMP}/smoke.json"
+          grep -q '"kind": "check"' "${RUNNER_TEMP}/smoke.json"
+          grep -q "\"version\": \"${version}\"" "${RUNNER_TEMP}/smoke.json"
+          echo "The binary runs: ${reported}"
+
       - name: Upload the archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

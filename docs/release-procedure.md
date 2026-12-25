@@ -49,7 +49,9 @@ The jobs run in this order:
    `x86_64-apple-darwin`, `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`.
    The two musl legs install `musl-tools`, because the musl binaries compile
    the C code of the mimalloc allocator. The job writes a `.sha256` file for
-   each archive.
+   each archive. Each leg then runs the binary from its archive: `--version`
+   must give the version of `Cargo.toml`, and `check` must give a report for
+   a fixture workspace.
 3. `attest` writes a build provenance attestation for each archive.
 4. `sign` uses the `ED25519_BINARY_SIGNING_PRIVATE_KEY` secret to write an
    Ed25519 signature `<archive>.sig` for each archive. Then the job verifies

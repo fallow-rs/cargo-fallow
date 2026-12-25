@@ -342,3 +342,15 @@ test("a release signs each archive and checks the signature with the action key"
   assert.doesNotMatch(sign, /CARGO_FALLOW_SIGNING_PUBLIC_KEY/u);
   assert.doesNotMatch(RELEASE.replace(job("sign"), ""), /ED25519_BINARY_SIGNING_PRIVATE_KEY/u);
 });
+
+test("each build runs the packed binary before the upload", () => {
+  const build = job("build");
+  const smoke = build.indexOf("      - name: Run the packed binary");
+  assert.notEqual(smoke, -1, "the build job runs the packed binary");
+  assert.ok(build.indexOf("      - name: Package the binary and its checksum") < smoke);
+  assert.ok(smoke < build.indexOf("      - name: Upload the archive"));
+  const step = build.slice(smoke, build.indexOf("      - name: Upload the archive"));
+  assert.match(step, /ARCHIVE: \$\{\{ steps\.archive\.outputs\.archive \}\}/u);
+  assert.match(step, /"\$binary" --version/u);
+  assert.match(step, /"\$binary" fallow check --quiet --offline --format json/u);
+});

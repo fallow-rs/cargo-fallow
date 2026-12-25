@@ -53,6 +53,29 @@ pub struct VisibilityOptions {
     pub trace: Option<String>,
 }
 
+impl VisibilityOptions {
+    /// The options of a run with no `visibility` flag: only the table sets a
+    /// value.
+    pub fn table_only() -> Self {
+        Self {
+            manifest_path: None,
+            format: Format::Human,
+            quiet: false,
+            production: Vec::new(),
+            exclude: Vec::new(),
+            public: None,
+            uniform_fields: false,
+            consumers: None,
+            kinds: Vec::new(),
+            fail_on_issues: false,
+            scope: crate::scope::ScopeArgs::default(),
+            precise: None,
+            cargo_flags: Vec::new(),
+            trace: None,
+        }
+    }
+}
+
 /// The result of argument parsing.
 #[derive(Debug)]
 pub enum Parsed {

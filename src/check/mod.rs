@@ -28,6 +28,7 @@ use crate::health::{
 use crate::part::{Body, Part};
 use crate::render::{self, Progress};
 use crate::runner::CheckName;
+use crate::runner::session::Session;
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
 use crate::structure::complexity::Function;
@@ -528,20 +529,9 @@ fn join<T>(
 /// configuration table can set.
 fn visibility_flags(options: &Options, enforced: bool) -> VisibilityOptions {
     VisibilityOptions {
-        manifest_path: options.manifest_path.clone(),
-        format: options.format,
-        quiet: options.quiet,
-        production: Vec::new(),
-        exclude: Vec::new(),
-        public: None,
-        uniform_fields: false,
-        consumers: None,
-        kinds: Vec::new(),
-        fail_on_issues: enforced,
-        scope: crate::scope::ScopeArgs::default(),
-        precise: None,
         cargo_flags: options.cargo_flags.clone(),
-        trace: None,
+        fail_on_issues: enforced,
+        ..VisibilityOptions::table_only()
     }
 }
 
@@ -575,48 +565,38 @@ struct GraphInputs<'a> {
     progress: Progress,
 }
 
-/// Builds the module graph once and runs `deps`, `visibility` and `files` on
-/// its parse. With `share_graph`, it also runs the boundary rules on the
-/// module graph.
+/// Runs `deps`, `visibility` and `files` on the graphs of one session. With
+/// `share_graph`, it also runs the boundary rules on the module graph.
 fn graph_checks(inputs: &GraphInputs<'_>) -> Result<GraphPart, CliError> {
     let GraphInputs {
         workspace,
-        visibility: visibility_options,
         enforced,
         scope,
         progress,
         ..
     } = *inputs;
-    let phase = progress.phase("Building the module graph");
-    // Only the visibility check reads the production selection.
-    let production = graph::Production {
-        bins: visibility_options.map_or_default(|options| options.production.clone()),
-    };
-    let (module_graph, scans) = if inputs.files {
-        let (module_graph, scans) = graph::build_with_scans(workspace, &production);
-        (module_graph, Some(scans))
-    } else {
-        (graph::build(workspace, &production), None)
-    };
-    drop(phase);
+    let no_flags = VisibilityOptions::table_only();
+    let session = Session::new(workspace, inputs.visibility.unwrap_or(&no_flags), progress);
+    let scans = inputs.files.then(|| session.graph_with_scans());
     thread::scope(|threads| {
         let files_thread = scans.map(|scans| {
             threads.spawn(|| files::section(workspace, enforced, scope, progress, Some(scans)))
         });
-        let mut part = graph_sections(inputs, &module_graph)?;
+        let mut part = graph_sections(inputs, &session)?;
         // The boundary rules run after `visibility`, so their memory does not
         // add to its peak.
         part.boundary_rules = inputs.share_graph.then(|| {
             let settings = boundaries::settings(workspace)?;
-            boundaries::graph_rules(workspace, &settings, &module_graph, progress)
+            boundaries::graph_rules(workspace, &settings, session.graph(), progress)
         });
         part.files = join(files_thread).transpose();
         Ok(part)
     })
 }
 
-/// The `deps` and `visibility` sections on the module graph.
-fn graph_sections(inputs: &GraphInputs<'_>, module_graph: &Graph) -> Result<GraphPart, CliError> {
+/// The `deps` and `visibility` sections on the graphs of `session`. Each
+/// graph is ready before the phase of its check starts.
+fn graph_sections(inputs: &GraphInputs<'_>, session: &Session<'_>) -> Result<GraphPart, CliError> {
     let GraphInputs {
         workspace,
         metadata,
@@ -629,6 +609,7 @@ fn graph_sections(inputs: &GraphInputs<'_>, module_graph: &Graph) -> Result<Grap
     } = *inputs;
     let mut part = GraphPart::default();
     if let Some(metadata) = metadata {
+        let module_graph = session.graph();
         let _phase = progress.phase("Checking the dependencies");
         let none = deps::drift::Drift::default();
         let drift = drift.unwrap_or(&none);
@@ -645,17 +626,8 @@ fn graph_sections(inputs: &GraphInputs<'_>, module_graph: &Graph) -> Result<Grap
         part.deps = Some(deps::section(report));
     }
     if let Some(options) = visibility_options {
-        // The code of a consumer workspace counts as a use, so the check
-        // reads a graph with its crates.
-        let own = visibility::consumers::extend(workspace, options)?.map(|extended| {
-            let production = graph::Production {
-                bins: options.production.clone(),
-            };
-            let _phase = progress.phase("Building the module graph with the consumers");
-            graph::build(&extended.workspace, &production)
-        });
+        let module_graph = &*session.visibility_graph()?.graph;
         let _phase = progress.phase("Checking the visibility");
-        let module_graph = own.as_ref().unwrap_or(module_graph);
         let report = visibility::fast_report(module_graph, options, workspace, scope);
         part.public_items = Some(public_items(module_graph, options));
         part.dead_public = Some(report.summary.dead_public);

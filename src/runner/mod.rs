@@ -1,6 +1,9 @@
 //! The runner of the static checks.
 //!
-//! [`CheckName`] names each check that a run can have.
+//! [`CheckName`] names each check that a run can have. A [`session::Session`]
+//! holds the module graphs that one thread of a run reads.
+
+pub mod session;
 
 use clap::ValueEnum;
 use serde::Serialize;

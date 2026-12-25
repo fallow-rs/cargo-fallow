@@ -167,27 +167,14 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
     let options = &visibility::config::resolve(&workspace, options)?;
     let scope =
         scope::Scope::load(&workspace, &options.scope)?.with_visibility_kinds(&options.kinds);
-    let production = graph::Production {
-        bins: options.production.clone(),
-    };
-    // The code of a consumer workspace counts as a use.
-    let extended = visibility::consumers::extend(&workspace, options)?;
-    let graph_workspace = extended
-        .as_ref()
-        .map_or(&workspace, |extended| &extended.workspace);
-    let phase = progress.phase(if extended.is_some() {
-        "Building the module graph with the consumers"
-    } else {
-        "Building the module graph"
-    });
-    let module_graph = graph::build(graph_workspace, &production);
-    drop(phase);
+    let session = runner::session::Session::new(&workspace, options, progress);
+    let module_graph = &*session.visibility_graph()?.graph;
     if let Some(target) = &options.trace {
         progress.step("Tracing the item");
         let check_options =
             visibility::check_options(options, workspace.root.as_std_path().to_path_buf());
         let traced =
-            visibility::trace::trace(&module_graph, &check_options, &options.kinds, target)?;
+            visibility::trace::trace(module_graph, &check_options, &options.kinds, target)?;
         return crate::trace::write(options.format, &traced.human(), &traced);
     }
     let phase = progress.phase("Checking the visibility");
@@ -196,14 +183,14 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
         fast_options.fail_on_issues = scope.enforces(options.fail_on_issues);
         let single = crate::part::Single::new(
             &scope,
-            visibility::fast_report(&module_graph, &fast_options, &workspace, &scope).checked(),
+            visibility::fast_report(module_graph, &fast_options, &workspace, &scope).checked(),
         )?;
         drop(phase);
         return render::single::write(&single, options.format);
     };
     let check_options =
         visibility::check_options(options, workspace.root.clone().into_std_path_buf());
-    let mut analysis = visibility::analyze(&module_graph, &check_options);
+    let mut analysis = visibility::analyze(module_graph, &check_options);
     drop(phase);
     progress.step("Deciding the undecided candidates with rust-analyzer");
     let run = visibility::precise::Run {
@@ -212,9 +199,9 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
         target_dir: workspace.target_dir.as_std_path(),
         limits,
     };
-    let summary = visibility::precise::decide(&module_graph, &mut analysis, &run)?;
-    visibility::refine(&module_graph, &check_options, &mut analysis);
-    visibility::skip_generated(&module_graph, &mut analysis);
+    let summary = visibility::precise::decide(module_graph, &mut analysis, &run)?;
+    visibility::refine(module_graph, &check_options, &mut analysis);
+    visibility::skip_generated(module_graph, &mut analysis);
     // A gate must not pass on a part of the decisions.
     if options.fail_on_issues && summary.incomplete() {
         return Err(error::CliError::new(
@@ -234,9 +221,9 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
     }
     let precise = Some(summary);
     analysis.retain_kinds(&options.kinds);
-    analysis.retain_scope(&module_graph, &scope);
+    analysis.retain_scope(module_graph, &scope);
     let mut report = visibility::report::VisibilityReport::new(visibility::report::Inputs {
-        graph: &module_graph,
+        graph: module_graph,
         analysis: &analysis,
         precise,
         enforced: scope.enforces(options.fail_on_issues),

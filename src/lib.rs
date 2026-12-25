@@ -159,8 +159,9 @@ fn run_single(spec: &RunSpec, format: Format) -> Result<u8, CliError> {
 /// Runs one structure subcommand and writes its report.
 fn run_structure(command: &structure::Command) -> Result<u8, CliError> {
     use structure::Command;
+    let format = command.format();
     let single = match command {
-        Command::Boundaries(args) => structure::boundaries::run(args),
+        Command::Boundaries(args) => return run_single(&RunSpec::boundaries(args), format),
         Command::Size(args) => structure::size::run(args),
         Command::Complexity(args) => structure::complexity::run(args),
         Command::Dupes(args) => match &args.trace {
@@ -169,7 +170,7 @@ fn run_structure(command: &structure::Command) -> Result<u8, CliError> {
         },
         Command::Api(args) => api::run(args),
     }?;
-    render::single::write(&single, command.format())
+    render::single::write(&single, format)
 }
 
 /// Runs the `visibility` command.

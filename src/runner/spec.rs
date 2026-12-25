@@ -7,6 +7,7 @@ use crate::files::FilesArgs;
 use crate::gates::RustGateName;
 use crate::runner::CheckName;
 use crate::scope::ScopeArgs;
+use crate::structure::BoundariesArgs;
 use crate::structure::crap::CoverageArgs;
 
 /// What one static command wants from the runner. Each intended difference
@@ -67,6 +68,18 @@ impl RunSpec {
             scope: args.common.scope.clone(),
             enforced: gates([(args.fail_on_issues, RustGateName::UnusedFiles)]),
             ..Self::new("files", vec![CheckName::Files])
+        }
+    }
+
+    /// The run of `boundaries`.
+    pub fn boundaries(args: &BoundariesArgs) -> Self {
+        Self {
+            manifest_path: args.common.manifest_path.clone(),
+            cargo_flags: args.common.cargo.flags(),
+            quiet: args.common.quiet,
+            scope: args.common.scope.clone(),
+            enforced: gates([(args.fail_on_violations, RustGateName::BoundaryViolations)]),
+            ..Self::new("boundaries", vec![CheckName::Boundaries])
         }
     }
 }

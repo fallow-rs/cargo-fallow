@@ -63,14 +63,14 @@ pub struct CommonArgs {
 #[derive(Debug, Clone, Args)]
 pub struct BoundariesArgs {
     #[command(flatten)]
-    common: CommonArgs,
+    pub common: CommonArgs,
     /// Exit 1 when a rule finds a violation.
     #[arg(
         long,
         visible_alias = "fail-on-issues",
         overrides_with = "fail_on_violations"
     )]
-    fail_on_violations: bool,
+    pub fail_on_violations: bool,
 }
 
 /// The flags of `size`.

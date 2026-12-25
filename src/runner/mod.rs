@@ -268,7 +268,8 @@ fn boundary_thread(run: &ResolvedRun<'_>, share_graph: bool) -> Result<Boundarie
         Ok(Boundaries::Text(Box::new(settings), text))
     } else {
         let enforced = run.enforces(RustGateName::BoundaryViolations);
-        boundaries::section(workspace, enforced, scope, *progress)
+        let session = run.session();
+        boundaries::section(workspace, enforced, scope, *progress, &|| session.graph())
             .map(|section| Boundaries::Done(Box::new(section)))
     }
 }

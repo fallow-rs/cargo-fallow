@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use crate::diff::{git, is_shallow, run_git};
+use crate::diff::{BatchBlob, cat_file_blobs, git, is_shallow, run_git};
 use crate::error::{CliError, ErrorCode};
 
 /// One changed file.
@@ -150,11 +150,43 @@ pub fn staged(root: &Path) -> Result<Changes, CliError> {
     })
 }
 
+/// Reads the text of each blob in `specs` using one `git cat-file --batch`
+/// process. A spec that contains a line break falls back to [`blob`]. A spec
+/// reported as missing is verified through [`blob`] so a corrupt or missing
+/// object fails instead of looking absent. Non-blob objects return `None`.
+/// Invalid UTF-8 bytes become replacement characters.
+pub fn blobs(root: &Path, specs: &[&str]) -> Result<Vec<Option<String>>, CliError> {
+    if specs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut batch_indices = Vec::with_capacity(specs.len());
+    let mut batch_specs = Vec::with_capacity(specs.len());
+    let mut results: Vec<Option<String>> = vec![None; specs.len()];
+    for (index, &spec) in specs.iter().enumerate() {
+        if spec.bytes().any(|byte| matches!(byte, b'\n' | b'\r')) {
+            results[index] = blob(root, spec)?;
+        } else {
+            batch_indices.push(index);
+            batch_specs.push(spec);
+        }
+    }
+    let batch = cat_file_blobs(root, &batch_specs)
+        .map_err(|detail| cannot_read("the changed blobs", &detail))?;
+    for ((index, spec), entry) in batch_indices.into_iter().zip(batch_specs).zip(batch) {
+        results[index] = match entry {
+            BatchBlob::Blob(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            BatchBlob::NonBlob => None,
+            BatchBlob::Missing => blob(root, spec)?,
+        };
+    }
+    Ok(results)
+}
+
 /// The text of a blob, or `None` when the blob does not exist: the file is
 /// new, or the old version did not have it. A byte that is not valid UTF-8
 /// becomes a replacement character, so the line count stays the same. A git
 /// failure is an error.
-pub fn blob(root: &Path, spec: &str) -> Result<Option<String>, CliError> {
+fn blob(root: &Path, spec: &str) -> Result<Option<String>, CliError> {
     let Some(object) = object_id(root, spec)? else {
         return Ok(None);
     };

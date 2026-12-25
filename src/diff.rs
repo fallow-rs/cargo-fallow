@@ -6,6 +6,7 @@
 //! clean result.
 
 use std::collections::BTreeSet;
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -57,6 +58,193 @@ pub fn run_git(root: &Path, args: &[&str]) -> Result<Output, String> {
         .stdin(Stdio::null())
         .output()
         .map_err(|err| format!("git does not run: {err}"))
+}
+
+/// Outcome of one object lookup in [`cat_file_blobs`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BatchBlob {
+    /// The spec resolved to a blob with these bytes.
+    Blob(Vec<u8>),
+    /// Git reported the spec as `missing`, `ambiguous`, or `excluded`.
+    Missing,
+    /// The spec resolved to a non-blob object such as a tree, commit, or tag.
+    NonBlob,
+}
+
+/// Reads blobs for `specs` in one `git cat-file --batch` process.
+///
+/// Each spec must be a single line without `\n` or `\r`. Returns one
+/// [`BatchBlob`] per spec in the same order.
+pub fn cat_file_blobs(root: &Path, specs: &[&str]) -> Result<Vec<BatchBlob>, String> {
+    if specs.is_empty() {
+        return Ok(Vec::new());
+    }
+    if specs
+        .iter()
+        .any(|spec| spec.bytes().any(|byte| matches!(byte, b'\n' | b'\r')))
+    {
+        return Err("git cat-file spec contains a line break".to_owned());
+    }
+    let mut child = git_command(root)
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| format!("git does not run: {err}"))?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "git cat-file has no stdin pipe".to_owned())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "git cat-file has no stdout pipe".to_owned())?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "git cat-file has no stderr pipe".to_owned())?;
+
+    let (read_result, write_result, stderr_bytes) = std::thread::scope(|scope| {
+        let writer = scope.spawn(move || write_batch_specs(stdin, specs));
+        let err_reader = scope.spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stderr.read_to_end(&mut bytes);
+            bytes
+        });
+        let mut reader = BufReader::new(stdout);
+        let read_result = read_batch_blobs(&mut reader, specs);
+        drop(reader);
+        if read_result.is_err() {
+            let _ = child.kill();
+        }
+        let write_result = writer
+            .join()
+            .unwrap_or_else(|_| Err(io::Error::other("git cat-file writer panicked")));
+        let stderr_bytes = err_reader.join().unwrap_or_default();
+        (read_result, write_result, stderr_bytes)
+    });
+
+    let status = child
+        .wait()
+        .map_err(|err| format!("git cat-file wait failed: {err}"))?;
+    let stderr_text = String::from_utf8_lossy(&stderr_bytes);
+
+    match read_result {
+        Err(detail) => {
+            if stderr_text.trim().is_empty() {
+                Err(detail)
+            } else {
+                Err(stderr_text.into_owned())
+            }
+        }
+        Ok(_) if !status.success() => {
+            if stderr_text.trim().is_empty() {
+                Err(format!("git cat-file exited with {status}"))
+            } else {
+                Err(stderr_text.into_owned())
+            }
+        }
+        Ok(blobs) => {
+            write_result.map_err(|err| format!("cannot write to git cat-file: {err}"))?;
+            Ok(blobs)
+        }
+    }
+}
+
+fn write_batch_specs(stdin: std::process::ChildStdin, specs: &[&str]) -> io::Result<()> {
+    let mut writer = BufWriter::new(stdin);
+    for spec in specs {
+        writer.write_all(spec.as_bytes())?;
+        writer.write_all(b"\n")?;
+    }
+    writer.flush()
+}
+
+fn read_batch_blobs(reader: &mut impl BufRead, specs: &[&str]) -> Result<Vec<BatchBlob>, String> {
+    let mut results = Vec::with_capacity(specs.len());
+    let mut header = Vec::new();
+    for &spec in specs {
+        header.clear();
+        let read = reader
+            .read_until(b'\n', &mut header)
+            .map_err(|err| format!("`{spec}`: cannot read git cat-file header: {err}"))?;
+        if read == 0 {
+            return Err(format!("`{spec}`: unexpected end of git cat-file output"));
+        }
+        let line = header.strip_suffix(b"\n").unwrap_or(&header);
+        if is_missing_batch_line(line, spec) {
+            results.push(BatchBlob::Missing);
+            continue;
+        }
+        let (is_blob, size) = parse_batch_header(line).map_err(|err| format!("`{spec}`: {err}"))?;
+        if is_blob {
+            let mut content = Vec::new();
+            let copied = reader
+                .by_ref()
+                .take(size as u64)
+                .read_to_end(&mut content)
+                .map_err(|err| format!("`{spec}`: cannot read git cat-file blob: {err}"))?;
+            if copied != size {
+                return Err(format!("`{spec}`: truncated git cat-file blob"));
+            }
+            read_trailing_lf(reader).map_err(|err| format!("`{spec}`: {err}"))?;
+            results.push(BatchBlob::Blob(content));
+        } else {
+            let copied = io::copy(&mut reader.by_ref().take(size as u64), &mut io::sink())
+                .map_err(|err| format!("`{spec}`: cannot skip git cat-file object: {err}"))?;
+            if copied != size as u64 {
+                return Err(format!("`{spec}`: truncated git cat-file object"));
+            }
+            read_trailing_lf(reader).map_err(|err| format!("`{spec}`: {err}"))?;
+            results.push(BatchBlob::NonBlob);
+        }
+    }
+    Ok(results)
+}
+
+fn is_missing_batch_line(line: &[u8], spec: &str) -> bool {
+    line.strip_prefix(spec.as_bytes())
+        .is_some_and(|rest| matches!(rest, b" missing" | b" ambiguous" | b" excluded"))
+}
+
+fn parse_batch_header(line: &[u8]) -> Result<(bool, usize), String> {
+    let mut parts = line.split(|&byte| byte == b' ');
+    let (Some(oid), Some(kind), Some(size_bytes), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(format!(
+            "unexpected git cat-file header: {}",
+            String::from_utf8_lossy(line)
+        ));
+    };
+    if oid.is_empty() || !oid.iter().all(u8::is_ascii_hexdigit) || kind.is_empty() {
+        return Err(format!(
+            "unexpected git cat-file header: {}",
+            String::from_utf8_lossy(line)
+        ));
+    }
+    let size = std::str::from_utf8(size_bytes)
+        .ok()
+        .and_then(|text| text.parse::<usize>().ok())
+        .ok_or_else(|| {
+            format!(
+                "invalid git cat-file size: {}",
+                String::from_utf8_lossy(line)
+            )
+        })?;
+    Ok((kind == b"blob", size))
+}
+
+fn read_trailing_lf(reader: &mut impl BufRead) -> Result<(), String> {
+    let mut lf = [0u8; 1];
+    reader
+        .read_exact(&mut lf)
+        .map_err(|err| format!("missing git cat-file record separator: {err}"))?;
+    if lf != *b"\n" {
+        return Err("unexpected git cat-file record separator".to_owned());
+    }
+    Ok(())
 }
 
 /// Runs git in `root`. The error is the stderr text or the spawn error.
@@ -393,5 +581,56 @@ mod tests {
             blobs,
             Ok(vec![Some(b"hello".to_vec()), None, None, Some(Vec::new()),])
         );
+    }
+
+    #[test]
+    fn batch_reader_parses_blobs_missing_and_non_blobs() {
+        let mut stream = Vec::new();
+        stream
+            .extend_from_slice(b"0123456789abcdef0123456789abcdef01234567 blob 6\na\nb\xff\n\n\n");
+        stream.extend_from_slice(b"HEAD:./path with space.rs missing\n");
+        stream.extend_from_slice(b"HEAD:./ambig.rs ambiguous\n");
+        stream.extend_from_slice(b"HEAD:./excl.rs excluded\n");
+        stream.extend_from_slice(b"fedcba9876543210fedcba9876543210fedcba98 tree 5\n12345\n");
+        stream.extend_from_slice(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa blob 0\n\n");
+
+        let specs = [
+            "HEAD:./a.rs",
+            "HEAD:./path with space.rs",
+            "HEAD:./ambig.rs",
+            "HEAD:./excl.rs",
+            "HEAD:./src",
+            "HEAD:./empty.rs",
+        ];
+        let mut cursor = io::Cursor::new(stream);
+        let parsed = read_batch_blobs(&mut cursor, &specs);
+        assert_eq!(
+            parsed,
+            Ok(vec![
+                BatchBlob::Blob(b"a\nb\xff\n\n".to_vec()),
+                BatchBlob::Missing,
+                BatchBlob::Missing,
+                BatchBlob::Missing,
+                BatchBlob::NonBlob,
+                BatchBlob::Blob(Vec::new()),
+            ])
+        );
+    }
+
+    #[test]
+    fn batch_reader_rejects_truncated_and_invalid_streams() {
+        let mut truncated =
+            io::Cursor::new(b"0123456789abcdef0123456789abcdef01234567 blob 5\nabc");
+        assert!(read_batch_blobs(&mut truncated, &["HEAD:./a.rs"]).is_err());
+
+        let mut bad_header = io::Cursor::new(b"not-a-valid-header\n");
+        assert!(read_batch_blobs(&mut bad_header, &["HEAD:./a.rs"]).is_err());
+
+        let mut bad_sep = io::Cursor::new(b"0123456789abcdef0123456789abcdef01234567 blob 1\naX");
+        assert!(read_batch_blobs(&mut bad_sep, &["HEAD:./a.rs"]).is_err());
+
+        assert!(cat_file_blobs(Path::new("."), &["HEAD:./a\nb.rs"]).is_err());
+        assert!(cat_file_blobs(Path::new("."), &["HEAD:./a\rb.rs"]).is_err());
+        assert_eq!(cat_file_blobs(Path::new("."), &[]), Ok(Vec::new()));
     }
 }

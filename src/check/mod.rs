@@ -28,7 +28,7 @@ use crate::health::{
 };
 use crate::render::{self, Progress};
 use crate::scope::Scope;
-use crate::section::Section;
+use crate::section::{Facts, Section};
 use crate::structure::complexity::Function;
 use crate::structure::config::{self, matches_prefix};
 use crate::structure::source::{self, Loaded, Needs};
@@ -864,7 +864,7 @@ fn parse_section(workspace: &Workspace, enforced: bool) -> Section {
         ));
     }
     let gates = outcomes;
-    let findings = gates
+    let findings: Vec<Finding> = gates
         .get(&RustGateName::ParseError)
         .map_or_default(|outcome| {
             outcome
@@ -894,11 +894,13 @@ fn parse_section(workspace: &Workspace, enforced: bool) -> Section {
                 })
                 .collect()
         });
+    let facts = Facts::new("parse", findings.len());
     Section {
         human: render::parse_human(&gates),
         json: serde_json::Value::Null,
         sarif: render::parse_sarif(&gates),
         findings,
+        facts,
         gates,
     }
 }

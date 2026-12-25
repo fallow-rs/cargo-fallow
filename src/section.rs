@@ -19,6 +19,22 @@ use crate::gates::RustGateName;
 use crate::render;
 use crate::suppress::{STALE_RULE, Stale};
 
+/// The facts of a check that code outside the check reads.
+#[derive(Debug, Clone, Default)]
+pub struct Facts {
+    /// The `kind` of the JSON report. `parse` for the parse gate.
+    pub kind: &'static str,
+    /// The `total_issues` of the JSON report.
+    pub total_issues: usize,
+}
+
+impl Facts {
+    /// The facts that each check has.
+    pub const fn new(kind: &'static str, total_issues: usize) -> Self {
+        Self { kind, total_issues }
+    }
+}
+
 /// The output of one check.
 #[derive(Debug, Clone)]
 pub struct Section {
@@ -30,6 +46,8 @@ pub struct Section {
     pub sarif: Value,
     /// The findings in the shared shape.
     pub findings: Vec<Finding>,
+    /// The facts of the check.
+    pub facts: Facts,
     /// The gate outcomes of the check.
     pub gates: BTreeMap<RustGateName, GateOutcome>,
 }
@@ -54,8 +72,8 @@ impl Section {
             )),
             Format::GithubSummary => Ok(render::github::summary(
                 &render::github::Summary {
-                    kind: self.json["kind"].as_str().unwrap_or("check"),
-                    total_issues: self.findings_count(),
+                    kind: self.facts.kind,
+                    total_issues: self.facts.total_issues,
                     exit_code: self.exit_code(),
                     mutants_line: render::github::mutants_line(&self.json),
                     gates: &self.gates,
@@ -64,7 +82,7 @@ impl Section {
                 render::github::path_prefix(),
             )),
             Format::Markdown => {
-                let command = self.json["kind"].as_str().unwrap_or("check");
+                let command = self.facts.kind;
                 Ok(render::markdown::render(&render::markdown::Document {
                     command,
                     notes: Vec::new(),
@@ -97,14 +115,6 @@ impl Section {
         } else {
             EXIT_OK
         }
-    }
-
-    /// The `total_issues` of the JSON report, or the number of findings.
-    fn findings_count(&self) -> usize {
-        self.json["total_issues"]
-            .as_u64()
-            .and_then(|count| usize::try_from(count).ok())
-            .unwrap_or(self.findings.len())
     }
 }
 
@@ -208,6 +218,7 @@ mod tests {
             json: Value::Null,
             sarif: Value::Null,
             findings: Vec::new(),
+            facts: Facts::default(),
             gates: gates
                 .iter()
                 .map(|(name, status, enforced)| (*name, GateOutcome::new(*status, *enforced)))

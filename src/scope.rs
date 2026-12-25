@@ -355,10 +355,7 @@ impl Scope {
     /// each comment of the check that hid no finding. A scoped run judges only
     /// the comments in the files of its scope.
     pub fn attach_suppressions(&self, section: &mut Section) {
-        let Some(check) = section.json["kind"]
-            .as_str()
-            .and_then(crate::suppress::check_name)
-        else {
+        let Some(check) = crate::suppress::check_name(section.facts.kind) else {
             return;
         };
         insert(
@@ -625,15 +622,14 @@ impl Scope {
     }
 
     /// The section of one command with the scope in its JSON and human
-    /// output. The `kind` of the JSON report names the check.
+    /// output. `section.facts.kind` names the check.
     pub fn annotate(&self, mut section: Section) -> Result<Section, CliError> {
         self.apply_rules(&mut section);
         if let Some(meta) = self.meta(&section.findings)? {
             insert(&mut section.json, "_meta", meta);
         }
         self.attach_suppressions(&mut section);
-        let check = section.json["kind"].as_str().unwrap_or_default().to_owned();
-        let check = check.as_str();
+        let check = section.facts.kind;
         let mut lines = String::new();
         if let Some(changed) = &self.changed {
             insert(&mut section.json, "changed_since", to_value(changed)?);

@@ -220,6 +220,7 @@ pub fn section(report: &DepsReport) -> Result<crate::section::Section, CliError>
         json: crate::section::to_value(report)?,
         sarif: render::deps::sarif(report),
         findings: render::deps::findings(report),
+        facts: crate::section::Facts::new(report.kind, report.total_issues),
         gates: report.gate_outcomes.clone(),
     })
 }

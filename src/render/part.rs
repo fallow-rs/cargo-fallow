@@ -22,6 +22,7 @@ pub fn human_body(part: &Part) -> String {
         Body::Parse => String::new(),
         Body::Legacy(legacy) => without_gates(&legacy.human).to_owned(),
         Body::Deps(report) => with_stale(crate::render::deps::human_body(report), &part.policy),
+        Body::Visibility(report) => with_stale(report.human_body(), &part.policy),
         Body::Files(report) => with_stale(crate::files::human_body(report), &part.policy),
         Body::Api(report) => with_stale(crate::api::human_body(report), &part.policy),
         Body::Size(report) => with_stale(crate::structure::size::human_body(report), &part.policy),
@@ -68,6 +69,19 @@ pub fn log(part: &Part, levels: &Rules) -> Log {
             part,
             levels,
         ),
+        Body::Visibility(report) => {
+            let mut log = of_rows(
+                crate::render::visibility::rules(report),
+                crate::render::visibility::rows(report),
+                part,
+                levels,
+            );
+            if let Some(note) = crate::render::visibility::incomplete_note(report) {
+                log.successful = false;
+                log.notes.push(note);
+            }
+            log
+        }
         Body::Files(_) => of_findings(&crate::files::sarif_rules(), part, levels),
         Body::Api(_) => of_findings(&crate::api::sarif_rules(), part, levels),
         Body::Size(_) => of_findings(&crate::structure::size::sarif_rules(), part, levels),

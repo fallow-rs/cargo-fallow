@@ -9,6 +9,7 @@ use serde::Serialize;
 use crate::gates::RustGateName;
 use crate::graph::Graph;
 use crate::graph::extract::{ItemKind, Vis};
+use crate::section::{Checked, Facts, Section};
 use crate::visibility::precise::PreciseSummary;
 use crate::visibility::{Analysis, Finding, FindingKind};
 
@@ -18,7 +19,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 
 /// The severity of each finding. The JSON severity and the SARIF level both
 /// come from it. The rules table can change both later.
-const SEVERITY: crate::finding::Severity = crate::finding::Severity::Error;
+pub const SEVERITY: crate::finding::Severity = crate::finding::Severity::Error;
 /// The `kind` of the report.
 pub const KIND: &str = "visibility";
 /// The type of the action of a finding on an item with a visibility keyword.
@@ -346,8 +347,8 @@ impl VisibilityReport {
         }
     }
 
-    /// The report as text for a person.
-    pub fn human(&self) -> String {
+    /// The human body of the `visibility` report without its gate block.
+    pub fn human_body(&self) -> String {
         let mut text = String::new();
         let _ = writeln!(text, "cargo fallow visibility ({} mode)", self.mode);
         for finding in &self.findings {
@@ -415,15 +416,7 @@ impl VisibilityReport {
                 self.graph.skipped_files.len()
             );
         }
-        text.push_str("\nGates:\n");
-        for (name, outcome) in &self.gate_outcomes {
-            let _ = writeln!(
-                text,
-                "  {}: {}",
-                name.as_str(),
-                crate::render::gate_text(outcome)
-            );
-        }
+        text.push('\n');
         text
     }
 
@@ -467,73 +460,16 @@ impl VisibilityReport {
             .collect()
     }
 
-    /// The section of the report.
-    pub fn section(
-        &self,
-    ) -> Result<crate::section::Checked<crate::section::Legacy>, crate::error::CliError> {
-        Ok(crate::section::Checked {
-            report: crate::section::Legacy {
-                human: self.human(),
-                json: crate::section::to_value(self)?,
-                sarif: self.sarif(),
-            },
-            section: crate::section::Section {
+    /// The report with its section.
+    pub fn checked(self) -> Checked<Self> {
+        Checked {
+            section: Section {
                 findings: self.shared_findings(),
-                facts: crate::section::Facts::new(self.kind, self.total_issues),
+                facts: Facts::new(self.kind, self.total_issues),
                 gates: self.gate_outcomes.clone(),
             },
-        })
-    }
-
-    /// The report as a SARIF log. Each finding is a result at the level of
-    /// its severity.
-    pub fn sarif(&self) -> serde_json::Value {
-        use serde_json::json;
-        let level = SEVERITY.sarif_level();
-        let results: Vec<serde_json::Value> = self
-            .findings
-            .iter()
-            .map(|finding| {
-                json!({
-                    "ruleId": finding.kind,
-                    "level": level,
-                    "message": { "text": message(finding) },
-                    "locations": [{
-                        "physicalLocation": {
-                            "artifactLocation": { "uri": finding.file },
-                            "region": {
-                                "startLine": finding.line,
-                                "startColumn": finding.column,
-                            },
-                        }
-                    }],
-                })
-            })
-            .collect();
-        let mut kinds: Vec<&'static str> = self.findings.iter().map(|row| row.kind).collect();
-        kinds.sort_unstable();
-        kinds.dedup();
-        let rules: Vec<serde_json::Value> = kinds
-            .into_iter()
-            .map(|kind| json!({ "id": kind, "shortDescription": { "text": rule_text(kind) } }))
-            .collect();
-        let mut log = crate::render::sarif_document(&rules, &self.gate_outcomes, &results);
-        if let Some(precise) = self.precise.as_ref().filter(|precise| precise.incomplete()) {
-            // The fast findings are in the log, but the worker did not decide
-            // each candidate, so the run did not do all that it was asked.
-            let invocation = &mut log["runs"][0]["invocations"][0];
-            invocation["executionSuccessful"] = json!(false);
-            let note = json!({
-                "level": "warning",
-                "message": { "text": precise.human_line() },
-                "descriptor": { "id": "visibility-precise" },
-            });
-            match invocation["toolExecutionNotifications"].as_array_mut() {
-                Some(notes) => notes.push(note),
-                None => invocation["toolExecutionNotifications"] = json!([note]),
-            }
+            report: self,
         }
-        log
     }
 }
 
@@ -575,7 +511,8 @@ fn removes(finding: &FindingRow) -> bool {
     finding.item_kind == ItemKind::Variant.label()
 }
 
-fn message(finding: &FindingRow) -> String {
+/// The message of a finding.
+pub fn message(finding: &FindingRow) -> String {
     if removes(finding) {
         return format!(
             "No code reaches the {} `{}`. An enum variant has no visibility keyword. Remove \
@@ -606,14 +543,6 @@ fn message(finding: &FindingRow) -> String {
             "Only its own module uses the {} `{}`. Make it {to}.",
             finding.item_kind, finding.item
         ),
-    }
-}
-
-fn rule_text(kind: &str) -> &'static str {
-    match kind {
-        "dead-public" => "A `pub` item that no code reaches.",
-        "unnecessary-public" => "A `pub` item that only its own crate uses.",
-        _ => "A restricted item that only its own module uses.",
     }
 }
 

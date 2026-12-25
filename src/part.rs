@@ -19,6 +19,7 @@ use crate::structure::complexity;
 use crate::structure::dupes;
 use crate::structure::report::Report;
 use crate::structure::size;
+use crate::visibility::report::VisibilityReport;
 
 /// The typed report body of one check part.
 #[derive(Debug, Clone)]
@@ -29,6 +30,8 @@ pub enum Body {
     Legacy(Legacy),
     /// The report of `deps`.
     Deps(DepsReport),
+    /// The report of `visibility`.
+    Visibility(Box<VisibilityReport>),
     /// The report of `files`.
     Files(Report<files::Summary, files::Finding>),
     /// The report of `api`.
@@ -52,6 +55,12 @@ impl From<Legacy> for Body {
 impl From<DepsReport> for Body {
     fn from(report: DepsReport) -> Self {
         Self::Deps(report)
+    }
+}
+
+impl From<VisibilityReport> for Body {
+    fn from(report: VisibilityReport) -> Self {
+        Self::Visibility(Box::new(report))
     }
 }
 
@@ -119,6 +128,7 @@ impl Part {
             Body::Parse => return Ok(Value::Null),
             Body::Legacy(legacy) => return Ok(legacy.json.clone()),
             Body::Deps(report) => to_value(report)?,
+            Body::Visibility(report) => to_value(report.as_ref())?,
             Body::Files(report) => to_value(report)?,
             Body::Api(report) => to_value(report)?,
             Body::Size(report) => to_value(report)?,

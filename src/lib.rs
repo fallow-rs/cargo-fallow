@@ -189,7 +189,7 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
         fast_options.fail_on_issues = scope.enforces(options.fail_on_issues);
         let single = crate::part::Single::new(
             &scope,
-            visibility::fast_report(&module_graph, &fast_options, &workspace, &scope).section()?,
+            visibility::fast_report(&module_graph, &fast_options, &workspace, &scope).checked(),
         )?;
         return render::single::write(&single, options.format);
     };
@@ -233,7 +233,7 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
         enforced: scope.enforces(options.fail_on_issues),
     });
     report.regate(scope.rules());
-    let single = crate::part::Single::new(&scope, report.section()?)?;
+    let single = crate::part::Single::new(&scope, report.checked())?;
     render::single::write(&single, options.format)
 }
 

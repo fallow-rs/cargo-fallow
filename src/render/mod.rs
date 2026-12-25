@@ -10,6 +10,7 @@ pub mod mutants;
 pub mod part;
 pub mod sarif;
 pub mod single;
+pub mod visibility;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -43,28 +44,6 @@ pub fn gate_block_line(name: RustGateName, outcome: &GateOutcome) -> String {
 /// The empty SARIF log of a run with no result.
 pub fn empty_sarif() -> serde_json::Value {
     sarif::document(&[], &[], &[])
-}
-
-/// The gate outcome as one line for a person, for the reports of other commands.
-pub fn gate_text(outcome: &fallow_report_protocol::GateOutcome) -> String {
-    human::gate_line(outcome)
-}
-
-/// A SARIF log with one run, for the reports of other commands. Each gate that
-/// did not pass becomes a tool execution notification.
-pub fn sarif_document(
-    rules: &[serde_json::Value],
-    outcomes: &std::collections::BTreeMap<
-        crate::gates::RustGateName,
-        fallow_report_protocol::GateOutcome,
-    >,
-    results: &[serde_json::Value],
-) -> serde_json::Value {
-    let flagged: Vec<_> = outcomes
-        .iter()
-        .filter_map(|(name, outcome)| sarif::level(outcome).map(|level| (*name, outcome, level)))
-        .collect();
-    sarif::document(rules, &flagged, results)
 }
 
 /// Writes one block of text and a newline to stdout. A closed pipe counts as

@@ -30,7 +30,7 @@ use crate::health::{
 use crate::part::{Body, Part};
 use crate::render::{self, Progress};
 use crate::scope::Scope;
-use crate::section::{Checked, Detail, Facts, Legacy, Section};
+use crate::section::{Checked, Detail, Facts, Section};
 use crate::structure::complexity::Function;
 use crate::structure::config::{self, matches_prefix};
 use crate::structure::report::Report;
@@ -245,7 +245,7 @@ struct GraphPart {
     /// The result stays apart, so an error of `files` keeps its place after
     /// the errors of the other checks.
     files: Option<Result<FilesChecked, CliError>>,
-    visibility: Option<Checked<Legacy>>,
+    visibility: Option<Checked<visibility::report::VisibilityReport>>,
     public_items: Option<usize>,
     dead_public: Option<usize>,
     unused_deps: Option<usize>,
@@ -721,7 +721,7 @@ fn graph_sections(inputs: &GraphInputs<'_>, module_graph: &Graph) -> Result<Grap
             && (options.kinds.is_empty()
                 || options.kinds.contains(&visibility::FindingKind::DeadPublic));
         part.dead_counts = all_dead.then(|| dead_counts(module_graph, options, &report));
-        part.visibility = Some(report.section()?);
+        part.visibility = Some(report.checked());
     }
     Ok(part)
 }

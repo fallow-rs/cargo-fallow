@@ -41,11 +41,6 @@ pub struct Rules {
 /// The table name.
 const TABLE: &str = "rules";
 
-/// The rules that the table cannot change: the parse gate judges each target
-/// root file, a surviving mutant has its own gate, and a stale suppression
-/// comment is a note about the comments.
-const FIXED: [&str; 3] = ["parse-error", "surviving-mutant", "stale-suppression"];
-
 impl Rules {
     /// Reads the table. An unknown rule or an unknown level is an error.
     /// `boundary_rules` are the rule names of the boundaries configuration.
@@ -63,20 +58,23 @@ impl Rules {
         let mut levels = BTreeMap::new();
         for (rule, value) in entries {
             let key = normalize(rule);
-            let known = crate::explain::RULES
-                .iter()
-                .any(|explanation| normalize(explanation.rule) == key)
-                || boundary_rules.iter().any(|name| normalize(name) == key);
+            let entry = crate::registry::find(&key);
+            let known = entry.is_some() || boundary_rules.iter().any(|name| normalize(name) == key);
             if !known {
                 return Err(invalid(&format!("names `{rule}`, which is not a rule"))
                     .with_help("Run `cargo fallow explain <rule>`, or see `cargo fallow explain --help`, for the rule names. A boundary rule uses the `rule` name of its table."));
             }
-            if FIXED.iter().any(|fixed| normalize(fixed) == key) {
+            if entry.is_some_and(|row| row.fixed) {
+                let fixed: Vec<&str> = crate::registry::RULES
+                    .iter()
+                    .filter(|row| row.fixed)
+                    .map(|row| row.id)
+                    .collect();
                 return Err(
                     invalid(&format!("names `{rule}`, whose level cannot change")).with_help(
                         format!(
                             "Remove `{rule}` from the table. The rules {} have a fixed level.",
-                            FIXED.join(", ")
+                            fixed.join(", ")
                         ),
                     ),
                 );
@@ -196,15 +194,5 @@ mod tests {
         let rules = rules(&[("crate-dependency", Level::Off)]);
         assert!(rules.is_off(&["process-stays-a-leaf", "crate-dependency"]));
         assert!(!rules.is_off(&["process-stays-a-leaf"]));
-    }
-
-    #[test]
-    fn registry_matches_fixed_rules() {
-        let fixed: Vec<&str> = crate::registry::RULES
-            .iter()
-            .filter(|rule| rule.fixed)
-            .map(|rule| rule.id)
-            .collect();
-        assert_eq!(fixed, FIXED);
     }
 }

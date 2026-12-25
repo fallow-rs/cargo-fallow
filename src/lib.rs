@@ -55,6 +55,9 @@ mod visibility;
 mod work;
 mod workspace;
 
+#[cfg(test)]
+mod golden_tests;
+
 use std::ffi::OsString;
 use std::io;
 use std::path::Path;

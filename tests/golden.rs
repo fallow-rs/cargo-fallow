@@ -1,22 +1,21 @@
-//! Golden output tests for every output format of every static command.
+//! Black-box CLI smoke tests against the golden outputs.
 //!
-//! Run with `CARGO_FALLOW_UPDATE_GOLDEN=1` to rewrite the expected files
-//! under `tests/golden/`.
+//! Full multi-format golden verification across all workspaces lives in
+//! `src/golden_tests.rs`, which runs each command once per workspace and
+//! renders every format in-process. Run `CARGO_FALLOW_UPDATE_GOLDEN=1 cargo
+//! test --lib golden_tests` to rewrite the expected files under
+//! `tests/golden/`.
 #![expect(
     clippy::expect_used,
     reason = "a test fails loudly when its setup does not work"
 )]
 
-use std::collections::BTreeSet;
-use std::env;
-use std::fmt::Write as _;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
 
 use assert_cmd::Command;
-
-const UPDATE_ENV: &str = "CARGO_FALLOW_UPDATE_GOLDEN";
 
 const COMMANDS: &[&str] = &[
     "check",
@@ -40,14 +39,6 @@ const FORMATS: &[&str] = &[
     "github-summary",
 ];
 
-fn formats_for(command: &str) -> Vec<&'static str> {
-    let mut list = FORMATS.to_vec();
-    if command == "check" {
-        list.push("badge");
-    }
-    list
-}
-
 fn fixture_dir(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
@@ -60,20 +51,13 @@ fn golden_dir(name: &str) -> PathBuf {
         .join(name)
 }
 
-fn update_mode() -> bool {
-    matches!(
-        env::var(UPDATE_ENV).ok().as_deref(),
-        Some("1" | "true" | "yes")
-    )
-}
-
 fn copy_dir_all(src: &Path, dst: &Path) {
     fs::create_dir_all(dst).expect("create destination directory");
     let mut entries: Vec<_> = fs::read_dir(src)
         .expect("read source directory")
         .map(|entry| entry.expect("read directory entry"))
         .collect();
-    entries.sort_by_key(|entry| entry.file_name());
+    entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
         let target = dst.join(entry.file_name());
         if entry.file_type().expect("read entry file type").is_dir() {
@@ -125,85 +109,6 @@ fn normalize_output(raw: &str) -> String {
     raw.replace(&current, "\"version\": \"[VERSION]\"")
 }
 
-fn first_diff_message(path: &Path, expected: &str, actual: &str) -> String {
-    let expected_lines: Vec<&str> = expected.lines().collect();
-    let actual_lines: Vec<&str> = actual.lines().collect();
-    let shared = expected_lines.len().min(actual_lines.len());
-    for idx in 0..shared {
-        if expected_lines[idx] != actual_lines[idx] {
-            return format!(
-                "{}:{}: output differs\n  expected: {:?}\n  actual:   {:?}",
-                path.display(),
-                idx + 1,
-                expected_lines[idx],
-                actual_lines[idx],
-            );
-        }
-    }
-    if expected_lines.len() != actual_lines.len() {
-        return format!(
-            "{}:{}: line count differs (expected {}, actual {})",
-            path.display(),
-            shared + 1,
-            expected_lines.len(),
-            actual_lines.len(),
-        );
-    }
-    format!(
-        "{}:1: trailing newline or byte content differs",
-        path.display()
-    )
-}
-
-fn compare_or_update(path: &Path, actual: &str, update: bool, failures: &mut Vec<String>) {
-    if update {
-        fs::write(path, actual).expect("write golden file");
-        return;
-    }
-    let Ok(expected) = fs::read_to_string(path) else {
-        failures.push(format!("{}:1: missing golden file", path.display()));
-        return;
-    };
-    let expected = expected.replace("\r\n", "\n");
-    if expected != actual {
-        failures.push(first_diff_message(path, &expected, actual));
-    }
-}
-
-fn handle_unexpected_files(
-    dir: &Path,
-    expected_names: &BTreeSet<String>,
-    update: bool,
-    failures: &mut Vec<String>,
-) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut extras = Vec::new();
-    for entry in entries {
-        let entry = entry.expect("read golden directory entry");
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !expected_names.contains(&name) {
-            extras.push(dir.join(name));
-        }
-    }
-    extras.sort();
-    for extra in extras {
-        if update {
-            if extra.is_dir() {
-                fs::remove_dir_all(&extra).expect("remove unexpected directory");
-            } else {
-                fs::remove_file(&extra).expect("remove unexpected golden file");
-            }
-        } else {
-            failures.push(format!(
-                "{}:1: unexpected file in golden directory",
-                extra.display()
-            ));
-        }
-    }
-}
-
 fn run_command(work_dir: &Path, command: &str, format: &str, extra_args: &[&str]) -> (i32, String) {
     let mut cmd = Command::cargo_bin("cargo-fallow").expect("the binary exists");
     cmd.current_dir(work_dir).env("NO_COLOR", "1");
@@ -228,53 +133,43 @@ fn run_command(work_dir: &Path, command: &str, format: &str, extra_args: &[&str]
     (code, normalize_output(&stdout))
 }
 
-fn check_workspace(name: &str, extra_args: &[&str], stage_size: bool) {
-    let temp = tempfile::tempdir().expect("create temporary workspace");
-    let work_dir = temp.path().join(name);
-    copy_dir_all(&fixture_dir(name), &work_dir);
-    init_git_repo(&work_dir, stage_size);
+fn expected_exit_codes(workspace: &str) -> BTreeMap<(String, String), i32> {
+    let raw = fs::read_to_string(golden_dir(workspace).join("exit-codes.txt"))
+        .expect("read golden exit-codes.txt");
+    raw.lines()
+        .map(|line| {
+            let mut parts = line.split_whitespace();
+            let command = parts.next().expect("command").to_owned();
+            let format = parts.next().expect("format").to_owned();
+            let code: i32 = parts
+                .next()
+                .expect("exit code")
+                .parse()
+                .expect("numeric exit code");
+            ((command, format), code)
+        })
+        .collect()
+}
 
-    let out_dir = golden_dir(name);
-    let update = update_mode();
-    if update {
-        fs::create_dir_all(&out_dir).expect("create golden directory");
-    }
-
-    let mut expected_names = BTreeSet::new();
-    let mut exit_codes = String::new();
-    let mut failures = Vec::new();
-
-    for &command in COMMANDS {
-        let mut args = extra_args.to_vec();
-        if stage_size && command == "size" {
-            args.push("--staged");
-        }
-        for format in formats_for(command) {
-            let (code, stdout) = run_command(&work_dir, command, format, &args);
-            let _ = writeln!(exit_codes, "{command} {format} {code}");
-
-            let file_name = format!("{command}.{format}.txt");
-            let file_path = out_dir.join(&file_name);
-            expected_names.insert(file_name);
-            compare_or_update(&file_path, &stdout, update, &mut failures);
-        }
-    }
-
-    let codes_name = "exit-codes.txt";
-    expected_names.insert(codes_name.to_owned());
-    compare_or_update(
-        &out_dir.join(codes_name),
-        &exit_codes,
-        update,
-        &mut failures,
+fn assert_matches_golden(workspace: &str, command: &str, format: &str, code: i32, stdout: &str) {
+    let codes = expected_exit_codes(workspace);
+    let expected_code = codes
+        .get(&(command.to_owned(), format.to_owned()))
+        .copied()
+        .expect("golden exit code exists");
+    assert_eq!(
+        code, expected_code,
+        "exit code mismatch for `{workspace}` `{command} --format {format}`"
     );
-
-    handle_unexpected_files(&out_dir, &expected_names, update, &mut failures);
-
-    assert!(
-        failures.is_empty(),
-        "golden mismatches for `{name}` (run with {UPDATE_ENV}=1 to update):\n{}",
-        failures.join("\n")
+    let path = golden_dir(workspace).join(format!("{command}.{format}.txt"));
+    let expected = fs::read_to_string(&path)
+        .expect("read golden file")
+        .replace("\r\n", "\n");
+    assert_eq!(
+        stdout,
+        expected,
+        "golden output mismatch for `{}`",
+        path.display()
     );
 }
 
@@ -328,26 +223,56 @@ fn possible_values(flag: &str) -> Vec<String> {
 }
 
 #[test]
-fn the_findings_workspace_gives_the_golden_output() {
-    check_workspace("golden-findings", &["--fail-on-issues"], true);
+fn the_cli_matches_the_golden_output_for_each_command() {
+    let name = "golden-findings";
+    let temp = tempfile::tempdir().expect("create temporary workspace");
+    let work_dir = temp.path().join(name);
+    copy_dir_all(&fixture_dir(name), &work_dir);
+    init_git_repo(&work_dir, true);
+
+    for &command in COMMANDS {
+        let mut args = vec!["--fail-on-issues"];
+        if command == "size" {
+            args.push("--staged");
+        }
+        let (code, stdout) = run_command(&work_dir, command, "json", &args);
+        assert_matches_golden(name, command, "json", code, &stdout);
+    }
+    let (code, stdout) = run_command(&work_dir, "check", "human", &["--fail-on-issues"]);
+    assert_matches_golden(name, "check", "human", code, &stdout);
+    let (code, stdout) = run_command(&work_dir, "check", "github-summary", &["--fail-on-issues"]);
+    assert_matches_golden(name, "check", "github-summary", code, &stdout);
 }
 
 #[test]
-fn the_clean_workspace_gives_the_golden_output() {
-    check_workspace("golden-clean", &["--fail-on-issues"], false);
-}
+fn the_cli_matches_the_clean_and_baseline_golden_outputs() {
+    let clean = "golden-clean";
+    let clean_temp = tempfile::tempdir().expect("create temporary workspace");
+    let clean_dir = clean_temp.path().join(clean);
+    copy_dir_all(&fixture_dir(clean), &clean_dir);
+    init_git_repo(&clean_dir, false);
+    let (code, stdout) = run_command(&clean_dir, "check", "json", &["--fail-on-issues"]);
+    assert_matches_golden(clean, "check", "json", code, &stdout);
 
-#[test]
-fn the_baseline_workspace_gives_the_golden_output() {
-    check_workspace(
-        "golden-baseline",
-        &[
-            "--baseline",
-            "fallow-baseline.json",
-            "--fail-on-stale-baseline",
-        ],
-        false,
-    );
+    let baseline = "golden-baseline";
+    let baseline_temp = tempfile::tempdir().expect("create temporary workspace");
+    let baseline_dir = baseline_temp.path().join(baseline);
+    copy_dir_all(&fixture_dir(baseline), &baseline_dir);
+    init_git_repo(&baseline_dir, false);
+
+    for format in ["json", "human"] {
+        let (code, stdout) = run_command(
+            &baseline_dir,
+            "check",
+            format,
+            &[
+                "--baseline",
+                "fallow-baseline.json",
+                "--fail-on-stale-baseline",
+            ],
+        );
+        assert_matches_golden(baseline, "check", format, code, &stdout);
+    }
 }
 
 #[test]

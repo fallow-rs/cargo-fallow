@@ -1635,13 +1635,20 @@ fn a_hung_worker_stops_at_the_time_limit_and_leaves_no_process() {
     let dir = workspace(&method_call_files());
     let pid_file = dir.path().join("worker.pid");
     let pid_text = pid_file.to_string_lossy().into_owned();
+    let started = std::time::Instant::now();
     let (code, text) = precise_run(
         &dir,
         &["--format", "json", "--precise-timeout", "1"],
         &[
             (FAULT, "hang"),
             ("CARGO_FALLOW_PRECISE_TEST_PID_FILE", &pid_text),
+            ("CARGO_FALLOW_PRECISE_TEST_STOP_GRACE_SECONDS", "2"),
         ],
+    );
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(15),
+        "expected the hung worker to stop within 15s, took {elapsed:?}"
     );
     assert_eq!(code, Some(0), "{text}");
     let report: Value = serde_json::from_str(&text).expect("the output is JSON");

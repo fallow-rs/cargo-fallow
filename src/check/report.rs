@@ -17,9 +17,9 @@ use crate::error::CliError;
 use crate::finding::{Finding, codeclimate};
 use crate::gates::RustGateName;
 use crate::health::Health;
+use crate::policy::RunPolicy;
 use crate::render;
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
-use crate::scope::Scope;
 use crate::section::{Section, pretty};
 use crate::workspace::{Member, Workspace};
 
@@ -201,32 +201,17 @@ impl CheckReport {
         }
     }
 
-    /// The report with the changed files and the baseline of the run. A run
-    /// with `--save-baseline` writes the file here, and enforces no gate.
-    pub fn with_scope(mut self, scope: &Scope) -> Result<Self, CliError> {
-        self.changed_since.clone_from(&scope.changed);
-        self.meta = scope.meta(&self.findings)?;
-        self.packages = scope
-            .packages
-            .as_ref()
-            .map(|packages| packages.names.clone());
-        let checks: Vec<&str> = self.checks.iter().map(|name| name.as_str()).collect();
-        if let Some(summary) = scope.baseline_summary(&checks) {
-            self.gate_outcomes
-                .insert(RustGateName::StaleBaseline, scope.stale_gate(&summary));
+    /// The report with the policy results of the run.
+    pub fn with_policy(mut self, policy: RunPolicy) -> Self {
+        self.changed_since = policy.changed_since;
+        self.meta = policy.meta;
+        self.packages = policy.packages;
+        if let Some((summary, gate)) = policy.baseline {
+            self.gate_outcomes.insert(RustGateName::StaleBaseline, gate);
             self.baseline = Some(summary);
         }
-        if scope.saves() {
-            scope.save("check")?;
-            self.saved = true;
-            for gate in self.gate_outcomes.values_mut() {
-                gate.enforced = false;
-            }
-            for section in self.sections.values_mut() {
-                crate::scope::unenforce(section);
-            }
-        }
-        Ok(self)
+        self.saved = policy.saved;
+        self
     }
 
     /// True when an enforced gate of a check failed.
@@ -289,15 +274,7 @@ impl CheckReport {
             notes.push(crate::scope::changed_line(changed).trim_end().to_owned());
         }
         if let Some(names) = &self.packages {
-            notes.push(format!(
-                "Scope: {} {}",
-                if names.len() == 1 {
-                    "package"
-                } else {
-                    "packages"
-                },
-                names.join(", ")
-            ));
+            notes.push(crate::scope::packages_line(names).trim_end().to_owned());
         }
         if let Some(summary) = &self.baseline {
             notes.push(crate::scope::baseline_line(summary).trim_end().to_owned());
@@ -373,16 +350,7 @@ impl CheckReport {
             text.push_str(&crate::scope::changed_line(changed));
         }
         if let Some(names) = &self.packages {
-            let _ = writeln!(
-                text,
-                "Scope: {} {}",
-                if names.len() == 1 {
-                    "package"
-                } else {
-                    "packages"
-                },
-                names.join(", ")
-            );
+            text.push_str(&crate::scope::packages_line(names));
         }
         if let Some(summary) = &self.baseline {
             text.push_str(&crate::scope::baseline_line(summary));

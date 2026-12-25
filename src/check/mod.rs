@@ -361,20 +361,20 @@ fn load_workspace(
 pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
     let selected = selected_checks(options)?;
     let runs = |name: CheckName| selected.contains(&name);
-    let enforced = options.fail_on_issues;
     let progress = Progress::new(options.quiet);
     let (workspace, metadata) = load_workspace(options, runs(CheckName::Deps), progress)?;
     let scope = Scope::load(&workspace, &options.scope)?.narrowed(options.growth_run());
+    let enforced = scope.enforces(options.fail_on_issues);
     // Read each configuration table before the work starts, so an invalid
     // table stops the run at once.
-    let visibility_options = if runs(CheckName::Visibility) {
-        Some(visibility::config::resolve(
-            &workspace,
-            &visibility_flags(options, enforced),
-        )?)
-    } else {
-        None
-    };
+    let visibility_options = runs(CheckName::Visibility)
+        .then(|| visibility::config::resolve(&workspace, &visibility_flags(options, enforced)))
+        .transpose()?;
+    let scope = scope.with_visibility_kinds(
+        visibility_options
+            .as_ref()
+            .map_or(&[], |vis| vis.kinds.as_slice()),
+    );
     let settings = SourceSettings {
         scores: options.health.needs_functions(),
         changes: growth_changes(options, &workspace, runs(CheckName::Size))?,
@@ -387,7 +387,10 @@ pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
         let _phase = progress.phase("Parsing target root files");
         sections.push((
             CheckName::Parse,
-            parse_section(&workspace, enforced || options.fail_on_parse_error),
+            parse_section(
+                &workspace,
+                scope.enforces(options.fail_on_issues || options.fail_on_parse_error),
+            ),
         ));
     }
     let needs_graph = runs(CheckName::Deps) || runs(CheckName::Visibility);
@@ -461,7 +464,6 @@ pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
             .into_iter()
             .filter_map(|(name, section)| section.map(|section| (name, section))),
     );
-    attach_suppressions(&scope, &mut sections);
     let scores = source_part
         .file_scores
         .map(|scores| crate::hotspots::with_dead_counts(scores, graph_part.dead_counts.as_ref()));
@@ -489,14 +491,22 @@ fn selected_checks(options: &Options) -> Result<Vec<CheckName>, CliError> {
 fn finish(
     options: &Options,
     workspace: Workspace,
-    sections: Vec<(CheckName, Section)>,
+    mut sections: Vec<(CheckName, Section)>,
     metrics: Metrics,
     scope: &Scope,
     scores: Option<Vec<crate::hotspots::FileScore>>,
 ) -> Result<report::CheckReport, CliError> {
     let root = workspace.root.clone().into_std_path_buf();
+    let policy = crate::policy::apply(
+        scope,
+        "check",
+        sections.iter_mut().map(|(_, section)| section),
+    )?;
+    for ((_, section), check_policy) in sections.iter_mut().zip(&policy.checks) {
+        crate::policy::write_part(scope, section, check_policy);
+    }
     let report = report::CheckReport::new(workspace, sections, scoped_health(metrics, scope))
-        .with_scope(scope)?;
+        .with_policy(policy);
     crate::hotspots::attach(report, &root, &options.health, scores)
 }
 
@@ -534,16 +544,6 @@ fn scoped_health(metrics: Metrics, scope: &Scope) -> Option<Health> {
             Health::Score(Box::new(health))
         }
     })
-}
-
-/// Adds the suppression results to each section except the parse gate.
-fn attach_suppressions(scope: &Scope, sections: &mut [(CheckName, Section)]) {
-    for (name, section) in sections {
-        if *name != CheckName::Parse {
-            scope.attach_suppressions(section);
-            scope.apply_rules(section);
-        }
-    }
 }
 
 /// The result of a thread, or `None` when the thread did not start. A panic

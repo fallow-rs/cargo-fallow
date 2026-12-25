@@ -1,5 +1,7 @@
 ## cargo fallow complexity: no issues found
 
+Baseline: `fallow-baseline.json`, 1 finding left out, 0 stale
+
 | Gate | Status | Enforced |
 | --- | --- | --- |
 | `health-findings` | pass | no |

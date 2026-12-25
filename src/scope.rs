@@ -16,11 +16,9 @@ use crate::baseline::{self, Entry, Loaded, Recorder};
 use crate::diff::{ChangedFiles, member_dirs, owner};
 use crate::error::{CliError, ErrorCode};
 use crate::finding::Finding;
-use crate::gates::RustGateName;
-use crate::render;
-use crate::rules::{Level, Rules};
-use crate::section::{Detail, Section, to_value};
-use crate::suppress::Registry;
+use crate::rules::Rules;
+use crate::section::{Detail, Facts, Section};
+use crate::suppress::{Registry, Stale};
 use crate::workspace::Workspace;
 
 /// The flag that scopes a run to the changed files.
@@ -119,15 +117,15 @@ impl Packages {
 }
 
 /// The line of the human output that names the packages.
-pub fn packages_line(packages: &Packages) -> String {
+pub fn packages_line(names: &[String]) -> String {
     format!(
         "Scope: {} {}\n",
-        if packages.names.len() == 1 {
+        if names.len() == 1 {
             "package"
         } else {
             "packages"
         },
-        packages.names.join(", ")
+        names.join(", ")
     )
 }
 
@@ -237,9 +235,11 @@ pub struct Scope {
     /// True when a stale baseline entry fails the run.
     fail_on_stale: bool,
     /// True when a flag of the command narrows the findings, for example
-    /// `visibility --kind`. A baseline entry then can be stale with no change
+    /// `dupes --mode`. A baseline entry then can be stale with no change
     /// of the code, so the run does not judge stale entries.
     narrowed: bool,
+    /// The visibility kinds that the run looks for. Empty means each kind.
+    visibility_kinds: Vec<&'static str>,
     /// True when the JSON report gets `_meta` with the rules of its findings.
     explain: bool,
     /// The suppression comments of the workspace.
@@ -305,6 +305,7 @@ impl Scope {
             recorder: args.save_baseline.clone().map(Recorder::new),
             fail_on_stale: args.fail_on_stale_baseline,
             narrowed: false,
+            visibility_kinds: Vec::new(),
             explain: args.explain,
             rules: Rules::load(workspace, &boundary_rules(workspace))?,
             suppressions: Registry::new(workspace.root.as_std_path(), boundary_rules(workspace)),
@@ -350,21 +351,16 @@ impl Scope {
         )
     }
 
-    /// Adds the suppression results of the check of `section`: the number of
-    /// hidden findings in `suppressed`, and a `stale-suppression` warning for
-    /// each comment of the check that hid no finding. A scoped run judges only
-    /// the comments in the files of its scope.
-    pub fn attach_suppressions(&self, section: &mut Section) {
-        let Some(check) = crate::suppress::check_name(section.facts.kind) else {
-            return;
-        };
-        insert(
-            &mut section.json,
-            "suppressed",
-            Value::from(self.suppressions.hidden(check)),
-        );
-        if !self.judges_stale_suppressions(check, section) {
-            return;
+    /// The number of findings hidden by suppression comments of `check`.
+    pub fn hidden(&self, check: &str) -> usize {
+        self.suppressions.hidden(check)
+    }
+
+    /// The suppression comments of `check` that hid no finding in this run. A
+    /// scoped run judges only the comments in the files of its scope.
+    pub fn stale_suppressions(&self, check: &'static str, section: &Section) -> Vec<Stale> {
+        if self.narrowed {
+            return Vec::new();
         }
         let unjudged = unjudged_folders(&section.facts.skipped_packages, &self.member_folders);
         let files = self
@@ -374,38 +370,13 @@ impl Scope {
             .filter(|path| self.keeps(path))
             .filter(|path| !crate::structure::config::matches_prefix(path, &unjudged));
         let mut stale = self.suppressions.stale(check, files);
-        // A run without coverage data gives no CRAP finding, so it cannot
-        // judge a comment that only names the CRAP rule.
-        let crap_off = !matches!(
-            section.facts.detail,
-            Detail::Complexity {
-                crap_limit: Some(limit),
-                ..
-            } if limit > 0.0
-        );
-        if check == "complexity" && crap_off {
-            stale.retain(|marker| {
-                marker
-                    .kinds
-                    .iter()
-                    .any(|kind| kind != crate::structure::crap::RULE)
-            });
-        }
-        section.add_stale_suppressions(check, &stale);
-    }
-
-    /// True when a comment of `check` that hid nothing is stale in this run:
-    /// no flag narrows the findings, and the check ran each of its rules.
-    /// `size` gives its findings only with a growth comparison.
-    fn judges_stale_suppressions(&self, check: &str, section: &Section) -> bool {
-        if self.narrowed {
-            return false;
-        }
-        check != "size"
-            || section
-                .gates
-                .get(&RustGateName::FileGrowth)
-                .is_some_and(|gate| gate.status != fallow_report_protocol::GateStatus::Skipped)
+        stale.retain(|marker| {
+            marker
+                .kinds
+                .iter()
+                .all(|kind| self.looks_for(&section.facts, kind))
+        });
+        stale
     }
 
     /// The scope of a run in which a flag narrows the findings.
@@ -413,6 +384,47 @@ impl Scope {
     pub const fn narrowed(mut self, narrowed: bool) -> Self {
         self.narrowed = narrowed;
         self
+    }
+
+    /// Records the visibility kinds that the run looks for. Empty means each
+    /// kind.
+    #[must_use]
+    pub fn with_visibility_kinds(mut self, kinds: &[crate::visibility::FindingKind]) -> Self {
+        use crate::visibility::FindingKind;
+        let all = [
+            FindingKind::DeadPublic,
+            FindingKind::UnnecessaryPublic,
+            FindingKind::UnnecessaryRestricted,
+        ]
+        .iter()
+        .all(|kind| kinds.contains(kind));
+        self.visibility_kinds = if all {
+            Vec::new()
+        } else {
+            kinds.iter().map(|kind| kind.label()).collect()
+        };
+        self
+    }
+
+    /// True when the run looks for findings of `rule` in the check described by
+    /// `facts`. A baseline entry or suppression comment for a rule that the run
+    /// does not look for is not stale.
+    fn looks_for(&self, facts: &Facts, rule: &str) -> bool {
+        let rule = rule.replace('_', "-");
+        match facts.kind {
+            "visibility" => {
+                self.visibility_kinds.is_empty() || self.visibility_kinds.contains(&rule.as_str())
+            }
+            "size" => false,
+            "complexity" if rule == crate::structure::crap::RULE => matches!(
+                facts.detail,
+                Detail::Complexity {
+                    crap_limit: Some(limit),
+                    ..
+                } if limit > 0.0
+            ),
+            _ => true,
+        }
     }
 
     /// True when the run can judge stale baseline entries: it has no file
@@ -423,13 +435,16 @@ impl Scope {
 
     /// The `_meta` member of a JSON report with these findings, when the run
     /// has `--explain`.
-    pub fn meta(&self, findings: &[Finding]) -> Result<Option<Value>, CliError> {
+    pub fn meta<'a>(
+        &self,
+        findings: impl IntoIterator<Item = &'a Finding>,
+    ) -> Result<Option<Value>, CliError> {
         if !self.explain {
             return Ok(None);
         }
         crate::explain::meta(
             findings
-                .iter()
+                .into_iter()
                 .map(|finding| (finding.check, finding.rule.as_str())),
         )
         .map(Some)
@@ -567,44 +582,28 @@ impl Scope {
         &self.rules
     }
 
-    /// Gives each finding of a configured rule its level: the severity of the
-    /// finding in the shared shape, and the level of its SARIF result.
-    pub fn apply_rules(&self, section: &mut Section) {
-        if self.rules.is_empty() {
-            return;
-        }
-        self.rules.apply(&mut section.findings);
-        let Some(runs) = section.sarif["runs"].as_array_mut() else {
-            return;
-        };
-        for result in runs
-            .iter_mut()
-            .filter_map(|run| run["results"].as_array_mut())
-            .flatten()
-        {
-            let level = result["ruleId"]
-                .as_str()
-                .and_then(|rule| self.rules.level(&[rule]));
-            let text = match level {
-                Some(Level::Error) => "error",
-                Some(Level::Warn) => "warning",
-                _ => continue,
-            };
-            result["level"] = Value::from(text);
-        }
-    }
-
-    /// The `baseline` member of a report on `checks`, or `None` without
+    /// The `baseline` member of a report on `sections`, or `None` without
     /// `--baseline`.
-    pub fn baseline_summary(&self, checks: &[&str]) -> Option<baseline::Summary> {
-        self.baseline.as_ref().map(|baseline| baseline::Summary {
-            path: baseline.path.clone(),
-            matched: baseline.matched(),
-            stale: if self.judges_stale() {
-                baseline.stale(checks)
+    pub fn baseline_summary(&self, sections: &[&Facts]) -> Option<baseline::Summary> {
+        self.baseline.as_ref().map(|baseline| {
+            let stale = if self.judges_stale() {
+                let checks: Vec<&str> = sections.iter().map(|facts| facts.kind).collect();
+                let mut stale = baseline.stale(&checks);
+                stale.retain(|entry| {
+                    sections
+                        .iter()
+                        .find(|facts| facts.kind == entry.check)
+                        .is_some_and(|facts| self.looks_for(facts, &entry.rule))
+                });
+                stale
             } else {
                 Vec::new()
-            },
+            };
+            baseline::Summary {
+                path: baseline.path.clone(),
+                matched: baseline.matched(),
+                stale,
+            }
         })
     }
 
@@ -618,67 +617,17 @@ impl Scope {
         self.recorder.is_some()
     }
 
+    /// True when a gate with `flag` fails the run. A run with `--save-baseline`
+    /// enforces no gate.
+    pub const fn enforces(&self, flag: bool) -> bool {
+        flag && !self.saves()
+    }
+
     /// Writes the baseline file of `--save-baseline`. `kind` is the command.
     pub fn save(&self, kind: &str) -> Result<(), CliError> {
         self.recorder
             .as_ref()
             .map_or(Ok(()), |recorder| recorder.write(kind))
-    }
-
-    /// The section of one command with the scope in its JSON and human
-    /// output. `section.facts.kind` names the check.
-    pub fn annotate(&self, mut section: Section) -> Result<Section, CliError> {
-        self.apply_rules(&mut section);
-        if let Some(meta) = self.meta(&section.findings)? {
-            insert(&mut section.json, "_meta", meta);
-        }
-        self.attach_suppressions(&mut section);
-        let check = section.facts.kind;
-        let mut lines = String::new();
-        if let Some(changed) = &self.changed {
-            insert(&mut section.json, "changed_since", to_value(changed)?);
-            lines.push_str(&changed_line(changed));
-        }
-        if let Some(packages) = &self.packages {
-            insert(&mut section.json, "packages", to_value(&packages.names)?);
-            lines.push_str(&packages_line(packages));
-        }
-        if let Some(summary) = self.baseline_summary(&[check]) {
-            let gate = self.stale_gate(&summary);
-            if let Some(map) = section
-                .json
-                .get_mut("gate_outcomes")
-                .and_then(Value::as_object_mut)
-            {
-                map.insert(
-                    RustGateName::StaleBaseline.as_str().to_owned(),
-                    to_value(&gate)?,
-                );
-            }
-            lines.push_str(&baseline_line(&summary));
-            if gate.fails_run() {
-                lines.push_str("The `stale-baseline` gate fails: remove the stale entries with `--save-baseline`.\n");
-            }
-            section.human = format!(
-                "{}{}\n",
-                section.human.trim_end(),
-                render::gate_block_line(RustGateName::StaleBaseline, &gate)
-            );
-            if let Some(note) = render::gate_notification(RustGateName::StaleBaseline, &gate) {
-                add_notification(&mut section.sarif, note);
-            }
-            section.gates.insert(RustGateName::StaleBaseline, gate);
-            insert(&mut section.json, "baseline", to_value(&summary)?);
-        }
-        section.human.insert_str(0, &lines);
-        if self.saves() {
-            self.save(check)?;
-            for gate in section.gates.values_mut() {
-                gate.enforced = false;
-            }
-            unenforce(&mut section.json);
-        }
-        Ok(section)
     }
 }
 
@@ -728,42 +677,4 @@ fn marked_files(workspace: &Workspace) -> Vec<String> {
     files.sort();
     files.dedup();
     files
-}
-
-/// Sets `enforced` to false in each gate of a JSON report. A run that saves a
-/// baseline exits 0.
-pub fn unenforce(json: &mut Value) {
-    if let Some(map) = json.get_mut("gate_outcomes").and_then(Value::as_object_mut) {
-        for gate in map.values_mut() {
-            if let Some(gate) = gate.as_object_mut() {
-                gate.insert("enforced".to_owned(), Value::Bool(false));
-            }
-        }
-    }
-}
-
-/// Adds a gate notification to the first run of a SARIF log.
-fn add_notification(sarif: &mut Value, note: Value) {
-    let Some(invocation) = sarif
-        .pointer_mut("/runs/0/invocations/0")
-        .and_then(Value::as_object_mut)
-    else {
-        return;
-    };
-    match invocation.get_mut("toolExecutionNotifications") {
-        Some(Value::Array(notes)) => notes.push(note),
-        _ => {
-            invocation.insert(
-                "toolExecutionNotifications".to_owned(),
-                Value::Array(vec![note]),
-            );
-        }
-    }
-}
-
-/// Adds a member to a JSON object. A value that is not an object stays.
-fn insert(json: &mut Value, key: &str, value: Value) {
-    if let Value::Object(map) = json {
-        map.insert(key.to_owned(), value);
-    }
 }

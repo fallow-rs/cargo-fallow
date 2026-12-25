@@ -194,12 +194,15 @@ pub fn run(args: &BoundariesArgs) -> Result<Section, CliError> {
         &args.common.cargo.flags(),
     )?;
     let scope = Scope::load(&workspace, &args.common.scope)?;
-    scope.annotate(section(
-        &workspace,
-        args.fail_on_violations,
+    crate::policy::single(
         &scope,
-        progress,
-    )?)
+        section(
+            &workspace,
+            scope.enforces(args.fail_on_violations),
+            &scope,
+            progress,
+        )?,
+    )
 }
 
 /// Checks the rules of the workspace. `enforced` is true when a violation

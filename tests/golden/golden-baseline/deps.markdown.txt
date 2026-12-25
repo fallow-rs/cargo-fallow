@@ -1,5 +1,7 @@
 ## cargo fallow deps: no issues found
 
+Baseline: `fallow-baseline.json`, 3 findings left out, 0 stale
+
 | Gate | Status | Enforced |
 | --- | --- | --- |
 | `error-severity-findings` | pass | no |

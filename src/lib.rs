@@ -34,6 +34,7 @@ mod macro_modules;
 mod modules;
 mod mutation;
 mod parse;
+mod policy;
 mod registry;
 mod render;
 mod report;
@@ -159,9 +160,8 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
     progress.step("Reading cargo metadata");
     let workspace = workspace::load(options.manifest_path.as_deref(), &options.cargo_flags)?;
     let options = &visibility::config::resolve(&workspace, options)?;
-    // `--kind` narrows the findings, so a baseline entry of another kind is
-    // not stale.
-    let scope = scope::Scope::load(&workspace, &options.scope)?.narrowed(!options.kinds.is_empty());
+    let scope =
+        scope::Scope::load(&workspace, &options.scope)?.with_visibility_kinds(&options.kinds);
     progress.step("Building the module graph");
     let production = graph::Production {
         bins: options.production.clone(),
@@ -182,11 +182,13 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
     }
     progress.step("Checking the visibility");
     let Some(limits) = options.precise else {
-        return scope
-            .annotate(
-                visibility::fast_report(&module_graph, options, &workspace, &scope).section()?,
-            )?
-            .write(options.format);
+        let mut fast_options = options.clone();
+        fast_options.fail_on_issues = scope.enforces(options.fail_on_issues);
+        return crate::policy::single(
+            &scope,
+            visibility::fast_report(&module_graph, &fast_options, &workspace, &scope).section()?,
+        )?
+        .write(options.format);
     };
     let check_options =
         visibility::check_options(options, workspace.root.clone().into_std_path_buf());
@@ -225,10 +227,10 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
         graph: &module_graph,
         analysis: &analysis,
         precise,
-        enforced: options.fail_on_issues,
+        enforced: scope.enforces(options.fail_on_issues),
     });
     report.regate(scope.rules());
-    scope.annotate(report.section()?)?.write(options.format)
+    crate::policy::single(&scope, report.section()?)?.write(options.format)
 }
 
 /// Runs the `files` command and returns the process exit code.

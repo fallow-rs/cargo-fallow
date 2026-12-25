@@ -132,6 +132,11 @@ fn comment_that_hides_nothing_is_a_stale_suppression() {
         .collect();
     assert_eq!(rules, ["stale-suppression"], "{check}");
     assert_eq!(check["findings"][0]["severity"], "warn");
+    let (explained, _) = run(&dir, &["visibility", "--explain"]);
+    assert_eq!(
+        explained["_meta"]["rules"]["stale-suppression"]["check"], "any",
+        "{explained}"
+    );
 }
 
 #[test]
@@ -284,6 +289,60 @@ fn a_narrowed_run_and_size_without_a_base_judge_no_stale_comment() {
             .all(|finding| finding["rule"] != "stale-suppression"),
         "{check}"
     );
+}
+
+#[test]
+fn a_run_judges_only_the_comments_of_the_rules_that_it_looks_for() {
+    let core = "\
+pub fn used() {}
+// fallow-ignore-next-line visibility
+fn a() {}
+// fallow-ignore-next-line unnecessary-public
+fn b() {}
+// fallow-ignore-next-line unnecessary_restricted_visibility
+fn c() {}
+// fallow-ignore-next-line dead-public
+fn d() {}
+// fallow-ignore-next-line complexity-crap
+fn e() {}
+// fallow-ignore-next-line complexity, complexity-crap
+fn f() {}
+// fallow-ignore-next-line complexity
+fn g() {}
+";
+    let dir = workspace(
+        "\n[workspace.metadata.fallow.visibility]\nkinds = [\"dead-public\"]\n",
+        &[("core/src/lib.rs", core)],
+    );
+    let stale_lines = |report: &Value| -> Vec<u64> {
+        report["stale_suppressions"]
+            .as_array()
+            .map_or_default(|rows| rows.iter().filter_map(|row| row["line"].as_u64()).collect())
+    };
+
+    let (vis, _) = run(&dir, &["visibility"]);
+    assert_eq!(stale_lines(&vis), [8], "{vis}");
+
+    let (check_vis, _) = run(&dir, &["check", "--only", "visibility"]);
+    let check_lines: Vec<u64> = check_vis["findings"]
+        .as_array()
+        .expect("findings is an array")
+        .iter()
+        .filter(|finding| finding["rule"] == "stale-suppression")
+        .filter_map(|finding| finding["location"]["line"].as_u64())
+        .collect();
+    assert_eq!(check_lines, [8], "{check_vis}");
+
+    let (complexity, _) = run(&dir, &["complexity"]);
+    assert_eq!(stale_lines(&complexity), [14], "{complexity}");
+
+    // Listing every visibility kind still judges the check-level `visibility` comment.
+    let all_kinds = workspace(
+        "\n[workspace.metadata.fallow.visibility]\nkinds = [\"dead-public\", \"unnecessary-public\", \"unnecessary-restricted-visibility\"]\n",
+        &[("core/src/lib.rs", core)],
+    );
+    let (vis_all, _) = run(&all_kinds, &["visibility"]);
+    assert_eq!(stale_lines(&vis_all), [2, 4, 6, 8], "{vis_all}");
 }
 
 #[test]

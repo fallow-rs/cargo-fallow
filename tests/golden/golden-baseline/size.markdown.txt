@@ -1,5 +1,7 @@
 ## cargo fallow size: no issues found
 
+Baseline: `fallow-baseline.json`, 0 findings left out, 0 stale
+
 | Gate | Status | Enforced |
 | --- | --- | --- |
 | `file-growth` | skipped | no |

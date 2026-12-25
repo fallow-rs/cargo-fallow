@@ -1256,10 +1256,7 @@ fn a_narrowing_flag_or_a_save_does_not_judge_or_enforce_the_baseline() {
         "--fail-on-stale-baseline",
     ]);
     assert_eq!(code, 0, "{report:#}");
-    assert_eq!(
-        report["gate_outcomes"]["stale-baseline"]["status"],
-        "skipped"
-    );
+    assert_eq!(report["gate_outcomes"]["stale-baseline"]["status"], "pass");
     let (_, _) = fixture.json(&["dupes", "--min-tokens", "30", "--save-baseline", path]);
     let (code, report) = fixture.json(&[
         "dupes",
@@ -1384,6 +1381,197 @@ fn check_sarif_reports_the_stale_baseline_gate() {
     assert_eq!(
         stale_warn[0]["message"]["text"],
         "The `stale-baseline` gate failed (not enforced)."
+    );
+}
+
+#[test]
+fn save_baseline_reports_gates_as_not_enforced_in_human_and_sarif() {
+    let fixture = Fixture::new();
+    let path = fixture.root().join("baseline.json");
+    let path = path.to_str().expect("UTF-8 path");
+
+    let human = fixture.run(&[
+        "complexity",
+        "--fail-on-complexity",
+        "--save-baseline",
+        path,
+    ]);
+    assert_eq!(human.code, 0, "{}", human.stdout);
+    assert!(
+        human.stdout.contains("health-findings: fail, not enforced"),
+        "{}",
+        human.stdout
+    );
+
+    let sarif = fixture.run(&[
+        "complexity",
+        "--fail-on-complexity",
+        "--save-baseline",
+        path,
+        "--format",
+        "sarif",
+    ]);
+    assert_eq!(sarif.code, 0, "{}", sarif.stdout);
+    assert!(sarif.stdout.contains("(not enforced)"), "{}", sarif.stdout);
+    assert!(!sarif.stdout.contains("(enforced)"), "{}", sarif.stdout);
+
+    let check_sarif = fixture.run(&[
+        "check",
+        "--only",
+        "complexity",
+        "--fail-on-issues",
+        "--save-baseline",
+        path,
+        "--format",
+        "sarif",
+    ]);
+    assert_eq!(check_sarif.code, 0, "{}", check_sarif.stdout);
+    assert!(
+        check_sarif.stdout.contains("(not enforced)"),
+        "{}",
+        check_sarif.stdout
+    );
+    assert!(
+        !check_sarif.stdout.contains("(enforced)"),
+        "{}",
+        check_sarif.stdout
+    );
+}
+
+#[test]
+fn single_command_markdown_includes_scope_notes() {
+    let fixture = Fixture::new();
+    let markdown = fixture.run(&["complexity", "--package", "core", "--format", "markdown"]);
+    assert_eq!(markdown.code, 0, "{}", markdown.stdout);
+    assert!(
+        markdown.stdout.contains("Scope: package core"),
+        "{}",
+        markdown.stdout
+    );
+}
+
+fn stale_rules(report: &Value) -> Vec<&str> {
+    let mut rules: Vec<&str> = report["baseline"]["stale"]
+        .as_array()
+        .expect("stale is an array")
+        .iter()
+        .filter_map(|entry| entry["rule"].as_str())
+        .collect();
+    rules.sort_unstable();
+    rules
+}
+
+fn baseline_json(kind: &str, entries: &[(&str, &str, &str)]) -> String {
+    let findings: Vec<Value> = entries
+        .iter()
+        .map(|(check, rule, id)| serde_json::json!({ "check": check, "rule": rule, "id": id }))
+        .collect();
+    serde_json::json!({
+        "schema_version": 1,
+        "kind": kind,
+        "language": "rust",
+        "identity": "cargo-fallow-finding-id-v1",
+        "findings": findings,
+    })
+    .to_string()
+}
+
+#[test]
+fn a_run_judges_only_the_baseline_entries_of_the_rules_that_it_looks_for() {
+    let fixture = Fixture::new();
+    let path = fixture.root().join("baseline.json");
+    let path_str = path.to_str().expect("UTF-8 path");
+
+    // Part 1: visibility respects `kinds` in both `visibility` and `check`.
+    fixture.write(
+        "baseline.json",
+        &baseline_json(
+            "visibility",
+            &[("visibility", "dead-public", "removed-dead-public")],
+        ),
+    );
+    let manifest = fs::read_to_string(fixture.root().join("Cargo.toml")).expect("read Cargo.toml");
+    let commands: [&[&str]; 2] = [
+        &[
+            "visibility",
+            "--baseline",
+            path_str,
+            "--fail-on-stale-baseline",
+        ],
+        &[
+            "check",
+            "--only",
+            "visibility",
+            "--baseline",
+            path_str,
+            "--fail-on-stale-baseline",
+        ],
+    ];
+    fixture.write(
+        "Cargo.toml",
+        &format!(
+            "{manifest}\n[workspace.metadata.fallow.visibility]\nkinds = [\"unnecessary-public\"]\n"
+        ),
+    );
+    for args in commands {
+        let (code, report) = fixture.json(args);
+        assert_eq!(code, 0, "{report:#}");
+        assert_eq!(report["gate_outcomes"]["stale-baseline"]["status"], "pass");
+        assert_eq!(report["baseline"]["stale"], serde_json::json!([]));
+    }
+
+    fixture.write(
+        "Cargo.toml",
+        &format!("{manifest}\n[workspace.metadata.fallow.visibility]\nkinds = [\"dead-public\"]\n"),
+    );
+    for args in commands {
+        let (code, report) = fixture.json(args);
+        assert_eq!(code, 1, "{report:#}");
+        assert_eq!(report["gate_outcomes"]["stale-baseline"]["status"], "fail");
+    }
+
+    // Part 2: `size` without `--base`/`--staged` and `complexity-crap` without `--coverage`.
+    let fixture = Fixture::new();
+    let path = fixture.root().join("baseline.json");
+    let path_str = path.to_str().expect("UTF-8 path");
+    fixture.write(
+        "baseline.json",
+        &baseline_json(
+            "check",
+            &[
+                ("complexity", "complexity", "stale-complexity"),
+                ("complexity", "complexity-crap", "stale-crap"),
+                ("size", "grown-file", "stale-grown"),
+            ],
+        ),
+    );
+    let (_, without_coverage) =
+        fixture.json(&["check", "--only", "size,complexity", "--baseline", path_str]);
+    assert_eq!(
+        stale_rules(&without_coverage),
+        ["complexity"],
+        "{without_coverage:#}"
+    );
+
+    let lcov = fixture.root().join("lcov.info");
+    let lcov_str = lcov.to_str().expect("UTF-8 path");
+    fixture.write(
+        "lcov.info",
+        "SF:crates/core/src/lib.rs\nDA:1,1\nend_of_record\n",
+    );
+    let (_, with_coverage) = fixture.json(&[
+        "check",
+        "--only",
+        "size,complexity",
+        "--baseline",
+        path_str,
+        "--coverage",
+        lcov_str,
+    ]);
+    assert_eq!(
+        stale_rules(&with_coverage),
+        ["complexity", "complexity-crap"],
+        "{with_coverage:#}"
     );
 }
 

@@ -154,12 +154,17 @@ cargo fallow check --baseline fallow-baseline.json --fail-on-issues
 - With `--changed-since`, the command skips the stale entry check and reports
   `skipped`. Each `size` run also skips this check. These options have the
   same effect.
-  - `visibility` with `--kind`
   - `dupes` with `--mode`, `--min-tokens`, `--min-lines`, `--production` or
     `--no-production`
   - `complexity` with a limit flag
   - `check` with `--base` or `--staged`
-- In a `check` run, only the entries of the checks that ran can be stale.
+- A run judges a baseline entry only when it looks for the rule of that entry.
+  These entries are not stale:
+  - Entries of a check that did not run.
+  - `visibility` entries of a kind outside `--kind` or
+    `[workspace.metadata.fallow.visibility].kinds`.
+  - `size` entries in a `check` run without `--base` or `--staged`.
+  - `complexity-crap` entries in a run without `--coverage`.
 - You cannot use `--save-baseline` with `--changed-since` or with
   `--baseline`.
 - The run exits 2 when the file is missing, when it is not a baseline, or
@@ -271,7 +276,13 @@ A run does not report a comment as stale in these cases:
 
 - The run has a flag that limits the findings. These are the same flags as
   for stale baseline entries.
-- The comment is a `size` comment.
+- The comment names a rule that the run does not look for:
+  - A `visibility` comment when `--kind` or
+    `[workspace.metadata.fallow.visibility].kinds` leaves out a kind.
+  - A comment for a kind that `--kind` or
+    `[workspace.metadata.fallow.visibility].kinds` leaves out.
+  - A `size` comment.
+  - A `complexity-crap` comment in a run without `--coverage`.
 - The comment is in a package that `deps` or `files` skipped, and the comment
   is for that check.
 - The run has `--changed-since` or `--package`, and the comment is outside

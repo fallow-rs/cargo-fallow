@@ -217,12 +217,6 @@ pub struct Summary {
 
 pub fn run(args: &DupesArgs) -> Result<Section, CliError> {
     let (workspace, settings, progress) = settings(args)?;
-    // `--threshold` is the flag of the threshold gate. A threshold from the
-    // config only reports the gate, the same as each other gate without its flag.
-    let gates = Enforce {
-        clones: args.fail_on_clones,
-        threshold: args.threshold.is_some(),
-    };
     // A flag that changes the clone search narrows the findings.
     let scope = Scope::load(&workspace, &args.common.scope)?.narrowed(
         args.mode.is_some()
@@ -231,8 +225,17 @@ pub fn run(args: &DupesArgs) -> Result<Section, CliError> {
             || args.production
             || args.no_production,
     );
+    // `--threshold` is the flag of the threshold gate. A threshold from the
+    // config only reports the gate, the same as each other gate without its flag.
+    let gates = Enforce {
+        clones: scope.enforces(args.fail_on_clones),
+        threshold: scope.enforces(args.threshold.is_some()),
+    };
     let loaded = read_source(&workspace, &settings, scope.uses_baseline(), progress);
-    scope.annotate(section(&loaded, &settings, gates, &scope, progress)?)
+    crate::policy::single(
+        &scope,
+        section(&loaded, &settings, gates, &scope, progress)?,
+    )
 }
 
 /// Runs `dupes --trace` for the fingerprint and writes the trace. The trace

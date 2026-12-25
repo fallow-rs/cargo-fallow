@@ -175,14 +175,17 @@ pub fn run(args: &SizeArgs) -> Result<Section, CliError> {
             tokens: None,
         },
     );
-    scope.annotate(section(&Inputs {
-        workspace: &workspace,
-        loaded: &loaded,
-        settings: &settings,
-        changes: changes.as_ref(),
-        enforced: args.fail_on_growth || args.fail_on_issues,
-        scope: &scope,
-    })?)
+    crate::policy::single(
+        &scope,
+        section(&Inputs {
+            workspace: &workspace,
+            loaded: &loaded,
+            settings: &settings,
+            changes: changes.as_ref(),
+            enforced: scope.enforces(args.fail_on_growth || args.fail_on_issues),
+            scope: &scope,
+        })?,
+    )
 }
 
 /// The inputs of one size check.

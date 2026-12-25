@@ -90,11 +90,11 @@ pub fn run(options: &Options) -> Result<crate::section::Section, CliError> {
         &workspace,
         &metadata,
         &module_graph,
-        options.fail_on_issues,
+        scope.enforces(options.fail_on_issues),
         &scope,
         &drift,
     );
-    scope.annotate(section(&report)?)
+    crate::policy::single(&scope, section(&report)?)
 }
 
 /// Runs the `feature-unification-drift` rule for the members that

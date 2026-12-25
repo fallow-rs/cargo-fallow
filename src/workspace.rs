@@ -169,6 +169,7 @@ const LOCK_FILE: &str = "Cargo.lock";
 struct LockGuard {
     path: PathBuf,
     before: Option<Vec<u8>>,
+    restored: bool,
 }
 
 impl LockGuard {
@@ -178,11 +179,20 @@ impl LockGuard {
             Err(err) if err.kind() == io::ErrorKind::NotFound => None,
             Err(err) => return Err(lock_error("read", &path, &err)),
         };
-        Ok(Self { path, before })
+        Ok(Self {
+            path,
+            before,
+            restored: false,
+        })
     }
 
     /// Puts the lock file back in its state before the call.
-    fn restore(self) -> Result<(), CliError> {
+    fn restore(mut self) -> Result<(), CliError> {
+        self.restored = true;
+        self.restore_inner()
+    }
+
+    fn restore_inner(&self) -> Result<(), CliError> {
         let after = match fs::read(&self.path) {
             Ok(bytes) => Some(bytes),
             Err(err) if err.kind() == io::ErrorKind::NotFound => None,
@@ -200,6 +210,14 @@ impl LockGuard {
                 Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
                 removed => removed.map_err(|err| lock_error("remove", &self.path, &err)),
             },
+        }
+    }
+}
+
+impl Drop for LockGuard {
+    fn drop(&mut self) {
+        if !self.restored {
+            let _ = self.restore_inner();
         }
     }
 }

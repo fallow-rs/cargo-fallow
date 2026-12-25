@@ -48,8 +48,12 @@ const MAX_WORKERS: usize = 8;
 /// Above this number of open candidates, scan words in one pass instead of
 /// running one substring search per candidate.
 const WORD_SCAN_THRESHOLD: usize = 16;
-/// The number of bytes sampled to detect UTF-16 text without a BOM.
-const UTF16_SAMPLE_BYTES: usize = 512;
+/// The minimum consecutive UTF-16 ASCII code units needed to classify a chunk
+/// as UTF-16 text without a BOM.
+const UTF16_RUN_MIN: usize = 3;
+/// Trailing bytes kept from the prior chunk when it contains NUL bytes, so a
+/// UTF-16 word that starts at the end of a non-ASCII chunk is not lost.
+const UTF16_TAIL_BYTES: usize = 128;
 /// The tables of a manifest whose words give no credit: the ignore lists,
 /// which a finding names.
 const SKIPPED_TABLES: [&str; 6] = [
@@ -87,8 +91,7 @@ impl FeatureRule {
         let excluded = Excluded { exclude, public };
         let packages = metadata.workspace_packages();
         let has_eligible = packages.iter().any(|package| {
-            !crate::workspace::is_published(package)
-                && !is_excluded(package, &excluded)
+            is_eligible(package, &excluded)
                 && package
                     .features
                     .iter()
@@ -149,6 +152,13 @@ impl FeatureRule {
     }
 }
 
+/// True when `package` can produce `unused-feature` findings.
+fn is_eligible(package: &Package, excluded: &Excluded) -> bool {
+    // Users outside the workspace can turn on the features of a published
+    // package, with a dependency entry or with `cargo install --features`.
+    !crate::workspace::is_published(package) && !is_excluded(package, excluded)
+}
+
 /// The features of `package` that only the scan can still credit: an empty
 /// list, not `default`, and no feature, member or target names it.
 fn candidates_of(
@@ -156,9 +166,7 @@ fn candidates_of(
     excluded: &Excluded,
     enabled: &EnabledFeatures<'_>,
 ) -> Vec<String> {
-    // Users outside the workspace can turn on the features of a published
-    // package, with a dependency entry or with `cargo install --features`.
-    if crate::workspace::is_published(package) || is_excluded(package, excluded) {
+    if !is_eligible(package, excluded) {
         return Vec::new();
     }
     let required: FxHashSet<&str> = package
@@ -212,6 +220,7 @@ struct WorkerBuf {
     chunk: Vec<u8>,
     buffer: Vec<u8>,
     nul_stripped: Vec<u8>,
+    tail: Vec<u8>,
 }
 
 impl WorkerBuf {
@@ -220,6 +229,7 @@ impl WorkerBuf {
             chunk: vec![0_u8; CHUNK_BYTES],
             buffer: Vec::with_capacity(CHUNK_BYTES),
             nul_stripped: Vec::new(),
+            tail: Vec::new(),
         }
     }
 }
@@ -469,6 +479,8 @@ impl<'a> Scan<'a> {
             return;
         };
         buf.buffer.clear();
+        buf.nul_stripped.clear();
+        buf.tail.clear();
         let mut is_utf16 = false;
         let mut first_chunk = true;
         while !self.done() {
@@ -483,30 +495,54 @@ impl<'a> Scan<'a> {
                 is_utf16 = has_utf16_bom(&buf.chunk[..read]);
                 first_chunk = false;
             }
-            buf.buffer.extend_from_slice(&buf.chunk[..read]);
-            let cut = chunk_cut(&buf.buffer);
-            if cut > 0 {
-                self.bytes(&buf.buffer[..cut], is_utf16, &mut buf.nul_stripped);
-                buf.buffer.copy_within(cut.., 0);
-                buf.buffer.truncate(buf.buffer.len() - cut);
-            }
+            self.feed_chunk(read, &mut is_utf16, buf);
         }
-        if !self.done() && !buf.buffer.is_empty() {
-            self.bytes(&buf.buffer, is_utf16, &mut buf.nul_stripped);
+        if !self.done() {
+            self.flush_buffers(buf);
         }
     }
 
-    /// Scans raw bytes without allocating for invalid UTF-8. UTF-16 text is
-    /// also scanned without its NUL bytes.
-    fn bytes(&self, bytes: &[u8], is_utf16: bool, nul_stripped: &mut Vec<u8>) {
-        if bytes.is_empty() {
+    /// Appends `buf.chunk[..read]` into the UTF-8 and optional UTF-16 streaming
+    /// buffers, scanning complete word-aligned prefixes.
+    fn feed_chunk(&self, read: usize, is_utf16: &mut bool, buf: &mut WorkerBuf) {
+        let raw = &buf.chunk[..read];
+        buf.buffer.extend_from_slice(raw);
+        self.scan_ready_prefix(&mut buf.buffer);
+        if self.done() {
             return;
         }
-        self.utf8_chunks(bytes);
-        if !self.done() && (is_utf16 || (bytes.contains(&0) && looks_like_utf16(bytes))) {
-            nul_stripped.clear();
-            nul_stripped.extend(bytes.iter().copied().filter(|&byte| byte != 0));
-            self.utf8_chunks(nul_stripped);
+        let has_nul = raw.contains(&0);
+        if !*is_utf16 && has_nul && looks_like_utf16(raw) {
+            *is_utf16 = true;
+            buf.nul_stripped
+                .extend(buf.tail.iter().copied().filter(|&byte| byte != 0));
+        }
+        if *is_utf16 {
+            buf.nul_stripped
+                .extend(raw.iter().copied().filter(|&byte| byte != 0));
+            self.scan_ready_prefix(&mut buf.nul_stripped);
+        } else {
+            save_tail(&mut buf.tail, raw, has_nul);
+        }
+    }
+
+    /// Scans the complete word-aligned prefix of `buffer` and retains the rest.
+    fn scan_ready_prefix(&self, buffer: &mut Vec<u8>) {
+        let cut = chunk_cut(buffer);
+        if cut > 0 {
+            self.utf8_chunks(&buffer[..cut]);
+            buffer.copy_within(cut.., 0);
+            buffer.truncate(buffer.len() - cut);
+        }
+    }
+
+    /// Scans any trailing partial buffers at end of file.
+    fn flush_buffers(&self, buf: &WorkerBuf) {
+        if !buf.buffer.is_empty() {
+            self.utf8_chunks(&buf.buffer);
+        }
+        if !self.done() && !buf.nul_stripped.is_empty() {
+            self.utf8_chunks(&buf.nul_stripped);
         }
     }
 
@@ -585,16 +621,27 @@ impl<'a> Scan<'a> {
     }
 }
 
-/// Cuts `buffer` after the last separator so no word spans two parts.
-/// A large buffer without a separator is scanned whole.
-fn chunk_cut(buffer: &[u8]) -> usize {
-    if buffer.len() > 2 * CHUNK_BYTES {
-        return buffer.len();
+/// Keeps the trailing bytes of `raw` when it contains NUL bytes, so a UTF-16
+/// word that starts at the end of a non-ASCII chunk stays intact.
+fn save_tail(tail: &mut Vec<u8>, raw: &[u8], has_nul: bool) {
+    tail.clear();
+    if has_nul {
+        let start = raw.len().saturating_sub(UTF16_TAIL_BYTES);
+        tail.extend_from_slice(&raw[start..]);
     }
-    buffer
-        .iter()
-        .rposition(|byte| !is_word_byte(*byte))
-        .map_or(0, |at| at + 1)
+}
+
+/// Cuts `buffer` after the last separator so no word spans two parts.
+/// A large buffer without any separator is scanned whole.
+fn chunk_cut(buffer: &[u8]) -> usize {
+    if let Some(at) = buffer.iter().rposition(|byte| !is_word_byte(*byte)) {
+        return at + 1;
+    }
+    if buffer.len() > 2 * CHUNK_BYTES {
+        buffer.len()
+    } else {
+        0
+    }
 }
 
 /// True when `bytes` starts with a UTF-16LE or UTF-16BE byte order mark.
@@ -607,34 +654,40 @@ const fn is_utf16_ascii(byte: u8) -> bool {
     byte.is_ascii_graphic() || matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
 }
 
-/// True when a sample of `bytes` matches the alternating-NUL pattern of
-/// UTF-16LE or UTF-16BE text rather than general binary data.
+/// True when `bytes` contains a run of UTF-16LE or UTF-16BE ASCII code units.
 fn looks_like_utf16(bytes: &[u8]) -> bool {
-    let sample_len = bytes.len().min(UTF16_SAMPLE_BYTES) & !1;
-    let pairs = sample_len / 2;
-    if pairs == 0 {
-        return false;
-    }
-    let mut le_ascii = 0_usize;
-    let mut be_ascii = 0_usize;
-    let mut double_nul = 0_usize;
-    for &pair in bytes[..sample_len].as_chunks::<2>().0 {
+    let min_run = if bytes.len() <= 16 { 1 } else { UTF16_RUN_MIN };
+    has_utf16_run(bytes, min_run) || (bytes.len() > 1 && has_utf16_run(&bytes[1..], min_run))
+}
+
+/// True when `bytes` has at least `min_run` consecutive `[ascii, 0]` or
+/// `[0, ascii]` code units at two-byte boundaries.
+fn has_utf16_run(bytes: &[u8], min_run: usize) -> bool {
+    let mut le_run = 0_usize;
+    let mut be_run = 0_usize;
+    for &pair in bytes.as_chunks::<2>().0 {
         match pair {
-            [0, 0] => double_nul += 1,
-            [a, 0] if is_utf16_ascii(a) => le_ascii += 1,
-            [0, b] if is_utf16_ascii(b) => be_ascii += 1,
-            _ => {}
+            [a, 0] if is_utf16_ascii(a) => {
+                le_run += 1;
+                be_run = 0;
+                if le_run >= min_run {
+                    return true;
+                }
+            }
+            [0, b] if is_utf16_ascii(b) => {
+                be_run += 1;
+                le_run = 0;
+                if be_run >= min_run {
+                    return true;
+                }
+            }
+            _ => {
+                le_run = 0;
+                be_run = 0;
+            }
         }
     }
-    let is_le = le_ascii > 0
-        && le_ascii * 4 >= pairs
-        && be_ascii * 4 <= le_ascii
-        && double_nul * 4 <= le_ascii;
-    let is_be = be_ascii > 0
-        && be_ascii * 4 >= pairs
-        && le_ascii * 4 <= be_ascii
-        && double_nul * 4 <= be_ascii;
-    is_le || is_be
+    false
 }
 
 /// True for a byte that can be part of a word of [`words`]. A byte of a
@@ -818,6 +871,22 @@ mod tests {
         (outcome.credited, outcome.generic_read)
     }
 
+    fn scan_stream_bytes(bytes: &[u8], names: &[&str]) -> BTreeSet<String> {
+        let Ok(dir) = tempfile::tempdir() else {
+            return BTreeSet::new();
+        };
+        let path = dir.path().join("sample.txt");
+        if fs::write(&path, bytes).is_err() {
+            return BTreeSet::new();
+        }
+        let names: BTreeSet<&str> = names.iter().copied().collect();
+        let members = FxHashSet::default();
+        let scan = Scan::new(&names, &members, false);
+        let mut buf = WorkerBuf::new();
+        scan.stream(&path, &mut buf);
+        scan.into_outcome().credited
+    }
+
     #[test]
     fn utf16_detection_matches_text_and_skips_binary() {
         let le: Vec<u8> = "cargo build --features fast\n"
@@ -842,13 +911,44 @@ mod tests {
             .collect();
         assert!(!looks_like_utf16(&binary));
         assert!(!looks_like_utf16(&[0; 64]));
+    }
 
-        let names: BTreeSet<&str> = BTreeSet::from(["fast"]);
-        let members = FxHashSet::default();
-        let scan = Scan::new(&names, &members, false);
-        let mut nul_stripped = Vec::new();
-        scan.bytes(&le, false, &mut nul_stripped);
-        assert!(scan.into_outcome().credited.contains("fast"));
+    #[test]
+    fn utf16_words_across_chunk_boundary_and_after_non_ascii_are_credited() {
+        // UTF-16LE word spanning byte 65536 without a BOM.
+        let mut le_span: Vec<u8> = " "
+            .repeat(CHUNK_BYTES / 2 - 2)
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        le_span.extend("fast ".encode_utf16().flat_map(u16::to_le_bytes));
+        assert!(scan_stream_bytes(&le_span, &["fast"]).contains("fast"));
+
+        // UTF-16BE word spanning byte 65536 without a BOM.
+        let mut be_span: Vec<u8> = " "
+            .repeat(CHUNK_BYTES / 2 - 2)
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        be_span.extend("fast ".encode_utf16().flat_map(u16::to_be_bytes));
+        assert!(scan_stream_bytes(&be_span, &["fast"]).contains("fast"));
+
+        // Non-ASCII UTF-16LE header without a BOM followed by an ASCII feature word.
+        let non_ascii = format!("{} fast ", "Ж".repeat(600));
+        let non_ascii_le: Vec<u8> = non_ascii
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert!(scan_stream_bytes(&non_ascii_le, &["fast"]).contains("fast"));
+    }
+
+    #[test]
+    fn long_word_before_separator_does_not_split_a_later_word() {
+        let mut data = vec![b'a'; 2 * CHUNK_BYTES + 16];
+        let pad = (3 * CHUNK_BYTES) - data.len() - 2;
+        data.extend(std::iter::repeat_n(b' ', pad));
+        data.extend_from_slice(b"fast ");
+        assert!(scan_stream_bytes(&data, &["fast"]).contains("fast"));
     }
 
     #[test]

@@ -85,6 +85,28 @@ fn parse_error(
     (GateOutcome::with_files(status, enforced, files), unreadable)
 }
 
+/// The outcome of a gate that counts findings and fails on one or more.
+pub fn count_gate(count: usize, enforced: bool) -> GateOutcome {
+    let status = if count == 0 {
+        GateStatus::Pass
+    } else {
+        GateStatus::Fail
+    };
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a finding count never approaches the f64 integer limit"
+    )]
+    let observed = count as f64;
+    GateOutcome {
+        status,
+        enforced,
+        observed: Some(observed),
+        threshold: Some(0.0),
+        threshold_label: None,
+        files: Vec::new(),
+    }
+}
+
 /// The `parse-error` gate item of one file, or `None` when the gate does not
 /// count the file.
 fn gate_file(path: &str, parsed: ParseOutcome) -> Option<GateFile> {

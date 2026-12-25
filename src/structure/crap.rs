@@ -27,7 +27,7 @@ use crate::structure::source::{File, Loaded};
 use crate::workspace::Workspace;
 
 /// The rule of a function at or over the CRAP limit.
-pub const RULE: &str = "complexity-crap";
+pub const RULE: &str = crate::registry::CRAP_RULE;
 
 /// The flags that read an LCOV file.
 #[derive(Debug, Clone, Default, Args)]

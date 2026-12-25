@@ -51,12 +51,14 @@ use crate::baseline::{Entry, Region};
 use crate::console::{Progress, printable};
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
+use crate::gates::count_gate;
+use crate::modules::matches_prefix;
 use crate::report::RustGateName as Gate;
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
+use crate::structure::config::Duplication;
 pub use crate::structure::config::Mode;
-use crate::structure::config::{Duplication, matches_prefix};
-use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
+use crate::structure::report::{Action, Report, plural, shared_actions};
 use crate::structure::source::{File, Loaded, Skipped};
 
 /// The rule of a clone group.

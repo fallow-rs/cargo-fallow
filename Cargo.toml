@@ -106,9 +106,6 @@ allow = [
     "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
     "crate::source_set", "crate::graph",
     "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section", "crate::rule_texts",
-    "crate::files", # Debt.
-    "crate::structure", # Debt.
-    "crate::visibility", # Debt.
 ]
 
 [[workspace.metadata.fallow.boundaries.modules]]

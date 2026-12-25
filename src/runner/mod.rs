@@ -28,7 +28,7 @@ use crate::graph::extract::{FileFacts, Vis};
 use crate::graph::{self, Graph};
 use crate::health::{CRITICAL_CYCLOMATIC, LARGE_FUNCTION_LINES, Metrics};
 use crate::macro_modules::folder_files;
-use crate::modules::{ModuleDecl, TargetRoot, Visit};
+use crate::modules::{ModuleDecl, TargetRoot, Visit, matches_prefix};
 use crate::parse::{Edition, ParseOutcome, with_parsed};
 use crate::part::{Body, Part, Single};
 use crate::policy::{CheckPolicy, RunPolicy};
@@ -39,7 +39,7 @@ use crate::section::{Checked, Detail, Facts, Section};
 use crate::source_set::{Failure, SourceSet};
 use crate::structure::boundaries::sources::Code;
 use crate::structure::complexity::Function;
-use crate::structure::config::{self, SourceScope, matches_prefix};
+use crate::structure::config::{self, SourceScope};
 use crate::structure::report::Report as StructureReport;
 use crate::structure::source::{self, Heavy, Loaded, Needs, SourceFacts};
 use crate::structure::{boundaries, complexity, crap, dupes, size};
@@ -733,7 +733,15 @@ pub fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, Cl
             scope.enforces(spec.enforced.contains(&RustGateName::VisibilityFindings));
         visibility = visibility::config::resolve(&workspace, &visibility)?;
     }
-    let scope = scope.with_visibility_kinds(&visibility.kinds);
+    let visibility_kinds = if visibility::FindingKind::ALL
+        .iter()
+        .all(|kind| visibility.kinds.contains(kind))
+    {
+        Vec::new()
+    } else {
+        visibility.kinds.iter().map(|kind| kind.label()).collect()
+    };
+    let scope = scope.with_visibility_kinds(visibility_kinds);
     let source = SourceSettings {
         scores: spec.health == HealthCounts::Files,
         changes: growth_changes(spec, &workspace)?,

@@ -34,12 +34,14 @@ use serde::Serialize;
 
 use crate::console::printable;
 use crate::finding::{self as shared, Category, Draft, Impact, Location};
+use crate::gates::count_gate;
+use crate::modules::matches_prefix;
 use crate::report::RustGateName as Gate;
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
-use crate::structure::config::{self, CyclomaticPolicy, matches_prefix};
+use crate::structure::config::{self, CyclomaticPolicy};
 use crate::structure::crap::{self, Coverage, CoverageSource, CrapFields, Score};
-use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
+use crate::structure::report::{Action, Report, plural, shared_actions};
 use crate::structure::source::{self, LineIndex, Loaded, Skipped, is_space_or_comment};
 
 /// The rule of each complexity finding.

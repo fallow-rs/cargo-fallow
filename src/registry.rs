@@ -7,6 +7,9 @@
 /// The base address of the documentation pages. `README.md` there is the index.
 pub const DOCS: &str = "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/";
 
+/// The rule of a function at or over the CRAP limit.
+pub const CRAP_RULE: &str = "complexity-crap";
+
 /// The default severity of a rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DefaultLevel {

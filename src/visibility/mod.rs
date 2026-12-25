@@ -63,7 +63,6 @@ pub enum FindingKind {
 
 impl FindingKind {
     /// Each kind.
-    #[cfg(test)]
     pub const ALL: [Self; 3] = [
         Self::DeadPublic,
         Self::UnnecessaryPublic,

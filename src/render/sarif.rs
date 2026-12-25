@@ -366,10 +366,10 @@ pub(super) const fn rule_description(name: RustGateName) -> &'static str {
 mod tests {
     use super::*;
     use crate::finding::{Category, Draft, Impact, Severity};
+    use crate::gates::count_gate;
     use crate::part::{Body, Part};
     use crate::policy::CheckPolicy;
     use crate::section::{Facts, Section};
-    use crate::structure::report::count_gate;
 
     #[test]
     fn parse_error_message_names_the_reason() {

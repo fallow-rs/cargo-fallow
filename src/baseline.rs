@@ -404,7 +404,7 @@ pub fn stale_gate(stale: usize, judged: bool, enforced: bool) -> GateOutcome {
     if !judged {
         return GateOutcome::new(GateStatus::Skipped, enforced);
     }
-    crate::structure::report::count_gate(stale, enforced)
+    crate::gates::count_gate(stale, enforced)
 }
 
 /// The entries that a run collects for `--save-baseline`.

@@ -22,7 +22,7 @@ use serde::Serialize;
 
 use crate::console;
 use crate::error::{CliError, ErrorCode};
-use crate::structure::config::matches_prefix;
+use crate::modules::matches_prefix;
 use crate::structure::source::Loaded;
 
 /// The default history window of the hotspots.

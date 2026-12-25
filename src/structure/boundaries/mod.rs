@@ -44,10 +44,12 @@ use crate::section::{Checked, Facts, Section};
 use crate::workspace::parse_edition;
 pub mod sources;
 
+use crate::gates::count_gate;
+use crate::modules::matches_prefix;
 use crate::structure::config::{
-    self, CrateRule, DependencyKind, ModuleRule, SourceRule, SourceScope, matches_prefix,
+    self, CrateRule, DependencyKind, ModuleRule, SourceRule, SourceScope,
 };
-use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
+use crate::structure::report::{Action, Report, plural, shared_actions};
 use crate::structure::source::{self, is_space_or_comment};
 use crate::workspace::{self, LinkKind, Member, Workspace};
 

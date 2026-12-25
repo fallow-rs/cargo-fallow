@@ -34,8 +34,12 @@ use serde::{Deserialize, Serialize};
 use crate::console::{Progress, printable};
 use crate::error::CliError;
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
+use crate::gates::count_gate;
 use crate::macro_modules::{DefinedModules, folder_files};
-use crate::modules::{SkippedFile, TargetRoot, Walk, normalize, walk};
+use crate::modules::{
+    SkippedFile, TargetRoot, Walk, is_rust_file, matches_prefix, normalize, parent, target_files,
+    walk,
+};
 use crate::parse::Edition;
 use crate::report::RustGateName as Gate;
 use crate::scope::Scope;
@@ -43,35 +47,14 @@ use crate::section::{Checked, Facts, Section};
 use crate::source_set::Failure;
 use crate::source_set::{has_generated_marker, is_generated};
 use crate::structure::CommonArgs;
-use crate::structure::config::{self, matches_prefix};
-use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
+use crate::structure::config;
+use crate::structure::report::{Action, Report, plural, shared_actions};
 use crate::structure::source::parse_reason;
 use crate::workspace::parse_edition;
 use crate::workspace::{self, Workspace};
 
 /// The rule of each finding.
 pub const RULE: &str = "unused-file";
-
-/// The standard target folders of a package.
-const TARGET_FOLDERS: [&str; 4] = ["src", "tests", "benches", "examples"];
-
-/// The folder names that hold test data, not code of a target.
-const FIXTURE_FOLDERS: [&str; 14] = [
-    "fixture",
-    "fixtures",
-    "testdata",
-    "test-data",
-    "test_data",
-    "data",
-    "snapshots",
-    "ui",
-    "compile-fail",
-    "compile_fail",
-    "corpus",
-    "samples",
-    "inputs",
-    "resources",
-];
 
 /// The flags of `files`.
 #[derive(Debug, Clone, Args)]
@@ -154,7 +137,7 @@ pub fn section(
     let root = workspace.root.as_std_path();
     let packages = Packages::new(workspace);
     let reached = reach(root, workspace, &packages, read);
-    let candidates = candidates(root, workspace);
+    let candidates = target_files(root, workspace);
     // A file without the `.rs` extension does not make its folder a module
     // folder.
     let reached_folders: BTreeSet<&str> = reached
@@ -545,85 +528,10 @@ fn included_reach(
     }
 }
 
-/// The `.rs` files in the target folders of each member, with their package.
-pub fn target_files(root: &Path, workspace: &Workspace) -> BTreeMap<String, String> {
-    candidates(root, workspace)
-}
-
-/// The `.rs` files in the target folders of each member, with their package.
-fn candidates(root: &Path, workspace: &Workspace) -> BTreeMap<String, String> {
-    let mut found = BTreeMap::new();
-    for member in &workspace.members {
-        let package = parent(&member.manifest_path);
-        let mut folders: BTreeSet<String> = TARGET_FOLDERS
-            .iter()
-            .filter_map(|folder| normalize(&Path::new(package).join(folder)))
-            .collect();
-        // A target root in the package folder itself, for example `build.rs`,
-        // adds no folder: the package folder holds other packages and tools.
-        folders.extend(
-            member
-                .targets
-                .iter()
-                .map(|target| parent(&target.src_path).to_owned())
-                .filter(|folder| {
-                    folder != package && matches_prefix(folder, &[package.to_owned()])
-                }),
-        );
-        let mut files = BTreeSet::new();
-        for folder in &folders {
-            list(root, folder, &mut files);
-        }
-        found.extend(files.into_iter().map(|path| (path, member.name.clone())));
-    }
-    found
-}
-
-/// Lists the `.rs` files under `folder`, without the folders that hold
-/// another package, test data, build output or hidden files.
-fn list(root: &Path, folder: &str, into: &mut BTreeSet<String>) {
-    let Ok(entries) = fs::read_dir(root.join(folder)) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(path) = normalize(&Path::new(folder).join(&name)) else {
-            continue;
-        };
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_dir() {
-            let skip = name.starts_with('.')
-                || name == "target"
-                || FIXTURE_FOLDERS.contains(&name.as_str())
-                || root.join(&path).join("Cargo.toml").is_file();
-            if !skip {
-                list(root, &path, into);
-            }
-        } else if !kind.is_symlink() && is_rust_file(&name) {
-            into.insert(path);
-        }
-    }
-}
-
-/// True for a `.rs` file name. Cargo and rustc use the lower-case extension
-/// only.
-fn is_rust_file(name: &str) -> bool {
-    Path::new(name)
-        .extension()
-        .is_some_and(|extension| extension == "rs")
-}
-
 /// True when a generator wrote the file.
 fn generated(root: &Path, path: &str) -> bool {
     fs::read_to_string(root.join(path))
         .is_ok_and(|text| is_generated(&text) || has_generated_marker(&text))
-}
-
-/// The folder of a path with `/` separators, or `""` at the top.
-fn parent(path: &str) -> &str {
-    path.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
 fn shared_findings(report: &Report<Summary, Finding>) -> Vec<shared::Finding> {

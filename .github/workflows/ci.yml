@@ -5,9 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # This repository is private, so macOS minutes cost 10 times the Linux
-  # price. Pull requests and pushes to main run on Linux only. The weekly run
-  # and a manual run also test macOS and Windows.
+  # Pull requests and pushes to main run on Linux only. The weekly run and a
+  # manual run also test macOS and Windows.
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:

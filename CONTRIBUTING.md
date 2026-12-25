@@ -61,9 +61,10 @@ cargo deny check
 `Cargo.toml` enables the Clippy `pedantic`, `nursery` and `cargo` groups and a
 set of restriction lints. Do not use `#[allow]` without a `reason`. Use
 `writeln!` on a locked stdout or stderr, not `println!`. Do not call
-`std::process::exit`. Only the workspace loader in `src/workspace.rs`,
-`src/mutation/process.rs` and the git reader in `src/structure/git.rs` can spawn
-a process. `.clippy.toml` holds that rule.
+`std::process::exit`. Only four files can spawn a process: `src/workspace.rs`
+(cargo and `rustfmt`), `src/diff.rs` and `src/hooks/base.rs` (`git`), and
+`src/mutation/process.rs` (each process of `mutants`, `tests map` and
+`visibility --precise`). `.clippy.toml` holds that rule.
 
 ## Mutants command
 
@@ -143,7 +144,7 @@ its configuration.
 `mise.toml` pins the version of each local tool. Run `mise install` to get
 them, or install each tool by hand at the version in that file. The tools
 are `typos`, `cargo-shear`, `cargo-deny`, `cargo-audit`,
-`cargo-nextest`, the `llvm-tools` component, `actionlint`, `zizmor`, Node.js 22 and
+`cargo-nextest`, the `llvm-tools` component, `actionlint`, `zizmor`, Node.js 26 and
 Python 3. The Hawk audit needs `cargo hawk` 0.1.18 on the toolchain in `rust-toolchain.toml`.
 
 ### Gates that this repository does not have yet
@@ -153,10 +154,11 @@ These fallow gates do not apply now:
 - Miri: the crate has no unsafe code, and `unsafe_code` is `forbid`.
 - The napi, VS Code, Zed, Docker and npm jobs: the crate has no such
   surface.
-- CodeQL and OpenSSF Scorecard: both need the public GitHub repository.
+- CodeQL and OpenSSF Scorecard: this repository has no workflow for them yet.
 - Benchmarks: the crate has no hot path to measure yet.
-- Mutation testing on this crate: `cargo fallow mutants` exists, and M1 adds the
-  CI job. `--fail-on-survivors` is the gate of that job.
+- Mutation testing on this crate: `cargo fallow mutants` exists, but no CI job
+  runs it on this crate. `github-action.yml` runs it on a fixture crate only.
+  `--fail-on-survivors` is the gate flag for such a job.
 
 ## Changelog
 

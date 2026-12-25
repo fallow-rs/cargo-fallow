@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use crate::deps;
 use crate::files::FilesArgs;
 use crate::gates::RustGateName;
 use crate::runner::CheckName;
@@ -68,6 +69,18 @@ impl RunSpec {
             scope: args.common.scope.clone(),
             enforced: gates([(args.fail_on_issues, RustGateName::UnusedFiles)]),
             ..Self::new("files", vec![CheckName::Files])
+        }
+    }
+
+    /// The run of `deps`.
+    pub fn deps(options: &deps::Options) -> Self {
+        Self {
+            manifest_path: options.manifest_path.clone(),
+            cargo_flags: options.cargo_flags.clone(),
+            quiet: options.quiet,
+            scope: options.scope.clone(),
+            enforced: gates([(options.fail_on_issues, RustGateName::ErrorSeverityFindings)]),
+            ..Self::new("deps", vec![CheckName::Deps])
         }
     }
 

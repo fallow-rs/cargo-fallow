@@ -42,7 +42,7 @@ use fallow_report_protocol::{GateOutcome, GateStatus};
 use crate::baseline::Entry;
 use crate::error::CliError;
 use crate::format::Format;
-use crate::graph::{self, Production};
+use crate::graph;
 use crate::render;
 use crate::scope::Scope;
 use crate::workspace;
@@ -68,35 +68,6 @@ pub struct Options {
     pub scope: crate::scope::ScopeArgs,
     /// The dependency of `--trace`.
     pub trace: Option<String>,
-}
-
-/// Runs the analysis and builds the section of the report.
-pub fn run(options: &Options) -> Result<crate::part::Single, CliError> {
-    let progress = render::Progress::new(options.quiet);
-    let phase = progress.phase("Resolving the workspace with cargo metadata");
-    let (workspace, metadata) =
-        workspace::load_resolved(options.manifest_path.as_deref(), &options.cargo_flags)?;
-    drop(phase);
-    let phase = progress.phase("Building the module graph");
-    let module_graph = graph::build(&workspace, &Production::default());
-    drop(phase);
-    let scope = Scope::load(&workspace, &options.scope)?;
-    let _phase = progress.phase("Checking the dependencies");
-    let drift = feature_drift(
-        &workspace,
-        &metadata,
-        options.manifest_path.as_deref(),
-        &options.cargo_flags,
-    )?;
-    let report = report_with(
-        &workspace,
-        &metadata,
-        &module_graph,
-        scope.enforces(options.fail_on_issues),
-        &scope,
-        &drift,
-    );
-    crate::part::Single::new(&scope, section(report))
 }
 
 /// Runs the `feature-unification-drift` rule for the members that

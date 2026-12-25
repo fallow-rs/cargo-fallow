@@ -256,8 +256,7 @@ fn deps_report(options: &deps::Options) -> Result<u8, CliError> {
     if let Some(target) = &options.trace {
         return deps::trace::run(options, target);
     }
-    let section = deps::run(options)?;
-    render::single::write(&section, options.format)
+    run_single(&RunSpec::deps(options), options.format)
 }
 
 /// Runs the `mutants` command and returns the process exit code.

@@ -58,16 +58,26 @@ check "unknown mode is a usage error" 2 $?
 printf 'hidden\xe2\x80\x8bzwsp\n' > partial.md
 git add partial.md
 printf 'clean working tree\n' > partial.md
-python3 scripts/scan-hidden-unicode.py --mode committed --staged >/dev/null 2>&1
-check "staged zero-width blocks even when working tree is clean" 1 $?
+err="$(python3 scripts/scan-hidden-unicode.py --mode committed --staged 2>&1 >/dev/null)"
+rc=$?
+check "staged zero-width blocks even when working tree is clean" 1 "$rc"
+case "$err" in
+  *"partial.md:1:7: hidden code point"*) pass=$((pass + 1)) ;;
+  *) fail=$((fail + 1)); echo "FAIL: staged zero-width stderr missing hit ($err)" ;;
+esac
 git rm -q -f --cached partial.md >/dev/null 2>&1; rm -f partial.md
 
 # 7. staged zero-width with deleted working tree file -> exit 1
 printf 'hidden\xe2\x80\x8bzwsp\n' > removed.md
 git add removed.md
 rm -f removed.md
-python3 scripts/scan-hidden-unicode.py --mode committed --staged >/dev/null 2>&1
-check "staged zero-width blocks even when working tree file is deleted" 1 $?
+err="$(python3 scripts/scan-hidden-unicode.py --mode committed --staged 2>&1 >/dev/null)"
+rc=$?
+check "staged zero-width blocks even when working tree file is deleted" 1 "$rc"
+case "$err" in
+  *"removed.md:1:7: hidden code point"*) pass=$((pass + 1)) ;;
+  *) fail=$((fail + 1)); echo "FAIL: deleted worktree stderr missing hit ($err)" ;;
+esac
 git rm -q -f --cached removed.md >/dev/null 2>&1
 
 # 8. staged clean with zero-width only in working tree -> exit 0
@@ -77,6 +87,19 @@ printf 'hidden\xe2\x80\x8bzwsp\n' > unstaged.md
 python3 scripts/scan-hidden-unicode.py --mode committed --staged >/dev/null 2>&1
 check "staged clean passes when zero-width is unstaged" 0 $?
 git rm -q -f --cached unstaged.md >/dev/null 2>&1; rm -f unstaged.md
+
+# 9. staged file with leading stage-like prefix and non-ASCII name -> exit 1
+printf 'hidden\xe2\x80\x8bzwsp\n' > '0:stage.md'
+printf 'hidden\xe2\x80\x8bzwsp\n' > 'café.md'
+git add -- '0:stage.md' 'café.md'
+err="$(python3 scripts/scan-hidden-unicode.py --mode committed --staged 2>&1 >/dev/null)"
+rc=$?
+check "staged special filenames block" 1 "$rc"
+case "$err" in
+  *"0:stage.md:1:7: hidden code point"*"café.md:1:7: hidden code point"*|*"café.md:1:7: hidden code point"*"0:stage.md:1:7: hidden code point"*) pass=$((pass + 1)) ;;
+  *) fail=$((fail + 1)); echo "FAIL: special filenames stderr missing hits ($err)" ;;
+esac
+git rm -q -f --cached -- '0:stage.md' 'café.md' >/dev/null 2>&1; rm -f -- '0:stage.md' 'café.md'
 
 echo "scan-hidden-unicode self-test: $pass passed, $fail failed"
 [ "$fail" = 0 ]

@@ -286,21 +286,13 @@ pub fn walk<T>(
         }
         match load(&next) {
             Ok((file, modules)) => {
-                let dir = child_dir(&next.path, next.is_mod_rs);
-                for module in &modules {
-                    let child = resolve_module(workspace, &next.path, &dir, module);
-                    let test_only = next.test_only || module.test_only;
-                    let stack = if test_only { &mut tests } else { &mut queue };
-                    stack.extend(child.map(|(path, is_mod_rs)| Visit {
-                        path,
-                        edition: next.edition,
-                        is_root: false,
-                        is_mod_rs,
-                        under_cfg: next.under_cfg || module.under_cfg,
-                        cfg_off: next.cfg_off || module.cfg_off,
-                        module_path: child_module_path(&next.module_path, module),
-                        test_only,
-                    }));
+                for child in children(workspace, &next, &modules) {
+                    let stack = if child.test_only {
+                        &mut tests
+                    } else {
+                        &mut queue
+                    };
+                    stack.push(child);
                 }
                 files.insert(next.path.clone(), file);
             }
@@ -316,6 +308,27 @@ pub fn walk<T>(
         skipped,
         unreached,
     }
+}
+
+/// Resolves each child module declaration of `parent` to a visit.
+pub fn children(workspace: &Path, parent: &Visit, modules: &[ModuleDecl]) -> Vec<Visit> {
+    let dir = child_dir(&parent.path, parent.is_mod_rs);
+    let mut out = Vec::new();
+    for module in modules {
+        let child = resolve_module(workspace, &parent.path, &dir, module);
+        let test_only = parent.test_only || module.test_only;
+        out.extend(child.map(|(path, is_mod_rs)| Visit {
+            path,
+            edition: parent.edition,
+            is_root: false,
+            is_mod_rs,
+            under_cfg: parent.under_cfg || module.under_cfg,
+            cfg_off: parent.cfg_off || module.cfg_off,
+            module_path: child_module_path(&parent.module_path, module),
+            test_only,
+        }));
+    }
+    out
 }
 
 fn child_module_path(parent: &[String], module: &ModuleDecl) -> Vec<String> {

@@ -75,6 +75,17 @@ impl<'r> Session<'r> {
             });
         };
         let _phase = self.progress.phase(CONSUMER_GRAPH_PHASE);
+        let root = extended.workspace.root.as_std_path();
+        let consumer_roots = crate::runner::target_roots(
+            extended
+                .workspace
+                .members
+                .iter()
+                .filter(|member| member.consumer),
+        );
+        self.files.warm(&consumer_roots, |visit, data| {
+            crate::runner::warm_modules(root, visit, data)
+        });
         let module_graph =
             graph::build_from(&extended.workspace, &self.production(), &|path, edition| {
                 graph_file(self.files, path, edition)

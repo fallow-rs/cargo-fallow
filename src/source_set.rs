@@ -3,11 +3,13 @@
 //! Each `(path, edition)` pair is read from disk and loaded one time, even when
 //! several threads ask for the same file at once.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::thread;
 
+use crate::modules::{ModuleDecl, TargetRoot, Visit, children};
 use crate::parse::{Edition, ParseOutcome};
 use crate::work::{self, Work};
 
@@ -67,6 +69,94 @@ impl<T> SourceSet<T> {
         let source = fs::read_to_string(self.root.join(path))
             .map_err(|err| Failure::Read(err.to_string()))?;
         (self.loader)(path, edition, &source).map_err(Failure::Parse)
+    }
+}
+
+struct WarmState {
+    queue: Vec<Visit>,
+    seen: BTreeSet<(String, Edition, bool)>,
+    active: usize,
+}
+
+impl<T: Send + Sync> SourceSet<T> {
+    /// Loads the module trees reachable from `roots` on parallel threads.
+    pub fn warm(&self, roots: &[TargetRoot], modules: impl Fn(&Visit, &T) -> Vec<ModuleDecl> + Sync) {
+        if roots.is_empty() {
+            return;
+        }
+        let workers = thread::available_parallelism()
+            .map_or(1, usize::from)
+            .clamp(1, MAX_WORKERS);
+        let queue: Vec<Visit> = roots
+            .iter()
+            .map(|root| Visit {
+                path: root.path.clone(),
+                edition: root.edition,
+                is_root: true,
+                is_mod_rs: true,
+                under_cfg: false,
+                cfg_off: false,
+                module_path: Vec::new(),
+                test_only: root.test_only,
+            })
+            .collect();
+        let state = Mutex::new(WarmState {
+            queue,
+            seen: BTreeSet::new(),
+            active: 0,
+        });
+        let ready = Condvar::new();
+        thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| self.warm_worker(&state, &ready, &modules));
+            }
+        });
+    }
+
+    fn warm_worker(
+        &self,
+        state: &Mutex<WarmState>,
+        ready: &Condvar,
+        modules: &(impl Fn(&Visit, &T) -> Vec<ModuleDecl> + Sync),
+    ) {
+        while let Some(visit) = next_visit(state, ready) {
+            let entry = self.get(&visit.path, visit.edition);
+            let next = match entry.as_ref() {
+                Ok(data) => {
+                    let decls = modules(&visit, data);
+                    children(&self.root, &visit, &decls)
+                }
+                Err(_) => Vec::new(),
+            };
+            let mut guard = state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.queue.extend(next);
+            guard.active -= 1;
+            drop(guard);
+            ready.notify_all();
+        }
+    }
+}
+
+fn next_visit(state: &Mutex<WarmState>, ready: &Condvar) -> Option<Visit> {
+    let mut guard = state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    loop {
+        while let Some(visit) = guard.queue.pop() {
+            let key = (visit.path.clone(), visit.edition, visit.is_mod_rs);
+            if guard.seen.insert(key) {
+                guard.active += 1;
+                return Some(visit);
+            }
+        }
+        if guard.active == 0 {
+            return None;
+        }
+        guard = ready
+            .wait(guard)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
     }
 }
 

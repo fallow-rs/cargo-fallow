@@ -23,10 +23,12 @@ use crate::cli::VisibilityOptions;
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{Action, Category, Draft, Finding, Impact, Location, Severity};
 use crate::files::{self, Scan};
-use crate::gates::{self, RustGateName};
+use crate::gates::{self, RustGateName, parse_edition};
 use crate::graph::extract::{FileFacts, Vis};
 use crate::graph::{self, Graph};
 use crate::health::{CRITICAL_CYCLOMATIC, LARGE_FUNCTION_LINES, Metrics};
+use crate::macro_modules::folder_files;
+use crate::modules::{ModuleDecl, TargetRoot, Visit};
 use crate::parse::{Edition, ParseOutcome, with_parsed};
 use crate::part::{Body, Part, Single};
 use crate::policy::{CheckPolicy, RunPolicy};
@@ -375,6 +377,54 @@ pub struct SourceNeeds {
     pub code: bool,
 }
 
+impl SourceNeeds {
+    /// True when no check of the run reads the source set.
+    pub const fn is_empty(self) -> bool {
+        !self.parse && !self.graph && !self.scan && self.source.is_none() && !self.code
+    }
+}
+
+/// The child module declarations of `data` for parallel source set warming.
+pub fn warm_modules(root: &Path, visit: &Visit, data: &FileData) -> Vec<ModuleDecl> {
+    if let Some(facts) = &data.facts {
+        let mut modules = facts.modules.clone();
+        for (_, folder) in &facts.module_folders {
+            modules.extend(folder_files(root, visit, folder));
+        }
+        return modules;
+    }
+    if let Some(scan) = &data.scan {
+        let mut modules = scan.modules.clone();
+        for folder in &scan.module_folders {
+            modules.extend(folder_files(root, visit, folder));
+        }
+        return modules;
+    }
+    if let Some(source) = &data.source {
+        let mut modules = source.modules.clone();
+        for folder in &source.module_folders {
+            modules.extend(folder_files(root, visit, folder));
+        }
+        return modules;
+    }
+    Vec::new()
+}
+
+/// The target roots of `members` for source set warming.
+pub fn target_roots<'a>(
+    members: impl IntoIterator<Item = &'a workspace::Member>,
+) -> Vec<TargetRoot> {
+    members
+        .into_iter()
+        .flat_map(|member| &member.targets)
+        .map(|target| TargetRoot {
+            path: target.src_path.clone(),
+            edition: parse_edition(&target.edition),
+            test_only: false,
+        })
+        .collect()
+}
+
 /// What one parse of one file gives to the checks of a run.
 #[expect(dead_code, reason = "checks read these fields through the source set")]
 pub struct FileData {
@@ -537,6 +587,7 @@ pub struct ResolvedRun<'s> {
     pub visibility: VisibilityOptions,
     /// The shared source file cache for the run.
     pub files: SourceSet<FileData>,
+    needs: SourceNeeds,
     source: SourceSettings,
     progress: Progress,
 }
@@ -638,6 +689,7 @@ pub fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, Cl
         scope,
         visibility,
         files,
+        needs,
         source,
         progress,
     })
@@ -646,6 +698,13 @@ pub fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, Cl
 /// Runs the checks of `spec` and applies the policy one time.
 pub fn run(spec: &RunSpec) -> Result<Report, CliError> {
     let run = resolve(spec, Progress::new(spec.quiet))?;
+    if !run.needs.is_empty() {
+        let _phase = run.progress.phase("Parsing the source files");
+        let root = run.workspace.root.as_std_path();
+        let roots = target_roots(&run.workspace.members);
+        run.files
+            .warm(&roots, |visit, data| warm_modules(root, visit, data));
+    }
     let mut parts: Vec<(CheckName, Part)> = Vec::new();
     if run.runs(CheckName::Parse) {
         let _phase = run.progress.phase("Parsing target root files");

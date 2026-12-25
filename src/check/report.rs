@@ -169,7 +169,7 @@ impl CheckReport {
                 gate_outcomes.insert(*gate, outcome.clone());
             }
             findings.extend(section.findings.iter().cloned());
-            if !section.json.is_null() {
+            if *name != CheckName::Parse {
                 sections.insert(name.as_str().to_owned(), section.json.clone());
             }
         }

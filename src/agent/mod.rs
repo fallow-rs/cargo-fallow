@@ -18,8 +18,8 @@ use clap::{Args, Subcommand, ValueEnum};
 use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
 use serde::Serialize;
 
-use crate::cli::Format;
 use crate::error::CliError;
+use crate::format::Format;
 use crate::hooks::files::{self, Outcome, ScriptState};
 use crate::hooks::install::{self as hooks, FileOutcome, file_error};
 use crate::hooks::settings::{self, Harness};
@@ -79,7 +79,7 @@ pub struct InstallArgs {
     #[arg(long)]
     pub force: bool,
     /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::cli::human_or_json())]
+    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
     pub format: Format,
 }
 
@@ -104,7 +104,7 @@ pub struct StatusArgs {
     #[arg(long, value_name = "PATH")]
     pub manifest_path: Option<PathBuf>,
     /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::cli::human_or_json())]
+    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
     pub format: Format,
 }
 
@@ -385,7 +385,12 @@ impl AgentReport {
         } else {
             let mut text = String::new();
             for file in &self.files {
-                let _ = writeln!(text, "{} {}", file.outcome.verb(self.dry_run), file.path);
+                let _ = writeln!(
+                    text,
+                    "{} {}",
+                    file.outcome.verb(self.dry_run),
+                    render::printable(&file.path)
+                );
             }
             if self.action == "install" && !self.dry_run {
                 text.push_str("\nRun `cargo fallow agent status` to see the state.\n");
@@ -399,19 +404,25 @@ impl AgentReport {
 
 impl AgentStatus {
     fn human(&self) -> String {
-        let mut text = format!("guide  {}: {}\n", self.guide.state, self.guide.path);
+        let mut text = format!(
+            "guide  {}: {}\n",
+            self.guide.state,
+            render::printable(self.guide.path)
+        );
         for skill in &self.skills {
             let _ = writeln!(
                 text,
                 "skill  {} ({}): {}",
-                skill.state, skill.harness, skill.path
+                skill.state,
+                skill.harness,
+                render::printable(&skill.path)
             );
         }
         for surface in &self.gate.surfaces {
             let script = surface
                 .script
                 .as_deref()
-                .map_or_default(|script| format!(": {script}"));
+                .map_or_default(|script| format!(": {}", render::printable(script)));
             let _ = writeln!(
                 text,
                 "gate   {} ({}){script}",

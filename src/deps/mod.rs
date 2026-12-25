@@ -40,8 +40,8 @@ use std::path::PathBuf;
 use fallow_report_protocol::{GateOutcome, GateStatus};
 
 use crate::baseline::Entry;
-use crate::cli::Format;
 use crate::error::CliError;
+use crate::format::Format;
 use crate::graph::{self, Production};
 use crate::render;
 use crate::scope::Scope;
@@ -71,7 +71,7 @@ pub struct Options {
 }
 
 /// Runs the analysis and builds the section of the report.
-pub fn run(options: &Options) -> Result<crate::section::Section, CliError> {
+pub fn run(options: &Options) -> Result<crate::part::Single, CliError> {
     let progress = render::Progress::new(options.quiet);
     progress.step("Resolving the workspace with cargo metadata");
     let (workspace, metadata) =
@@ -94,7 +94,7 @@ pub fn run(options: &Options) -> Result<crate::section::Section, CliError> {
         &scope,
         &drift,
     );
-    crate::policy::single(&scope, section(&report)?)
+    crate::part::Single::new(&scope, section(report))
 }
 
 /// Runs the `feature-unification-drift` rule for the members that
@@ -214,20 +214,23 @@ pub fn report_with(
 }
 
 /// The section of a report.
-pub fn section(report: &DepsReport) -> Result<crate::section::Section, CliError> {
-    Ok(crate::section::Section {
-        human: render::deps::human(report),
-        json: crate::section::to_value(report)?,
-        sarif: render::deps::sarif(report),
-        findings: render::deps::findings(report),
-        facts: crate::section::Facts {
-            skipped_packages: report
-                .skipped
-                .iter()
-                .map(|entry| entry.package.clone())
-                .collect(),
-            ..crate::section::Facts::new(report.kind, report.total_issues)
+pub fn section(report: DepsReport) -> crate::section::Checked<DepsReport> {
+    let findings = render::deps::findings(&report);
+    let facts = crate::section::Facts {
+        skipped_packages: report
+            .skipped
+            .iter()
+            .map(|entry| entry.package.clone())
+            .collect(),
+        ..crate::section::Facts::new(report.kind, report.total_issues)
+    };
+    let gates = report.gate_outcomes.clone();
+    crate::section::Checked {
+        report,
+        section: crate::section::Section {
+            findings,
+            facts,
+            gates,
         },
-        gates: report.gate_outcomes.clone(),
-    })
+    }
 }

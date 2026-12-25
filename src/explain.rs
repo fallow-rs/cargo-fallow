@@ -12,8 +12,8 @@ use fallow_report_protocol::exit_code::EXIT_OK;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::cli::Format;
 use crate::error::{CliError, ErrorCode};
+use crate::format::Format;
 use crate::registry::{self, DOCS};
 use crate::render;
 use crate::section::{pretty, to_value};
@@ -24,7 +24,7 @@ pub struct ExplainArgs {
     /// The rule, for example `unused-dependency`. A `_` and a `-` are the same.
     rule: String,
     /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::cli::human_or_json())]
+    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
     format: Format,
 }
 

@@ -18,19 +18,22 @@ use clap::ValueEnum;
 use fallow_report_protocol::exit_code::EXIT_INVALID_INPUT;
 use serde::Serialize;
 
-use crate::cli::{Format, VisibilityOptions};
+use crate::cli::VisibilityOptions;
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{Action, Category, Draft, Finding, Impact, Location, Severity};
+use crate::format::Format;
 use crate::gates::{self, RustGateName};
 use crate::graph::{self, Graph, extract::Vis};
 use crate::health::{
     self, CRITICAL_CYCLOMATIC, Health, LARGE_FUNCTION_LINES, Metrics, ScopedHealth,
 };
+use crate::part::{Body, Part};
 use crate::render::{self, Progress};
 use crate::scope::Scope;
-use crate::section::{Detail, Facts, Section};
+use crate::section::{Checked, Detail, Facts, Section};
 use crate::structure::complexity::Function;
 use crate::structure::config::{self, matches_prefix};
+use crate::structure::report::Report;
 use crate::structure::source::{self, Loaded, Needs};
 use crate::structure::{boundaries, complexity, crap, dupes, size};
 use crate::workspace::{self, Workspace};
@@ -229,17 +232,20 @@ fn read_coverage(
     crap::read(&options.coverage, workspace)
 }
 
+/// The checked report of `files`.
+type FilesChecked = Checked<Report<files::Summary, files::Finding>>;
+
 /// What the graph thread gives back.
 #[derive(Default)]
 struct GraphPart {
     /// The `pub` items and the `dead_public` findings of each file.
     dead_counts: Option<crate::hotspots::DeadCounts>,
-    deps: Option<Section>,
+    deps: Option<Checked<deps::report::DepsReport>>,
     /// The `files` section, from the scans of the graph parse.
     /// The result stays apart, so an error of `files` keeps its place after
     /// the errors of the other checks.
-    files: Option<Result<Section, CliError>>,
-    visibility: Option<Section>,
+    files: Option<Result<FilesChecked, CliError>>,
+    visibility: Option<Checked<visibility::report::VisibilityReport>>,
     public_items: Option<usize>,
     dead_public: Option<usize>,
     unused_deps: Option<usize>,
@@ -249,13 +255,16 @@ struct GraphPart {
     boundary_rules: Option<Result<boundaries::GraphRules, CliError>>,
 }
 
+/// The checked report of `boundaries`.
+type BoundariesChecked = Checked<Report<boundaries::Summary, boundaries::Finding>>;
+
 /// What the boundary thread gives back.
 enum Boundaries {
     /// The settings and the text rules. The graph thread runs the rules on the
     /// module graph.
     Text(Box<boundaries::Settings>, boundaries::TextPart),
     /// The whole section.
-    Done(Box<Section>),
+    Done(Box<BoundariesChecked>),
 }
 
 impl Boundaries {
@@ -264,7 +273,7 @@ impl Boundaries {
         self,
         inputs: &GraphInputs<'_>,
         graph_part: Option<&mut GraphPart>,
-    ) -> Result<Section, CliError> {
+    ) -> Result<BoundariesChecked, CliError> {
         match self {
             Self::Text(settings, text) => {
                 // `share_graph` makes the graph thread run these rules.
@@ -314,9 +323,9 @@ fn boundary_thread(
 struct SourcePart {
     /// The file scores, when a flag asks for them.
     file_scores: Option<Vec<crate::hotspots::FileScore>>,
-    size: Option<Section>,
-    complexity: Option<Section>,
-    dupes: Option<Section>,
+    size: Option<Checked<Report<size::Summary, size::Finding>>>,
+    complexity: Option<Checked<Report<complexity::Summary, complexity::Finding>>>,
+    dupes: Option<Checked<Report<dupes::Summary, dupes::CloneGroup>>>,
     metrics: Metrics,
 }
 
@@ -382,16 +391,11 @@ pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
         ..SourceSettings::read(&workspace, &runs)?
     };
 
-    let mut sections: Vec<(CheckName, Section)> = Vec::new();
+    let mut sections: Vec<(CheckName, Checked<Body>)> = Vec::new();
     if runs(CheckName::Parse) {
         let _phase = progress.phase("Parsing target root files");
-        sections.push((
-            CheckName::Parse,
-            parse_section(
-                &workspace,
-                scope.enforces(options.fail_on_issues || options.fail_on_parse_error),
-            ),
-        ));
+        let enforced_parse = scope.enforces(options.fail_on_issues || options.fail_on_parse_error);
+        sections.push((CheckName::Parse, parse_section(&workspace, enforced_parse)));
     }
     let needs_graph = runs(CheckName::Deps) || runs(CheckName::Visibility);
     // The deps and boundary penalties count per source file, so the walk runs
@@ -451,23 +455,31 @@ pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
         boundaries.as_ref(),
     );
     let parts = [
-        (CheckName::Deps, graph_part.deps),
-        (CheckName::Files, files),
-        (CheckName::Visibility, graph_part.visibility),
-        (CheckName::Boundaries, boundaries),
-        (CheckName::Size, source_part.size),
-        (CheckName::Complexity, source_part.complexity),
-        (CheckName::Dupes, source_part.dupes),
+        (CheckName::Deps, graph_part.deps.map(body)),
+        (CheckName::Files, files.map(body)),
+        (CheckName::Visibility, graph_part.visibility.map(body)),
+        (CheckName::Boundaries, boundaries.map(body)),
+        (CheckName::Size, source_part.size.map(body)),
+        (CheckName::Complexity, source_part.complexity.map(body)),
+        (CheckName::Dupes, source_part.dupes.map(body)),
     ];
     sections.extend(
         parts
             .into_iter()
-            .filter_map(|(name, section)| section.map(|section| (name, section))),
+            .filter_map(|(name, checked)| checked.map(|checked| (name, checked))),
     );
     let scores = source_part
         .file_scores
         .map(|scores| crate::hotspots::with_dead_counts(scores, graph_part.dead_counts.as_ref()));
     finish(options, workspace, sections, metrics, &scope, scores)
+}
+
+/// A checked report as the [`Body`] of a part.
+fn body<R: Into<Body>>(checked: Checked<R>) -> Checked<Body> {
+    Checked {
+        report: checked.report.into(),
+        section: checked.section,
+    }
 }
 
 /// The checks that run, or an input error when the flags leave none or when
@@ -491,21 +503,23 @@ fn selected_checks(options: &Options) -> Result<Vec<CheckName>, CliError> {
 fn finish(
     options: &Options,
     workspace: Workspace,
-    mut sections: Vec<(CheckName, Section)>,
+    mut sections: Vec<(CheckName, Checked<Body>)>,
     metrics: Metrics,
     scope: &Scope,
     scores: Option<Vec<crate::hotspots::FileScore>>,
 ) -> Result<report::CheckReport, CliError> {
     let root = workspace.root.clone().into_std_path_buf();
-    let policy = crate::policy::apply(
+    let (policy, check_policies) = crate::policy::apply(
         scope,
         "check",
-        sections.iter_mut().map(|(_, section)| section),
+        sections.iter_mut().map(|(_, checked)| &mut checked.section),
     )?;
-    for ((_, section), check_policy) in sections.iter_mut().zip(&policy.checks) {
-        crate::policy::write_part(scope, section, check_policy);
-    }
-    let report = report::CheckReport::new(workspace, sections, scoped_health(metrics, scope))
+    let parts: Vec<(CheckName, Part)> = sections
+        .into_iter()
+        .zip(check_policies)
+        .map(|((name, checked), check_policy)| (name, Part::new(checked, check_policy)))
+        .collect();
+    let report = report::CheckReport::new(workspace, parts, scoped_health(metrics, scope))?
         .with_policy(policy);
     crate::hotspots::attach(report, &root, &options.health, scores)
 }
@@ -516,7 +530,7 @@ fn run_metrics(
     workspace: &Workspace,
     mut metrics: Metrics,
     graph_part: &GraphPart,
-    boundaries: Option<&Section>,
+    boundaries: Option<&BoundariesChecked>,
 ) -> Metrics {
     metrics.public_items = graph_part.public_items;
     metrics.dead_public = graph_part.dead_public;
@@ -528,7 +542,7 @@ fn run_metrics(
             .map(|member| member.links.len())
             .sum()
     });
-    metrics.boundary_violations = boundaries.map(|section| section.findings.len());
+    metrics.boundary_violations = boundaries.map(|checked| checked.section.findings.len());
     metrics
 }
 
@@ -588,8 +602,8 @@ fn visibility_flags(options: &Options, enforced: bool) -> VisibilityOptions {
 /// its own thread. Its error comes after the errors of the other checks.
 fn take_files(
     graph: Option<&mut GraphPart>,
-    own: Option<thread::ScopedJoinHandle<'_, Result<Section, CliError>>>,
-) -> Result<Option<Section>, CliError> {
+    own: Option<thread::ScopedJoinHandle<'_, Result<FilesChecked, CliError>>>,
+) -> Result<Option<FilesChecked>, CliError> {
     match graph.and_then(|part| part.files.take()) {
         Some(files) => files.map(Some),
         None => join(own),
@@ -681,7 +695,7 @@ fn graph_sections(inputs: &GraphInputs<'_>, module_graph: &Graph) -> Result<Grap
                 .filter(|finding| finding.rule != deps::report::Rule::UnusedWorkspaceDependency)
                 .count(),
         );
-        part.deps = Some(deps::section(&report)?);
+        part.deps = Some(deps::section(report));
     }
     if let Some(options) = visibility_options {
         let _phase = progress.phase("Checking the visibility");
@@ -704,7 +718,7 @@ fn graph_sections(inputs: &GraphInputs<'_>, module_graph: &Graph) -> Result<Grap
             && (options.kinds.is_empty()
                 || options.kinds.contains(&visibility::FindingKind::DeadPublic));
         part.dead_counts = all_dead.then(|| dead_counts(module_graph, options, &report));
-        part.visibility = Some(report.section()?);
+        part.visibility = Some(report.checked());
     }
     Ok(part)
 }
@@ -804,7 +818,7 @@ fn source_checks(
             enforced,
             scope,
             coverage.as_ref(),
-        )?);
+        ));
     }
     if let Some(dupes) = &settings.dupes {
         let gates = dupes::Enforce {
@@ -812,15 +826,15 @@ fn source_checks(
             threshold: enforced,
         };
         part.dupes = Some(dupes::section(&loaded, dupes, gates, scope, progress)?);
-        part.metrics.duplication_percentage = part.dupes.as_ref().and_then(|section| match section
-            .facts
-            .detail
-        {
-            Detail::Dupes {
-                duplication_percentage,
-            } => Some(duplication_percentage),
-            _ => None,
-        });
+        part.metrics.duplication_percentage =
+            part.dupes
+                .as_ref()
+                .and_then(|checked| match checked.section.facts.detail {
+                    Detail::Dupes {
+                        duplication_percentage,
+                    } => Some(duplication_percentage),
+                    _ => None,
+                });
     }
     Ok(part)
 }
@@ -859,7 +873,7 @@ fn function_metrics(loaded: &Loaded, settings: &SourceSettings) -> Metrics {
 }
 
 /// The section of the parse gate.
-fn parse_section(workspace: &Workspace, enforced: bool) -> Section {
+fn parse_section(workspace: &Workspace, enforced: bool) -> Checked<Body> {
     let gates::Evaluation {
         outcomes,
         unreadable,
@@ -902,12 +916,12 @@ fn parse_section(workspace: &Workspace, enforced: bool) -> Section {
                 .collect()
         });
     let facts = Facts::new("parse", findings.len());
-    Section {
-        human: render::parse_human(&gates),
-        json: serde_json::Value::Null,
-        sarif: render::parse_sarif(&gates),
-        findings,
-        facts,
-        gates,
+    Checked {
+        report: Body::Parse,
+        section: Section {
+            findings,
+            facts,
+            gates,
+        },
     }
 }

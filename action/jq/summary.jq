@@ -36,6 +36,22 @@ def prose:
   | if contains("``") or ($parts | length) % 2 == 0 then gsub("`"; "'") | plain | cell
     else [$parts | to_entries[] | if .key % 2 == 1 then (.value | code_cell) else (.value | plain | cell) end] | join("`") end;
 
+# The path of a SARIF uri. cargo-fallow percent-encodes each UTF-8 byte that a
+# URI cannot hold, so the bytes of one run of escapes give the characters.
+def hex_digit: if . >= 97 then . - 87 elif . >= 65 then . - 55 else . - 48 end;
+def bytes_of: [ltrimstr("%") | split("%")[] | explode | map(hex_digit) | .[0] * 16 + .[1]];
+def utf8_of:
+  reduce .[] as $byte ({text: [], code: 0, left: 0};
+    if $byte < 128 then .text += [$byte] | .left = 0
+    elif $byte >= 240 then .code = $byte - 240 | .left = 3
+    elif $byte >= 224 then .code = $byte - 224 | .left = 2
+    elif $byte >= 192 then .code = $byte - 192 | .left = 1
+    else .code = .code * 64 + $byte - 128 | .left -= 1
+      | if .left == 0 then .text += [.code] else . end
+    end)
+  | .text | implode;
+def path_of: gsub("(?<run>(?:%[0-9A-Fa-f]{2})+)"; .run | bytes_of | utf8_of);
+
 def api_rows:
   [.findings[]? | select(.change != "added" and .change != "crate-added")] as $rows
   | ($rows[0:20]) as $shown
@@ -62,7 +78,7 @@ def findings($results):
       "| --- | --- | --- |",
       ($shown[]
         | (.locations[0].physicalLocation // {}) as $where
-        | "| \("\($prefix)\($where.artifactLocation.uri // "")\(if $where.region.startLine then ":\($where.region.startLine)" else "" end)" | code) | \(.ruleId | code) | \(.message.text // "" | prose) |")
+        | "| \("\($prefix)\($where.artifactLocation.uri // "" | path_of)\(if $where.region.startLine then ":\($where.region.startLine)" else "" end)" | code) | \(.ruleId | code) | \(.message.text // "" | prose) |")
     end;
 
 if .error == true then

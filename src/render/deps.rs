@@ -3,13 +3,10 @@
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
-use fallow_report_protocol::GateOutcome;
-use serde_json::{Value, json};
-
-use super::human::{gate_line, plural};
-use super::sarif::{document, level};
+use super::human::plural;
+use super::printable;
+use super::sarif::{Place, Row};
 use crate::deps::report::{DepsReport, Finding, Rule, Severity};
-use crate::gates::RustGateName;
 
 /// The sections of the human form, in output order.
 const SECTIONS: [(&str, &[Rule]); 5] = [
@@ -38,8 +35,8 @@ const SECTIONS: [(&str, &[Rule]); 5] = [
     ),
 ];
 
-/// The report for a person: the findings by section and manifest, then the gate.
-pub fn human(report: &DepsReport) -> String {
+/// The human body of the `deps` report without its gate block.
+pub fn human_body(report: &DepsReport) -> String {
     let mut out = String::new();
     let members = report.members;
     // A write to a `String` cannot fail.
@@ -65,23 +62,21 @@ pub fn human(report: &DepsReport) -> String {
         for row in rows {
             if row.manifest_path != manifest {
                 manifest = &row.manifest_path;
-                let _ = writeln!(out, "  {manifest}");
+                let _ = writeln!(out, "  {}", printable(manifest));
             }
             let line = row.line.map_or_default(|line| format!(":{line} "));
-            let _ = writeln!(out, "    {line}{}", detail(row));
+            let _ = writeln!(out, "    {line}{}", printable(&detail(row)));
         }
     }
     for skipped in &report.skipped {
         let _ = writeln!(
             out,
             "\nNot judged: {} ({})",
-            skipped.package, skipped.reason
+            printable(&skipped.package),
+            printable(&skipped.reason)
         );
     }
-    out.push_str("\nGates:\n");
-    for (name, outcome) in &report.gate_outcomes {
-        let _ = writeln!(out, "  {}: {}", name.as_str(), gate_line(outcome));
-    }
+    out.push('\n');
     out
 }
 
@@ -131,28 +126,21 @@ fn detail(row: &Finding) -> String {
     text
 }
 
-/// The report as a SARIF log. Each finding is a result.
-pub fn sarif(report: &DepsReport) -> Value {
-    let flagged: Vec<(RustGateName, &GateOutcome, &'static str)> = report
-        .gate_outcomes
-        .iter()
-        .filter_map(|(name, outcome)| level(outcome).map(|level| (*name, outcome, level)))
-        .collect();
-    let results: Vec<Value> = report.findings.iter().map(result).collect();
-    let rules: Vec<Value> = report
+/// The SARIF rule descriptions of the findings in `report`.
+pub fn rules(report: &DepsReport) -> Vec<(String, String)> {
+    report
         .findings
         .iter()
         .map(|finding| finding.rule)
         .collect::<BTreeSet<Rule>>()
         .into_iter()
-        .map(|rule| {
-            json!({
-                "id": rule.as_str(),
-                "shortDescription": { "text": rule.description() },
-            })
-        })
-        .collect();
-    document(&rules, &flagged, &results)
+        .map(|rule| (rule.as_str().to_owned(), rule.description().to_owned()))
+        .collect()
+}
+
+/// The typed SARIF rows of the findings in `report`.
+pub fn rows(report: &DepsReport) -> Vec<Row> {
+    report.findings.iter().map(row).collect()
 }
 
 /// The findings in the shared shape. The id uses the manifest, the table, the
@@ -216,22 +204,24 @@ fn message(finding: &Finding) -> String {
         .map_or_else(|| detail(finding), |action| action.description.clone())
 }
 
-fn result(finding: &Finding) -> Value {
+fn row(finding: &Finding) -> Row {
     let level = match finding.severity {
         Severity::Error => "error",
         Severity::Warning => "warning",
     };
-    let message = message(finding);
-    let mut location = json!({ "artifactLocation": { "uri": finding.manifest_path } });
-    if let Some(line) = finding.line {
-        location["region"] = json!({ "startLine": line });
+    Row {
+        rule: finding.rule.as_str().to_owned(),
+        level,
+        message: message(finding),
+        place: Some(Place {
+            path: finding.manifest_path.clone(),
+            start_line: finding.line,
+            start_column: None,
+            end_line: None,
+        }),
+        related: Vec::new(),
+        mutant_id: None,
     }
-    json!({
-        "ruleId": finding.rule.as_str(),
-        "level": level,
-        "message": { "text": message },
-        "locations": [{ "physicalLocation": location }],
-    })
 }
 
 #[cfg(test)]

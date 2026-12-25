@@ -21,7 +21,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use crate::error::{CliError, ErrorCode};
-use crate::render;
+use crate::render::{self, printable};
 use crate::structure::config::matches_prefix;
 use crate::structure::source::Loaded;
 
@@ -411,7 +411,7 @@ pub fn human(report: &crate::check::report::CheckReport) -> String {
         let _ = writeln!(
             text,
             "Hotspots (since {}, {} or more commits): {} {}",
-            summary.since,
+            printable(&summary.since),
             summary.min_commits,
             hotspots.len(),
             if hotspots.len() == 1 { "file" } else { "files" }
@@ -421,7 +421,7 @@ pub fn human(report: &crate::check::report::CheckReport) -> String {
                 text,
                 "  {:>5.1}  {}  {} commits, density {:.2}, {}",
                 hotspot.score,
-                hotspot.path,
+                printable(&hotspot.path),
                 hotspot.commits,
                 hotspot.complexity_density,
                 hotspot.trend
@@ -435,7 +435,7 @@ pub fn human(report: &crate::check::report::CheckReport) -> String {
                 text,
                 "  {:>5.1}  {}  density {:.2}, {} functions",
                 score.maintainability_index,
-                score.path,
+                printable(&score.path),
                 score.complexity_density,
                 score.function_count
             );
@@ -445,13 +445,18 @@ pub fn human(report: &crate::check::report::CheckReport) -> String {
         let _ = writeln!(
             text,
             "Trend against the snapshot of {}: {}",
-            trend.compared_to.timestamp, trend.overall_direction
+            printable(&trend.compared_to.timestamp),
+            trend.overall_direction
         );
         for metric in &trend.metrics {
             let _ = writeln!(
                 text,
                 "  {} {} -> {} ({:+}, {})",
-                metric.name, metric.previous, metric.current, metric.delta, metric.direction
+                printable(&metric.name),
+                metric.previous,
+                metric.current,
+                metric.delta,
+                metric.direction
             );
         }
     }

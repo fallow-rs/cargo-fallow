@@ -10,6 +10,7 @@ use crate::error::{CliError, ErrorCode};
 use crate::graph::extract::{Binding, ItemKind, Origin, RefKind};
 use crate::graph::resolve::{Class, Credit, Resolver, Source};
 use crate::graph::{CrateKind, Graph, ItemId, crate_name};
+use crate::render::printable;
 
 /// The `kind` of the trace document.
 pub const KIND: &str = "visibility-trace";
@@ -407,7 +408,11 @@ impl VisibilityTrace {
     /// The trace as text for a person.
     pub fn human(&self) -> String {
         let mut text = String::new();
-        let _ = writeln!(text, "cargo fallow visibility --trace {}", self.trace);
+        let _ = writeln!(
+            text,
+            "cargo fallow visibility --trace {}",
+            printable(&self.trace)
+        );
         for item in &self.items {
             write_item(&mut text, item);
         }
@@ -425,18 +430,18 @@ fn write_item(text: &mut String, item: &TracedItem) {
     let _ = writeln!(
         text,
         "\n{}::{} ({} {} in {} of `{}`) at {}:{}",
-        item.krate,
-        item.path,
-        visibility,
+        printable(&item.krate),
+        printable(&item.path),
+        printable(visibility),
         item.item_kind,
         item.crate_kind,
-        item.package,
-        item.file,
+        printable(&item.package),
+        printable(&item.file),
         item.line
     );
-    let _ = writeln!(text, "  {}", item.reason);
+    let _ = writeln!(text, "  {}", printable(&item.reason));
     if !item.holds.is_empty() {
-        let _ = writeln!(text, "  holds: {}", item.holds.join(", "));
+        let _ = writeln!(text, "  holds: {}", printable(&item.holds.join(", ")));
     }
     if item.uses.is_empty() {
         let _ = writeln!(text, "  no use in the workspace");
@@ -458,11 +463,11 @@ fn write_use(text: &mut String, entry: &TracedUse) {
     let _ = writeln!(
         text,
         "  {}:{} {} in {} `{}` ({})",
-        entry.file,
+        printable(&entry.file),
         crate::trace::line_text(entry.line),
         entry.credit,
         entry.crate_kind,
-        entry.krate,
+        printable(&entry.krate),
         notes.join(", ")
     );
 }

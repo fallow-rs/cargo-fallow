@@ -1,4 +1,4 @@
-//! The output of one check in each format, with its findings and its gates.
+//! The findings, facts, and gate outcomes of one check.
 //!
 //! A single command writes one section. `check` joins the sections of the
 //! checks that ran into one report.
@@ -7,14 +7,11 @@ use std::collections::BTreeMap;
 use std::io;
 
 use fallow_report_protocol::GateOutcome;
-use fallow_report_protocol::exit_code::{EXIT_GATE_FAILED, EXIT_OK};
 use serde_json::Value;
 
-use crate::cli::Format;
-use crate::error::{CliError, ErrorCode};
-use crate::finding::{Finding, codeclimate};
+use crate::error::CliError;
+use crate::finding::Finding;
 use crate::gates::RustGateName;
-use crate::render;
 
 /// The facts of a check that only that check has.
 #[derive(Debug, Clone, Default)]
@@ -62,8 +59,6 @@ pub struct Facts {
     pub total_issues: usize,
     /// The packages that the check did not judge.
     pub skipped_packages: Vec<String>,
-    /// Scope and baseline notes shown above the gate table in markdown output.
-    pub notes: Vec<String>,
     /// The facts that belong to one check.
     pub detail: Detail,
 }
@@ -75,21 +70,14 @@ impl Facts {
             kind,
             total_issues,
             skipped_packages: Vec::new(),
-            notes: Vec::new(),
             detail: Detail::None,
         }
     }
 }
 
-/// The output of one check.
+/// The shared analysis output of one check.
 #[derive(Debug, Clone)]
 pub struct Section {
-    /// The text for a person.
-    pub human: String,
-    /// The JSON report of the check.
-    pub json: Value,
-    /// The SARIF log of the check.
-    pub sarif: Value,
     /// The findings in the shared shape.
     pub findings: Vec<Finding>,
     /// The facts of the check.
@@ -98,70 +86,13 @@ pub struct Section {
     pub gates: BTreeMap<RustGateName, GateOutcome>,
 }
 
-impl Section {
-    /// True when an enforced gate of the check failed.
-    pub fn fails(&self) -> bool {
-        self.gates.values().any(GateOutcome::fails_run)
-    }
-
-    /// The text of the section in `format`.
-    pub fn render(&self, format: Format) -> Result<String, CliError> {
-        match format {
-            Format::Human => Ok(self.human.clone()),
-            Format::Json => pretty(&self.json),
-            Format::Sarif => pretty(&self.sarif),
-            Format::Codeclimate => pretty(&codeclimate(&self.findings)),
-            Format::Compact => Ok(render::compact::lines(&self.findings)),
-            Format::GithubAnnotations => Ok(render::github::annotations(
-                &self.sarif,
-                render::github::path_prefix(),
-            )),
-            Format::GithubSummary => Ok(render::github::summary(
-                &render::github::Summary {
-                    kind: self.facts.kind,
-                    total_issues: self.facts.total_issues,
-                    exit_code: self.exit_code(),
-                    mutants_line: render::github::mutants_line(&self.facts.detail),
-                    gates: &self.gates,
-                    sarif: &self.sarif,
-                },
-                render::github::path_prefix(),
-            )),
-            Format::Markdown => {
-                let command = self.facts.kind;
-                Ok(render::markdown::render(&render::markdown::Document {
-                    command,
-                    notes: self.facts.notes.clone(),
-                    gates: &self.gates,
-                    groups: vec![render::markdown::Group {
-                        check: command,
-                        findings: &self.findings,
-                    }],
-                }))
-            }
-            Format::Badge => Err(CliError::new(
-                ErrorCode::InvalidArgument,
-                "`--format badge` needs the health score of `cargo fallow check`",
-            )
-            .with_help("Run `cargo fallow check --format badge`.")),
-        }
-    }
-
-    /// Writes the section to stdout and returns the exit code.
-    pub fn write(&self, format: Format) -> Result<u8, CliError> {
-        let text = self.render(format)?;
-        render::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
-        Ok(self.exit_code())
-    }
-
-    /// The exit code of the section: 1 when an enforced gate failed.
-    pub fn exit_code(&self) -> u8 {
-        if self.fails() {
-            EXIT_GATE_FAILED
-        } else {
-            EXIT_OK
-        }
-    }
+/// The typed report of one check paired with its shared [`Section`].
+#[derive(Debug, Clone)]
+pub struct Checked<R> {
+    /// The check-specific report payload.
+    pub report: R,
+    /// The shared findings, facts, and gates.
+    pub section: Section,
 }
 
 /// A value as pretty JSON.
@@ -172,45 +103,4 @@ pub fn pretty(value: &impl serde::Serialize) -> Result<String, CliError> {
 /// A value as a JSON tree.
 pub fn to_value(value: &impl serde::Serialize) -> Result<Value, CliError> {
     serde_json::to_value(value).map_err(|err| CliError::output(&io::Error::other(err)))
-}
-
-#[cfg(test)]
-mod tests {
-    use fallow_report_protocol::GateStatus;
-
-    use super::*;
-
-    fn section(gates: &[(RustGateName, GateStatus, bool)]) -> Section {
-        Section {
-            human: String::new(),
-            json: Value::Null,
-            sarif: Value::Null,
-            findings: Vec::new(),
-            facts: Facts::default(),
-            gates: gates
-                .iter()
-                .map(|(name, status, enforced)| (*name, GateOutcome::new(*status, *enforced)))
-                .collect(),
-        }
-    }
-
-    #[test]
-    fn only_an_enforced_failure_fails_the_section() {
-        assert!(!section(&[]).fails());
-        assert!(!section(&[(RustGateName::FileGrowth, GateStatus::Fail, false)]).fails());
-        assert!(!section(&[(RustGateName::FileGrowth, GateStatus::Pass, true)]).fails());
-        assert!(
-            section(&[
-                (RustGateName::FileGrowth, GateStatus::Pass, true),
-                (RustGateName::HealthFindings, GateStatus::Fail, true),
-            ])
-            .fails()
-        );
-    }
-
-    #[test]
-    fn codeclimate_of_a_section_without_findings_is_an_empty_array() {
-        let text = section(&[]).render(Format::Codeclimate).unwrap_or_default();
-        assert_eq!(text, "[]");
-    }
 }

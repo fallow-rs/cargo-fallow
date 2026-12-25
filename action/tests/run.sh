@@ -161,6 +161,14 @@ OUT="$(printf '%s' '{"runs":[{"results":[{"ruleId":"r","level":"warning","messag
   | jq -c --arg prefix "sub/" -f "$JQ_DIR/sarif-prefix.jq")"
 assert_not_contains "$OUT" '"uri"' "the prefix adds no uri where the log has none"
 
+# A SARIF uri is percent-encoded. The bytes of a path are UTF-8.
+ENCODED='{"runs":[{"results":[{"ruleId":"r","level":"warning","message":{"text":"m"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/%C3%A9%F0%9F%A6%80%20%231%2050%25.rs"},"region":{"startLine":3}}}]}]}]}'
+OUT="$(printf '%s' "$ENCODED" | jq -r --arg max 50 --arg prefix "my app/" -f "$JQ_DIR/annotations.jq")"
+assert_contains "$OUT" "::warning file=my app/src/é🦀 #1 50%25.rs,line=3," "an encoded uri becomes the plain path"
+MALFORMED='{"runs":[{"results":[{"ruleId":"r","level":"warning","message":{"text":"m"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/%C3%20%80.rs"},"region":{"startLine":1}}}]}]}]}'
+OUT="$(printf '%s' "$MALFORMED" | jq -r --arg max 50 --arg prefix "" -f "$JQ_DIR/annotations.jq")"
+assert_equals "$OUT" "::warning file=src/ .rs,line=1,title=cargo-fallow r::m" "a truncated utf-8 lead byte resets on an ascii byte"
+
 # --- summary.jq --------------------------------------------------------------
 
 echo "summary.jq"
@@ -209,6 +217,9 @@ OUT="$(printf '%s' '{"kind":"x","total_issues":1,"gate_outcomes":{}}' > "$WORK/p
     --argjson sarif '[{"runs":[{"results":[{"ruleId":"r","message":{"text":"m"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"a|b.rs"},"region":{"startLine":3}}}]}]}]}]' \
     -f "$JQ_DIR/summary.jq" "$WORK/pipe.json")"
 assert_contains "$OUT" "| \`a\\|b.rs:3\` |" "a pipe in a path is escaped"
+OUT="$(jq -r --arg command x --arg exit_code 0 --arg max 5 --arg prefix "my app/" \
+  --argjson sarif "[$ENCODED]" -f "$JQ_DIR/summary.jq" "$WORK/pipe.json")"
+assert_contains "$OUT" "| \`my app/src/é🦀 #1 50%.rs:3\` |" "an encoded uri becomes the plain path"
 jq -n '[{runs:[{results:[{ruleId:"r",message:{text:"No target compiles `src/x.rs`. ![a](b) <b>x</b> a_b"},locations:[{physicalLocation:{artifactLocation:{uri:"src/a`](b) <i>.rs"},region:{startLine:3}}}]}]}]}]' > "$WORK/markup.json"
 OUT="$(jq -r --arg command x --arg exit_code 0 --arg max 5 --arg prefix "" \
   --argjson sarif "$(cat "$WORK/markup.json")" -f "$JQ_DIR/summary.jq" "$WORK/pipe.json")"
@@ -248,6 +259,8 @@ OUT="$(jq -c '.mutants[0].reason = "test t failed alone" | .gate_outcomes["survi
 assert_contains "$OUT" '"text":"Each test passed one at a time when `{ a == 2 }` became `{ true }` (return-value): test t failed alone."' "a survivor with a reason"
 assert_contains "$OUT" '"level":"error"' "an enforced failure is an error"
 assert_contains "$OUT" '"text":"The `surviving-mutants` gate failed (enforced)."' "the enforced notification"
+OUT="$(jq -c '.mutants |= map(.file = "src/é #1.rs")' "$FIXTURES/mutants.json" | jq -c -f "$JQ_DIR/mutants-sarif.jq")"
+assert_contains "$OUT" '"uri":"src/%C3%A9%20%231.rs"' "the path of a survivor is encoded"
 OUT="$(jq -c '.gate_outcomes["surviving-mutants"].enforced = false' "$FIXTURES/mutants.json" \
   | jq -f "$JQ_DIR/mutants-sarif.jq" | jq -c '.runs[0].results | map(.level) | unique')"
 assert_equals "$OUT" '["error"]' "a survivor is an error also when the gate is not enforced"
@@ -262,6 +275,8 @@ assert_contains "$OUT" '"text":"The `surviving-mutants` gate warned (not enforce
 echo "sarif-prefix.jq"
 OUT="$(jq -r --arg prefix "sub/" -f "$JQ_DIR/sarif-prefix.jq" "$FIXTURES/dupes.sarif" | jq -r '[.. | objects | .artifactLocation?.uri // empty] | unique | join(" ")')"
 assert_equals "$OUT" "sub/tests/cli.rs sub/tests/structure.rs" "each location and related location gets the prefix"
+OUT="$(printf '%s' "$ENCODED" | jq -r --arg prefix "my app/" -f "$JQ_DIR/sarif-prefix.jq" | jq -r '.. | objects | .artifactLocation?.uri // empty')"
+assert_equals "$OUT" "my%20app/src/%C3%A9%F0%9F%A6%80%20%231%2050%25.rs" "the prefix is encoded, and the uri is not encoded again"
 
 # --- analyze.sh --------------------------------------------------------------
 

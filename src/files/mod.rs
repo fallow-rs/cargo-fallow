@@ -44,11 +44,10 @@ use crate::modules::{SkippedFile, TargetRoot, Walk, normalize, walk};
 use crate::parse::{Edition, with_parsed};
 use crate::render::{Progress, printable};
 use crate::scope::Scope;
-use crate::section::{Facts, Section, to_value};
+use crate::section::{Checked, Facts, Section};
 use crate::structure::CommonArgs;
 use crate::structure::config::{self, matches_prefix};
-use crate::structure::report::{Action, Report, count_gate, gates_text, plural, shared_actions};
-use crate::structure::sarif;
+use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
 use crate::structure::source::{has_generated_marker, is_generated, parse_reason};
 use crate::workspace::{self, Workspace};
 
@@ -88,7 +87,7 @@ pub struct FilesArgs {
 
 impl FilesArgs {
     /// The output format.
-    pub const fn format(&self) -> crate::cli::Format {
+    pub const fn format(&self) -> crate::format::Format {
         self.common.format
     }
 }
@@ -143,7 +142,7 @@ pub struct Summary {
 }
 
 /// Runs the `files` command.
-pub fn run(args: &FilesArgs) -> Result<Section, CliError> {
+pub fn run(args: &FilesArgs) -> Result<crate::part::Single, CliError> {
     let progress = Progress::new(args.common.quiet);
     progress.step("Reading cargo metadata");
     let workspace = workspace::load(
@@ -151,7 +150,7 @@ pub fn run(args: &FilesArgs) -> Result<Section, CliError> {
         &args.common.cargo.flags(),
     )?;
     let scope = Scope::load(&workspace, &args.common.scope)?;
-    crate::policy::single(
+    crate::part::Single::new(
         &scope,
         section(
             &workspace,
@@ -172,7 +171,7 @@ pub fn section(
     scope: &Scope,
     progress: Progress,
     scans: Option<FileScans>,
-) -> Result<Section, CliError> {
+) -> Result<Checked<Report<Summary, Finding>>, CliError> {
     let settings: Settings = config::section(workspace, "files")?;
     let _phase = progress.phase("Walking the module trees");
     let root = workspace.root.as_std_path();
@@ -239,22 +238,23 @@ pub fn section(
             enforced,
         ),
     );
-    let rules = BTreeMap::from([(RULE.to_owned(), "No target compiles the file.".to_owned())]);
-    Ok(Section {
-        human: human(&report),
-        json: to_value(&report)?,
-        sarif: sarif::log(&rules, &findings, &report.gate_outcomes),
-        findings,
-        facts: Facts {
-            skipped_packages: report
-                .summary
-                .skipped_packages
-                .iter()
-                .map(|entry| entry.package.clone())
-                .collect(),
-            ..Facts::new(report.kind, report.total_issues)
+    let facts = Facts {
+        skipped_packages: report
+            .summary
+            .skipped_packages
+            .iter()
+            .map(|entry| entry.package.clone())
+            .collect(),
+        ..Facts::new(report.kind, report.total_issues)
+    };
+    let gates = report.gate_outcomes.clone();
+    Ok(Checked {
+        report,
+        section: Section {
+            findings,
+            facts,
+            gates,
         },
-        gates: report.gate_outcomes,
     })
 }
 
@@ -674,7 +674,8 @@ fn shared_findings(report: &Report<Summary, Finding>) -> Vec<shared::Finding> {
         .collect()
 }
 
-fn human(report: &Report<Summary, Finding>) -> String {
+/// The human body of the `files` report without its gate block.
+pub fn human_body(report: &Report<Summary, Finding>) -> String {
     let summary = &report.summary;
     let mut text = format!(
         "cargo fallow files: {} {}, {} {} in the target folders, {} unused\n",
@@ -698,8 +699,12 @@ fn human(report: &Report<Summary, Finding>) -> String {
             printable(&skipped.reason)
         );
     }
-    text.push_str(&gates_text(&report.gate_outcomes));
     text
+}
+
+/// The SARIF rule descriptions of the `files` check.
+pub fn sarif_rules() -> BTreeMap<String, String> {
+    BTreeMap::from([(RULE.to_owned(), "No target compiles the file.".to_owned())])
 }
 
 #[cfg(test)]

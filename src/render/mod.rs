@@ -4,10 +4,13 @@ pub mod badge;
 pub mod compact;
 pub mod deps;
 pub mod github;
-mod human;
+pub mod human;
 pub mod markdown;
 pub mod mutants;
-mod sarif;
+pub mod part;
+pub mod sarif;
+pub mod single;
+pub mod visibility;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -22,52 +25,9 @@ pub fn parse_human(gates: &BTreeMap<RustGateName, GateOutcome>) -> String {
     human::gates_block(gates)
 }
 
-/// The SARIF log of the parse gate.
-pub fn parse_sarif(gates: &BTreeMap<RustGateName, GateOutcome>) -> serde_json::Value {
-    sarif::gate_log(gates)
-}
-
 /// The message of a file that does not parse.
 pub const fn parse_message(file: &GateFile) -> &'static str {
     sarif::file_message(RustGateName::ParseError, file)
-}
-
-/// The SARIF notification of a gate that did not pass, or `None` when it
-/// passed or did not run.
-pub fn gate_notification(name: RustGateName, outcome: &GateOutcome) -> Option<serde_json::Value> {
-    sarif::level(outcome).map(|level| sarif::notification(name, outcome, level))
-}
-
-/// The line of a gate in the human gate block.
-pub fn gate_block_line(name: RustGateName, outcome: &GateOutcome) -> String {
-    format!("\n  {}: {}", name.as_str(), human::gate_line(outcome))
-}
-
-/// The empty SARIF log of a run with no result.
-pub fn empty_sarif() -> serde_json::Value {
-    sarif::document(&[], &[], &[])
-}
-
-/// The gate outcome as one line for a person, for the reports of other commands.
-pub fn gate_text(outcome: &fallow_report_protocol::GateOutcome) -> String {
-    human::gate_line(outcome)
-}
-
-/// A SARIF log with one run, for the reports of other commands. Each gate that
-/// did not pass becomes a tool execution notification.
-pub fn sarif_document(
-    rules: &[serde_json::Value],
-    outcomes: &std::collections::BTreeMap<
-        crate::gates::RustGateName,
-        fallow_report_protocol::GateOutcome,
-    >,
-    results: &[serde_json::Value],
-) -> serde_json::Value {
-    let flagged: Vec<_> = outcomes
-        .iter()
-        .filter_map(|(name, outcome)| sarif::level(outcome).map(|level| (*name, outcome, level)))
-        .collect();
-    sarif::document(rules, &flagged, results)
 }
 
 /// Writes one block of text and a newline to stdout. A closed pipe counts as
@@ -107,6 +67,39 @@ pub fn printable(text: &str) -> String {
         .collect()
 }
 
+/// The text with each of its lines through [`printable`]. Use this function
+/// for a text that has more than one line by design, such as the output of a
+/// compiler. A line that starts with `::` goes on the line before it, because
+/// GitHub reads such a line as a workflow command.
+pub fn printable_lines(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (index, line) in text.split('\n').enumerate() {
+        let line = printable(line);
+        if index > 0 {
+            if line.trim_start().starts_with("::") {
+                let on_blank_line = out
+                    .rsplit_once('\n')
+                    .map_or(out.as_str(), |(_, tail)| tail)
+                    .trim()
+                    .is_empty();
+                if on_blank_line {
+                    let end = out
+                        .trim_end_matches(|c: char| c == '\n' || c.is_whitespace())
+                        .len();
+                    out.truncate(end);
+                }
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+            } else {
+                out.push('\n');
+            }
+        }
+        out.push_str(&line);
+    }
+    out
+}
+
 /// Writes `warning: <message>` to stderr, on one line. `--quiet` does not
 /// hide it.
 pub fn warn(message: &str) {
@@ -144,7 +137,7 @@ impl Progress {
             return;
         }
         // Progress is optional. A failed write must not stop the run.
-        let _ = write_stderr(message);
+        let _ = write_stderr(&printable(message));
     }
 
     /// Writes the start line of a phase. The phase writes its time when the
@@ -182,6 +175,23 @@ impl Drop for Phase {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_of_a_long_text_does_not_start_a_workflow_command() {
+        assert_eq!(
+            printable_lines("a\n  b\u{1b}\n::error::c\n \r::error::d\ne"),
+            "a\n  b  ::error::c   ::error::d\ne"
+        );
+        assert_eq!(
+            printable_lines("r1\n\n::error::from-rule"),
+            "r1 ::error::from-rule"
+        );
+        assert_eq!(
+            printable_lines("r1\n  \n::error::from-rule"),
+            "r1 ::error::from-rule"
+        );
+        assert_eq!(printable_lines("\n\n::error::first"), "::error::first");
+    }
 
     #[test]
     fn a_control_character_becomes_a_space() {

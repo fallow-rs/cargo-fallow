@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use fallow_report_protocol::GateOutcome;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::human::{gate_line, plural};
-use super::sarif::{document, level, rule_description};
+use super::human::plural;
+use super::printable;
+use super::sarif::{Place, Row, rule_description};
 use crate::gates::RustGateName;
 use crate::mutation::kill_matrix::proposal::{Proposal, Weight};
 use crate::mutation::kill_matrix::replay::Replay;
@@ -16,6 +16,7 @@ use crate::mutation::report::{
     CoverageState, InspectReport, MapSource, MutantRow, Report, StopReason, survivor_message,
 };
 use crate::mutation::status::{Status, Tier};
+use crate::section::{Checked, Detail, Facts, Section};
 
 /// The rule of each mutant that survived.
 pub const SURVIVING_RULE: &str = "surviving-mutant";
@@ -35,14 +36,16 @@ const SECTIONS: [(Status, &str); 3] = [
     (Status::RuntimeError, "Runtime error"),
 ];
 
-/// The report for a person: the summary first, then the survivors by file.
-pub fn human(report: &Report) -> String {
+/// The human body of the `mutants` report without its gate block: the summary
+/// first, then the survivors by file.
+pub fn human_body(report: &Report) -> String {
     let mut out = String::new();
     // A write to a `String` cannot fail.
     let _ = writeln!(
         out,
         "cargo fallow mutants: {} {}",
-        report.package, report.package_version
+        printable(&report.package),
+        printable(&report.package_version)
     );
     summary_lines(&mut out, report);
     for (status, title) in SECTIONS {
@@ -51,14 +54,17 @@ pub fn human(report: &Report) -> String {
     if let Some(matrix) = &report.kill_matrix {
         kill_matrix_lines(&mut out, matrix);
     }
-    out.push_str("\nGates:\n");
-    for (name, outcome) in &report.gate_outcomes {
-        let _ = writeln!(out, "  {}: {}", name.as_str(), gate_line(outcome));
-    }
-    if report.total_issues > 0 {
-        out.push_str("\nInspect a mutant: cargo fallow mutants --inspect <id>\n");
-    }
+    out.push('\n');
     out
+}
+
+/// The text after the gate block: the next step when a mutant survived.
+pub const fn closing(report: &Report) -> &'static str {
+    if report.total_issues > 0 {
+        "\nInspect a mutant: cargo fallow mutants --inspect <id>\n"
+    } else {
+        ""
+    }
 }
 
 fn summary_lines(out: &mut String, report: &Report) {
@@ -93,8 +99,9 @@ fn summary_lines(out: &mut String, report: &Report) {
         let base = diff.base.get(..12).unwrap_or(&diff.base);
         let _ = writeln!(
             out,
-            "changed code against {} ({base}): {} changed {}, {} {} outside the diff",
-            diff.reference,
+            "changed code against {} ({}): {} changed {}, {} {} outside the diff",
+            printable(&diff.reference),
+            printable(base),
             diff.changed_files,
             plural(diff.changed_files, "file", "files"),
             diff.mutants_outside,
@@ -139,7 +146,9 @@ fn summary_lines(out: &mut String, report: &Report) {
 fn kill_matrix_lines(out: &mut String, matrix: &KillMatrix) {
     let status = match matrix.status {
         MatrixStatus::Complete => "complete".to_owned(),
-        MatrixStatus::Incomplete => format!("incomplete: {}", matrix.reasons.join(", ")),
+        MatrixStatus::Incomplete => {
+            format!("incomplete: {}", printable(&matrix.reasons.join(", ")))
+        }
     };
     let unique = matrix
         .tests
@@ -158,10 +167,10 @@ fn kill_matrix_lines(out: &mut String, matrix: &KillMatrix) {
             out,
             "Inconclusive tests ({}): selected for an undecided mutant ({}), so none is a candidate and the proposal keeps each one with kills.",
             matrix.inconclusive.len(),
-            matrix.undecided.join(", ")
+            printable(&matrix.undecided.join(", "))
         );
         for test in &matrix.inconclusive {
-            let _ = writeln!(out, "  {test}");
+            let _ = writeln!(out, "  {}", printable(test));
         }
     }
     if !matrix.candidates.is_empty() {
@@ -177,7 +186,7 @@ fn kill_matrix_lines(out: &mut String, matrix: &KillMatrix) {
             );
         }
         for test in &matrix.candidates {
-            let _ = writeln!(out, "  {test}{}", own_note(matrix, test));
+            let _ = writeln!(out, "  {}{}", printable(test), own_note(matrix, test));
         }
     }
     if let Some(proposal) = &matrix.proposal {
@@ -193,7 +202,7 @@ pub fn replay_human(replay: &Replay) -> String {
             .report
             .get(key)
             .and_then(Value::as_str)
-            .unwrap_or("?")
+            .map_or_else(|| "?".to_owned(), printable)
     };
     let mut out = format!(
         "cargo fallow mutants: {} {}, the kill matrix of a saved report\n",
@@ -226,14 +235,18 @@ fn proposal_lines(out: &mut String, matrix: &KillMatrix, proposal: &Proposal) {
             let _ = writeln!(
                 out,
                 "  {}{}, covered by {}",
-                removal.test,
+                printable(&removal.test),
                 own_note(matrix, &removal.test),
-                removal.covered_by.join(", ")
+                printable(&removal.covered_by.join(", "))
             );
         }
     }
     for pin in &proposal.unmatched_pins {
-        let _ = writeln!(out, "`--keep {pin}` matches no test with kills");
+        let _ = writeln!(
+            out,
+            "`--keep {}` matches no test with kills",
+            printable(pin)
+        );
     }
 }
 
@@ -256,7 +269,7 @@ fn gap_lines(out: &mut String, report: &Report) {
             out,
             "the schema build changes the result of {} ({}), so {} ran as a rebuild",
             plural(report.baseline.regressions.len(), "a test", "these tests"),
-            report.baseline.regressions.join(", "),
+            printable(&report.baseline.regressions.join(", ")),
             plural(
                 report.schema.moved_to_rebuild,
                 "1 mutant",
@@ -269,7 +282,7 @@ fn gap_lines(out: &mut String, report: &Report) {
         let _ = writeln!(
             out,
             "these tests fail alone with no mutant, so they decide nothing: {}",
-            alone.join(", ")
+            printable(&alone.join(", "))
         );
     }
     if let Some(workspace) = &report.workspace_tests {
@@ -287,7 +300,7 @@ fn gap_lines(out: &mut String, report: &Report) {
             out,
             "the tests of these members that depend on this package did not run: {}. \
              Pass `--test-workspace` to run them",
-            dependents.join(", ")
+            printable(&dependents.join(", "))
         );
     }
 }
@@ -306,68 +319,69 @@ fn section(out: &mut String, rows: &[MutantRow], status: Status, title: &str) {
     for (file, mut rows) in by_file {
         // A file can have mutants of both tiers, and a person reads by position.
         rows.sort_by_key(|row| (row.line, row.column));
-        let _ = writeln!(out, "  {file}");
+        let _ = writeln!(out, "  {}", printable(file));
         for row in rows {
             let _ = write!(
                 out,
                 "    :{}:{} {} `{}` -> `{}` [{}]",
-                row.line, row.column, row.operator, row.original, row.replacement, row.id
+                row.line,
+                row.column,
+                row.operator,
+                printable(&row.original),
+                printable(&row.replacement),
+                row.id
             );
             if let Some(reason) = &row.reason {
-                let _ = write!(out, ": {reason}");
+                let _ = write!(out, ": {}", printable(reason));
             }
             out.push('\n');
         }
     }
 }
 
-/// The report as a SARIF log. Each survivor is a result at its line. The log gives no
-/// column: the report counts bytes, and a SARIF column counts UTF-16 units.
-pub fn sarif(report: &Report) -> Value {
-    let flagged: Vec<(RustGateName, &GateOutcome, &'static str)> = report
-        .gate_outcomes
-        .iter()
-        .filter_map(|(name, outcome)| level(outcome).map(|level| (*name, outcome, level)))
-        .collect();
-    let name = RustGateName::SurvivingMutants;
-    let results: Vec<Value> = report
+/// The survivors of a report.
+fn survivors(report: &Report) -> impl Iterator<Item = &MutantRow> {
+    report
         .mutants
         .iter()
         .filter(|row| row.status == Status::Survived)
-        .map(|row| {
-            json!({
-                "ruleId": name.as_str(),
-                "level": SURVIVOR_SEVERITY.sarif_level(),
-                "message": { "text": survivor_message(row) },
-                "locations": [{
-                    "physicalLocation": {
-                        "artifactLocation": { "uri": row.file },
-                        "region": { "startLine": row.line },
-                    }
-                }],
-                "partialFingerprints": { "mutantId": row.id },
-            })
+}
+
+/// The SARIF rule of the survivors in `report`.
+pub fn rules(report: &Report) -> Vec<(String, String)> {
+    let name = RustGateName::SurvivingMutants;
+    survivors(report)
+        .next()
+        .map(|_| (name.as_str().to_owned(), rule_description(name).to_owned()))
+        .into_iter()
+        .collect()
+}
+
+/// The typed SARIF rows of the survivors in `report`. A row gives no column:
+/// the report counts bytes, and a SARIF column counts UTF-16 units.
+pub fn rows(report: &Report) -> Vec<Row> {
+    survivors(report)
+        .map(|row| Row {
+            rule: RustGateName::SurvivingMutants.as_str().to_owned(),
+            level: SURVIVOR_SEVERITY.sarif_level(),
+            message: survivor_message(row),
+            place: Some(Place {
+                path: row.file.clone(),
+                start_line: u32::try_from(row.line).ok(),
+                start_column: None,
+                end_line: None,
+            }),
+            related: Vec::new(),
+            mutant_id: Some(row.id.clone()),
         })
-        .collect();
-    let rules: Vec<Value> = if results.is_empty() {
-        Vec::new()
-    } else {
-        vec![json!({
-            "id": name.as_str(),
-            "shortDescription": { "text": rule_description(name) },
-        })]
-    };
-    document(&rules, &flagged, &results)
+        .collect()
 }
 
 /// The survivors in the shared finding shape. The id is the hash of the mutant
 /// id, which stays the same while the source of the mutant stays the same.
 pub fn findings(report: &Report) -> Vec<crate::finding::Finding> {
     use crate::finding::{Category, Draft, Finding, Impact, Location};
-    report
-        .mutants
-        .iter()
-        .filter(|row| row.status == Status::Survived)
+    survivors(report)
         .map(|row| {
             Finding::new(Draft {
                 check: "mutants",
@@ -388,26 +402,27 @@ pub fn findings(report: &Report) -> Vec<crate::finding::Finding> {
         .collect()
 }
 
-/// The section of a report.
-pub fn report_section(report: &Report) -> Result<crate::section::Section, crate::error::CliError> {
-    Ok(crate::section::Section {
-        human: human(report),
-        json: crate::section::to_value(report)?,
-        sarif: sarif(report),
-        findings: findings(report),
-        facts: crate::section::Facts {
-            detail: crate::section::Detail::Mutants {
-                score: report.summary.score,
-                killed: report.summary.killed,
-                survived: report.summary.survived,
-                no_coverage: report.summary.no_coverage,
-                timeout: report.summary.timeout,
-                pending: report.summary.pending,
+/// The report with its section.
+pub fn checked(report: Report) -> Checked<Report> {
+    let summary = &report.summary;
+    Checked {
+        section: Section {
+            findings: findings(&report),
+            facts: Facts {
+                detail: Detail::Mutants {
+                    score: summary.score,
+                    killed: summary.killed,
+                    survived: summary.survived,
+                    no_coverage: summary.no_coverage,
+                    timeout: summary.timeout,
+                    pending: summary.pending,
+                },
+                ..Facts::new(report.kind, report.total_issues)
             },
-            ..crate::section::Facts::new(report.kind, report.total_issues)
+            gates: report.gate_outcomes.clone(),
         },
-        gates: report.gate_outcomes.clone(),
-    })
+        report,
+    }
 }
 
 /// The inspect report for a person.
@@ -415,7 +430,13 @@ pub fn inspect_human(report: &InspectReport) -> String {
     let mutant = &report.mutant;
     let mut out = String::new();
     let _ = writeln!(out, "mutant {}", mutant.id);
-    let _ = writeln!(out, "  {}:{}:{}", mutant.file, mutant.line, mutant.column);
+    let _ = writeln!(
+        out,
+        "  {}:{}:{}",
+        printable(&mutant.file),
+        mutant.line,
+        mutant.column
+    );
     let _ = writeln!(out, "  operator: {}", mutant.operator);
     let tier = match mutant.tier {
         Tier::Schema => "schema",
@@ -435,7 +456,7 @@ pub fn inspect_human(report: &InspectReport) -> String {
 fn change_side(out: &mut String, sign: char, text: &str) {
     let total = text.lines().count();
     for line in text.lines().take(MAX_CHANGE_LINES) {
-        let _ = writeln!(out, "  {sign} {line}");
+        let _ = writeln!(out, "  {sign} {}", printable(line));
     }
     if total > MAX_CHANGE_LINES {
         let _ = writeln!(out, "  {sign} ... {} more lines", total - MAX_CHANGE_LINES);
@@ -453,7 +474,7 @@ fn coverage_lines(out: &mut String, report: &InspectReport) {
     match coverage.state {
         CoverageState::Covered => {
             for test in &coverage.tests {
-                let _ = writeln!(out, "  {test}");
+                let _ = writeln!(out, "  {}", printable(test));
             }
         }
         CoverageState::NotCovered => out.push_str("  No test executes these lines.\n"),
@@ -467,7 +488,7 @@ fn coverage_lines(out: &mut String, report: &InspectReport) {
     if !coverage.tests_without_data.is_empty() {
         out.push_str("\nTests with no coverage data (a run has each of them)\n");
         for test in &coverage.tests_without_data {
-            let _ = writeln!(out, "  {test}");
+            let _ = writeln!(out, "  {}", printable(test));
         }
     }
     out.push_str("\nDoctests have no coverage data. A run has them when no other test fails.\n");
@@ -477,7 +498,16 @@ fn coverage_lines(out: &mut String, report: &InspectReport) {
 mod tests {
     use std::collections::BTreeMap;
 
+    use serde_json::json;
+
+    use crate::format::Format;
     use crate::mutation::kill_matrix::proposal::Removal;
+    use crate::mutation::report::{
+        Baseline, Gaps, GuardInfo, RebuildInfo, SchemaInfo, SchemaStatus, SelectionInfo, Summary,
+        WorkspaceTests, survivor_gate,
+    };
+    use crate::part::Single;
+    use crate::render::sarif::{Log, Note};
 
     use super::*;
 
@@ -497,6 +527,164 @@ mod tests {
             own_lines,
             proposal: None,
         }
+    }
+
+    /// The report of a run with `mutants` and an enforced gate.
+    fn report(mutants: Vec<MutantRow>) -> Report {
+        let summary = Summary::of(&mutants);
+        Report {
+            protocol_version: crate::report::PROTOCOL_VERSION,
+            schema_version: 1,
+            version: "0.0.0",
+            kind: "mutants",
+            language: "rust",
+            package: "core-x".to_owned(),
+            package_version: "0.1.0".to_owned(),
+            total_issues: summary.survived,
+            summary,
+            gate_outcomes: BTreeMap::from([(
+                RustGateName::SurvivingMutants,
+                survivor_gate(&mutants, false, true),
+            )]),
+            in_diff: None,
+            stopped_by: None,
+            elapsed_ms: 0,
+            baseline: Baseline::default(),
+            schema: SchemaInfo::default(),
+            rebuild: RebuildInfo::default(),
+            gaps: Gaps::default(),
+            selection: SelectionInfo::default(),
+            workspace_tests: None,
+            guard: GuardInfo {
+                enabled: true,
+                memory_limit_mib: 4096,
+                low_memory_percent: 25,
+                kills: 0,
+                jobs: 1,
+            },
+            kill_matrix: None,
+            mutants,
+        }
+    }
+
+    fn survivor() -> MutantRow {
+        MutantRow {
+            id: "a1b2".to_owned(),
+            tier: Tier::Schema,
+            operator: "binary",
+            file: "src/lib.rs".to_owned(),
+            line: 3,
+            column: 7,
+            original: "+".to_owned(),
+            replacement: "-".to_owned(),
+            status: Status::Survived,
+            reason: None,
+            killed_by: None,
+            killers: Vec::new(),
+            retried: false,
+            removed_from_schema: false,
+            under_cfg: false,
+            duration_ms: 5,
+            tests_run: 1,
+            doctests_run: 0,
+            no_line_data: false,
+            covering: None,
+            actions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_survivor_and_its_gate_are_in_each_format() {
+        let report = report(vec![survivor()]);
+        let json = crate::section::pretty(&report).unwrap_or_default();
+        let single = Single::plain(checked(report));
+        let text = |format| crate::render::single::text(&single, format).unwrap_or_default();
+        let message = "Each test passed when `+` became `-` (binary).";
+        assert_eq!(
+            text(Format::Human),
+            "cargo fallow mutants: core-x 0.1.0\n\
+             1 mutant, score 0.0%: 1 survived\n\n\
+             Survived (1)\n  src/lib.rs\n    :3:7 binary `+` -> `-` [a1b2]\n\n\
+             Gates:\n  surviving-mutants: fail (1 file)\n\n\
+             Inspect a mutant: cargo fallow mutants --inspect <id>\n"
+        );
+        assert_eq!(text(Format::Json), json);
+        let log = Log {
+            rules: vec![(
+                "surviving-mutants".to_owned(),
+                "A mutant survived: each test passed with the change.".to_owned(),
+            )],
+            rows: vec![Row {
+                rule: "surviving-mutants".to_owned(),
+                level: "error",
+                message: message.to_owned(),
+                place: Some(Place {
+                    path: "src/lib.rs".to_owned(),
+                    start_line: Some(3),
+                    start_column: None,
+                    end_line: None,
+                }),
+                related: Vec::new(),
+                mutant_id: Some("a1b2".to_owned()),
+            }],
+            notes: vec![Note {
+                level: "error",
+                text: "The `surviving-mutants` gate failed (enforced).".to_owned(),
+                id: "surviving-mutants".to_owned(),
+            }],
+            successful: true,
+        };
+        assert_eq!(
+            text(Format::Sarif),
+            crate::section::pretty(&log.to_value()).unwrap_or_default()
+        );
+        let codeclimate: Value =
+            serde_json::from_str(&text(Format::Codeclimate)).unwrap_or_default();
+        assert_eq!(
+            codeclimate,
+            json!([{
+                "type": "issue",
+                "check_name": "fallow/surviving-mutant",
+                "description": message,
+                "categories": ["Bug Risk"],
+                "severity": "major",
+                "fingerprint": "443b84d9ac08af0b",
+                "location": { "path": "src/lib.rs", "lines": { "begin": 3 } },
+            }])
+        );
+        assert_eq!(
+            text(Format::Compact),
+            format!("src/lib.rs:3: surviving-mutant: {message}")
+        );
+        assert_eq!(
+            text(Format::Markdown),
+            format!(
+                "## cargo fallow mutants: 1 issue\n\n\
+                 | Gate | Status | Enforced |\n| --- | --- | --- |\n\
+                 | `surviving-mutants` | **fail** | yes |\n\n\
+                 ### mutants (1)\n\n\
+                 | Location | Rule | Message |\n| --- | --- | --- |\n\
+                 | `src/lib.rs:3` | `surviving-mutant` | {message} |\n"
+            )
+        );
+        assert_eq!(
+            text(Format::GithubAnnotations),
+            format!(
+                "::error file=src/lib.rs,line=3,title=cargo-fallow surviving-mutants::{message}"
+            )
+        );
+        assert_eq!(
+            text(Format::GithubSummary),
+            format!(
+                "### cargo fallow mutants\n\n1 issue, exit code 1.\n\n\
+                 Mutation score 0%: 0 killed, 1 survived, 0 no coverage, 0 timeout, 0 pending.\n\n\
+                 | Gate | Status | Enforced | Observed |\n| --- | --- | --- | --- |\n\
+                 | `surviving-mutants` | fail | yes | 1 |\n\n\
+                 #### Findings\n\n\
+                 | Location | Rule | Message |\n| --- | --- | --- |\n\
+                 | `src/lib.rs:3` | `surviving-mutants` | {message} |\n"
+            )
+        );
     }
 
     #[test]
@@ -550,24 +738,7 @@ mod tests {
 
     #[test]
     fn gap_lines_render_each_verdict_caveat() {
-        use crate::mutation::report::{
-            Baseline, Gaps, GuardInfo, RebuildInfo, SchemaInfo, SchemaStatus, SelectionInfo,
-            Summary, WorkspaceTests,
-        };
         let report = Report {
-            protocol_version: crate::report::PROTOCOL_VERSION,
-            schema_version: 1,
-            version: "0.0.0",
-            kind: "mutants",
-            language: "rust",
-            package: "core-x".to_owned(),
-            package_version: "0.1.0".to_owned(),
-            total_issues: 0,
-            summary: Summary::default(),
-            gate_outcomes: BTreeMap::new(),
-            in_diff: None,
-            stopped_by: None,
-            elapsed_ms: 0,
             baseline: Baseline {
                 regressions: vec!["order_kept".to_owned()],
                 ..Baseline::default()
@@ -577,7 +748,6 @@ mod tests {
                 moved_to_rebuild: 1,
                 ..SchemaInfo::default()
             },
-            rebuild: RebuildInfo::default(),
             gaps: Gaps {
                 untested_dependents: vec!["app-x".to_owned()],
                 ..Gaps::default()
@@ -591,15 +761,7 @@ mod tests {
                 detected: 1,
                 ..WorkspaceTests::default()
             }),
-            guard: GuardInfo {
-                enabled: true,
-                memory_limit_mib: 4096,
-                low_memory_percent: 25,
-                kills: 0,
-                jobs: 1,
-            },
-            kill_matrix: None,
-            mutants: Vec::new(),
+            ..report(Vec::new())
         };
         let mut out = String::new();
         gap_lines(&mut out, &report);

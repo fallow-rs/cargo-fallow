@@ -27,12 +27,13 @@ use clap::{Args, Subcommand};
 use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
 use serde::Serialize;
 
-use crate::cli::{CargoArgs, Format};
+use crate::cli::CargoArgs;
 use crate::error::{CliError, ErrorCode};
+use crate::format::Format;
 use crate::gates::parse_edition;
 use crate::mutation::run::shell_word;
 use crate::parse::Edition;
-use crate::render;
+use crate::render::{self, printable};
 use crate::workspace::{LinkKind, Workspace};
 
 pub use map::TestId;
@@ -88,7 +89,7 @@ pub struct MapArgs {
     #[arg(long, value_name = "PATH")]
     manifest_path: Option<PathBuf>,
     /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::cli::human_or_json())]
+    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
     format: Format,
     /// Hide the progress lines.
     #[arg(long)]
@@ -142,7 +143,7 @@ pub struct SelectArgs {
     #[arg(long, value_name = "PATH")]
     manifest_path: Option<PathBuf>,
     /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::cli::human_or_json())]
+    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
     format: Format,
     /// Read this map file, not the newest cached map.
     #[arg(long, value_name = "FILE")]
@@ -298,7 +299,11 @@ fn run_map(args: &MapArgs) -> Result<(), CliError> {
             .map_err(|err| CliError::output(&std::io::Error::other(err)))?,
         _ => format!(
             "cargo fallow tests map: {} tests with data, {} without, {} functions in {} files\nmap: {}",
-            report.tests, report.unmapped, report.functions, report.files, report.map
+            report.tests,
+            report.unmapped,
+            report.functions,
+            report.files,
+            render::printable(&report.map)
         ),
     };
     render::write_report(&text).map_err(|err| CliError::output(&err))
@@ -359,13 +364,13 @@ fn human_select(args: &SelectArgs, report: &SelectReport) -> String {
                 file.tests,
                 file.packages
                     .iter()
-                    .map(|name| format!("`{name}`"))
+                    .map(|name| format!("`{}`", printable(name)))
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
             Outcome::All => "every test".to_owned(),
         };
-        let _ = writeln!(text, "  {}: {what}", file.path);
+        let _ = writeln!(text, "  {}: {what}", printable(&file.path));
     }
     if report.all {
         text.push_str("selected: every test\n");
@@ -378,7 +383,7 @@ fn human_select(args: &SelectArgs, report: &SelectReport) -> String {
             report.unmapped
         );
     }
-    text.push_str(&run_line(args, &report.feature_flags));
+    text.push_str(&printable(&run_line(args, &report.feature_flags)));
     text
 }
 

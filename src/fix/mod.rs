@@ -28,9 +28,10 @@ use fallow_report_protocol::exit_code::EXIT_OK;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 
-use crate::cli::{Format, VisibilityOptions};
+use crate::cli::VisibilityOptions;
 use crate::error::{CliError, ErrorCode};
-use crate::render::{self, Progress};
+use crate::format::Format;
+use crate::render::{self, Progress, printable, printable_lines};
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::scope::Scope;
 use crate::section::pretty;
@@ -46,7 +47,7 @@ pub struct FixArgs {
     #[arg(long, value_name = "PATH")]
     manifest_path: Option<PathBuf>,
     /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::cli::human_or_json())]
+    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
     format: Format,
     /// Hide the progress lines on stderr. Warnings stay, and the report on stdout does not change.
     #[arg(long)]
@@ -1221,12 +1222,12 @@ fn line(fix: &Fix) -> String {
         Fix::Dependency(fix) => {
             let table = fix.platform.as_ref().map_or_else(
                 || format!("[{}]", fix.section),
-                |platform| format!("[target.'{platform}'.{}]", fix.section),
+                |platform| format!("[target.'{}'.{}]", printable(platform), fix.section),
             );
-            let place = fix.line.map_or_else(
-                || fix.manifest_path.clone(),
-                |line| format!("{}:{line}", fix.manifest_path),
-            );
+            let manifest = printable(&fix.manifest_path);
+            let place = fix
+                .line
+                .map_or_else(|| manifest.clone(), |line| format!("{manifest}:{line}"));
             let reason = fix.diagnostic.as_ref().map_or_else(
                 || {
                     if fix.guarded {
@@ -1235,28 +1236,33 @@ fn line(fix: &Fix) -> String {
                         String::new()
                     }
                 },
-                |diagnostic| format!(", left out: {}", first_lines(diagnostic)),
+                |diagnostic| format!(", left out: {}", printable_lines(&first_lines(diagnostic))),
             );
             format!(
                 "{}: `{}` in {table} ({place}){reason}",
-                fix.kind, fix.dependency
+                fix.kind,
+                printable(&fix.dependency)
             )
         }
         Fix::Visibility(fix) => {
             let to = if fix.to.is_empty() {
-                "private"
+                "private".to_owned()
             } else {
-                &fix.to
+                printable(&fix.to)
             };
             let reason = fix
                 .diagnostic
                 .as_ref()
                 .map_or_else(String::new, |diagnostic| {
-                    format!(", left out: {diagnostic}")
+                    format!(", left out: {}", printable_lines(diagnostic))
                 });
             format!(
                 "{}: `{}` from `{}` to `{to}` ({}:{}){reason}",
-                fix.kind, fix.item, fix.from, fix.path, fix.line
+                fix.kind,
+                printable(&fix.item),
+                printable(&fix.from),
+                printable(&fix.path),
+                fix.line
             )
         }
     }

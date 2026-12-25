@@ -22,6 +22,10 @@ def notification($name; $outcome; $level):
     descriptor: { id: $name }
   };
 
+# A path as a SARIF uri: each byte outside the unreserved set is
+# percent-encoded, and each `/` stays.
+def uri_of: split("/") | map(@uri) | join("/");
+
 def survivor_message:
   "`\(.original)` became `\(.replacement)` (\(.operator))" as $change
   | if .reason then "Each test passed one at a time when \($change): \(.reason)."
@@ -38,7 +42,7 @@ def survivor_message:
     ruleId: $rule,
     level: "error",
     message: { text: survivor_message },
-    locations: [{ physicalLocation: { artifactLocation: { uri: .file }, region: { startLine: .line } } }],
+    locations: [{ physicalLocation: { artifactLocation: { uri: (.file | uri_of) }, region: { startLine: .line } } }],
     partialFingerprints: { mutantId: .id }
   }] as $results
 | {

@@ -2,8 +2,8 @@
 //! complexity per function, and duplicated code.
 //!
 //! Each check is a subcommand with its own report. The four reports share the
-//! envelope in [`report`], the SARIF form in [`sarif`] and the configuration
-//! root `[workspace.metadata.fallow]` in [`config`]. [`source`] walks the module
+//! envelope in [`report`] and the configuration root
+//! `[workspace.metadata.fallow]` in [`config`]. [`source`] walks the module
 //! tree once and parses each file once through the bounded parse.
 
 pub mod boundaries;
@@ -13,7 +13,6 @@ pub mod crap;
 pub mod dupes;
 pub mod git;
 pub mod report;
-pub mod sarif;
 pub mod size;
 pub mod source;
 
@@ -22,7 +21,7 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 use fallow_report_protocol::exit_code::EXIT_INVALID_INPUT;
 
-use crate::cli::Format;
+use crate::format::Format;
 
 /// The structure subcommands.
 #[derive(Debug, Subcommand)]
@@ -208,7 +207,7 @@ pub fn run(command: &Command) -> u8 {
         Command::Api(args) => crate::api::run(args),
     };
     result
-        .and_then(|section| section.write(common.format))
+        .and_then(|section| crate::render::single::write(&section, common.format))
         .unwrap_or_else(|err| {
             err.emit(common.format);
             EXIT_INVALID_INPUT

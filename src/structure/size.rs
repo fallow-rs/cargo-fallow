@@ -21,14 +21,13 @@ use serde::Serialize;
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::RustGateName as Gate;
-use crate::render::Progress;
+use crate::render::{Progress, printable};
 use crate::scope::Scope;
-use crate::section::{Facts, Section, to_value};
+use crate::section::{Checked, Facts, Section};
 use crate::structure::SizeArgs;
 use crate::structure::config::{self, matches_prefix};
 use crate::structure::git::{self, Change, Changes};
-use crate::structure::report::{Action, Report, count_gate, gates_text, plural, shared_actions};
-use crate::structure::sarif;
+use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
 use crate::structure::source::{
     self, Loaded, Needs, Skipped, count_lines, has_generated_marker, is_generated,
 };
@@ -143,7 +142,7 @@ pub struct Summary {
     pub skipped_files: Vec<Skipped>,
 }
 
-pub fn run(args: &SizeArgs) -> Result<Section, CliError> {
+pub fn run(args: &SizeArgs) -> Result<crate::part::Single, CliError> {
     if args.fail_on_growth && args.base.is_none() && !args.staged {
         return Err(CliError::new(
             ErrorCode::InvalidArgument,
@@ -175,7 +174,7 @@ pub fn run(args: &SizeArgs) -> Result<Section, CliError> {
             tokens: None,
         },
     );
-    crate::policy::single(
+    crate::part::Single::new(
         &scope,
         section(&Inputs {
             workspace: &workspace,
@@ -206,7 +205,7 @@ pub struct Inputs<'a> {
 
 /// Measures the files and functions, and applies the growth rule to the
 /// changes.
-pub fn section(inputs: &Inputs<'_>) -> Result<Section, CliError> {
+pub fn section(inputs: &Inputs<'_>) -> Result<Checked<Report<Summary, Finding>>, CliError> {
     let Inputs {
         workspace,
         loaded,
@@ -292,13 +291,15 @@ pub fn section(inputs: &Inputs<'_>) -> Result<Section, CliError> {
         GateOutcome::new(GateStatus::Skipped, false)
     };
     report.gate_outcomes.insert(Gate::FileGrowth, outcome);
-    Ok(Section {
-        human: human(&report),
-        json: to_value(&report)?,
-        sarif: sarif_log(&report, &findings),
-        findings,
-        facts: Facts::new(report.kind, report.total_issues),
-        gates: report.gate_outcomes,
+    let facts = Facts::new(report.kind, report.total_issues);
+    let gates = report.gate_outcomes.clone();
+    Ok(Checked {
+        report,
+        section: Section {
+            findings,
+            facts,
+            gates,
+        },
     })
 }
 
@@ -411,7 +412,8 @@ fn finding(change: &Change, lines: u32, previous: Option<u32>, label: &str, limi
     }
 }
 
-fn human(report: &Report<Summary, Finding>) -> String {
+/// The human body of the `size` report without its gate block.
+pub fn human_body(report: &Report<Summary, Finding>) -> String {
     let summary = &report.summary;
     let mut text = format!(
         "cargo fallow size: {} {}, limits {} lines for a file and {} for a function\n",
@@ -424,15 +426,16 @@ fn human(report: &Report<Summary, Finding>) -> String {
         Some(label) => {
             let _ = writeln!(
                 text,
-                "Growth rule: {} changed {} against {label}",
+                "Growth rule: {} changed {} against {}",
                 summary.checked_changes,
                 plural(summary.checked_changes, "file", "files"),
+                printable(label),
             );
             if report.findings.is_empty() {
                 text.push_str("No file over the limit grew\n");
             }
             for finding in &report.findings {
-                let _ = writeln!(text, "  {}", finding.message);
+                let _ = writeln!(text, "  {}", printable(&finding.message));
             }
         }
         None => text.push_str(
@@ -445,7 +448,7 @@ fn human(report: &Report<Summary, Finding>) -> String {
         summary
             .large_files
             .iter()
-            .map(|file| format!("{} ({} lines)", file.path, file.lines)),
+            .map(|file| format!("{} ({} lines)", printable(&file.path), file.lines)),
     );
     hotspots(
         &mut text,
@@ -453,14 +456,21 @@ fn human(report: &Report<Summary, Finding>) -> String {
         summary.large_functions.iter().map(|function| {
             format!(
                 "{}:{} {} ({} lines)",
-                function.path, function.line, function.name, function.line_count
+                printable(&function.path),
+                function.line,
+                printable(&function.name),
+                function.line_count
             )
         }),
     );
     for file in &summary.skipped_files {
-        let _ = writeln!(text, "  skipped {}: {}", file.path, file.reason);
+        let _ = writeln!(
+            text,
+            "  skipped {}: {}",
+            printable(&file.path),
+            printable(&file.reason)
+        );
     }
-    text.push_str(&gates_text(&report.gate_outcomes));
     text
 }
 
@@ -482,8 +492,9 @@ fn hotspots(text: &mut String, title: &str, lines: impl ExactSizeIterator<Item =
     }
 }
 
-fn sarif_log(report: &Report<Summary, Finding>, findings: &[shared::Finding]) -> serde_json::Value {
-    let rules = BTreeMap::from([
+/// The SARIF rule descriptions of the `size` check.
+pub fn sarif_rules() -> BTreeMap<String, String> {
+    BTreeMap::from([
         (
             "grown-file".to_owned(),
             "A file over the line limit grew.".to_owned(),
@@ -492,8 +503,7 @@ fn sarif_log(report: &Report<Summary, Finding>, findings: &[shared::Finding]) ->
             "new-large-file".to_owned(),
             "A new file is over the line limit.".to_owned(),
         ),
-    ]);
-    sarif::log(&rules, findings, &report.gate_outcomes)
+    ])
 }
 
 #[cfg(test)]

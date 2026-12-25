@@ -14,7 +14,7 @@ use super::usage::{self, Context, Site};
 use super::{Options, analyze};
 use crate::error::{CliError, ErrorCode};
 use crate::graph::{self, Graph, Production, crate_name};
-use crate::render;
+use crate::render::{self, printable};
 use crate::workspace::{self, Workspace};
 
 /// The `kind` of the trace document.
@@ -350,7 +350,11 @@ impl DepsTrace {
     /// The trace as text for a person.
     pub fn human(&self) -> String {
         let mut text = String::new();
-        let _ = writeln!(text, "cargo fallow deps --trace {}", self.package_name);
+        let _ = writeln!(
+            text,
+            "cargo fallow deps --trace {}",
+            printable(&self.package_name)
+        );
         let _ = writeln!(text, "\ndeclarations:");
         for entry in &self.declarations {
             let owner = entry
@@ -360,11 +364,11 @@ impl DepsTrace {
             let _ = writeln!(
                 text,
                 "  {}:{} [{}] `{}` in {}{}",
-                entry.manifest_path,
+                printable(&entry.manifest_path),
                 crate::trace::line_text(entry.line),
-                entry.section,
-                entry.key,
-                owner,
+                printable(entry.section),
+                printable(&entry.key),
+                printable(&owner),
                 if entry.optional { " (optional)" } else { "" }
             );
         }
@@ -376,18 +380,19 @@ impl DepsTrace {
             let _ = writeln!(
                 text,
                 "  {}:{} {} in {} of `{}`",
-                site.file,
+                printable(&site.file),
                 crate::trace::line_text(site.line),
                 site.via,
                 site.context,
-                site.package
+                printable(&site.package)
             );
         }
         for skipped in &self.skipped {
             let _ = writeln!(
                 text,
                 "\nthe check does not judge `{}`: {}",
-                skipped.package, skipped.reason
+                printable(&skipped.package),
+                printable(&skipped.reason)
             );
         }
         if !self.findings.is_empty() {
@@ -396,7 +401,7 @@ impl DepsTrace {
                 let _ = writeln!(
                     text,
                     "  {}:{} {}",
-                    finding.manifest_path,
+                    printable(&finding.manifest_path),
                     crate::trace::line_text(finding.line),
                     finding.rule.as_str()
                 );

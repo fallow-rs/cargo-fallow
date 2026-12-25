@@ -145,29 +145,3 @@ pub fn count_gate(count: usize, enforced: bool) -> GateOutcome {
 pub const fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
     if count == 1 { one } else { many }
 }
-
-/// The human line of one gate.
-pub fn gate_line(gate: Gate, outcome: &GateOutcome) -> String {
-    let status = match outcome.status {
-        GateStatus::Pass => "pass",
-        GateStatus::Warn => "warn",
-        GateStatus::Fail => "fail",
-        GateStatus::Skipped => "skipped",
-    };
-    let enforced = if outcome.enforced {
-        ""
-    } else {
-        ", not enforced"
-    };
-    format!("  {}: {status}{enforced}", gate.as_str())
-}
-
-/// The gate block of the human output.
-pub fn gates_text(outcomes: &BTreeMap<Gate, GateOutcome>) -> String {
-    let mut text = String::from("Gates:");
-    for (gate, outcome) in outcomes {
-        text.push('\n');
-        text.push_str(&gate_line(*gate, outcome));
-    }
-    text
-}

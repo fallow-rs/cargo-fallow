@@ -278,6 +278,21 @@ jobs:
           fi
           exit "$failures"
 
+      # The script of the pre-push hook, with the binary of the first step. It
+      # also fails when a gate has nothing to judge: no module rule in
+      # Cargo.toml, or a package that the files check skips.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: runner.os == 'Linux'
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Self gates
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          bin="$(command -v cargo-fallow)"
+          CARGO_FALLOW_BIN="$bin" sh scripts/self-gates.sh
+
   action-success:
     name: Action checks passed
     if: always()

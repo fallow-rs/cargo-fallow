@@ -391,7 +391,7 @@ impl Scope {
         if !self.explain {
             return Ok(None);
         }
-        crate::explain::meta(
+        crate::rule_texts::meta(
             findings
                 .into_iter()
                 .map(|finding| (finding.check, finding.rule.as_str())),

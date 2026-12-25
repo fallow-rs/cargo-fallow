@@ -41,6 +41,7 @@ mod policy;
 mod registry;
 mod render;
 mod report;
+mod rule_texts;
 mod rules;
 mod runner;
 mod schema;

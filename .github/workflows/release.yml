@@ -414,6 +414,7 @@ jobs:
         shell: bash
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates_io_auth.outputs.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -uo pipefail
           if out=$(cargo publish --locked --no-verify 2>&1); then
@@ -421,12 +422,25 @@ jobs:
             exit 0
           fi
           printf '%s\n' "$out"
-          # A run again after a partial failure finds the version published.
-          if printf '%s' "$out" | grep -qiE 'cargo-fallow.* already exists on crates\.io index|version .* is already uploaded'; then
-            echo "::notice::cargo-fallow is already published, skipping"
-            exit 0
+          if ! printf '%s' "$out" | grep -qiE 'cargo-fallow.* already exists on crates\.io index|version .* is already uploaded'; then
+            exit 1
           fi
-          exit 1
+          # A run again after a partial failure finds the version published. The
+          # crate and the binaries of this run must have one commit. cargo
+          # writes the commit to `.cargo_vcs_info.json` in the crate.
+          crate="cargo-fallow-${VERSION}"
+          if ! curl --fail --silent --show-error --location --retry 3 \
+            --output "${RUNNER_TEMP}/published.crate" \
+            "https://static.crates.io/crates/cargo-fallow/${crate}.crate"; then
+            echo "::error::Could not download ${crate} from crates.io, so its commit is unknown. Run this job again."
+            exit 1
+          fi
+          published="$(tar -xzOf "${RUNNER_TEMP}/published.crate" "${crate}/.cargo_vcs_info.json" | jq -r '.git.sha1')"
+          if [ "$published" != "$GITHUB_SHA" ]; then
+            echo "::error::crates.io has ${crate} from commit ${published}, and this run is on ${GITHUB_SHA}. Release a new version."
+            exit 1
+          fi
+          echo "::notice::${crate} is already published from this commit, skipping"
 
   # The complete flat asset set of the GitHub release, as one artifact. The
   # owner downloads it with scripts/publish-github-release.mjs.

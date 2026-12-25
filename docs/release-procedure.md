@@ -60,7 +60,8 @@ The jobs run in this order:
 5. `publish-crate` publishes the crate to crates.io with trusted publishing.
    The job gets a short-lived token through OIDC. The repository stores no
    crates.io token. A run again after a partial failure skips a version that
-   is already published.
+   crates.io already has from the same commit. When the crate has another
+   commit, the job fails. Release a new version then.
 6. `release-assets` checks that the tag is still absent. Then it puts the
    archives, the `.sha256` files, the `.sig` files and one `SHA256SUMS` file
    into one flat `release-assets` artifact. It checks `SHA256SUMS` and the

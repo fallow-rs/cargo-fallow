@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 
 use fallow_report_protocol::{GateFileReason, GateOutcome, GateStatus};
 
+use crate::baseline;
+use crate::diff::ChangedFiles;
 use crate::gates::RustGateName;
+use crate::policy::RunPolicy;
 
 /// The gate block of a `check` run, with the files of each gate.
 pub fn gates_block(gates: &BTreeMap<RustGateName, GateOutcome>) -> String {
@@ -49,6 +52,52 @@ pub(super) fn gate_line(outcome: &GateOutcome) -> String {
 
 pub(super) const fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
     if count == 1 { one } else { many }
+}
+
+/// The line of the human output that names the changed files.
+pub fn changed_line(changed: &ChangedFiles) -> String {
+    let count = changed.files.len();
+    let base: String = changed.base.chars().take(12).collect();
+    format!(
+        "Scope: {count} {} changed since `{}` (fork point {base})\n",
+        plural(count, "file", "files"),
+        changed.reference,
+    )
+}
+
+/// The line of the human output that names the packages.
+pub fn packages_line(names: &[String]) -> String {
+    format!(
+        "Scope: {} {}\n",
+        plural(names.len(), "package", "packages"),
+        names.join(", ")
+    )
+}
+
+/// The line of the human output that names the baseline.
+pub fn baseline_line(summary: &baseline::Summary) -> String {
+    format!(
+        "Baseline: `{}`, {} {} left out, {} stale\n",
+        summary.path,
+        summary.matched,
+        plural(summary.matched, "finding", "findings"),
+        summary.stale.len(),
+    )
+}
+
+/// The scope and baseline note lines of a run, without trailing newlines.
+pub(super) fn run_lines(policy: &RunPolicy) -> Vec<String> {
+    let mut notes = Vec::new();
+    if let Some(changed) = &policy.changed_since {
+        notes.push(changed_line(changed).trim_end().to_owned());
+    }
+    if let Some(names) = &policy.packages {
+        notes.push(packages_line(names).trim_end().to_owned());
+    }
+    if let Some((summary, _)) = &policy.baseline {
+        notes.push(baseline_line(summary).trim_end().to_owned());
+    }
+    notes
 }
 
 #[cfg(test)]

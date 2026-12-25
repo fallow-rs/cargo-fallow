@@ -215,7 +215,7 @@ pub struct Summary {
     pub skipped_files: Vec<Skipped>,
 }
 
-pub fn run(args: &DupesArgs) -> Result<Section, CliError> {
+pub fn run(args: &DupesArgs) -> Result<crate::part::Single, CliError> {
     let (workspace, settings, progress) = settings(args)?;
     // A flag that changes the clone search narrows the findings.
     let scope = Scope::load(&workspace, &args.common.scope)?.narrowed(
@@ -232,7 +232,7 @@ pub fn run(args: &DupesArgs) -> Result<Section, CliError> {
         threshold: scope.enforces(args.threshold.is_some()),
     };
     let loaded = read_source(&workspace, &settings, scope.uses_baseline(), progress);
-    crate::policy::single(
+    crate::part::Single::new(
         &scope,
         section(&loaded, &settings, gates, &scope, progress)?,
     )
@@ -405,21 +405,25 @@ pub fn section(
     enforced: Enforce,
     scope: &Scope,
     progress: Progress,
-) -> Result<Section, CliError> {
+) -> Result<crate::section::Checked<crate::section::Legacy>, CliError> {
     let report = report(loaded, settings, enforced, scope, progress)?;
     let findings = shared_findings(&report);
-    Ok(Section {
-        human: human(&report),
-        json: to_value(&report)?,
-        sarif: sarif_log(&findings, &report),
-        findings,
-        facts: Facts {
-            detail: Detail::Dupes {
-                duplication_percentage: report.summary.stats.duplication_percentage,
-            },
-            ..Facts::new(report.kind, report.total_issues)
+    Ok(crate::section::Checked {
+        report: crate::section::Legacy {
+            human: human(&report),
+            json: to_value(&report)?,
+            sarif: sarif_log(&findings, &report),
         },
-        gates: report.gate_outcomes,
+        section: Section {
+            findings,
+            facts: Facts {
+                detail: Detail::Dupes {
+                    duplication_percentage: report.summary.stats.duplication_percentage,
+                },
+                ..Facts::new(report.kind, report.total_issues)
+            },
+            gates: report.gate_outcomes,
+        },
     })
 }
 

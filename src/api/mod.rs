@@ -202,7 +202,7 @@ pub struct Summary {
 }
 
 /// Runs `api`.
-pub fn run(args: &ApiArgs) -> Result<Section, CliError> {
+pub fn run(args: &ApiArgs) -> Result<crate::part::Single, CliError> {
     let progress = Progress::new(args.common.quiet);
     progress.step("Reading cargo metadata");
     let cargo_flags = args.common.cargo.flags();
@@ -252,7 +252,7 @@ pub fn run(args: &ApiArgs) -> Result<Section, CliError> {
             .filter(|f| f.change == Change::Changed)
             .count(),
     };
-    crate::policy::single(
+    crate::part::Single::new(
         &scope,
         section(
             summary,
@@ -282,7 +282,7 @@ fn section(
     findings: Vec<Finding>,
     enforced: bool,
     scope: &Scope,
-) -> Result<Section, CliError> {
+) -> Result<crate::section::Checked<crate::section::Legacy>, CliError> {
     let mut report = Report::new("api", summary, findings);
     let counted = report
         .findings
@@ -293,13 +293,17 @@ fn section(
         .gate_outcomes
         .insert(Gate::ApiRemovals, count_gate(counted, enforced));
     let findings = shared_findings(&report);
-    Ok(Section {
-        human: human(&report),
-        json: to_value(&report)?,
-        sarif: sarif_log(&findings, &report),
-        findings,
-        facts: Facts::new(report.kind, report.total_issues),
-        gates: report.gate_outcomes,
+    Ok(crate::section::Checked {
+        report: crate::section::Legacy {
+            human: human(&report),
+            json: to_value(&report)?,
+            sarif: sarif_log(&findings, &report),
+        },
+        section: Section {
+            findings,
+            facts: Facts::new(report.kind, report.total_issues),
+            gates: report.gate_outcomes,
+        },
     })
 }
 

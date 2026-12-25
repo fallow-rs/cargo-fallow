@@ -1,4 +1,4 @@
-//! The output of one check in each format, with its findings and its gates.
+//! The findings, facts, and gate outcomes of one check.
 //!
 //! A single command writes one section. `check` joins the sections of the
 //! checks that ran into one report.
@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 use std::io;
 
 use fallow_report_protocol::GateOutcome;
-use fallow_report_protocol::exit_code::{EXIT_GATE_FAILED, EXIT_OK};
 use serde_json::Value;
 
 use crate::error::CliError;
@@ -60,8 +59,6 @@ pub struct Facts {
     pub total_issues: usize,
     /// The packages that the check did not judge.
     pub skipped_packages: Vec<String>,
-    /// Scope and baseline notes shown above the gate table in markdown output.
-    pub notes: Vec<String>,
     /// The facts that belong to one check.
     pub detail: Detail,
 }
@@ -73,21 +70,26 @@ impl Facts {
             kind,
             total_issues,
             skipped_packages: Vec::new(),
-            notes: Vec::new(),
             detail: Detail::None,
         }
     }
 }
 
-/// The output of one check.
+/// Pre-rendered text, JSON, and SARIF for checks that have not moved to typed
+/// rendering yet.
 #[derive(Debug, Clone)]
-pub struct Section {
+pub struct Legacy {
     /// The text for a person.
     pub human: String,
     /// The JSON report of the check.
     pub json: Value,
     /// The SARIF log of the check.
     pub sarif: Value,
+}
+
+/// The shared analysis output of one check.
+#[derive(Debug, Clone)]
+pub struct Section {
     /// The findings in the shared shape.
     pub findings: Vec<Finding>,
     /// The facts of the check.
@@ -96,18 +98,24 @@ pub struct Section {
     pub gates: BTreeMap<RustGateName, GateOutcome>,
 }
 
-impl Section {
-    /// True when an enforced gate of the check failed.
-    pub fn fails(&self) -> bool {
-        self.gates.values().any(GateOutcome::fails_run)
-    }
+/// The typed report of one check paired with its shared [`Section`].
+#[derive(Debug, Clone)]
+pub struct Checked<R> {
+    /// The check-specific report payload.
+    pub report: R,
+    /// The shared findings, facts, and gates.
+    pub section: Section,
+}
 
-    /// The exit code of the section: 1 when an enforced gate failed.
-    pub fn exit_code(&self) -> u8 {
-        if self.fails() {
-            EXIT_GATE_FAILED
-        } else {
-            EXIT_OK
+impl<R> Checked<R> {
+    /// Converts the report payload into [`crate::part::Body`].
+    pub fn into_body(self) -> Checked<crate::part::Body>
+    where
+        R: Into<crate::part::Body>,
+    {
+        Checked {
+            report: self.report.into(),
+            section: self.section,
         }
     }
 }
@@ -120,39 +128,4 @@ pub fn pretty(value: &impl serde::Serialize) -> Result<String, CliError> {
 /// A value as a JSON tree.
 pub fn to_value(value: &impl serde::Serialize) -> Result<Value, CliError> {
     serde_json::to_value(value).map_err(|err| CliError::output(&io::Error::other(err)))
-}
-
-#[cfg(test)]
-mod tests {
-    use fallow_report_protocol::GateStatus;
-
-    use super::*;
-
-    fn section(gates: &[(RustGateName, GateStatus, bool)]) -> Section {
-        Section {
-            human: String::new(),
-            json: Value::Null,
-            sarif: Value::Null,
-            findings: Vec::new(),
-            facts: Facts::default(),
-            gates: gates
-                .iter()
-                .map(|(name, status, enforced)| (*name, GateOutcome::new(*status, *enforced)))
-                .collect(),
-        }
-    }
-
-    #[test]
-    fn only_an_enforced_failure_fails_the_section() {
-        assert!(!section(&[]).fails());
-        assert!(!section(&[(RustGateName::FileGrowth, GateStatus::Fail, false)]).fails());
-        assert!(!section(&[(RustGateName::FileGrowth, GateStatus::Pass, true)]).fails());
-        assert!(
-            section(&[
-                (RustGateName::FileGrowth, GateStatus::Pass, true),
-                (RustGateName::HealthFindings, GateStatus::Fail, true),
-            ])
-            .fails()
-        );
-    }
 }

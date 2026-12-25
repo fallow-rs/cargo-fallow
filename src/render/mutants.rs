@@ -389,24 +389,30 @@ pub fn findings(report: &Report) -> Vec<crate::finding::Finding> {
 }
 
 /// The section of a report.
-pub fn report_section(report: &Report) -> Result<crate::section::Section, crate::error::CliError> {
-    Ok(crate::section::Section {
-        human: human(report),
-        json: crate::section::to_value(report)?,
-        sarif: sarif(report),
-        findings: findings(report),
-        facts: crate::section::Facts {
-            detail: crate::section::Detail::Mutants {
-                score: report.summary.score,
-                killed: report.summary.killed,
-                survived: report.summary.survived,
-                no_coverage: report.summary.no_coverage,
-                timeout: report.summary.timeout,
-                pending: report.summary.pending,
-            },
-            ..crate::section::Facts::new(report.kind, report.total_issues)
+pub fn report_section(
+    report: &Report,
+) -> Result<crate::section::Checked<crate::section::Legacy>, crate::error::CliError> {
+    Ok(crate::section::Checked {
+        report: crate::section::Legacy {
+            human: human(report),
+            json: crate::section::to_value(report)?,
+            sarif: sarif(report),
         },
-        gates: report.gate_outcomes.clone(),
+        section: crate::section::Section {
+            findings: findings(report),
+            facts: crate::section::Facts {
+                detail: crate::section::Detail::Mutants {
+                    score: report.summary.score,
+                    killed: report.summary.killed,
+                    survived: report.summary.survived,
+                    no_coverage: report.summary.no_coverage,
+                    timeout: report.summary.timeout,
+                    pending: report.summary.pending,
+                },
+                ..crate::section::Facts::new(report.kind, report.total_issues)
+            },
+            gates: report.gate_outcomes.clone(),
+        },
     })
 }
 

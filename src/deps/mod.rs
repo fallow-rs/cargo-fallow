@@ -71,7 +71,7 @@ pub struct Options {
 }
 
 /// Runs the analysis and builds the section of the report.
-pub fn run(options: &Options) -> Result<crate::section::Section, CliError> {
+pub fn run(options: &Options) -> Result<crate::part::Single, CliError> {
     let progress = render::Progress::new(options.quiet);
     progress.step("Resolving the workspace with cargo metadata");
     let (workspace, metadata) =
@@ -94,7 +94,7 @@ pub fn run(options: &Options) -> Result<crate::section::Section, CliError> {
         &scope,
         &drift,
     );
-    crate::policy::single(&scope, section(&report)?)
+    crate::part::Single::new(&scope, section(&report)?)
 }
 
 /// Runs the `feature-unification-drift` rule for the members that
@@ -214,20 +214,26 @@ pub fn report_with(
 }
 
 /// The section of a report.
-pub fn section(report: &DepsReport) -> Result<crate::section::Section, CliError> {
-    Ok(crate::section::Section {
-        human: render::deps::human(report),
-        json: crate::section::to_value(report)?,
-        sarif: render::deps::sarif(report),
-        findings: render::deps::findings(report),
-        facts: crate::section::Facts {
-            skipped_packages: report
-                .skipped
-                .iter()
-                .map(|entry| entry.package.clone())
-                .collect(),
-            ..crate::section::Facts::new(report.kind, report.total_issues)
+pub fn section(
+    report: &DepsReport,
+) -> Result<crate::section::Checked<crate::section::Legacy>, CliError> {
+    Ok(crate::section::Checked {
+        report: crate::section::Legacy {
+            human: render::deps::human(report),
+            json: crate::section::to_value(report)?,
+            sarif: render::deps::sarif(report),
         },
-        gates: report.gate_outcomes.clone(),
+        section: crate::section::Section {
+            findings: render::deps::findings(report),
+            facts: crate::section::Facts {
+                skipped_packages: report
+                    .skipped
+                    .iter()
+                    .map(|entry| entry.package.clone())
+                    .collect(),
+                ..crate::section::Facts::new(report.kind, report.total_issues)
+            },
+            gates: report.gate_outcomes.clone(),
+        },
     })
 }

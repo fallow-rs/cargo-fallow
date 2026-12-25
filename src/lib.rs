@@ -35,6 +35,7 @@ mod macro_modules;
 mod modules;
 mod mutation;
 mod parse;
+mod part;
 mod policy;
 mod registry;
 mod render;
@@ -186,11 +187,11 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
     let Some(limits) = options.precise else {
         let mut fast_options = options.clone();
         fast_options.fail_on_issues = scope.enforces(options.fail_on_issues);
-        let section = crate::policy::single(
+        let single = crate::part::Single::new(
             &scope,
             visibility::fast_report(&module_graph, &fast_options, &workspace, &scope).section()?,
         )?;
-        return render::single::write(&section, options.format);
+        return render::single::write(&single, options.format);
     };
     let check_options =
         visibility::check_options(options, workspace.root.clone().into_std_path_buf());
@@ -232,8 +233,8 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
         enforced: scope.enforces(options.fail_on_issues),
     });
     report.regate(scope.rules());
-    let section = crate::policy::single(&scope, report.section()?)?;
-    render::single::write(&section, options.format)
+    let single = crate::part::Single::new(&scope, report.section()?)?;
+    render::single::write(&single, options.format)
 }
 
 /// Runs the `files` command and returns the process exit code.
@@ -285,8 +286,8 @@ fn mutants_report(options: &mutation::run::Options) -> Result<u8, CliError> {
         )
         .with_help("Run the command again with more free memory. The journal keeps the results."));
     }
-    let section = render::mutants::report_section(&report)?;
-    render::single::write(&section, options.format)
+    let single = crate::part::Single::plain(render::mutants::report_section(&report)?);
+    render::single::write(&single, options.format)
 }
 
 /// Gives the kill matrix of a saved report the proposal of `--keep`, and prints

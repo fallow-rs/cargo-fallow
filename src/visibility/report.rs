@@ -468,14 +468,20 @@ impl VisibilityReport {
     }
 
     /// The section of the report.
-    pub fn section(&self) -> Result<crate::section::Section, crate::error::CliError> {
-        Ok(crate::section::Section {
-            human: self.human(),
-            json: crate::section::to_value(self)?,
-            sarif: self.sarif(),
-            findings: self.shared_findings(),
-            facts: crate::section::Facts::new(self.kind, self.total_issues),
-            gates: self.gate_outcomes.clone(),
+    pub fn section(
+        &self,
+    ) -> Result<crate::section::Checked<crate::section::Legacy>, crate::error::CliError> {
+        Ok(crate::section::Checked {
+            report: crate::section::Legacy {
+                human: self.human(),
+                json: crate::section::to_value(self)?,
+                sarif: self.sarif(),
+            },
+            section: crate::section::Section {
+                findings: self.shared_findings(),
+                facts: crate::section::Facts::new(self.kind, self.total_issues),
+                gates: self.gate_outcomes.clone(),
+            },
         })
     }
 

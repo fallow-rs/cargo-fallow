@@ -186,7 +186,7 @@ pub struct Summary {
     pub source_files: usize,
 }
 
-pub fn run(args: &BoundariesArgs) -> Result<Section, CliError> {
+pub fn run(args: &BoundariesArgs) -> Result<crate::part::Single, CliError> {
     let progress = Progress::new(args.common.quiet);
     progress.step("Reading cargo metadata");
     let workspace = workspace::load(
@@ -194,7 +194,7 @@ pub fn run(args: &BoundariesArgs) -> Result<Section, CliError> {
         &args.common.cargo.flags(),
     )?;
     let scope = Scope::load(&workspace, &args.common.scope)?;
-    crate::policy::single(
+    crate::part::Single::new(
         &scope,
         section(
             &workspace,
@@ -212,7 +212,7 @@ pub fn section(
     enforced: bool,
     scope: &Scope,
     progress: Progress,
-) -> Result<Section, CliError> {
+) -> Result<crate::section::Checked<crate::section::Legacy>, CliError> {
     let settings = settings(workspace)?;
     // The graph build runs on its own thread while the text rules read the
     // source files. The rules on the graph run after the text rules, so their
@@ -318,7 +318,7 @@ pub fn finish(
     graph: Result<GraphRules, CliError>,
     enforced: bool,
     scope: &Scope,
-) -> Result<Section, CliError> {
+) -> Result<crate::section::Checked<crate::section::Legacy>, CliError> {
     let TextPart {
         edges,
         mut findings,
@@ -374,13 +374,17 @@ pub fn finish(
             }
         }
     }
-    Ok(Section {
-        human: human(&report),
-        json: to_value(&report)?,
-        sarif,
-        findings,
-        facts: Facts::new(report.kind, report.total_issues),
-        gates: report.gate_outcomes,
+    Ok(crate::section::Checked {
+        report: crate::section::Legacy {
+            human: human(&report),
+            json: to_value(&report)?,
+            sarif,
+        },
+        section: Section {
+            findings,
+            facts: Facts::new(report.kind, report.total_issues),
+            gates: report.gate_outcomes,
+        },
     })
 }
 

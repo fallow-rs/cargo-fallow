@@ -17,10 +17,11 @@ use crate::error::CliError;
 use crate::finding::{Finding, codeclimate};
 use crate::gates::RustGateName;
 use crate::health::Health;
+use crate::part::Part;
 use crate::policy::RunPolicy;
 use crate::render;
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
-use crate::section::{Section, pretty};
+use crate::section::pretty;
 use crate::workspace::{Member, Workspace};
 
 /// The version of the report shape of `check`. A change that removes a member
@@ -87,10 +88,9 @@ pub struct CheckReport {
     /// report of its own.
     #[schemars(with = "Sections")]
     pub sections: Map<String, Value>,
-    /// The text and SARIF forms of each section. They are not part of the
-    /// JSON report.
+    /// The typed parts of each section. They are not part of the JSON report.
     #[serde(skip)]
-    parts: Vec<(CheckName, Section)>,
+    parts: Vec<(CheckName, Part)>,
     /// True for a run with `--save-baseline`, which enforces no gate.
     #[serde(skip)]
     saved: bool,
@@ -156,21 +156,21 @@ impl CheckReport {
     /// Joins the sections of one run.
     pub fn new(
         workspace: Workspace,
-        parts: Vec<(CheckName, Section)>,
+        parts: Vec<(CheckName, Part)>,
         health: Option<Health>,
     ) -> Self {
         let mut gate_outcomes = BTreeMap::new();
         let mut findings = Vec::new();
         let mut sections = Map::new();
-        for (name, section) in &parts {
-            for (gate, outcome) in &section.gates {
+        for (name, part) in &parts {
+            for (gate, outcome) in &part.section.gates {
                 // Each gate name belongs to one check.
                 debug_assert!(!gate_outcomes.contains_key(gate), "{gate:?} repeats");
                 gate_outcomes.insert(*gate, outcome.clone());
             }
-            findings.extend(section.findings.iter().cloned());
+            findings.extend(part.section.findings.iter().cloned());
             if *name != CheckName::Parse {
-                sections.insert(name.as_str().to_owned(), section.json.clone());
+                sections.insert(name.as_str().to_owned(), part.json());
             }
         }
         Self {
@@ -224,7 +224,7 @@ impl CheckReport {
         self.parts
             .iter()
             .find(|(name, _)| *name == check)
-            .map(|(_, section)| &section.facts)
+            .map(|(_, part)| &part.section.facts)
     }
 
     /// Writes the report to stdout and returns the exit code.
@@ -271,13 +271,13 @@ impl CheckReport {
     pub fn markdown(&self) -> String {
         let mut notes = Vec::new();
         if let Some(changed) = &self.changed_since {
-            notes.push(crate::scope::changed_line(changed).trim_end().to_owned());
+            notes.push(render::human::changed_line(changed).trim_end().to_owned());
         }
         if let Some(names) = &self.packages {
-            notes.push(crate::scope::packages_line(names).trim_end().to_owned());
+            notes.push(render::human::packages_line(names).trim_end().to_owned());
         }
         if let Some(summary) = &self.baseline {
-            notes.push(crate::scope::baseline_line(summary).trim_end().to_owned());
+            notes.push(render::human::baseline_line(summary).trim_end().to_owned());
         }
         if let Some(line) = self.health_line() {
             notes.push(line);
@@ -285,10 +285,10 @@ impl CheckReport {
         let groups = self
             .parts
             .iter()
-            .filter(|(name, section)| *name != CheckName::Parse || !section.findings.is_empty())
-            .map(|(name, section)| render::markdown::Group {
+            .filter(|(name, part)| *name != CheckName::Parse || !part.section.findings.is_empty())
+            .map(|(name, part)| render::markdown::Group {
                 check: name.as_str(),
-                findings: &section.findings,
+                findings: &part.section.findings,
             })
             .collect();
         render::markdown::render(&render::markdown::Document {
@@ -347,13 +347,13 @@ impl CheckReport {
         let names: Vec<&str> = self.checks.iter().map(|name| name.as_str()).collect();
         let _ = writeln!(text, "Checks: {}", names.join(", "));
         if let Some(changed) = &self.changed_since {
-            text.push_str(&crate::scope::changed_line(changed));
+            text.push_str(&render::human::changed_line(changed));
         }
         if let Some(names) = &self.packages {
-            text.push_str(&crate::scope::packages_line(names));
+            text.push_str(&render::human::packages_line(names));
         }
         if let Some(summary) = &self.baseline {
-            text.push_str(&crate::scope::baseline_line(summary));
+            text.push_str(&render::human::baseline_line(summary));
         }
         if let Some(line) = self.health_line() {
             text.push_str(&line);
@@ -370,11 +370,11 @@ impl CheckReport {
                 plural(self.total_issues, "issue", "issues")
             );
         }
-        for (name, section) in &self.parts {
+        for (name, part) in &self.parts {
             if *name == CheckName::Parse {
                 continue;
             }
-            let body = without_gates(&section.human);
+            let body = render::part::human_body(part);
             let _ = write!(text, "\n== {} ==\n{}\n", name.as_str(), body.trim_end());
         }
         text.push('\n');
@@ -440,8 +440,9 @@ impl CheckReport {
         let mut results: Vec<Value> = Vec::new();
         let mut notes: Vec<Value> = Vec::new();
         let mut successful = true;
-        for (_, section) in &self.parts {
-            let run = &section.sarif["runs"][0];
+        for (_, part) in &self.parts {
+            let sarif = render::part::sarif(part);
+            let run = &sarif["runs"][0];
             for rule in array(&run["tool"]["driver"]["rules"]) {
                 if !rules.iter().any(|known| known["id"] == rule["id"]) {
                     rules.push(rule.clone());
@@ -479,28 +480,6 @@ fn array(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
 
-/// The text of a check without its gate block. The block starts at the last
-/// line `Gates:` and goes to the end.
-fn without_gates(text: &str) -> &str {
-    match text.rfind("Gates:") {
-        Some(start) if text[..start].is_empty() || text[..start].ends_with('\n') => &text[..start],
-        _ => text,
-    }
-}
-
 const fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
     if count == 1 { one } else { many }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_gate_block_goes_and_the_body_stays() {
-        assert_eq!(without_gates("a\nb\n\nGates:\n  x: pass\n"), "a\nb\n\n");
-        assert_eq!(without_gates("Gates:\n  x: pass"), "");
-        assert_eq!(without_gates("no block"), "no block");
-        assert_eq!(without_gates("text Gates: inline"), "text Gates: inline");
-    }
 }

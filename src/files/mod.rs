@@ -143,7 +143,7 @@ pub struct Summary {
 }
 
 /// Runs the `files` command.
-pub fn run(args: &FilesArgs) -> Result<Section, CliError> {
+pub fn run(args: &FilesArgs) -> Result<crate::part::Single, CliError> {
     let progress = Progress::new(args.common.quiet);
     progress.step("Reading cargo metadata");
     let workspace = workspace::load(
@@ -151,7 +151,7 @@ pub fn run(args: &FilesArgs) -> Result<Section, CliError> {
         &args.common.cargo.flags(),
     )?;
     let scope = Scope::load(&workspace, &args.common.scope)?;
-    crate::policy::single(
+    crate::part::Single::new(
         &scope,
         section(
             &workspace,
@@ -172,7 +172,7 @@ pub fn section(
     scope: &Scope,
     progress: Progress,
     scans: Option<FileScans>,
-) -> Result<Section, CliError> {
+) -> Result<crate::section::Checked<crate::section::Legacy>, CliError> {
     let settings: Settings = config::section(workspace, "files")?;
     let _phase = progress.phase("Walking the module trees");
     let root = workspace.root.as_std_path();
@@ -240,21 +240,25 @@ pub fn section(
         ),
     );
     let rules = BTreeMap::from([(RULE.to_owned(), "No target compiles the file.".to_owned())]);
-    Ok(Section {
-        human: human(&report),
-        json: to_value(&report)?,
-        sarif: sarif::log(&rules, &findings, &report.gate_outcomes),
-        findings,
-        facts: Facts {
-            skipped_packages: report
-                .summary
-                .skipped_packages
-                .iter()
-                .map(|entry| entry.package.clone())
-                .collect(),
-            ..Facts::new(report.kind, report.total_issues)
+    Ok(crate::section::Checked {
+        report: crate::section::Legacy {
+            human: human(&report),
+            json: to_value(&report)?,
+            sarif: sarif::log(&rules, &findings, &report.gate_outcomes),
         },
-        gates: report.gate_outcomes,
+        section: Section {
+            findings,
+            facts: Facts {
+                skipped_packages: report
+                    .summary
+                    .skipped_packages
+                    .iter()
+                    .map(|entry| entry.package.clone())
+                    .collect(),
+                ..Facts::new(report.kind, report.total_issues)
+            },
+            gates: report.gate_outcomes,
+        },
     })
 }
 

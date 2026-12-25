@@ -612,7 +612,7 @@ pub struct Summary {
     pub stale_files: Option<Vec<String>>,
 }
 
-pub fn run(args: &ComplexityArgs) -> Result<Section, CliError> {
+pub fn run(args: &ComplexityArgs) -> Result<crate::part::Single, CliError> {
     let progress = Progress::new(args.common.quiet);
     progress.step("Reading cargo metadata");
     let workspace = workspace::load(
@@ -643,7 +643,7 @@ pub fn run(args: &ComplexityArgs) -> Result<Section, CliError> {
     let coverage = lcov
         .map(|lcov| crap::join(&lcov, &loaded, workspace.root.as_std_path()))
         .transpose()?;
-    crate::policy::single(
+    crate::part::Single::new(
         &scope,
         section(
             &loaded,
@@ -664,7 +664,7 @@ pub fn section(
     enforced: bool,
     scope: &Scope,
     coverage: Option<&Coverage>,
-) -> Result<Section, CliError> {
+) -> Result<crate::section::Checked<crate::section::Legacy>, CliError> {
     let mut tally = Tally::default();
     for file in loaded
         .files
@@ -720,20 +720,24 @@ pub fn section(
         .iter()
         .map(|finding| finding.cognitive)
         .max();
-    Ok(Section {
-        human: human(&report),
-        json: to_value(&report)?,
-        sarif: sarif_log(&findings, &report),
-        findings,
-        facts: Facts {
-            detail: Detail::Complexity {
-                crap_limit: report.summary.max_crap,
-                worst_cyclomatic,
-                worst_cognitive,
-            },
-            ..Facts::new(report.kind, report.total_issues)
+    Ok(crate::section::Checked {
+        report: crate::section::Legacy {
+            human: human(&report),
+            json: to_value(&report)?,
+            sarif: sarif_log(&findings, &report),
         },
-        gates: report.gate_outcomes,
+        section: Section {
+            findings,
+            facts: Facts {
+                detail: Detail::Complexity {
+                    crap_limit: report.summary.max_crap,
+                    worst_cyclomatic,
+                    worst_cognitive,
+                },
+                ..Facts::new(report.kind, report.total_issues)
+            },
+            gates: report.gate_outcomes,
+        },
     })
 }
 

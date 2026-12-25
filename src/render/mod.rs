@@ -4,9 +4,10 @@ pub mod badge;
 pub mod compact;
 pub mod deps;
 pub mod github;
-mod human;
+pub mod human;
 pub mod markdown;
 pub mod mutants;
+pub mod part;
 mod sarif;
 pub mod single;
 

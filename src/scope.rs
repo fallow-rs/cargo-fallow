@@ -116,19 +116,6 @@ impl Packages {
     }
 }
 
-/// The line of the human output that names the packages.
-pub fn packages_line(names: &[String]) -> String {
-    format!(
-        "Scope: {} {}\n",
-        if names.len() == 1 {
-            "package"
-        } else {
-            "packages"
-        },
-        names.join(", ")
-    )
-}
-
 /// The key of the baseline file in `[workspace.metadata.fallow]`.
 const BASELINE_KEY: &str = "baseline";
 
@@ -193,32 +180,6 @@ pub fn check_baseline_key(path: &str) -> Result<(), CliError> {
         format!("the baseline `{path}` of `[workspace.metadata.fallow]` leaves the workspace root"),
     )
     .with_help("Use a path from the workspace root, with no `..` part."))
-}
-
-/// The line of the human output that names the changed files.
-pub fn changed_line(changed: &ChangedFiles) -> String {
-    let count = changed.files.len();
-    let base: String = changed.base.chars().take(12).collect();
-    format!(
-        "Scope: {count} {} changed since `{}` (fork point {base})\n",
-        if count == 1 { "file" } else { "files" },
-        changed.reference,
-    )
-}
-
-/// The line of the human output that names the baseline.
-pub fn baseline_line(summary: &baseline::Summary) -> String {
-    format!(
-        "Baseline: `{}`, {} {} left out, {} stale\n",
-        summary.path,
-        summary.matched,
-        if summary.matched == 1 {
-            "finding"
-        } else {
-            "findings"
-        },
-        summary.stale.len(),
-    )
 }
 
 /// The findings that a run keeps.

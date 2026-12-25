@@ -143,7 +143,7 @@ pub struct Summary {
     pub skipped_files: Vec<Skipped>,
 }
 
-pub fn run(args: &SizeArgs) -> Result<Section, CliError> {
+pub fn run(args: &SizeArgs) -> Result<crate::part::Single, CliError> {
     if args.fail_on_growth && args.base.is_none() && !args.staged {
         return Err(CliError::new(
             ErrorCode::InvalidArgument,
@@ -175,7 +175,7 @@ pub fn run(args: &SizeArgs) -> Result<Section, CliError> {
             tokens: None,
         },
     );
-    crate::policy::single(
+    crate::part::Single::new(
         &scope,
         section(&Inputs {
             workspace: &workspace,
@@ -206,7 +206,7 @@ pub struct Inputs<'a> {
 
 /// Measures the files and functions, and applies the growth rule to the
 /// changes.
-pub fn section(inputs: &Inputs<'_>) -> Result<Section, CliError> {
+pub fn section(inputs: &Inputs<'_>) -> Result<crate::section::Checked<crate::section::Legacy>, CliError> {
     let Inputs {
         workspace,
         loaded,
@@ -292,13 +292,17 @@ pub fn section(inputs: &Inputs<'_>) -> Result<Section, CliError> {
         GateOutcome::new(GateStatus::Skipped, false)
     };
     report.gate_outcomes.insert(Gate::FileGrowth, outcome);
-    Ok(Section {
-        human: human(&report),
-        json: to_value(&report)?,
-        sarif: sarif_log(&report, &findings),
-        findings,
-        facts: Facts::new(report.kind, report.total_issues),
-        gates: report.gate_outcomes,
+    Ok(crate::section::Checked {
+        report: crate::section::Legacy {
+            human: human(&report),
+            json: to_value(&report)?,
+            sarif: sarif_log(&report, &findings),
+        },
+        section: Section {
+            findings,
+            facts: Facts::new(report.kind, report.total_issues),
+            gates: report.gate_outcomes,
+        },
     })
 }
 

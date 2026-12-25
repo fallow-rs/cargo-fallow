@@ -16,11 +16,11 @@ use crate::gates::RustGateName;
 use crate::render;
 use crate::rules::Level;
 use crate::scope::Scope;
-use crate::section::{Facts, Section, to_value};
+use crate::section::{Facts, Legacy, Section, to_value};
 use crate::suppress::{STALE_RULE, Stale};
 
 /// The suppression policy results of one check section.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct CheckPolicy {
     /// The number of findings hidden by suppression comments, when the check
     /// supports suppressions.
@@ -30,10 +30,8 @@ pub struct CheckPolicy {
 }
 
 /// The run-wide policy results computed across all sections of a command.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct RunPolicy {
-    /// One policy result per section, in section order.
-    pub checks: Vec<CheckPolicy>,
     /// The `_meta` JSON object for `--explain`, when requested.
     pub meta: Option<Value>,
     /// The changed files of `--changed-since`, when active.
@@ -53,7 +51,7 @@ pub fn apply<'a>(
     scope: &Scope,
     command: &str,
     sections: impl IntoIterator<Item = &'a mut Section>,
-) -> Result<RunPolicy, CliError> {
+) -> Result<(RunPolicy, Vec<CheckPolicy>), CliError> {
     let mut sections: Vec<&mut Section> = sections.into_iter().collect();
     let checks: Vec<CheckPolicy> = sections
         .iter_mut()
@@ -69,8 +67,7 @@ pub fn apply<'a>(
     if saved {
         scope.save(command)?;
     }
-    Ok(RunPolicy {
-        checks,
+    let run = RunPolicy {
         meta,
         changed_since: scope.changed.clone(),
         packages: scope
@@ -79,69 +76,54 @@ pub fn apply<'a>(
             .map(|packages| packages.names.clone()),
         baseline,
         saved,
-    })
+    };
+    Ok((run, checks))
 }
 
-/// Applies policy to a single command's section and writes the results into
-/// its JSON, human, and SARIF outputs.
-pub fn single(scope: &Scope, mut section: Section) -> Result<Section, CliError> {
-    let command = section.facts.kind;
-    let policy = apply(scope, command, [&mut section])?;
-    write_single(scope, &mut section, &policy)?;
-    Ok(section)
-}
-
-/// Writes the per-section policy results into `section`: suppression counts,
-/// stale-suppression warnings, and configured SARIF levels.
-pub fn write_part(scope: &Scope, section: &mut Section, policy: &CheckPolicy) {
+/// Writes the per-section policy results into a legacy report: suppression
+/// counts, stale-suppression warnings, and configured SARIF levels.
+pub fn write_part(scope: &Scope, section: &Section, legacy: &mut Legacy, policy: &CheckPolicy) {
     if section.facts.kind == "parse" {
         return;
     }
-    write_suppressions(section, policy);
-    write_levels(scope, section);
+    write_suppressions(legacy, policy);
+    write_levels(scope, legacy);
 }
 
 /// Writes the run-wide and per-section policy results of a single command into
-/// `section`, keeping the JSON key order `_meta`, `suppressed`,
+/// `legacy`, keeping the JSON key order `_meta`, `suppressed`,
 /// `stale_suppressions`, `changed_since`, `packages`, `baseline`.
 pub fn write_single(
     scope: &Scope,
-    section: &mut Section,
+    section: &Section,
+    legacy: &mut Legacy,
+    check_policy: &CheckPolicy,
     policy: &RunPolicy,
 ) -> Result<(), CliError> {
     if let Some(meta) = &policy.meta {
-        insert(&mut section.json, "_meta", meta.clone());
+        insert(&mut legacy.json, "_meta", meta.clone());
     }
-    if let Some(check_policy) = policy.checks.first() {
-        write_part(scope, section, check_policy);
-    }
+    write_part(scope, section, legacy, check_policy);
     let mut lines = String::new();
     if let Some(changed) = &policy.changed_since {
-        insert(&mut section.json, "changed_since", to_value(changed)?);
-        let line = crate::scope::changed_line(changed);
-        section.facts.notes.push(line.trim_end().to_owned());
-        lines.push_str(&line);
+        insert(&mut legacy.json, "changed_since", to_value(changed)?);
+        lines.push_str(&render::human::changed_line(changed));
     }
     if let Some(packages) = &policy.packages {
-        insert(&mut section.json, "packages", to_value(packages)?);
-        let line = crate::scope::packages_line(packages);
-        section.facts.notes.push(line.trim_end().to_owned());
-        lines.push_str(&line);
+        insert(&mut legacy.json, "packages", to_value(packages)?);
+        lines.push_str(&render::human::packages_line(packages));
     }
     if let Some((summary, gate)) = &policy.baseline {
-        write_baseline(section, summary, gate, &mut lines)?;
+        write_baseline(legacy, summary, gate, &mut lines)?;
     }
-    section.human.insert_str(0, &lines);
+    legacy.human.insert_str(0, &lines);
     Ok(())
 }
 
 /// Computes suppression results and applies rule levels to `section.findings`.
 fn check_policy(scope: &Scope, section: &mut Section) -> CheckPolicy {
     if section.facts.kind == "parse" {
-        return CheckPolicy {
-            suppressed: None,
-            stale: Vec::new(),
-        };
+        return CheckPolicy::default();
     }
     let (suppressed, stale) = match crate::suppress::check_name(section.facts.kind) {
         Some(check) => {
@@ -181,11 +163,11 @@ fn stale_finding(check: &'static str, entry: &Stale) -> Finding {
     )])
 }
 
-/// Writes `suppressed` and `stale_suppressions` into a section's JSON, human,
-/// and SARIF outputs.
-fn write_suppressions(section: &mut Section, policy: &CheckPolicy) {
+/// Writes `suppressed` and `stale_suppressions` into a legacy report's JSON,
+/// human, and SARIF outputs.
+fn write_suppressions(legacy: &mut Legacy, policy: &CheckPolicy) {
     if let Some(hidden) = policy.suppressed {
-        insert(&mut section.json, "suppressed", Value::from(hidden));
+        insert(&mut legacy.json, "suppressed", Value::from(hidden));
     }
     if policy.stale.is_empty() {
         return;
@@ -201,7 +183,7 @@ fn write_suppressions(section: &mut Section, policy: &CheckPolicy) {
             entry.path, entry.line
         );
         rows.push(json!({ "path": entry.path, "line": entry.line, "kinds": entry.kinds }));
-        if let Some(results) = section.sarif["runs"][0]["results"].as_array_mut() {
+        if let Some(results) = legacy.sarif["runs"][0]["results"].as_array_mut() {
             results.push(json!({
                 "ruleId": STALE_RULE,
                 "level": Severity::Warning.sarif_level(),
@@ -215,8 +197,8 @@ fn write_suppressions(section: &mut Section, policy: &CheckPolicy) {
             }));
         }
     }
-    insert(&mut section.json, "stale_suppressions", Value::Array(rows));
-    if let Some(rules) = section.sarif["runs"][0]["tool"]["driver"]["rules"].as_array_mut()
+    insert(&mut legacy.json, "stale_suppressions", Value::Array(rows));
+    if let Some(rules) = legacy.sarif["runs"][0]["tool"]["driver"]["rules"].as_array_mut()
         && !rules.iter().any(|rule| rule["id"] == STALE_RULE)
     {
         rules.push(json!({
@@ -224,7 +206,7 @@ fn write_suppressions(section: &mut Section, policy: &CheckPolicy) {
             "shortDescription": { "text": "A suppression comment hides no finding." },
         }));
     }
-    insert_before_gates(&mut section.human, &lines);
+    insert_before_gates(&mut legacy.human, &lines);
 }
 
 /// Inserts `lines` right above the `Gates:` block of human output, or appends
@@ -247,11 +229,11 @@ fn insert_before_gates(human: &mut String, lines: &str) {
 }
 
 /// Updates the SARIF `level` of each result whose rule has a configured level.
-fn write_levels(scope: &Scope, section: &mut Section) {
+fn write_levels(scope: &Scope, legacy: &mut Legacy) {
     if scope.rules().is_empty() {
         return;
     }
-    let Some(runs) = section.sarif["runs"].as_array_mut() else {
+    let Some(runs) = legacy.sarif["runs"].as_array_mut() else {
         return;
     };
     for result in runs
@@ -271,15 +253,15 @@ fn write_levels(scope: &Scope, section: &mut Section) {
     }
 }
 
-/// Writes the baseline summary and `stale-baseline` gate into a single
-/// command's section.
+/// Writes the baseline summary and `stale-baseline` gate into a legacy single
+/// command's outputs.
 fn write_baseline(
-    section: &mut Section,
+    legacy: &mut Legacy,
     summary: &baseline::Summary,
     gate: &GateOutcome,
     lines: &mut String,
 ) -> Result<(), CliError> {
-    if let Some(map) = section
+    if let Some(map) = legacy
         .json
         .get_mut("gate_outcomes")
         .and_then(Value::as_object_mut)
@@ -289,26 +271,21 @@ fn write_baseline(
             to_value(gate)?,
         );
     }
-    let line = crate::scope::baseline_line(summary);
-    section.facts.notes.push(line.trim_end().to_owned());
-    lines.push_str(&line);
+    lines.push_str(&render::human::baseline_line(summary));
     if gate.fails_run() {
         lines.push_str(
             "The `stale-baseline` gate fails: remove the stale entries with `--save-baseline`.\n",
         );
     }
-    section.human = format!(
+    legacy.human = format!(
         "{}{}\n",
-        section.human.trim_end(),
+        legacy.human.trim_end(),
         render::gate_block_line(RustGateName::StaleBaseline, gate)
     );
     if let Some(note) = render::gate_notification(RustGateName::StaleBaseline, gate) {
-        add_notification(&mut section.sarif, note);
+        add_notification(&mut legacy.sarif, note);
     }
-    section
-        .gates
-        .insert(RustGateName::StaleBaseline, gate.clone());
-    insert(&mut section.json, "baseline", to_value(summary)?);
+    insert(&mut legacy.json, "baseline", to_value(summary)?);
     Ok(())
 }
 

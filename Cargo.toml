@@ -55,8 +55,7 @@ deny = ["crate"]
 allow = ["crate::report"]
 
 # The layers of the modules, see "Module layers" in CONTRIBUTING.md. A module
-# uses only its own layer and the lower layers. A line with `# Debt.` is an
-# import that must go. Do not add one.
+# uses only its own layer and the lower layers.
 
 [[workspace.metadata.fallow.boundaries.modules]]
 rule = "layer-l0"
@@ -111,7 +110,12 @@ allow = [
     "crate::source_set", "crate::graph",
     "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section", "crate::rule_texts",
     "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace",
-    "crate::mutation", # Debt.
+    # `visibility::precise` runs its worker under the memory guard and process
+    # runner of `mutation`, which stays in `mutation` because `guard.rs` reads
+    # `mutation::target_cache::LOCK_FILE`.
+    # Imports: `src/visibility/precise/mod.rs:34-35`.
+    "crate::mutation::guard",
+    "crate::mutation::process",
 ]
 
 [[workspace.metadata.fallow.boundaries.modules]]

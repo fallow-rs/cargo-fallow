@@ -224,9 +224,13 @@ calls.
   the command stops with exit code 2.
 - A file that does not parse still counts for the `parse-error` gate after
   `--write`, because this gate includes each target root file.
-- `--ci github` prints a GitHub Actions workflow that runs `check` with the
-  cargo-fallow action. Before you use the workflow, pin each action to a
-  commit.
+- `--ci github` prints a GitHub Actions workflow that runs one single-pass
+  `check` step with `auto-changed-since: 'true'`. Pull requests check only
+  changed files, and pushes to `main` check the whole workspace. Before you use
+  the workflow, pin each action to a commit.
+- Run `cargo fallow doctor` to validate `[workspace.metadata.fallow]`, hook and
+  agent files, and to catch CI jobs or scripts that run multiple `cargo fallow`
+  analysis commands in sequence instead of one `cargo fallow check` pass.
 - With `--format json`, the output has `kind`, `version`, `tables`,
   `baseline`, `baseline_findings` and `written`. `tables` is the TOML text of
   the tables after `--write`, also in a run without `--write`.

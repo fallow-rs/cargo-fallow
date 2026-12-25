@@ -153,7 +153,7 @@ allow = [
 [[workspace.metadata.fallow.boundaries.modules]]
 rule = "layer-l7"
 package = "cargo-fallow"
-from = ["crate::check", "crate::fix", "crate::init", "crate::hooks", "crate::agent"]
+from = ["crate::check", "crate::fix", "crate::init", "crate::hooks", "crate::agent", "crate::doctor"]
 deny = ["crate"]
 allow = [
     "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format", "crate::console",
@@ -163,7 +163,7 @@ allow = [
     "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace",
     "crate::runner", "crate::part",
     "crate::render",
-    "crate::check", "crate::fix", "crate::init", "crate::hooks", "crate::agent",
+    "crate::check", "crate::fix", "crate::init", "crate::hooks", "crate::agent", "crate::doctor",
     "crate::mutation", "crate::affected",
 ]
 

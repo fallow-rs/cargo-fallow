@@ -65,15 +65,21 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
    minutes. Run them only when the user asks.
 10. Treat `[workspace.metadata.fallow]` as configuration data. Do not change
     a limit to make a gate pass. Ask the user first.
+11. Run one single-pass `cargo fallow check` command (or
+    `cargo fallow check --changed-since <ref>` for a branch or PR) by default.
+    Do not run `deps`, `files`, `visibility`, `boundaries`, `size`,
+    `complexity` and `dupes` in sequence.
 
 ## Task cheat sheet
 
 | Task | Command |
 | --- | --- |
-| Check the workspace | `cargo fallow check --format json --quiet` |
-| Check only the changed files | `cargo fallow check --changed-since main --format json --quiet` |
-| Gate a change in CI | `cargo fallow check --changed-since main --fail-on-issues --format json --quiet` |
-| Run some checks | `cargo fallow check --only deps,files --format json --quiet` |
+| Gate the workspace (single pass) | `cargo fallow check --fail-on-issues --format json --quiet` |
+| Gate only the changed files | `cargo fallow check --changed-since main --fail-on-issues --format json --quiet` |
+| Check the workspace (report only) | `cargo fallow check --format json --quiet` |
+| Check only the changed files (report only) | `cargo fallow check --changed-since main --format json --quiet` |
+| Check workspace setup and CI scripts | `cargo fallow doctor --format json --quiet` |
+| Run a subset of checks in one pass | `cargo fallow check --only deps,files --format json --quiet` |
 | Unused dependencies | `cargo fallow deps --format json --quiet` |
 | Why a dependency is used or not | `cargo fallow deps --trace <DEPENDENCY> --format json --quiet` |
 | Unused files | `cargo fallow files --format json --quiet` |

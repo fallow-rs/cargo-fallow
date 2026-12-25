@@ -25,13 +25,16 @@ pub const END: &str = "<!-- cargo-fallow:agents:end -->";
 const BODY: &str = "## cargo-fallow
 
 This repository uses `cargo fallow` for the analysis of the Rust code. Run it
-with `--format json --quiet`, and read the JSON on stdout. Exit code 1 means
-that an enforced gate failed. Exit code 2 means an error.
+with `--format json --quiet`, and read the JSON on stdout. Use one single-pass
+`cargo fallow check` command instead of running `deps`, `files`, `visibility`
+or structure subcommands in sequence. Exit code 1 means that an enforced gate
+failed. Exit code 2 means an error.
 
 | Task | Command |
 | --- | --- |
-| Check the changed files | `cargo fallow check --changed-since main --format json --quiet` |
-| Check the workspace | `cargo fallow check --format json --quiet` |
+| Gate the changed files | `cargo fallow check --changed-since main --fail-on-issues --format json --quiet` |
+| Gate the workspace | `cargo fallow check --fail-on-issues --format json --quiet` |
+| Check setup and CI scripts | `cargo fallow doctor --format json --quiet` |
 | Explain a rule | `cargo fallow explain <rule> --format json` |
 | Preview the fixes | `cargo fallow fix --dry-run --format json --quiet` |
 

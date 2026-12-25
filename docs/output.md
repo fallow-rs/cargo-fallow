@@ -149,6 +149,7 @@ formats, it writes the error to stderr.
     `hooks-status`.
   - `agent install` and `agent uninstall` use `agent`. `agent status` uses
     `agent-status`.
+  - `doctor` uses `doctor`.
   - The error document uses `error`.
 - Each document has `schema_version` 1, except those of `init` and `explain`
   and the error document. Each report of an analysis command also has

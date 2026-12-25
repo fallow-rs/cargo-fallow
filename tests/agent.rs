@@ -103,6 +103,15 @@ fn install_writes_each_part_once_and_status_shows_them() {
         guide.contains("<!-- cargo-fallow:agents:start -->"),
         "{guide}"
     );
+    assert!(
+        guide.contains("cargo fallow check --changed-since main --fail-on-issues"),
+        "{guide}"
+    );
+    assert!(
+        guide.contains("cargo fallow check --fail-on-issues"),
+        "{guide}"
+    );
+    assert!(guide.contains("cargo fallow doctor"), "{guide}");
     let skill =
         fs::read_to_string(root.join(".claude/skills/cargo-fallow/SKILL.md")).expect("read");
     assert!(skill.starts_with("---\nname: cargo-fallow\n"), "{skill}");

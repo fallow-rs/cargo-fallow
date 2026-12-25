@@ -70,6 +70,8 @@ pub enum Parsed {
     Deps(crate::deps::Options),
     /// Write a starting configuration.
     Init(crate::init::InitArgs),
+    /// Check workspace setup, hooks, agent files and CI/script invocations.
+    Doctor(crate::doctor::DoctorArgs),
     /// Explain one rule.
     Explain(crate::explain::ExplainArgs),
     /// Apply the fixable actions.
@@ -146,6 +148,10 @@ enum Command {
     /// Cargo.toml and writes `fallow-baseline.json`. `--ci github` prints a
     /// workflow file.
     Init(crate::init::InitArgs),
+    /// Check workspace setup, hook and agent installation health, and CI
+    /// workflows or scripts that run multiple `cargo fallow` analysis commands
+    /// in sequence instead of one `cargo fallow check` pass.
+    Doctor(crate::doctor::DoctorArgs),
     /// Explain a rule: its meaning, an example and the fix.
     ///
     /// `--format json` gives `rule`, `check`, `severity`, `meaning`, `example`,
@@ -709,6 +715,7 @@ pub fn parse(args: &[OsString]) -> Parsed {
             Some(Command::PreciseWorker(args)) => Parsed::PreciseWorker(args),
             Some(Command::Deps(args)) => Parsed::Deps(args.into()),
             Some(Command::Init(args)) => Parsed::Init(args),
+            Some(Command::Doctor(args)) => Parsed::Doctor(args),
             Some(Command::Explain(args)) => Parsed::Explain(args),
             Some(Command::Fix(args)) => Parsed::Fix(args),
             Some(Command::Files(args)) => Parsed::Files(args),

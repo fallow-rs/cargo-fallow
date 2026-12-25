@@ -296,3 +296,23 @@ fn the_agent_reports_validate() {
         assert_valid(&schema, kind, &document);
     }
 }
+
+#[test]
+fn the_doctor_report_validates() {
+    let schema = schema();
+    let dir = tempfile::tempdir().expect("temporary directory");
+    copy_dir(&Path::new(FIXTURES).join("action-mutants"), dir.path());
+    git(dir.path(), &["init", "--quiet"]);
+    let output = binary()
+        .current_dir(dir.path())
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .args(["doctor", "--format", "json", "--quiet"])
+        .output()
+        .expect("run cargo-fallow");
+    assert!(output.status.success(), "{output:?}");
+    let document: Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|err| panic!("doctor: not JSON: {err}: {output:?}"));
+    assert_eq!(document["kind"], "doctor", "{document:#}");
+    assert_valid(&schema, "doctor", &document);
+}

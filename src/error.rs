@@ -2,12 +2,6 @@
 
 use std::io;
 
-use fallow_report_protocol::ErrorOutput;
-use fallow_report_protocol::exit_code::EXIT_INVALID_INPUT;
-
-use crate::format::Format;
-use crate::render;
-
 /// The stable machine-readable code of a [`CliError`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {
@@ -96,73 +90,5 @@ impl CliError {
             ErrorCode::OutputFailed,
             format!("cannot write the report: {err}"),
         )
-    }
-
-    /// Writes the error. JSON goes to stdout as an error document. The other
-    /// formats write `error: <message>` to stderr.
-    pub fn emit(&self, format: Format) {
-        // A failed write of the error changes nothing: the exit code stays 2.
-        let _ = match format {
-            Format::Json => self.emit_json(),
-            Format::Human
-            | Format::Sarif
-            | Format::Codeclimate
-            | Format::Compact
-            | Format::Markdown
-            | Format::Badge => self.emit_text(),
-            Format::GithubSummary => self.emit_summary(),
-            Format::GithubAnnotations => self.emit_annotation(),
-        };
-    }
-
-    fn emit_json(&self) -> io::Result<()> {
-        let document = ErrorOutput::new(self.message.clone(), EXIT_INVALID_INPUT)
-            .with_code(Some(self.code.as_str().to_owned()))
-            .with_help(self.help.clone());
-        let text = serde_json::to_string_pretty(&document).map_err(io::Error::other)?;
-        render::write_stdout(&text)
-    }
-
-    /// The error as a workflow command on stdout, so the job shows it, and as
-    /// text on stderr.
-    fn emit_annotation(&self) -> io::Result<()> {
-        let mut text = self.message.clone();
-        if let Some(help) = &self.help {
-            text.push(' ');
-            text.push_str(help);
-        }
-        render::write_stdout(&format!(
-            "::error title=cargo-fallow {}::{}",
-            self.code.as_str(),
-            render::github::data_escape(&text)
-        ))?;
-        self.emit_text()
-    }
-
-    /// The error as a job summary on stdout, the same as the summary filter
-    /// of the action, and as text on stderr.
-    fn emit_summary(&self) -> io::Result<()> {
-        let mut text = format!(
-            "### cargo fallow\n\nThe run failed with exit code {EXIT_INVALID_INPUT}: {}\n\n- Code: `{}`",
-            render::markdown::escape(&self.message),
-            self.code.as_str()
-        );
-        if let Some(help) = &self.help {
-            text.push_str("\n- Help: ");
-            text.push_str(&render::markdown::escape(help));
-        }
-        render::write_stdout(&text)?;
-        self.emit_text()
-    }
-
-    fn emit_text(&self) -> io::Result<()> {
-        // A message can hold the last lines of a failed build, so its line
-        // breaks stay.
-        let mut text = format!("error: {}", render::printable_lines(&self.message));
-        if let Some(help) = &self.help {
-            text.push_str("\nhelp: ");
-            text.push_str(&render::printable_lines(help));
-        }
-        render::write_stderr(&text)
     }
 }

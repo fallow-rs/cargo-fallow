@@ -63,7 +63,6 @@ pub enum FindingKind {
 
 impl FindingKind {
     /// Each kind.
-    #[cfg(test)]
     pub const ALL: [Self; 3] = [
         Self::DeadPublic,
         Self::UnnecessaryPublic,
@@ -197,7 +196,10 @@ pub fn name_matches(pattern: &str, name: &str) -> bool {
 }
 
 /// The options of the analysis for the resolved command options.
-pub fn check_options(options: &crate::cli::VisibilityOptions, root: PathBuf) -> Options {
+pub fn check_options(
+    options: &crate::visibility::config::VisibilityOptions,
+    root: PathBuf,
+) -> Options {
     Options {
         exclude: options.exclude.clone(),
         public: options.public.clone(),
@@ -209,7 +211,7 @@ pub fn check_options(options: &crate::cli::VisibilityOptions, root: PathBuf) -> 
 /// The report of a fast-mode run with the resolved command options.
 pub fn fast_report(
     graph: &Graph,
-    options: &crate::cli::VisibilityOptions,
+    options: &crate::visibility::config::VisibilityOptions,
     workspace: &crate::workspace::Workspace,
     scope: &crate::scope::Scope,
 ) -> report::VisibilityReport {
@@ -333,7 +335,7 @@ fn opaque_crates(graph: &Graph, options: &Options) -> FxHashMap<CrateId, Reach> 
     if graph.gaps.is_empty() {
         return open;
     }
-    let generated = crate::deps::usage::build_script_names(graph, &options.root);
+    let generated = crate::graph::build_names::build_script_names(graph, &options.root);
     let build_gaps: FxHashSet<&str> = graph
         .gaps
         .iter()

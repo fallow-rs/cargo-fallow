@@ -6,9 +6,9 @@
 
 use fallow_report_protocol::exit_code::EXIT_OK;
 
+use crate::console;
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
-use crate::render;
 
 /// The version of the shape of each trace document. A change that removes a
 /// member or changes its type increments it.
@@ -38,7 +38,7 @@ pub fn write(
         Format::Json => crate::section::pretty(document)?,
         _ => human.to_owned(),
     };
-    render::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
+    console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
     Ok(EXIT_OK)
 }
 

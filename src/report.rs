@@ -1,4 +1,18 @@
-//! The versions that each report writes.
+//! The versions and gate names that each report writes.
+//!
+//! [`RustGateName`] holds the name of each gate of each command. The gate names
+//! use the same spelling as `GateName` in fallow. The two lists stay equal by
+//! convention until the protocol crate owns the names. There are two
+//! exceptions: the JavaScript tool has no gate on mutation results
+//! (`surviving-mutants`), and it counts an unused file in
+//! `error-severity-findings`, not in its own gate (`unused-files`).
+//!
+//! Each check has its own gate. `error-severity-findings` is the gate of
+//! `deps`: it counts the `error` findings of `deps` only. An `error` finding
+//! of another check counts for the gate of that check, for example
+//! `duplication-findings` of `dupes`.
+
+use serde::Serialize;
 
 /// The version of the report protocol that cargo-fallow shares with fallow.
 /// fallow refuses a report with another version, or with none.
@@ -10,3 +24,111 @@ pub const SCHEMA_VERSION: u32 = 1;
 
 /// The package version, written to the report.
 pub const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The name of a gate, as it appears in `gate_outcomes`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum RustGateName {
+    /// `api --base`: a published library removed an item, a crate or a
+    /// feature, and the breaking part of its version did not change.
+    ApiRemovals,
+    /// `boundaries`: a rule found a violation.
+    BoundaryViolations,
+    /// `dupes`: the run found a clone group.
+    DuplicationFindings,
+    /// `dupes --threshold`: the duplicated lines are over the percentage.
+    DuplicationThreshold,
+    /// `deps`: a finding with the `error` severity. The `error` findings of
+    /// the other checks count for the gate of their check.
+    ErrorSeverityFindings,
+    /// `size --base` or `size --staged`: a file over the line limit grew.
+    FileGrowth,
+    /// `complexity`: a function is over a limit.
+    HealthFindings,
+    /// Fails when a target root file does not parse.
+    ParseError,
+    /// `--baseline`: the baseline has an entry with no finding in the run.
+    StaleBaseline,
+    /// Fails when a mutant survived the tests of a `mutants` run.
+    SurvivingMutants,
+    /// `files`: a `.rs` file that no target compiles.
+    UnusedFiles,
+    /// Fails when a `visibility` run has a finding.
+    VisibilityFindings,
+}
+
+impl RustGateName {
+    /// Every gate name, in wire order.
+    pub const ALL: [Self; 12] = [
+        Self::ApiRemovals,
+        Self::BoundaryViolations,
+        Self::DuplicationFindings,
+        Self::DuplicationThreshold,
+        Self::ErrorSeverityFindings,
+        Self::FileGrowth,
+        Self::HealthFindings,
+        Self::ParseError,
+        Self::StaleBaseline,
+        Self::SurvivingMutants,
+        Self::UnusedFiles,
+        Self::VisibilityFindings,
+    ];
+
+    /// The wire spelling of the name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ApiRemovals => "api-removals",
+            Self::BoundaryViolations => "boundary-violations",
+            Self::DuplicationFindings => "duplication-findings",
+            Self::DuplicationThreshold => "duplication-threshold",
+            Self::FileGrowth => "file-growth",
+            Self::HealthFindings => "health-findings",
+            Self::ErrorSeverityFindings => "error-severity-findings",
+            Self::ParseError => "parse-error",
+            Self::StaleBaseline => "stale-baseline",
+            Self::SurvivingMutants => "surviving-mutants",
+            Self::UnusedFiles => "unused-files",
+            Self::VisibilityFindings => "visibility-findings",
+        }
+    }
+
+    /// One sentence that tells what a failure of the gate means.
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::ApiRemovals => {
+                "A published library removed an item, a crate or a feature with no breaking version bump."
+            }
+            Self::BoundaryViolations => "A boundary rule found a violation.",
+            Self::DuplicationFindings => "The run found a clone group.",
+            Self::DuplicationThreshold => {
+                "The duplicated lines are over the percentage of all lines."
+            }
+            Self::ErrorSeverityFindings => "A `deps` finding has the error severity.",
+            Self::FileGrowth => "A file over the line limit grew.",
+            Self::HealthFindings => "A function is over a complexity limit.",
+            Self::ParseError => "A target root file does not parse.",
+            Self::StaleBaseline => "The baseline has an entry with no finding in the run.",
+            Self::SurvivingMutants => "A mutant survived: each test passed with the change.",
+            Self::UnusedFiles => "A `.rs` file in a target folder is not part of a target.",
+            Self::VisibilityFindings => "An item has a larger visibility than its uses need.",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_names_match_serde_and_keep_the_wire_order() {
+        for name in RustGateName::ALL {
+            let wire = serde_json::to_value(name).unwrap_or_default();
+            assert_eq!(wire, name.as_str());
+        }
+        let names: Vec<&str> = RustGateName::ALL.iter().map(|name| name.as_str()).collect();
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(names, sorted);
+    }
+}

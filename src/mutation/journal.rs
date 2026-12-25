@@ -13,12 +13,12 @@ use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
+use crate::console;
 use crate::mutation::cache::parts_hash;
 use crate::mutation::engine::CachedTree;
 use crate::mutation::report::{MutantRow, StopReason};
 use crate::mutation::run::Options;
 use crate::mutation::status::{Status, Tier};
-use crate::render;
 
 /// One line of the journal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,7 +131,7 @@ impl Journal {
         match Self::open(&path) {
             Ok(journal) => Some(journal),
             Err(err) => {
-                render::warn(&format!("cannot open the journal: {err}"));
+                console::warn(&format!("cannot open the journal: {err}"));
                 None
             }
         }
@@ -185,7 +185,7 @@ impl Journal {
     /// stop, so it gives a warning and the run continues.
     pub fn record(&self, row: &MutantRow) {
         if let Err(err) = self.try_record(row) {
-            render::warn(&format!("cannot write the journal: {err}"));
+            console::warn(&format!("cannot write the journal: {err}"));
         }
     }
 

@@ -1,16 +1,32 @@
 //! The report of a `deps` run.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use fallow_report_protocol::GateOutcome;
 use serde::Serialize;
 
-use crate::gates::RustGateName;
+use crate::report::RustGateName;
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 
 /// The version of the report shape. A change that removes a member or
 /// changes its type increments it.
 pub const SCHEMA_VERSION: u32 = 1;
+
+/// True when `fix` can apply the action of a finding of `rule`. A warning is
+/// not fixed: a person decides it. An entry with a reason in
+/// `Finding::manual`, for example an entry that turns on features, is not
+/// fixed either.
+pub const fn fixes(rule: Rule) -> bool {
+    matches!(
+        rule,
+        Rule::UnusedDependency
+            | Rule::UnusedDevDependency
+            | Rule::UnusedBuildDependency
+            | Rule::UnusedWorkspaceDependency
+            | Rule::MisplacedDependency
+    )
+}
 
 /// The rule of a finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
@@ -294,6 +310,113 @@ impl DepsReport {
             gate_outcomes,
         }
     }
+}
+
+/// The text after the line number of one finding.
+pub fn detail(row: &Finding) -> String {
+    let mut text = row.dependency.clone();
+    if let Some(package) = &row.package_name {
+        let _ = write!(text, " (package `{package}`)");
+    }
+    match &row.platform {
+        Some(platform) => {
+            let _ = write!(text, " [target.'{platform}'.{}]", row.section);
+        }
+        None => {
+            let _ = write!(text, " [{}]", row.section);
+        }
+    }
+    match row.rule {
+        Rule::MisplacedDependency => {
+            let _ = write!(text, ", used only by {}", row.used_by.join(", "));
+        }
+        Rule::UnusedOptionalDependency => text.push_str(", optional, no code uses it"),
+        Rule::FeatureOnlyDependency => {
+            text.push_str(", no code uses it, a feature sets its features");
+        }
+        Rule::UnusedFeature => text.push_str(", turns on nothing, no code names it"),
+        Rule::FeatureUnificationDrift => {
+            let version = row.version.as_deref().unwrap_or_default();
+            let _ = write!(text, " {version}");
+            if !row.workspace_only_features.is_empty() {
+                let _ = write!(
+                    text,
+                    ", only the workspace build turns on {}",
+                    row.workspace_only_features.join(", ")
+                );
+            }
+            if !row.member_only_features.is_empty() {
+                let _ = write!(
+                    text,
+                    ", only the member build turns on {}",
+                    row.member_only_features.join(", ")
+                );
+            }
+        }
+        _ => {}
+    }
+    text
+}
+
+/// The findings in the shared shape. The id uses the manifest, the table, the
+/// platform and the key, not the line.
+pub fn findings(report: &DepsReport) -> Vec<crate::finding::Finding> {
+    report.findings.iter().map(shared_finding).collect()
+}
+
+/// The parts of the finding id. A drift finding adds the version, because
+/// two versions of one crate can drift for one member.
+fn identity<'a>(finding: &'a Finding, package: &'a str, platform: &'a str) -> Vec<&'a str> {
+    let mut parts = vec![
+        finding.manifest_path.as_str(),
+        package,
+        finding.section.as_str(),
+        platform,
+        finding.dependency.as_str(),
+    ];
+    parts.extend(finding.version.as_deref());
+    parts
+}
+
+/// One finding in the shared shape.
+pub fn shared_finding(finding: &Finding) -> crate::finding::Finding {
+    use crate::finding::{Action, Category, Draft, Finding as Shared, Impact, Location};
+    let (severity, impact) = match finding.severity {
+        Severity::Error => (crate::finding::Severity::Error, Impact::Major),
+        Severity::Warning => (crate::finding::Severity::Warning, Impact::Minor),
+    };
+    let platform = finding.platform.as_deref().unwrap_or_default();
+    let package = finding.package.as_deref().unwrap_or_default();
+    Shared::new(Draft {
+        check: "deps",
+        rule: finding.rule.as_str(),
+        severity,
+        message: message(finding),
+        location: Location {
+            path: finding.manifest_path.clone(),
+            line: finding.line,
+            column: None,
+            end_line: None,
+        },
+        identity: &identity(finding, package, platform),
+        category: Category::BugRisk,
+        impact,
+    })
+    .with_actions(
+        finding
+            .actions
+            .iter()
+            .map(|action| Action::new(action.kind, action.auto_fixable, &action.description))
+            .collect(),
+    )
+}
+
+/// The message of a finding: its first step, or the detail line.
+pub fn message(finding: &Finding) -> String {
+    finding
+        .actions
+        .first()
+        .map_or_else(|| detail(finding), |action| action.description.clone())
 }
 
 #[cfg(test)]

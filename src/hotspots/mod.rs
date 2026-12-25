@@ -20,9 +20,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
+use crate::console;
 use crate::error::{CliError, ErrorCode};
-use crate::render::{self, printable};
-use crate::structure::config::matches_prefix;
+use crate::modules::matches_prefix;
 use crate::structure::source::Loaded;
 
 /// The default history window of the hotspots.
@@ -242,65 +242,6 @@ fn sort_scores(scores: &mut [FileScore]) {
     });
 }
 
-/// Adds the parts of the flags to the report: the file scores, the hotspots
-/// and the trend, and writes the snapshot. The trend reads the old snapshot
-/// before the run writes a new one.
-pub fn attach(
-    mut report: crate::check::report::CheckReport,
-    root: &std::path::Path,
-    args: &HealthArgs,
-    scores: Option<Vec<FileScore>>,
-) -> Result<crate::check::report::CheckReport, CliError> {
-    if args.hotspots {
-        let (ranked, summary) = rank(root, args, scores.as_deref().unwrap_or_default())?;
-        report.hotspots = Some(ranked);
-        report.hotspot_summary = Some(summary);
-    }
-    if args.file_scores {
-        report.file_scores = scores;
-    }
-    let trend = args.trend || args.trend_from.is_some();
-    if !trend && args.save_snapshot.is_none() {
-        return Ok(report);
-    }
-    let now = now();
-    let current = snapshot::of_run(
-        root,
-        snapshot::Run {
-            health: report.health.as_ref(),
-            total_issues: report.total_issues,
-            checks: report
-                .checks
-                .iter()
-                .map(|name| name.as_str().to_owned())
-                .collect(),
-            scoped: report.changed_since.is_some()
-                || report.packages.is_some()
-                || report.baseline.is_some(),
-        },
-        now,
-    );
-    if trend {
-        let previous = match &args.trend_from {
-            Some(path) => Some((snapshot::load(path)?, 1)),
-            None => snapshot::newest(root),
-        };
-        match previous {
-            Some((previous, count)) => {
-                report.health_trend = Some(snapshot::trend(&previous, &current, count));
-            }
-            None => render::warn(&format!(
-                "`--trend` found no snapshot in `{}`. Run with `--save-snapshot` first.",
-                snapshot::FOLDER
-            )),
-        }
-    }
-    if let Some(given) = &args.save_snapshot {
-        snapshot::save(root, given, now, &current)?;
-    }
-    Ok(report)
-}
-
 /// The hotspots of the scored files, sorted by score, the highest first, then
 /// by path. A file needs `min_commits` commits in the window, and some
 /// complexity: a file with no function is not a hotspot. A file with no branch
@@ -376,7 +317,7 @@ pub fn rank(
     let churn = match churn::read(root, &churn::git_since(&since)?, now) {
         Ok(churn) => churn,
         Err(detail) => {
-            render::warn(&format!(
+            console::warn(&format!(
                 "cannot read the git history, so the run ranks no hotspot: {}",
                 detail.trim()
             ));
@@ -384,7 +325,7 @@ pub fn rank(
         }
     };
     if churn.shallow_clone {
-        render::warn(
+        console::warn(
             "the repository is a shallow clone, so the run ranks no hotspot. Fetch the full \
              history, for example with `fetch-depth: 0`.",
         );
@@ -398,69 +339,6 @@ pub fn rank(
         shallow_clone: churn.shallow_clone,
     };
     Ok((ranked, summary))
-}
-
-/// The number of rows of each list in the human text.
-const HUMAN_ROWS: usize = 10;
-
-/// The text of the file scores, the hotspots and the trend for a person.
-pub fn human(report: &crate::check::report::CheckReport) -> String {
-    use std::fmt::Write as _;
-    let mut text = String::new();
-    if let (Some(hotspots), Some(summary)) = (&report.hotspots, &report.hotspot_summary) {
-        let _ = writeln!(
-            text,
-            "Hotspots (since {}, {} or more commits): {} {}",
-            printable(&summary.since),
-            summary.min_commits,
-            hotspots.len(),
-            if hotspots.len() == 1 { "file" } else { "files" }
-        );
-        for hotspot in hotspots.iter().take(HUMAN_ROWS) {
-            let _ = writeln!(
-                text,
-                "  {:>5.1}  {}  {} commits, density {:.2}, {}",
-                hotspot.score,
-                printable(&hotspot.path),
-                hotspot.commits,
-                hotspot.complexity_density,
-                hotspot.trend
-            );
-        }
-    }
-    if let Some(scores) = &report.file_scores {
-        let _ = writeln!(text, "File scores, the least maintainable first:");
-        for score in scores.iter().take(HUMAN_ROWS) {
-            let _ = writeln!(
-                text,
-                "  {:>5.1}  {}  density {:.2}, {} functions",
-                score.maintainability_index,
-                printable(&score.path),
-                score.complexity_density,
-                score.function_count
-            );
-        }
-    }
-    if let Some(trend) = &report.health_trend {
-        let _ = writeln!(
-            text,
-            "Trend against the snapshot of {}: {}",
-            printable(&trend.compared_to.timestamp),
-            trend.overall_direction
-        );
-        for metric in &trend.metrics {
-            let _ = writeln!(
-                text,
-                "  {} {} -> {} ({:+}, {})",
-                printable(&metric.name),
-                metric.previous,
-                metric.current,
-                metric.delta,
-                metric.direction
-            );
-        }
-    }
-    text
 }
 
 /// The time now, in seconds since the Unix epoch.

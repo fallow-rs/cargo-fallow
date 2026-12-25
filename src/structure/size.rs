@@ -18,16 +18,19 @@ use std::fmt::Write as _;
 use fallow_report_protocol::{GateOutcome, GateStatus};
 use serde::Serialize;
 
+use crate::console::printable;
 use crate::error::CliError;
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
-use crate::gates::RustGateName as Gate;
-use crate::render::printable;
+use crate::gates::count_gate;
+use crate::modules::matches_prefix;
+use crate::report::RustGateName as Gate;
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
-use crate::structure::config::{self, matches_prefix};
+use crate::source_set::{has_generated_marker, is_generated};
+use crate::structure::config;
 use crate::structure::git::{self, Change, Changes};
-use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
-use crate::structure::source::{Loaded, Skipped, count_lines, has_generated_marker, is_generated};
+use crate::structure::report::{Action, Report, plural, shared_actions};
+use crate::structure::source::{Loaded, Skipped, count_lines};
 use crate::workspace::Workspace;
 
 /// The folders whose files the growth rule skips.

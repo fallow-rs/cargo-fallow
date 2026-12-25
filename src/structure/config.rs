@@ -49,18 +49,6 @@ pub fn section<T: DeserializeOwned + Default>(
     })
 }
 
-/// True when `path` is one of `prefixes` or is in a folder of `prefixes`.
-pub fn matches_prefix(path: &str, prefixes: &[String]) -> bool {
-    prefixes.iter().any(|prefix| {
-        let prefix = prefix.trim_end_matches('/');
-        prefix.is_empty()
-            || path == prefix
-            || path
-                .strip_prefix(prefix)
-                .is_some_and(|rest| rest.starts_with('/'))
-    })
-}
-
 /// `[workspace.metadata.fallow.boundaries]`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
@@ -473,15 +461,6 @@ mod tests {
         };
         assert_eq!(err.code, ErrorCode::InvalidConfig);
         assert!(err.message.contains("min-token"), "{}", err.message);
-    }
-
-    #[test]
-    fn a_prefix_matches_the_path_and_its_folder_only() {
-        let prefixes = vec!["crates/cli/src/".to_owned(), "a.rs".to_owned()];
-        assert!(matches_prefix("crates/cli/src/x.rs", &prefixes));
-        assert!(matches_prefix("a.rs", &prefixes));
-        assert!(!matches_prefix("crates/cli/srcx/x.rs", &prefixes));
-        assert!(!matches_prefix("b/a.rs", &prefixes));
     }
 
     #[test]

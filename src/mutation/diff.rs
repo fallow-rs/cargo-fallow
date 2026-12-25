@@ -9,11 +9,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use crate::console;
 use crate::error::{CliError, ErrorCode};
 use crate::mutation::coverage::LineRange;
 use crate::mutation::files::CrateFile;
 use crate::mutation::plan::lines_of;
-use crate::render;
 
 /// The last line of a range that covers a whole file.
 const WHOLE_FILE: LineRange = (1, u32::MAX);
@@ -80,7 +80,7 @@ impl Changed {
             .map_err(|error| failed("list the untracked files", &error))?;
         let parsed = parse_unified(&diff);
         if !parsed.quoted.is_empty() {
-            render::warn(&format!(
+            console::warn(&format!(
                 "git quotes these paths, so `--in-diff` does not see their changes: {}",
                 parsed.quoted.join(", ")
             ));

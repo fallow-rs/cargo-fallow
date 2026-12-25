@@ -8,7 +8,7 @@ use schemars::generate::SchemaSettings;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde_json::{Map, Value, json};
 
-use crate::gates::RustGateName;
+use crate::report::RustGateName;
 use crate::structure::report::Report;
 
 /// The `$id` of the schema.
@@ -211,7 +211,7 @@ fn subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
 /// or of the error document.
 fn setup_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
     match name {
-        "explain" => generator.subschema_for::<crate::explain::Explanation>(),
+        "explain" => generator.subschema_for::<crate::rule_texts::Explanation>(),
         "init" => generator.subschema_for::<crate::init::InitReport>(),
         "hooks" => generator.subschema_for::<crate::hooks::install::HooksReport>(),
         "hooks-status" => generator.subschema_for::<crate::hooks::install::HooksStatus>(),

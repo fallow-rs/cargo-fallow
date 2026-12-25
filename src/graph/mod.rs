@@ -10,6 +10,7 @@
 //! macros. A name in macro tokens counts as a reference to each item with that
 //! name, so a gap in the graph hides a finding and does not make one.
 
+pub mod build_names;
 pub mod credits;
 pub mod doc_links;
 pub mod expansion;
@@ -26,7 +27,6 @@ use std::fs;
 use std::path::Path;
 use std::thread;
 
-use crate::gates::parse_edition;
 use crate::graph::extract::{
     Binding, CodeInclude, DocInclude, DocPath, FileFacts, ItemFlags, ItemKind, Origin, RawItem,
     RawRef, RefKind, UNKNOWN_CFG, Vis, doc_refs_of_markdown, extract,
@@ -39,7 +39,8 @@ use crate::modules::{
 };
 use crate::parse::Edition;
 use crate::source_set::Failure;
-use crate::structure::source::{has_generated_marker, is_generated};
+use crate::source_set::{has_generated_marker, is_generated};
+use crate::workspace::parse_edition;
 use crate::workspace::{Link, LinkKind, Member, Target, Workspace};
 
 /// An index into [`Graph::crates`].

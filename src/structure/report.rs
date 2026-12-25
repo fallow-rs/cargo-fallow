@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use fallow_report_protocol::{GateOutcome, GateStatus};
+use fallow_report_protocol::GateOutcome;
 use serde::Serialize;
 
-use crate::gates::RustGateName as Gate;
+use crate::report::RustGateName as Gate;
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::scope::Scope;
 
@@ -117,28 +117,6 @@ pub fn shared_actions(actions: &[Action]) -> Vec<crate::finding::Action> {
             description: action.description.clone(),
         })
         .collect()
-}
-
-/// The outcome of a gate that counts findings and fails on one or more.
-pub fn count_gate(count: usize, enforced: bool) -> GateOutcome {
-    let status = if count == 0 {
-        GateStatus::Pass
-    } else {
-        GateStatus::Fail
-    };
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a finding count never approaches the f64 integer limit"
-    )]
-    let observed = count as f64;
-    GateOutcome {
-        status,
-        enforced,
-        observed: Some(observed),
-        threshold: Some(0.0),
-        threshold_label: None,
-        files: Vec::new(),
-    }
 }
 
 /// The word for `count` things.

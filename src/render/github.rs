@@ -13,7 +13,7 @@ use fallow_report_protocol::GateOutcome;
 
 use super::markdown::{code, escape};
 use super::sarif::Row;
-use crate::gates::RustGateName;
+use crate::report::RustGateName;
 
 /// The most annotations of one run. GitHub shows at most 10 of each level
 /// for a step, so the errors come first.
@@ -51,7 +51,7 @@ pub fn path_prefix() -> &'static str {
             // Outside a work tree each path stays relative to the workspace.
             Err(detail) if detail.contains("not a git repository") => String::new(),
             Err(detail) => {
-                super::warn(&format!(
+                crate::console::warn(&format!(
                     "git cannot give the path from the repository root, so the paths stay relative to the workspace root: {}",
                     detail.trim()
                 ));

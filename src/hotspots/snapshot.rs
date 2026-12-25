@@ -270,7 +270,9 @@ pub fn newest(root: &Path) -> Option<(Snapshot, usize)> {
     for (_, _, path) in files.iter().rev() {
         match load(path) {
             Ok(snapshot) => return Some((snapshot, count)),
-            Err(err) => crate::render::warn(&format!("{}. The trend skips the file.", err.message)),
+            Err(err) => {
+                crate::console::warn(&format!("{}. The trend skips the file.", err.message));
+            }
         }
     }
     None

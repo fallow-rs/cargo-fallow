@@ -14,12 +14,12 @@ use crate::diff::ChangedFiles;
 use crate::error::CliError;
 use crate::finding::{Finding, codeclimate};
 use crate::format::Format;
-use crate::gates::RustGateName;
 use crate::health::Health;
 use crate::part::Part;
 use crate::policy::RunPolicy;
 use crate::render;
 use crate::render::sarif::{Log, Note};
+use crate::report::RustGateName;
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::rules::Rules;
 use crate::runner::CheckName;
@@ -255,7 +255,7 @@ impl CheckReport {
             ),
             Format::Badge => render::badge::health(self.health.as_ref()),
         };
-        render::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
+        crate::console::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
         // A badge job uploads the badge, so a failed gate does not stop it.
         Ok(if self.fails_run() && format != Format::Badge {
             EXIT_GATE_FAILED
@@ -358,7 +358,7 @@ impl CheckReport {
             text.push_str(&line);
             text.push('\n');
         }
-        text.push_str(&crate::hotspots::human(self));
+        text.push_str(&super::hotspots::human(self));
         if self.total_issues == 0 {
             text.push_str("No issues found\n");
         } else {

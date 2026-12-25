@@ -19,29 +19,30 @@ use cargo_metadata::Metadata;
 use clap::ValueEnum;
 use serde::Serialize;
 
-use crate::cli::VisibilityOptions;
+use crate::console::{self, Progress};
 use crate::error::{CliError, ErrorCode};
 use crate::files::{self, Scan};
 use crate::finding::{Action, Category, Draft, Finding, Impact, Location, Severity};
-use crate::gates::{self, RustGateName, parse_edition};
+use crate::gates;
 use crate::graph::extract::{FileFacts, Vis};
 use crate::graph::{self, Graph};
 use crate::health::{CRITICAL_CYCLOMATIC, LARGE_FUNCTION_LINES, Metrics};
 use crate::macro_modules::folder_files;
-use crate::modules::{ModuleDecl, TargetRoot, Visit};
+use crate::modules::{ModuleDecl, TargetRoot, Visit, matches_prefix};
 use crate::parse::{Edition, ParseOutcome, with_parsed};
 use crate::part::{Body, Part, Single};
 use crate::policy::{CheckPolicy, RunPolicy};
-use crate::render::{self, Progress};
+use crate::report::RustGateName;
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
 use crate::source_set::{Failure, SourceSet};
 use crate::structure::boundaries::sources::Code;
 use crate::structure::complexity::Function;
-use crate::structure::config::{self, SourceScope, matches_prefix};
+use crate::structure::config::{self, SourceScope};
 use crate::structure::report::Report as StructureReport;
 use crate::structure::source::{self, Heavy, Loaded, Needs, SourceFacts};
 use crate::structure::{boundaries, complexity, crap, dupes, size};
+use crate::visibility::config::VisibilityOptions;
 use crate::workspace::{self, Workspace};
 use crate::{deps, visibility};
 use session::Session;
@@ -443,7 +444,7 @@ pub fn target_roots<'a>(
         .flat_map(|member| &member.targets)
         .map(|target| TargetRoot {
             path: target.src_path.clone(),
-            edition: parse_edition(&target.edition),
+            edition: crate::workspace::parse_edition(&target.edition),
             test_only: false,
         })
         .collect()
@@ -489,7 +490,8 @@ fn load_file_data(
     needs: SourceNeeds,
 ) -> Result<FileData, ParseOutcome> {
     let lines = source::count_lines(text);
-    let generated = source::is_generated(text) || source::has_generated_marker(text);
+    let generated =
+        crate::source_set::is_generated(text) || crate::source_set::has_generated_marker(text);
     let skip_scan = needs.scan && files::skips_the_parse(text, generated);
     let other_need = needs.parse || needs.graph || needs.source.is_some() || needs.code;
     if skip_scan && !other_need {
@@ -730,7 +732,15 @@ pub fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, Cl
             scope.enforces(spec.enforced.contains(&RustGateName::VisibilityFindings));
         visibility = visibility::config::resolve(&workspace, &visibility)?;
     }
-    let scope = scope.with_visibility_kinds(&visibility.kinds);
+    let visibility_kinds = if visibility::FindingKind::ALL
+        .iter()
+        .all(|kind| visibility.kinds.contains(kind))
+    {
+        Vec::new()
+    } else {
+        visibility.kinds.iter().map(|kind| kind.label()).collect()
+    };
+    let scope = scope.with_visibility_kinds(visibility_kinds);
     let source = SourceSettings {
         scores: spec.health == HealthCounts::Files,
         changes: growth_changes(spec, &workspace)?,
@@ -1236,7 +1246,7 @@ fn parse_section(run: &ResolvedRun<'_>, enforced: bool) -> Checked<Body> {
         Err(failure) => Err(failure.clone()),
     });
     for file in &unreadable {
-        render::warn(&format!(
+        console::warn(&format!(
             "cannot read `{}`, so the parse-error gate does not judge it: {}",
             file.path, file.error
         ));
@@ -1253,7 +1263,7 @@ fn parse_section(run: &ResolvedRun<'_>, enforced: bool) -> Checked<Body> {
                         check: CheckName::Parse.as_str(),
                         rule: RustGateName::ParseError.as_str(),
                         severity: Severity::Error,
-                        message: render::parse_message(file).to_owned(),
+                        message: gates::parse_message(file).to_owned(),
                         location: Location {
                             path: file.path.clone(),
                             line: None,
@@ -1340,5 +1350,15 @@ mod tests {
         assert!(data.facts.lock().expect("lock facts").is_none());
         assert!(data.source.is_none());
         assert!(data.code.is_none());
+    }
+
+    #[test]
+    fn the_penalty_checks_are_check_names_in_run_order() {
+        let names: Vec<&str> = CheckName::ALL
+            .iter()
+            .map(|name| name.as_str())
+            .filter(|name| crate::health::Penalties::CHECKS.contains(name))
+            .collect();
+        assert_eq!(names, crate::health::Penalties::CHECKS);
     }
 }

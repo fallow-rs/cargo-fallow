@@ -33,14 +33,15 @@ use clap::Args;
 use serde::Serialize;
 
 use crate::api::surface::{CrateApi, Entry, Surface};
+use crate::console::{Progress, printable};
 use crate::error::CliError;
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
-use crate::gates::RustGateName as Gate;
-use crate::render::{Progress, printable};
+use crate::gates::count_gate;
+use crate::report::RustGateName as Gate;
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
 use crate::structure::CommonArgs;
-use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
+use crate::structure::report::{Action, Report, plural, shared_actions};
 use crate::workspace;
 
 /// The rule of a removal: `removed`, `crate-removed` or `feature-removed`.

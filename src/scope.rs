@@ -317,7 +317,7 @@ impl Scope {
             .iter()
             .map(String::as_str)
             .filter(|path| self.keeps(path))
-            .filter(|path| !crate::structure::config::matches_prefix(path, &unjudged));
+            .filter(|path| !crate::modules::matches_prefix(path, &unjudged));
         let mut stale = self.suppressions.stale(check, files);
         stale.retain(|marker| {
             marker
@@ -335,23 +335,11 @@ impl Scope {
         self
     }
 
-    /// Records the visibility kinds that the run looks for. Empty means each
-    /// kind.
+    /// Records the visibility rule labels that the run looks for. Empty means
+    /// each kind.
     #[must_use]
-    pub fn with_visibility_kinds(mut self, kinds: &[crate::visibility::FindingKind]) -> Self {
-        use crate::visibility::FindingKind;
-        let all = [
-            FindingKind::DeadPublic,
-            FindingKind::UnnecessaryPublic,
-            FindingKind::UnnecessaryRestricted,
-        ]
-        .iter()
-        .all(|kind| kinds.contains(kind));
-        self.visibility_kinds = if all {
-            Vec::new()
-        } else {
-            kinds.iter().map(|kind| kind.label()).collect()
-        };
+    pub fn with_visibility_kinds(mut self, kinds: Vec<&'static str>) -> Self {
+        self.visibility_kinds = kinds;
         self
     }
 
@@ -365,7 +353,7 @@ impl Scope {
                 self.visibility_kinds.is_empty() || self.visibility_kinds.contains(&rule.as_str())
             }
             "size" => false,
-            "complexity" if rule == crate::structure::crap::RULE => matches!(
+            "complexity" if rule == crate::registry::CRAP_RULE => matches!(
                 facts.detail,
                 Detail::Complexity {
                     crap_limit: Some(limit),
@@ -391,7 +379,7 @@ impl Scope {
         if !self.explain {
             return Ok(None);
         }
-        crate::explain::meta(
+        crate::rule_texts::meta(
             findings
                 .into_iter()
                 .map(|finding| (finding.check, finding.rule.as_str())),
@@ -613,7 +601,7 @@ fn boundary_rules(workspace: &Workspace) -> Vec<String> {
 /// target folders of each member, and each manifest.
 fn marked_files(workspace: &Workspace) -> Vec<String> {
     let mut files: Vec<String> =
-        crate::files::target_files(workspace.root.as_std_path(), workspace)
+        crate::modules::target_files(workspace.root.as_std_path(), workspace)
             .into_keys()
             .collect();
     files.push("Cargo.toml".to_owned());

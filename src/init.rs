@@ -18,9 +18,9 @@ use fallow_report_protocol::exit_code::EXIT_OK;
 use serde::Serialize;
 use toml_edit::{DocumentMut, Item, Table, value};
 
+use crate::console::{self, Progress, printable, printable_lines};
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
-use crate::render::{self, Progress, printable, printable_lines};
 use crate::report::TOOL_VERSION;
 use crate::runner::spec::RunSpec;
 use crate::runner::{self, CheckName};
@@ -65,7 +65,7 @@ pub struct InitArgs {
     #[arg(long, conflicts_with_all = ["write", "ci"])]
     agents: bool,
     #[command(flatten)]
-    cargo: crate::cli::CargoArgs,
+    cargo: crate::workspace::CargoArgs,
 }
 
 impl InitArgs {
@@ -113,7 +113,8 @@ pub fn run(args: &InitArgs) -> Result<u8, CliError> {
         ));
     }
     if args.ci == Some(Ci::Github) {
-        render::write_stdout(github_workflow().trim_end()).map_err(|err| CliError::output(&err))?;
+        console::write_stdout(github_workflow().trim_end())
+            .map_err(|err| CliError::output(&err))?;
         return Ok(EXIT_OK);
     }
     let progress = Progress::new(args.quiet);
@@ -132,7 +133,7 @@ pub fn run(args: &InitArgs) -> Result<u8, CliError> {
         written = merged.write(root)?;
         let path = root.join(&baseline);
         if fs::symlink_metadata(&path).is_ok() {
-            render::warn(&format!(
+            console::warn(&format!(
                 "kept the baseline `{baseline}` that exists. Run `cargo fallow check \
                  --save-baseline {baseline}` to save the current findings."
             ));
@@ -159,7 +160,7 @@ pub fn run(args: &InitArgs) -> Result<u8, CliError> {
         Format::Json => pretty(&report)?,
         _ => human(&report, args.write),
     };
-    render::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
+    console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
     Ok(EXIT_OK)
 }
 

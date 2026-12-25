@@ -6,7 +6,7 @@
 //! platform file. The caller loads each file and returns the module
 //! declarations of that file, so the mutation command and the module graph use
 //! one walk. The parser gives the input of a macro call as tokens, so
-//! [`crate::macro_modules`] reads the declarations in a macro call.
+//! [`super::macro_modules`] reads the declarations in a macro call.
 //!
 //! A `path` attribute on an inline module sets the folder of the modules in
 //! it, like rustc does: `#[path = "imp"] mod outer { mod inner; }` loads
@@ -23,6 +23,28 @@ use ra_ap_syntax::{AstNode, SyntaxNode};
 
 use crate::attrs::{ModuleFile, module_files};
 use crate::parse::Edition;
+use crate::workspace::Workspace;
+
+/// The standard target folders of a package.
+const TARGET_FOLDERS: [&str; 4] = ["src", "tests", "benches", "examples"];
+
+/// The folder names that hold test data, not code of a target.
+const FIXTURE_FOLDERS: [&str; 14] = [
+    "fixture",
+    "fixtures",
+    "testdata",
+    "test-data",
+    "test_data",
+    "data",
+    "snapshots",
+    "ui",
+    "compile-fail",
+    "compile_fail",
+    "corpus",
+    "samples",
+    "inputs",
+    "resources",
+];
 
 /// The folder of the nested modules of an inline module, when a `path`
 /// attribute on an enclosing inline module sets it.
@@ -535,9 +557,100 @@ pub fn list_rust_files(workspace: &Path, folder: &Path, into: &mut BTreeSet<Stri
     }
 }
 
+/// True when `path` is one of `prefixes` or is in a folder of `prefixes`.
+pub fn matches_prefix(path: &str, prefixes: &[String]) -> bool {
+    prefixes.iter().any(|prefix| {
+        let prefix = prefix.trim_end_matches('/');
+        prefix.is_empty()
+            || path == prefix
+            || path
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+/// The `.rs` files in the target folders of each member, with their package.
+pub fn target_files(root: &Path, workspace: &Workspace) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    for member in &workspace.members {
+        let package = parent(&member.manifest_path);
+        let mut folders: BTreeSet<String> = TARGET_FOLDERS
+            .iter()
+            .filter_map(|folder| normalize(&Path::new(package).join(folder)))
+            .collect();
+        // A target root in the package folder itself, for example `build.rs`,
+        // adds no folder: the package folder holds other packages and tools.
+        folders.extend(
+            member
+                .targets
+                .iter()
+                .map(|target| parent(&target.src_path).to_owned())
+                .filter(|folder| {
+                    folder != package && matches_prefix(folder, &[package.to_owned()])
+                }),
+        );
+        let mut files = BTreeSet::new();
+        for folder in &folders {
+            list_target_folder(root, folder, &mut files);
+        }
+        found.extend(files.into_iter().map(|path| (path, member.name.clone())));
+    }
+    found
+}
+
+/// Lists the `.rs` files under `folder`, without the folders that hold
+/// another package, test data, build output or hidden files.
+fn list_target_folder(root: &Path, folder: &str, into: &mut BTreeSet<String>) {
+    let Ok(entries) = fs::read_dir(root.join(folder)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(path) = normalize(&Path::new(folder).join(&name)) else {
+            continue;
+        };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            let skip = name.starts_with('.')
+                || name == "target"
+                || FIXTURE_FOLDERS.contains(&name.as_str())
+                || root.join(&path).join("Cargo.toml").is_file();
+            if !skip {
+                list_target_folder(root, &path, into);
+            }
+        } else if !kind.is_symlink() && is_rust_file(&name) {
+            into.insert(path);
+        }
+    }
+}
+
+/// True for a `.rs` file name. Cargo and rustc use the lower-case extension
+/// only.
+pub fn is_rust_file(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension == "rs")
+}
+
+/// The folder of a path with `/` separators, or `""` at the top.
+pub fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_prefix_matches_the_path_and_its_folder_only() {
+        let prefixes = vec!["crates/cli/src/".to_owned(), "a.rs".to_owned()];
+        assert!(matches_prefix("crates/cli/src/x.rs", &prefixes));
+        assert!(matches_prefix("a.rs", &prefixes));
+        assert!(!matches_prefix("crates/cli/srcx/x.rs", &prefixes));
+        assert!(!matches_prefix("b/a.rs", &prefixes));
+    }
 
     #[test]
     fn normalize_removes_dots_and_refuses_an_escape() {

@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use serde::Serialize;
 
 use super::CloneGroup;
+use crate::console::printable;
 use crate::error::{CliError, ErrorCode};
-use crate::render::printable;
 
 /// The `kind` of the trace document.
 pub const KIND: &str = "dupes-trace";

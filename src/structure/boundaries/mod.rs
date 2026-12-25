@@ -31,23 +31,25 @@ use ra_ap_syntax::ast::{self, AstNode, HasAttrs, HasName};
 use ra_ap_syntax::{NodeOrToken, SyntaxKind, SyntaxNode, T};
 use serde::Serialize;
 
+use crate::console::{Progress, printable, warn};
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
-use crate::gates::RustGateName as Gate;
-use crate::gates::parse_edition;
 use crate::graph::Graph;
 use crate::macro_modules;
 use crate::modules::{ModuleDecl, TargetRoot, Walk, walk};
 use crate::parse::{Edition, with_parsed};
-use crate::render::{Progress, printable, warn};
+use crate::report::RustGateName as Gate;
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
+use crate::workspace::parse_edition;
 pub mod sources;
 
+use crate::gates::count_gate;
+use crate::modules::matches_prefix;
 use crate::structure::config::{
-    self, CrateRule, DependencyKind, ModuleRule, SourceRule, SourceScope, matches_prefix,
+    self, CrateRule, DependencyKind, ModuleRule, SourceRule, SourceScope,
 };
-use crate::structure::report::{Action, Report, count_gate, plural, shared_actions};
+use crate::structure::report::{Action, Report, plural, shared_actions};
 use crate::structure::source::{self, is_space_or_comment};
 use crate::workspace::{self, LinkKind, Member, Workspace};
 

@@ -16,6 +16,7 @@ mod attrs;
 mod baseline;
 mod check;
 mod cli;
+mod console;
 mod deps;
 mod diff;
 mod error;
@@ -40,6 +41,7 @@ mod policy;
 mod registry;
 mod render;
 mod report;
+mod rule_texts;
 mod rules;
 mod runner;
 mod schema;
@@ -107,11 +109,11 @@ fn run_cli(args: Vec<OsString>) -> ExitCode {
         }
         Parsed::Hooks(command) => hooks::run(&command),
         Parsed::Agent(command) => agent::run(&command),
-        Parsed::Tests(command) => affected::run(&command),
-        Parsed::Schema => match render::write_stdout(schema::text().trim_end()) {
+        Parsed::Tests(command) => exit_code(affected::run(&command), command.format()),
+        Parsed::Schema => match console::write_stdout(schema::text().trim_end()) {
             Ok(()) => EXIT_OK,
             Err(err) => {
-                CliError::output(&err).emit(Format::Human);
+                render::error::emit(&CliError::output(&err), Format::Human);
                 EXIT_INVALID_INPUT
             }
         },
@@ -136,12 +138,14 @@ fn refuse_badge(parsed: &Parsed) -> Option<u8> {
         _ => return None,
     };
     (format == Format::Badge).then(|| {
-        CliError::new(
-            error::ErrorCode::InvalidArgument,
-            "`--format badge` needs the health score of `cargo fallow check`",
-        )
-        .with_help("Run `cargo fallow check --format badge`.")
-        .emit(format);
+        render::error::emit(
+            &CliError::new(
+                error::ErrorCode::InvalidArgument,
+                "`--format badge` needs the health score of `cargo fallow check`",
+            )
+            .with_help("Run `cargo fallow check --format badge`."),
+            format,
+        );
         EXIT_INVALID_INPUT
     })
 }
@@ -149,7 +153,7 @@ fn refuse_badge(parsed: &Parsed) -> Option<u8> {
 /// The exit code of a command. An error goes to the output of `format`.
 fn exit_code(result: Result<u8, CliError>, format: Format) -> u8 {
     result.unwrap_or_else(|err| {
-        err.emit(format);
+        render::error::emit(&err, format);
         EXIT_INVALID_INPUT
     })
 }
@@ -160,8 +164,8 @@ fn run_single(spec: &RunSpec, format: Format) -> Result<u8, CliError> {
 }
 
 /// Runs one structure subcommand and writes its report.
-fn run_structure(command: &structure::Command) -> Result<u8, CliError> {
-    use structure::Command;
+fn run_structure(command: &cli::StructureCommand) -> Result<u8, CliError> {
+    use cli::StructureCommand as Command;
     let format = command.format();
     match command {
         Command::Boundaries(args) => run_single(&RunSpec::boundaries(args), format),
@@ -179,7 +183,7 @@ fn run_structure(command: &structure::Command) -> Result<u8, CliError> {
 }
 
 /// Runs the `visibility` command.
-fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
+fn visibility_report(options: &visibility::config::VisibilityOptions) -> Result<u8, CliError> {
     let spec = RunSpec::visibility(options);
     if let Some(target) = &options.trace {
         return visibility_trace(&spec, options.format, target);
@@ -187,7 +191,7 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
     let Some(limits) = options.precise else {
         return run_single(&spec, options.format);
     };
-    let progress = render::Progress::new(options.quiet);
+    let progress = console::Progress::new(options.quiet);
     let run = runner::resolve(&spec, progress)?;
     let session = run.session();
     let module_graph = &*session.visibility_graph()?.graph;
@@ -222,7 +226,7 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
         ));
     }
     if summary.left > 0 {
-        render::warn(&summary.human_line());
+        console::warn(&summary.human_line());
     }
     let precise = Some(summary);
     analysis.retain_kinds(&run.visibility.kinds);
@@ -231,7 +235,7 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
         graph: module_graph,
         analysis: &analysis,
         precise,
-        enforced: run.enforces(gates::RustGateName::VisibilityFindings),
+        enforced: run.enforces(report::RustGateName::VisibilityFindings),
     });
     report.regate(run.scope.rules());
     let single = crate::part::Single::new(&run.scope, report.checked())?;
@@ -241,7 +245,7 @@ fn visibility_report(options: &cli::VisibilityOptions) -> Result<u8, CliError> {
 /// Runs `visibility --trace` and writes the trace.
 fn visibility_trace(spec: &RunSpec, format: Format, target: &str) -> Result<u8, CliError> {
     trace::check_format(format, "visibility")?;
-    let progress = render::Progress::new(spec.quiet);
+    let progress = console::Progress::new(spec.quiet);
     let run = runner::resolve(spec, progress)?;
     let session = run.session();
     let module_graph = &*session.visibility_graph()?.graph;
@@ -267,13 +271,13 @@ fn deps_report(options: &deps::Options) -> Result<u8, CliError> {
 /// and no baseline.
 fn deps_trace(options: &deps::Options, target: &str) -> Result<u8, CliError> {
     trace::check_format(options.format, "deps")?;
-    let progress = render::Progress::new(options.quiet);
+    let progress = console::Progress::new(options.quiet);
     let (workspace, metadata) = runner::load_resolved(
         options.manifest_path.as_deref(),
         &options.cargo_flags,
         progress,
     )?;
-    let no_flags = cli::VisibilityOptions::table_only();
+    let no_flags = visibility::config::VisibilityOptions::table_only();
     let files = runner::make_source_set(
         workspace.root.as_std_path(),
         runner::SourceNeeds {
@@ -295,7 +299,7 @@ fn dupes_trace(args: &structure::DupesArgs, fingerprint: &str) -> Result<u8, Cli
     let format = args.common.format;
     trace::check_format(format, "dupes")?;
     let spec = RunSpec::dupes(args);
-    let progress = render::Progress::new(spec.quiet);
+    let progress = console::Progress::new(spec.quiet);
     let workspace = runner::load(spec.manifest_path.as_deref(), &spec.cargo_flags, progress)?;
     let settings = runner::clone_settings(&workspace, &spec.clones)?;
     let phase = progress.phase("Reading the source files");
@@ -363,7 +367,7 @@ fn replay_report(options: &mutation::run::Options, path: &Path) -> Result<u8, Cl
         Format::Json => to_json(&replay.report)?,
         _ => render::mutants::replay_human(&replay),
     };
-    render::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
+    console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
     Ok(EXIT_OK)
 }
 
@@ -374,7 +378,7 @@ fn inspect_report(options: &mutation::run::Options, id: &str) -> Result<u8, CliE
         Format::Json => to_json(&report)?,
         _ => render::mutants::inspect_human(&report),
     };
-    render::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
+    console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
     Ok(EXIT_OK)
 }
 

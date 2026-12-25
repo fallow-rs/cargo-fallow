@@ -7,6 +7,7 @@
 //! `mutants` and `visibility --precise` are not part of the run: they build
 //! and run the tests or rust-analyzer, and take minutes.
 
+pub mod hotspots;
 pub mod report;
 
 use std::collections::BTreeSet;
@@ -16,8 +17,8 @@ use fallow_report_protocol::exit_code::EXIT_INVALID_INPUT;
 
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
-use crate::gates::RustGateName;
 use crate::health::{self, Health, Metrics, ScopedHealth};
+use crate::report::RustGateName;
 use crate::runner::spec::{Growth, HealthCounts, RunSpec, Staleness};
 use crate::runner::{self, CheckName};
 use crate::scope::Scope;
@@ -103,7 +104,7 @@ pub fn run(options: &Options) -> u8 {
     execute(options)
         .and_then(|report| report.write(options.format))
         .unwrap_or_else(|err| {
-            err.emit(options.format);
+            crate::render::error::emit(&err, options.format);
             EXIT_INVALID_INPUT
         })
 }
@@ -115,7 +116,7 @@ pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
     let health = scoped_health(run.metrics, &run.scope);
     let report =
         report::CheckReport::new(run.workspace, run.parts, health)?.with_policy(run.policy);
-    crate::hotspots::attach(report, &root, &options.health, run.scores)
+    hotspots::attach(report, &root, &options.health, run.scores)
 }
 
 /// The checks that run, or an input error when the flags leave none or when

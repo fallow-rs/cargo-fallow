@@ -19,15 +19,15 @@ use std::path::{Path, PathBuf};
 use clap::Args;
 use serde::Serialize;
 
+use crate::console;
 use crate::error::{CliError, ErrorCode};
-use crate::render;
 use crate::structure::complexity::Function;
 use crate::structure::config::CyclomaticPolicy;
 use crate::structure::source::{File, Loaded};
 use crate::workspace::Workspace;
 
 /// The rule of a function at or over the CRAP limit.
-pub const RULE: &str = "complexity-crap";
+pub const RULE: &str = crate::registry::CRAP_RULE;
 
 /// The flags that read an LCOV file.
 #[derive(Debug, Clone, Default, Args)]
@@ -236,7 +236,7 @@ pub fn join(lcov: &Lcov, loaded: &Loaded, root: &Path) -> Result<Coverage, CliEr
     // The warnings come after the match check. With no match, each path is
     // wrong, so a stale warning would mislead.
     for (path, reason) in &stale {
-        render::warn(&format!("the coverage data of `{path}` {reason}"));
+        console::warn(&format!("the coverage data of `{path}` {reason}"));
     }
     Ok(Coverage {
         files: lcov.files.clone(),

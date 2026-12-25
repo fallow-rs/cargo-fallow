@@ -18,6 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use self::workspace_stage::WorkspacePhase;
+use crate::console;
 use crate::error::{CliError, ErrorCode};
 use crate::mutation::cache::{Cache, parts_hash, settings_hash, tree_hash};
 use crate::mutation::coverage::{
@@ -50,7 +51,6 @@ use crate::mutation::testrun::{
 };
 use crate::mutation::workdir::WorkDirs;
 use crate::mutation::workers::run_workers;
-use crate::render;
 
 /// The time limit of one baseline suite.
 const BASELINE_LIMIT: Duration = Duration::from_mins(30);
@@ -672,7 +672,7 @@ impl Engine<'_> {
             jobs: self.options.jobs,
         })?;
         if built.map.tests.is_empty() && !tests.is_empty() {
-            render::warn("no test wrote usable coverage data, so each mutant runs each test");
+            console::warn("no test wrote usable coverage data, so each mutant runs each test");
         }
         if built.complete
             && !narrowed
@@ -706,7 +706,7 @@ impl Engine<'_> {
     }
 
     fn progress(&self, message: &str) {
-        render::Progress::new(self.options.quiet).step(message);
+        console::Progress::new(self.options.quiet).step(message);
     }
 
     /// The rebuild mutants of each file, and the number that `--in-diff` left out.

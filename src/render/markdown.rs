@@ -11,7 +11,7 @@ use fallow_report_protocol::{GateOutcome, GateStatus};
 
 use super::compact::one_line;
 use crate::finding::{Finding, Location};
-use crate::gates::RustGateName;
+use crate::report::RustGateName;
 
 /// The largest number of rows in the table of one check.
 pub const ROW_CAP: usize = 50;

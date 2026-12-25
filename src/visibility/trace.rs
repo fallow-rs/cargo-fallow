@@ -6,11 +6,11 @@ use std::fmt::Write as _;
 use serde::Serialize;
 
 use super::{Finding, Options, Surface, analyze, skip_generated};
+use crate::console::printable;
 use crate::error::{CliError, ErrorCode};
 use crate::graph::extract::{Binding, ItemKind, Origin, RefKind};
 use crate::graph::resolve::{Class, Credit, Resolver, Source};
 use crate::graph::{CrateKind, Graph, ItemId, crate_name};
-use crate::render::printable;
 
 /// The `kind` of the trace document.
 pub const KIND: &str = "visibility-trace";

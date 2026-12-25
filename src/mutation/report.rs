@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 use fallow_report_protocol::{GateFile, GateOutcome, GateStatus};
 use serde::Serialize;
 
-use crate::gates::RustGateName;
 use crate::mutation::kill_matrix::KillMatrix;
 use crate::mutation::removal::{RoundRecord, Via};
 use crate::mutation::status::{Status, Tier, score};
 use crate::mutation::testrun::TestRun;
+use crate::report::RustGateName;
 
 /// The `kind` of a run report.
 pub const KIND: &str = "mutants";

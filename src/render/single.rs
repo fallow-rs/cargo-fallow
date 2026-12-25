@@ -3,10 +3,10 @@
 use crate::error::{CliError, ErrorCode};
 use crate::finding::codeclimate;
 use crate::format::Format;
-use crate::gates::RustGateName;
 use crate::part::{Body, Single};
 use crate::render;
 use crate::render::sarif::{Log, Note};
+use crate::report::RustGateName;
 use crate::section::pretty;
 
 /// The human text of a single command.
@@ -108,7 +108,7 @@ pub fn text(single: &Single, format: Format) -> Result<String, CliError> {
 /// Writes `single` to stdout in `format` and returns the exit code.
 pub fn write(single: &Single, format: Format) -> Result<u8, CliError> {
     let output = text(single, format)?;
-    render::write_report(output.trim_end()).map_err(|err| CliError::output(&err))?;
+    crate::console::write_report(output.trim_end()).map_err(|err| CliError::output(&err))?;
     Ok(single.exit_code())
 }
 

@@ -122,8 +122,10 @@ fn install_writes_each_part_once_and_status_shows_them() {
     }
 
     let again = json(root, &["agent", "install", "--format", "json"]);
+    let again_outcomes = outcomes(&again);
+    assert_eq!(again_outcomes.len(), paths.len(), "{again}");
     assert!(
-        outcomes(&again)
+        again_outcomes
             .iter()
             .all(|(_, outcome)| outcome == "unchanged"),
         "{again}"

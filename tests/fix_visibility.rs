@@ -590,12 +590,10 @@ fn a_finding_that_fix_leaves_for_a_person_is_not_auto_fixable_and_counts_as_skip
     let probe = finding("probe");
     assert_eq!(probe["test_only"], true, "{probe}");
     for finding in [dead, probe, finding("one"), finding("two")] {
+        let actions = finding["actions"].as_array().expect("actions is an array");
+        assert!(!actions.is_empty(), "{finding}");
         assert!(
-            finding["actions"]
-                .as_array()
-                .expect("actions is an array")
-                .iter()
-                .all(|action| action["auto_fixable"] == false),
+            actions.iter().all(|action| action["auto_fixable"] == false),
             "{finding}"
         );
     }

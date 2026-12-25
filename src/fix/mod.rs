@@ -1425,6 +1425,7 @@ mod tests {
             ),
         ];
         let left = leave_out(&mut kept, None, &warned);
+        assert_eq!(left.len(), 2);
         assert!(
             left.iter()
                 .all(|edit| edit.skip_reason == Some(COMPILER_WARNING))

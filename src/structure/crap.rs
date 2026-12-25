@@ -388,6 +388,7 @@ mod tests {
     fn a_one_line_closure_does_not_take_the_line_of_its_parent() {
         let file = file("fn outer(v: &[u8]) -> usize { v.iter().filter(|x| **x > 0).count() }\n");
         let scores = coverage(&[(1, 2)]).scores(&file, CyclomaticPolicy::Standard);
+        assert_eq!(scores.len(), 2, "{scores:?}");
         assert!(
             scores
                 .iter()

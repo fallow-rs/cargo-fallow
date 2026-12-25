@@ -266,7 +266,9 @@ fn a_schema_mutant_has_the_same_result_in_a_rebuild() {
         &[("src/lib.rs", CHECK)],
         &["--tier", "schema", "--no-schema"],
     );
+    assert_eq!(schema.code, Some(0), "{}", schema.stderr);
     assert_eq!(rebuild.code, Some(0), "{}", rebuild.stderr);
+    assert!(!schema.mutants().is_empty(), "{}", schema.report);
     assert_eq!(schema.mutants().len(), rebuild.mutants().len());
     for (a, b) in schema.mutants().iter().zip(rebuild.mutants()) {
         assert_eq!(a["id"], b["id"], "{a} {b}");
@@ -1051,11 +1053,16 @@ fn a_package_name_with_a_dash_gets_its_tests_selected() {
     );
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(report["selection"]["tests_mapped"], 2, "{report}");
-    for mutant in report["mutants"].as_array().expect("the mutants") {
-        if mutant["operator"] == "relational-operator" {
-            assert_eq!(mutant["status"], "survived", "{report}");
-            assert_eq!(mutant["tests_run"], 1, "{mutant}");
-        }
+    let relational: Vec<&Value> = report["mutants"]
+        .as_array()
+        .expect("the mutants")
+        .iter()
+        .filter(|mutant| mutant["operator"] == "relational-operator")
+        .collect();
+    assert!(!relational.is_empty(), "{report}");
+    for mutant in relational {
+        assert_eq!(mutant["status"], "survived", "{report}");
+        assert_eq!(mutant["tests_run"], 1, "{mutant}");
     }
 }
 
@@ -1200,7 +1207,9 @@ fn a_mutant_runs_only_the_tests_that_execute_its_line() {
     assert_eq!(selected.report["selection"]["enabled"], true);
     assert_eq!(selected.report["selection"]["map"], "built");
     assert_eq!(selected.report["selection"]["tests_mapped"], 2);
-    for mutant in selected.with_operator("relational-operator") {
+    let selected_relational = selected.with_operator("relational-operator");
+    assert!(!selected_relational.is_empty(), "{}", selected.report);
+    for mutant in &selected_relational {
         assert_eq!(mutant["status"], "survived", "{}", selected.report);
         assert_eq!(mutant["tests_run"], 1, "{mutant}");
     }
@@ -1210,9 +1219,17 @@ fn a_mutant_runs_only_the_tests_that_execute_its_line() {
         &[("src/lib.rs", TWO_FUNCTIONS)],
         &["--tier", "schema", "--no-retry", "--no-selection"],
     );
+    assert_eq!(all.code, Some(0), "{}", all.stderr);
     assert_eq!(all.report["selection"]["enabled"], false);
     assert_eq!(all.report["selection"]["map"], "none");
-    for mutant in all.with_operator("relational-operator") {
+    let all_relational = all.with_operator("relational-operator");
+    assert_eq!(
+        all_relational.len(),
+        selected_relational.len(),
+        "{}",
+        all.report
+    );
+    for mutant in all_relational {
         assert_eq!(mutant["status"], "survived", "{}", all.report);
         assert_eq!(mutant["tests_run"], 2, "{mutant}");
     }

@@ -335,11 +335,13 @@ fn a_name_from_a_glob_of_an_allowed_import_stays_allowed() {
     );
     let demo = Demo::new(RULES);
     fs::write(demo.dir.path().join("cli/src/lib.rs"), &cli).expect("write lib.rs");
-    let (_, report) = demo.json(&["boundaries"]);
+    let (code, report) = demo.json(&["boundaries"]);
+    assert_eq!(code, 0, "{report:#}");
     let lines: Vec<u64> = findings(&report, "item-path")
         .iter()
         .filter_map(|finding| finding["line"].as_u64())
         .collect();
+    assert!(!lines.is_empty(), "{report:#}");
     let first_new = u64::try_from(CLI.lines().count()).expect("a small count");
     assert!(lines.iter().all(|line| *line <= first_new), "{report:#}");
 }

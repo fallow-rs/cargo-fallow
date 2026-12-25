@@ -320,7 +320,7 @@ fn boundary_thread(
 struct SourcePart {
     /// The file scores, when a flag asks for them.
     file_scores: Option<Vec<crate::hotspots::FileScore>>,
-    size: Option<Checked<Legacy>>,
+    size: Option<Checked<Report<size::Summary, size::Finding>>>,
     complexity: Option<Checked<Legacy>>,
     dupes: Option<Checked<Legacy>>,
     metrics: Metrics,

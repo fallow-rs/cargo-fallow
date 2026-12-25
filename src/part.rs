@@ -14,6 +14,7 @@ use crate::policy::{self, CheckPolicy, RunPolicy};
 use crate::scope::Scope;
 use crate::section::{Checked, Legacy, Section, to_value};
 use crate::structure::report::Report;
+use crate::structure::size;
 
 /// The typed report body of one check part.
 #[derive(Debug, Clone)]
@@ -26,6 +27,8 @@ pub enum Body {
     Files(Report<files::Summary, files::Finding>),
     /// The report of `api`.
     Api(Report<api::Summary, api::Finding>),
+    /// The report of `size`.
+    Size(Report<size::Summary, size::Finding>),
 }
 
 impl From<Legacy> for Body {
@@ -43,6 +46,12 @@ impl From<Report<files::Summary, files::Finding>> for Body {
 impl From<Report<api::Summary, api::Finding>> for Body {
     fn from(report: Report<api::Summary, api::Finding>) -> Self {
         Self::Api(report)
+    }
+}
+
+impl From<Report<size::Summary, size::Finding>> for Body {
+    fn from(report: Report<size::Summary, size::Finding>) -> Self {
+        Self::Size(report)
     }
 }
 
@@ -75,6 +84,7 @@ impl Part {
             Body::Legacy(legacy) => return Ok(legacy.json.clone()),
             Body::Files(report) => to_value(report)?,
             Body::Api(report) => to_value(report)?,
+            Body::Size(report) => to_value(report)?,
         };
         if let Some(meta) = meta {
             insert(&mut value, "_meta", meta.clone());

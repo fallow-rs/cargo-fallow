@@ -373,3 +373,117 @@ fn invalid_manifest_exits_2_with_json_error_on_stdout() {
     assert_eq!(err["error"], true, "{err:#}");
     assert_eq!(err["exit_code"], 2, "{err:#}");
 }
+
+#[test]
+fn detects_invalid_config_values_and_unknown_keys() {
+    let dir = workspace();
+    let root = dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\"]\nresolver = \"3\"\n\n\
+         [workspace.metadata.fallow]\nbogus = 1\n\n\
+         [workspace.metadata.fallow.rules]\nnonsense = \"loud\"\n",
+    );
+    let (code, report) = run_json(
+        root,
+        &[
+            "doctor",
+            "--fail-on-warnings",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    );
+    assert_eq!(code, 1, "{report:#}");
+    assert_eq!(report["healthy"], false, "{report:#}");
+    let warnings = report["warnings"].as_array().expect("warnings");
+    assert!(
+        warnings.iter().any(|w| w["code"] == "invalid-config"
+            && w["message"].as_str().unwrap_or("").contains("bogus")),
+        "{warnings:#?}"
+    );
+    assert!(
+        warnings.iter().any(|w| w["code"] == "invalid-config"
+            && w["message"].as_str().unwrap_or("").contains("rules")),
+        "{warnings:#?}"
+    );
+}
+
+#[test]
+fn exclusive_branches_and_distinct_scopes_do_not_warn() {
+    let dir = workspace();
+    let root = dir.path();
+
+    write(
+        root,
+        "scripts/gate.sh",
+        "\
+#!/bin/sh
+if [ \"$CI\" = \"1\" ]; then
+  cargo fallow check --changed-since origin/main --fail-on-issues
+else
+  cargo fallow check --fail-on-issues
+fi
+cargo fallow check --manifest-path a/Cargo.toml
+cargo fallow check --manifest-path b/Cargo.toml
+cargo fallow check --save-baseline b.json
+cargo fallow check --baseline b.json --fail-on-issues
+",
+    );
+    write(
+        root,
+        ".github/workflows/ci.yml",
+        "\
+name: CI
+on: [push, pull_request]
+jobs:
+  pr-or-push: # comment
+    runs-on: ubuntu-latest
+    steps:
+      - if: github.event_name == 'pull_request'
+        run: cargo fallow check --changed-since origin/main --fail-on-issues
+      - if: github.event_name == 'push'
+        run: cargo fallow check --fail-on-issues
+  \"mutants\":
+    runs-on: ubuntu-latest
+    steps:
+      - uses: fallow-rs/cargo-fallow@v0
+        with:
+          command: mutants # full
+      - uses: fallow-rs/cargo-fallow@v0
+        with: {command: mutants}
+",
+    );
+
+    let (code, report) = run_json(
+        root,
+        &[
+            "doctor",
+            "--fail-on-warnings",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    );
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(report["healthy"], true, "{report:#}");
+}
+
+#[cfg(unix)]
+#[test]
+fn special_fifo_in_scripts_does_not_hang_doctor() {
+    let dir = workspace();
+    let root = dir.path();
+    fs::create_dir_all(root.join("scripts")).expect("create scripts");
+    let fifo = root.join("scripts/pipe.sh");
+    let status = StdCommand::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("create fifo");
+    assert!(status.success(), "mkfifo failed");
+
+    let (code, report) = run_json(root, &["doctor", "--format", "json", "--quiet"]);
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(report["healthy"], true, "{report:#}");
+}

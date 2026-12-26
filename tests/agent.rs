@@ -104,7 +104,7 @@ fn install_writes_each_part_once_and_status_shows_them() {
         "{guide}"
     );
     assert!(
-        guide.contains("cargo fallow check --changed-since main --fail-on-issues"),
+        guide.contains("cargo fallow check --changed-since origin/main --fail-on-issues"),
         "{guide}"
     );
     assert!(

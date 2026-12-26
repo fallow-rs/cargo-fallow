@@ -32,7 +32,7 @@ failed. Exit code 2 means an error.
 
 | Task | Command |
 | --- | --- |
-| Gate the changed files | `cargo fallow check --changed-since main --fail-on-issues --format json --quiet` |
+| Gate the changed files | `cargo fallow check --changed-since origin/main --fail-on-issues --format json --quiet` |
 | Gate the workspace | `cargo fallow check --fail-on-issues --format json --quiet` |
 | Check setup and CI scripts | `cargo fallow doctor --format json --quiet` |
 | Explain a rule | `cargo fallow explain <rule> --format json` |

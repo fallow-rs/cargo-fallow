@@ -99,7 +99,8 @@
           CARGO_FALLOW_ROOT="${CI_PROJECT_DIR:-.}/.cargo-fallow-install"
           if [ -n "$CARGO_FALLOW_VERSION" ]; then
             # A cached binary of the pinned version needs no build.
-            if ! "${CARGO_FALLOW_ROOT}/bin/cargo-fallow" --version 2> /dev/null | grep -qF " ${CARGO_FALLOW_VERSION}"; then
+            if ! cached_version="$("${CARGO_FALLOW_ROOT}/bin/cargo-fallow" --version 2> /dev/null)" ||
+              [ "$cached_version" != "cargo-fallow ${CARGO_FALLOW_VERSION}" ]; then
               env -u GITLAB_TOKEN cargo install --locked --force --root "$CARGO_FALLOW_ROOT" --version "$CARGO_FALLOW_VERSION" cargo-fallow
             fi
           else

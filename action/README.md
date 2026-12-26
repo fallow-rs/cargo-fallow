@@ -272,6 +272,8 @@ The action checks the signature first, and then the checksum:
   After such a failure, `auto` does not build from source.
 - The check needs `node`, and each GitHub-hosted runner has `node`. On a runner
   without `node`, `release` stops the job, and `auto` builds the source.
+- The install script removes the temporary download folder when it exits,
+  even after a failed download or check.
 
 ## How the action runs a command
 

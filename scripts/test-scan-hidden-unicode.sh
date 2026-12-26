@@ -53,6 +53,10 @@ git rm -q --cached emoji.md >/dev/null 2>&1; rm -f emoji.md
 # 5. unknown mode -> exit 2 (fallow has an agent mode; this port has none)
 python3 scripts/scan-hidden-unicode.py --mode agent >/dev/null 2>&1
 check "unknown mode is a usage error" 2 $?
+python3 scripts/scan-hidden-unicode.py --mode committed --stage >/dev/null 2>&1
+check "an unknown flag is a usage error" 2 $?
+python3 scripts/scan-hidden-unicode.py --mode=committed --mode wrong >/dev/null 2>&1
+check "an invalid second mode is a usage error" 2 $?
 
 # 6. staged zero-width with clean working tree -> exit 1 (must scan index blob)
 printf 'hidden\xe2\x80\x8bzwsp\n' > partial.md

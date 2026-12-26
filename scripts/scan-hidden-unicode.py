@@ -16,6 +16,7 @@ The scanner uses only the Python standard library.
 
 from __future__ import annotations
 
+import argparse
 import os
 import subprocess
 import sys
@@ -215,19 +216,11 @@ def scan_committed(staged_only: bool) -> int:
 
 
 def main(argv: list[str]) -> int:
-    mode = None
-    staged_only = False
-    for arg in argv:
-        if arg in ("--mode=committed", "committed"):
-            mode = "committed"
-        elif arg == "--mode":
-            continue
-        elif arg == "--staged":
-            staged_only = True
-    if mode == "committed":
-        return scan_committed(staged_only)
-    print("usage: scan-hidden-unicode.py --mode committed [--staged]", file=sys.stderr)
-    return 2
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--mode", required=True, choices=["committed"])
+    parser.add_argument("--staged", action="store_true")
+    args = parser.parse_args(argv)
+    return scan_committed(args.staged)
 
 
 if __name__ == "__main__":

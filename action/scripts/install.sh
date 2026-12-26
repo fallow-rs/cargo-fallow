@@ -86,7 +86,7 @@ sha256_of() {
 # this runner, so `auto` can try the next method. A bad or missing signature,
 # a checksum mismatch or a binary of another version stops the job.
 install_release() {
-  local version="$1" target asset url work expected actual binary found
+  local version="$1" target asset url expected actual binary found
   if [ -z "$version" ]; then
     echo "The action ref has no released version, so it has no release binary."
     return 1
@@ -108,7 +108,9 @@ install_release() {
     echo "The runner has no node, so the action cannot check the signature of the release binary."
     return 1
   fi
-  work="$(mktemp -d "${RUNNER_TEMP}/cargo-fallow-release.XXXXXX")"
+  # The exit trap also runs after this function returns. Keep the install status if cleanup fails.
+  work="$(mktemp -d "${RUNNER_TEMP}/cargo-fallow-release.XXXXXX")" || fail "Could not create the download folder."
+  trap 'rm -rf -- "$work" || true' EXIT
   # Only HTTPS, also after a redirect. `file` serves the local release of the tests.
   if ! curl -fsSL --proto '=https,file' --proto-redir '=https' --tlsv1.2 --retry 3 \
     -o "${work}/${asset}" "$url" \

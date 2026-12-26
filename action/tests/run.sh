@@ -574,6 +574,7 @@ run_install() {
   CODE=$?
   OUTPUTS="$(cat "$case_dir/outputs")"
   INSTALL_CASE="$case_dir"
+  assert_equals "$(find "$case_dir" -type d -name 'cargo-fallow-release.*')" "" "install: remove the temporary download folder"
 }
 
 run_install INPUT_INSTALL=auto PATH="$STUB_DIR:$BASE_PATH"

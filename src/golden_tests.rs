@@ -247,7 +247,10 @@ fn execute_command(work_dir: &Path, command: &str, extra_args: &[String]) -> Ren
 
     let parsed = cli::parse(&args);
     match parsed {
-        Parsed::Run(options) => {
+        Parsed::Run {
+            options,
+            preview: _,
+        } => {
             let report = check::execute(&options).expect("run check");
             Rendered::Check(Box::new(report))
         }

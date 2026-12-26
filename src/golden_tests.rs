@@ -128,6 +128,8 @@ fn normalize_output(raw: &str, baseline_rewrite: Option<(&str, &str)>) -> String
         let json_actual = serde_json::to_string(actual_path).expect("serialize path");
         let json_relative = serde_json::to_string(relative_name).expect("serialize name");
         out = out.replace(&json_actual, &json_relative);
+        let markdown_actual = actual_path.replace('\\', "\\\\").replace('|', "\\|");
+        out = out.replace(&markdown_actual, relative_name);
         out = out.replace(actual_path, relative_name);
     }
     out
@@ -357,5 +359,36 @@ fn the_baseline_workspace_gives_the_golden_output() {
         &["--fail-on-stale-baseline"],
         false,
         Some("fallow-baseline.json"),
+    );
+}
+
+#[test]
+fn normalize_output_rewrites_windows_markdown_and_json_baseline_paths() {
+    let actual =
+        r"C:\Users\RUNNER~1\AppData\Local\Temp\.tmpH4wFcV\golden-baseline\fallow-baseline.json";
+    let rewrite = Some((actual, "fallow-baseline.json"));
+
+    let human = format!("Baseline: `{actual}`, 15 findings left out, 1 stale\n");
+    assert_eq!(
+        normalize_output(&human, rewrite),
+        "Baseline: `fallow-baseline.json`, 15 findings left out, 1 stale\n"
+    );
+
+    let markdown = format!(
+        "Baseline: `{}`, 15 findings left out, 1 stale\n",
+        actual.replace('\\', "\\\\")
+    );
+    assert_eq!(
+        normalize_output(&markdown, rewrite),
+        "Baseline: `fallow-baseline.json`, 15 findings left out, 1 stale\n"
+    );
+
+    let json = format!(
+        "{{\"path\": {}}}\n",
+        serde_json::to_string(actual).expect("serialize path")
+    );
+    assert_eq!(
+        normalize_output(&json, rewrite),
+        "{\"path\": \"fallow-baseline.json\"}\n"
     );
 }

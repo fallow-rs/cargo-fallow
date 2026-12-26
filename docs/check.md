@@ -55,9 +55,10 @@ separate commands.
 | `--preview` | Enable opt-in preview rules (such as `test-integrity`) at `warn` severity unless overridden in `[workspace.metadata.fallow.rules]`. See [Test integrity (preview)](test-integrity.md). |
 
 The `deps` check resolves the dependencies with `cargo metadata`, so Cargo can
-use the network. The run does not change `Cargo.lock`. For a run without
-network access, use `--offline`. For a run that does not resolve the
-dependencies, use `--skip deps`.
+use the network. The command [restores `Cargo.lock`](dependencies.md) after
+the check. If you mount `Cargo.lock` as a separate file, use `--locked`.
+For a run without network access, use `--offline`. For a run that does not
+resolve the dependencies, use `--skip deps`.
 
 Each check uses the same configuration as its command, in
 `[workspace.metadata.fallow.<check>]`. `check` has no flag that changes a

@@ -259,7 +259,10 @@ fn run_map(args: &MapArgs) -> Result<(), CliError> {
         feature_flags: &args.feature_flags(),
     })?;
     if let Some(out) = &args.out {
-        built.map.write(out).map_err(|err| CliError::output(&err))?;
+        built
+            .map
+            .write_out(out)
+            .map_err(|err| CliError::output(&err))?;
     }
     let report = MapReport {
         schema_version: 1,

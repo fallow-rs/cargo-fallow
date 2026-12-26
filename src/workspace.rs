@@ -202,9 +202,14 @@ impl LockGuard {
             return Ok(());
         }
         match &self.before {
-            Some(bytes) => {
-                fs::write(&self.path, bytes).map_err(|err| lock_error("restore", &self.path, &err))
+            Some(bytes) => match crate::fsio::write_atomic(&self.path, bytes) {
+                // A read-only folder can still contain a writable lock file.
+                Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+                    fs::write(&self.path, bytes)
+                }
+                result => result,
             }
+            .map_err(|err| lock_error("restore", &self.path, &err)),
             None => match fs::remove_file(&self.path) {
                 // Another run can remove the new lock file first.
                 Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -720,6 +725,70 @@ pub fn diagnostics(stdout: &str) -> Vec<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn io_error(err: CliError) -> io::Error {
+        io::Error::other(err.message)
+    }
+
+    fn changed_lock(path: &Path) -> io::Result<LockGuard> {
+        fs::write(path, b"old")?;
+        let guard = LockGuard::new(path.to_owned()).map_err(io_error)?;
+        fs::write(path, b"new")?;
+        Ok(guard)
+    }
+
+    #[test]
+    fn a_restore_replaces_the_lock_file_through_a_rename() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(LOCK_FILE);
+        let guard = changed_lock(&path)?;
+        let seen = dir.path().join("seen");
+        fs::hard_link(&path, &seen)?;
+
+        guard.restore().map_err(io_error)?;
+        assert_eq!(fs::read(path)?, b"old");
+        assert_eq!(fs::read(seen)?, b"new");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restore_works_in_a_folder_without_write_permission() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(LOCK_FILE);
+        let guard = changed_lock(&path)?;
+        let permissions = fs::metadata(dir.path())?.permissions();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555))?;
+        let result = guard.restore();
+        fs::set_permissions(dir.path(), permissions)?;
+
+        result.map_err(io_error)?;
+        assert_eq!(fs::read(path)?, b"old");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restore_keeps_a_link_and_an_unchanged_file() -> io::Result<()> {
+        use std::os::unix::fs::{MetadataExt as _, symlink};
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(LOCK_FILE);
+        let target = dir.path().join("target");
+        symlink(&target, &path)?;
+        changed_lock(&path)?.restore().map_err(io_error)?;
+        assert_eq!(fs::read_link(&path)?, target);
+        assert_eq!(fs::read(&target)?, b"old");
+
+        fs::rename(target, &path)?;
+        let inode = fs::metadata(&path)?.ino();
+        let guard = LockGuard::new(path.clone()).map_err(io_error)?;
+        guard.restore().map_err(io_error)?;
+        assert_eq!(fs::metadata(path)?.ino(), inode);
+        Ok(())
+    }
 
     #[test]
     fn cargo_error_keeps_its_location() {

@@ -215,12 +215,20 @@ impl TestMap {
         Ok(())
     }
 
-    /// Writes the map as compact JSON, through a temporary file in the same
-    /// folder, so a reader never sees half a file.
+    /// Replaces the cached map, even if the cache path is a symbolic link.
     pub fn write(&self, path: &Path) -> io::Result<()> {
+        fsio::write_owned(path, &self.prepare_write(path)?, Mode::Keep)
+    }
+
+    /// Writes the copy for `--out` through any symbolic link at the path.
+    pub fn write_out(&self, path: &Path) -> io::Result<()> {
+        fsio::write_atomic(path, &self.prepare_write(path)?)
+    }
+
+    fn prepare_write(&self, path: &Path) -> io::Result<Vec<u8>> {
         let folder = path.parent().unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(folder)?;
-        fsio::write_owned(path, &serde_json::to_vec(self)?, Mode::Keep)
+        Ok(serde_json::to_vec(self)?)
     }
 }
 
@@ -430,6 +438,46 @@ mod tests {
 
     #[test]
     #[cfg(unix)]
+    fn an_out_map_keeps_the_mode_and_the_link() -> io::Result<()> {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let folder = tempfile::tempdir()?;
+        let target = folder.path().join("map.json");
+        fs::write(&target, b"old")?;
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640))?;
+        map().write_out(&target)?;
+        assert_eq!(fs::metadata(&target)?.permissions().mode() & 0o777, 0o640);
+        assert_eq!(TestMap::read(&target)?, map());
+
+        let link = folder.path().join("out.json");
+        symlink(&target, &link)?;
+        fs::write(&target, b"old")?;
+        map().write_out(&link)?;
+        assert_eq!(fs::read_link(link)?, target);
+        assert_eq!(TestMap::read(&target)?, map());
+        assert_eq!(fs::read_dir(folder.path())?.count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_cached_map_replaces_a_link() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = cached_path(folder.path(), COMMIT);
+        let target = folder.path().join("target");
+        fs::write(&target, b"keep")?;
+        std::os::unix::fs::symlink(&target, &path)?;
+
+        map().write(&path)?;
+        assert!(fs::symlink_metadata(&path)?.is_file());
+        assert_eq!(fs::read(target)?, b"keep");
+        assert_eq!(TestMap::read(&path)?, map());
+        assert_eq!(fs::read_dir(folder.path())?.count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
     fn a_planted_link_at_the_partial_name_is_not_followed() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("map.json");
@@ -459,6 +507,12 @@ mod tests {
         .expect("write the old map");
         assert!(TestMap::read(&path).is_err());
         map().write(&path).expect("write the map");
+        assert_eq!(
+            fs::read_dir(folder.path())
+                .expect("read the folder")
+                .count(),
+            1
+        );
         assert_eq!(TestMap::read(&path).expect("read the map"), map());
     }
 }

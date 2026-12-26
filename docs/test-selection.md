@@ -50,10 +50,13 @@ the line range of each function.
 The map goes to `target/fallow/tests/<workspace key>/map-<commit>.json`. The key
 is a hash of the workspace root, so two workspaces can share a target folder.
 The cache keeps at most 16 maps and deletes older ones. `--out` writes a
-permanent copy, for example to share it as a CI artifact. `--features`,
-`--all-features` and `--no-default-features` go to each cargo call of the
-build. The map records these flags. Two map builds of one workspace cannot run
-at the same time.
+permanent copy, for example to share it as a CI artifact. The command keeps
+the permissions of an existing output file. If the `--out` path is a symbolic
+link, the command writes to its target and keeps the link.
+
+`--features`, `--all-features` and `--no-default-features` go to each cargo
+call of the build. The map records these flags. Two map builds of one
+workspace cannot run at the same time.
 
 The build runs each test one time, with no retry. A test runner from the
 environment or from `target.<host>.runner` in a Cargo config file still starts

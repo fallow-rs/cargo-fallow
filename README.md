@@ -281,8 +281,8 @@ the test selection and the limits.
 - When cargo-fallow cannot tell from the syntax if code uses an item, it
   counts the item as used. Examples are a method call on an unknown type, a
   name in macro tokens, and an `include!` from `OUT_DIR`.
-- A `check` run does not change `Cargo.lock`, also when `deps` resolves the
-  dependencies.
+- `check` restores `Cargo.lock` after it resolves dependencies. If the file
+  system prevents the restore, [the command reports an error](docs/dependencies.md).
 - cargo-fallow parses each file on a thread with a stack sized for that file,
   so a deeply nested file cannot crash the run. A target root file that does
   not parse fails the `parse-error` gate.

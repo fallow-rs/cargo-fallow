@@ -61,10 +61,17 @@ prevent network access, use `--offline` or `--frozen`. Each command that
 analyzes the workspace accepts the three flags, but only `deps`, `check`, `fix`
 and `init` resolve the dependencies.
 
-After the run, `Cargo.lock` is the same as before the run. If Cargo created a
-lock file, the command removes it. If Cargo changed the lock file, the command
-writes back the old bytes. Because all features are on, a feature can need a
-dependency that Cargo cannot get. In that case the run fails with exit code 2.
+If Cargo creates a lock file, the command removes it. If Cargo changes
+`Cargo.lock`, the command restores the original bytes. For a regular file,
+the command first tries a rename. Only a permission error makes the command
+try to write the bytes in place.
+
+If you mount `Cargo.lock` as a separate file, use `--locked`. The file system
+can let Cargo change the file but refuse the rename. If the restore fails,
+the command exits with code 2 and the file can keep the changes from Cargo.
+
+Because all features are on, a feature can need a dependency that Cargo
+cannot get. In that case the run fails with exit code 2.
 
 | Rule | Severity | Meaning |
 | --- | --- | --- |

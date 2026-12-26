@@ -11,6 +11,121 @@ it.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-26
+
+### Added
+
+- Add `cargo fallow doctor` to validate `[workspace.metadata.fallow]`, hook and agent setup, and CI workflows or scripts that run multiple `cargo fallow` analysis commands in sequence instead of one `cargo fallow check` pass.
+
+- `cargo fallow check --preview` enables four opt-in graph-decidable test-integrity rules (`test-empty-body`, `test-no-assertions`, `test-discarded-result`, and `test-no-production-reach`) at `warn` severity, configurable in `[workspace.metadata.fallow.rules]`.
+
+### Changed
+
+- `SECURITY.md` now names each command that uses the network and each command
+  that runs code of the workspace.
+- `docs/structure.md` now lists the `exclude`, `min-occurrences`, `skip-local`
+  and `ignore-imports` keys.
+
+- Single-command markdown output now includes `Scope:` and `Baseline:` notes,
+  matching `cargo fallow check`.
+- Runs with `--save-baseline` and a gate flag such as `--fail-on-issues` now
+  report gates as not enforced in human and SARIF output.
+- `cargo fallow visibility --kind` now judges baseline entries and suppression
+  comments for the selected kinds instead of skipping the stale-baseline check.
+
+- `deps`, `files`, `visibility`, `boundaries`, `size`, `complexity` and `dupes`
+  write the start and the time of each phase to stderr, the same as `check`.
+  `--quiet` hides the lines.
+
+- `cargo fallow boundaries` source rules now skip `.git` and workspace or package root `target` directories when walking `paths`.
+
+- Align `cargo fallow init`, `cargo fallow init --ci github`, the `AGENTS.md` guide block, and `skills/cargo-fallow/SKILL.md` to recommend one single-pass `cargo fallow check --fail-on-issues` gate and one changed-scope `cargo fallow check --changed-since ... --fail-on-issues` gate by default.
+
+### Fixed
+
+- `cargo fallow visibility` no longer reports `unnecessary-public` or
+  `dead-public` on items with `#[napi]`, `#[wasm_bindgen]` or `#[pyclass]`.
+  Previously, pairing those attributes with a non-standard derive such as
+  `#[derive(Deserialize)]` hid the attribute macro.
+
+- Single commands with `--explain` now include `stale-suppression` in
+  `_meta.rules` when a stale suppression comment exists.
+- Runs now judge baseline entries and suppression comments as stale only for
+  rules they look for: active `visibility` kinds and `complexity-crap` only
+  with `--coverage`. Entries and comments of `size` are never stale.
+
+- The SARIF output now percent-encodes each `uri`. A path with a space, a `#`
+  or a `%` no longer gives a wrong location in code scanning. The GitHub Action
+  shows the plain path in annotations and in the job summary.
+- The human output and the error text now show each control character in a name,
+  a path or a rule of the workspace as a space. Such a value can no longer
+  start a line, for example a workflow command in the log of a CI job.
+
+- The GitHub Action comment step selects the first sticky pull request comment
+  in `jq` without `head -n 1`. Multiple sticky comments no longer cause a
+  `SIGPIPE` failure, and a comment parse error degrades to a warning.
+
+- `cargo fallow hooks` now deletes the temporary base-commit export when it
+  cannot write the cache in `.git/`. Previously, a cache write failure left
+  the exported repository in the system temporary folder after each hook run.
+
+- `cargo fallow api --base` no longer reports a block-local `pub use` inside a
+  function or `const` body as a public path.
+
+- `cargo fallow hooks` now routes backtick command substitutions, mid-word
+  variable expansions, indirect command variables, and wrapped shell forms
+  (`env`, `command`, `exec`, `sh -c`, `eval`, `{ ...; }`) through the agent
+  gate instead of skipping them.
+- The agent gate script now compares `CARGO_FALLOW_GATE_MIN_VERSION` with
+  SemVer 2.0.0 rules in bash instead of `sort -V`, so prerelease binaries are
+  ordered below final releases and BSD `sort` without `-V` does not block
+  commits.
+
+### Performance
+
+- `cargo fallow check` reads and parses each source file one time. Before, each
+  source rule with `scope = "production"` parsed its files again.
+
+- `cargo fallow hooks` skips the check when no file changed, and skips the base commit export and baseline run when the working tree passes.
+- The agent hook wrapper and `cargo-fallow-gate.sh` use shell builtins instead of unnecessary subprocess forks on the fast path.
+
+- `cargo fallow boundaries` runs faster when `cfg` rules are configured, especially in workspaces with enum glob imports.
+
+- `cargo fallow mutants` now defaults `CARGO_BUILD_JOBS` to up to 8 cores while keeping the safe default for `--jobs`.
+- `cargo fallow mutants` now confirms killed schema mutants in isolated serial batches after parallel test passes.
+- `cargo fallow mutants` now polls child processes with an interval from 1 ms to 10 ms, combines orphan folder checks into one `pgrep` call, and batches journal disk syncs.
+
+- `cargo fallow api --base` now parses only library targets and warms them in
+  parallel. It reuses cached parse results for files that did not change between
+  base and head. It extracts item headers in parallel without walking function
+  bodies or macro token trees.
+
+- `cargo fallow tests select` checks the `HEAD` test map first, resolves
+  ancestor maps in one `git rev-list` pass, batches base blob reads through
+  `git cat-file --batch` after workspace and map filtering, and short-circuits
+  `--print-filter` when a workspace-wide trigger file changes.
+- `cargo fallow tests map` keeps at most 16 cached test maps per workspace and
+  removes older map files.
+
+- `cargo fallow size --base` and `--staged` batch git blob reads through `git cat-file --batch` instead of spawning two git processes per file.
+
+- `cargo fallow dupes` runs faster and uses less memory during tokenization, rank assignment, suffix array construction, and overlap filtering.
+
+- `cargo fallow deps` scans workspace files for `unused-feature` in parallel
+  with reused 64 KiB read buffers, skips `canonicalize` on non-symlink files,
+  avoids double-scanning binary files, and indexes member-enabled features in
+  linear time.
+- `cargo fallow deps` and `cargo fallow check` run `feature-unification-drift`
+  `cargo tree` commands in parallel and overlap them with the other checks.
+
+- `cargo fallow boundaries` runs faster through zero-copy token matching, indexed line lookups, parallel target scans, and cached item resolution.
+
+- `cargo fallow visibility` runs faster on multi-crate workspaces.
+  `visibility --trace` no longer resolves the workspace a second time.
+
+- `cargo fallow check --hotspots` filters `git log` to Rust files with `--full-history`, streams the log output, and reads git churn concurrently with static checks. Using `--full-history` keeps commits on merged side branches (and in subfolder workspaces) from being dropped by git history simplification.
+- `cargo fallow check --only deps` and `check --only boundaries` skip the redundant source walk when the module graph or boundary module rules already parse every workspace file.
+
 ## [0.7.3] - 2026-12-25
 
 ### Added

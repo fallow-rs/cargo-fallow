@@ -102,6 +102,7 @@ cargo fallow check --changed-since origin/main       # only the findings in chan
 cargo fallow check -p my-core --only deps,visibility # one member, two checks
 cargo fallow fix --dry-run                           # show the edits, then run `fix --yes`
 cargo fallow explain unused-dependency               # the meaning and the fix of a rule
+cargo fallow doctor                                  # check setup and sequential CI calls
 ```
 
 The report shows the health score first, then the findings of each check, and
@@ -303,6 +304,9 @@ always prints YAML. In the JSON document:
   `cargo fallow fix` considers only actions with `auto_fixable: true`.
 - With `--explain`, the document has a `_meta.rules` object. It gives the
   meaning and the fix of each rule that has a finding.
+- `cargo fallow doctor` checks `[workspace.metadata.fallow]`, hook and agent
+  setup, and CI workflows or scripts that run multiple `cargo fallow` analysis
+  commands in sequence instead of one `cargo fallow check` pass.
 - `cargo fallow schema` prints the JSON Schema of each document.
 
 For grep, use `--format compact`. It writes one `path:line:col: rule: message`

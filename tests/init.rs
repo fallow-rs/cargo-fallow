@@ -95,6 +95,10 @@ fn print_changes_no_file_and_ci_gives_a_workflow() {
     );
     assert!(!text.contains("holds"), "{text}");
     assert!(text.contains("cargo fallow init --write"), "{text}");
+    assert!(
+        text.contains("cargo fallow check --changed-since origin/main --fail-on-issues"),
+        "{text}"
+    );
     assert_eq!(
         fs::read(dir.path().join("Cargo.toml")).expect("read"),
         before
@@ -109,6 +113,10 @@ fn print_changes_no_file_and_ci_gives_a_workflow() {
     assert_eq!(code, 0);
     assert!(
         workflow.contains("uses: fallow-rs/cargo-fallow@v0\n"),
+        "{workflow}"
+    );
+    assert!(
+        workflow.contains("auto-changed-since: 'true'\n"),
         "{workflow}"
     );
 }

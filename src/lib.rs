@@ -19,6 +19,7 @@ mod cli;
 mod console;
 mod deps;
 mod diff;
+mod doctor;
 mod error;
 mod explain;
 mod files;
@@ -92,6 +93,7 @@ fn run_cli(args: Vec<OsString>) -> ExitCode {
         Parsed::Mutants(options) => run_mutants(&options),
         Parsed::Deps(options) => exit_code(deps_report(&options), options.format),
         Parsed::Init(args) => exit_code(init::run(&args), args.format()),
+        Parsed::Doctor(args) => exit_code(doctor::run(&args), args.format()),
         Parsed::Explain(args) => exit_code(explain::run(&args), args.format()),
         Parsed::Fix(args) => exit_code(fix::run(&args), args.format()),
         Parsed::Files(args) => exit_code(
@@ -113,16 +115,20 @@ fn run_cli(args: Vec<OsString>) -> ExitCode {
         Parsed::Hooks(command) => hooks::run(&command),
         Parsed::Agent(command) => agent::run(&command),
         Parsed::Tests(command) => exit_code(affected::run(&command), command.format()),
-        Parsed::Schema => match console::write_stdout(schema::text().trim_end()) {
-            Ok(()) => EXIT_OK,
-            Err(err) => {
-                render::error::emit(&CliError::output(&err), Format::Human);
-                EXIT_INVALID_INPUT
-            }
-        },
+        Parsed::Schema => write_schema(),
         Parsed::Exit(code) => code,
     };
     ExitCode::from(code)
+}
+
+fn write_schema() -> u8 {
+    match console::write_stdout(schema::text().trim_end()) {
+        Ok(()) => EXIT_OK,
+        Err(err) => {
+            render::error::emit(&CliError::output(&err), Format::Human);
+            EXIT_INVALID_INPUT
+        }
+    }
 }
 
 /// Stops a command other than `check` that asks for `--format badge`, before
@@ -136,6 +142,7 @@ fn refuse_badge(parsed: &Parsed) -> Option<u8> {
         Parsed::Fix(args) => args.format(),
         Parsed::Explain(args) => args.format(),
         Parsed::Init(args) => args.format(),
+        Parsed::Doctor(args) => args.format(),
         Parsed::Structure(command) => command.format(),
         Parsed::Tests(command) => command.format(),
         _ => return None,

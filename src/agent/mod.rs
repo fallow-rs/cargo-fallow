@@ -318,12 +318,24 @@ fn uninstall_parts(args: &InstallArgs, dry_run: bool) -> Result<AgentReport, Cli
 /// Runs `agent status`.
 pub fn status(args: &StatusArgs) -> Result<u8, CliError> {
     let root = hooks::install_root(args.manifest_path.as_deref())?;
+    let report = status_report(&root.root);
+    let text = if args.format == Format::Json {
+        pretty(&report)?
+    } else {
+        report.human()
+    };
+    console::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
+    Ok(EXIT_OK)
+}
+
+/// The state of the guide, skills and hooks in `root`.
+pub fn status_report(root: &std::path::Path) -> AgentStatus {
     let current = skill_text();
     let skills = Harness::ALL
         .into_iter()
         .map(|harness| {
             let path = skill_path(harness);
-            let full = root.root.join(&path);
+            let full = root.join(&path);
             let state = match files::script_state(&full, SKILL_MARKER) {
                 Ok(ScriptState::Missing) | Err(_) => "absent",
                 Ok(ScriptState::User) => "edited",
@@ -342,24 +354,17 @@ pub fn status(args: &StatusArgs) -> Result<u8, CliError> {
             }
         })
         .collect();
-    let report = AgentStatus {
+    AgentStatus {
         schema_version: 1,
         kind: "agent-status",
         version: TOOL_VERSION,
         guide: GuideStatus {
             path: guide::FILE,
-            state: guide::file_state(&root.root).as_str(),
+            state: guide::file_state(root).as_str(),
         },
         skills,
-        gate: crate::hooks::install::status_report(&root.root),
-    };
-    let text = if args.format == Format::Json {
-        pretty(&report)?
-    } else {
-        report.human()
-    };
-    console::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
-    Ok(EXIT_OK)
+        gate: crate::hooks::install::status_report(root),
+    }
 }
 
 impl AgentReport {

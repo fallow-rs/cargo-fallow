@@ -395,16 +395,23 @@ fn human(report: &InitReport, write: bool) -> String {
         (_, Some(findings)) => writeln!(
             text,
             "\n# The baseline `{baseline}` holds {findings} entries for the current findings, so the\n\
-             # first `cargo fallow check --fail-on-issues` passes. A new finding fails it."
+             # first `cargo fallow check --fail-on-issues` passes. A new finding fails it.\n\
+             # For pull requests or local branches, run one changed-scope pass:\n\
+             #   cargo fallow check --changed-since origin/main --fail-on-issues"
         ),
         (true, None) => writeln!(
             text,
-            "\n# The baseline `{baseline}` exists, so the command kept it as it was."
+            "\n# The baseline `{baseline}` exists, so the command kept it as it was.\n\
+             # Run one single-pass gate on the workspace or only on changed files:\n\
+             #   cargo fallow check --fail-on-issues\n\
+             #   cargo fallow check --changed-since origin/main --fail-on-issues"
         ),
         (false, None) => writeln!(
             text,
             "\n# `cargo fallow init --write` also saves the current findings to `{baseline}`,\n\
-             # so the first `cargo fallow check --fail-on-issues` passes. A new finding fails it."
+             # so the first `cargo fallow check --fail-on-issues` passes. A new finding fails it.\n\
+             # For pull requests or local branches, run one changed-scope pass:\n\
+             #   cargo fallow check --changed-since origin/main --fail-on-issues"
         ),
     };
     text
@@ -433,6 +440,7 @@ jobs:
       - uses: fallow-rs/cargo-fallow@v0
         with:
           command: check
+          auto-changed-since: 'true'
 "
     .to_owned()
 }

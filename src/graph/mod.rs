@@ -342,6 +342,10 @@ pub struct Graph {
     /// The modules with a macro call or an `include!` call at the level of
     /// the items. Such a module can have items that the graph does not see.
     pub macro_modules: BTreeSet<ModuleId>,
+    /// The crates with a file that the graph reads only for its references: an
+    /// `include!` file or a module file that a macro or a block declares. The
+    /// graph does not have the items of such a file.
+    pub including_crates: BTreeSet<CrateId>,
 }
 
 /// The parsed files of one crate.
@@ -835,9 +839,13 @@ fn add_file(
             .imports
             .push(import_of(raw, context.krate, module, &ids, file_id));
     }
-    let (refs, unread) = file_refs(context, &path, is_mod_rs, facts);
+    let (refs, reading) = file_refs(context, &path, is_mod_rs, facts);
+    if reading.budget < MAX_INCLUDED_FILES {
+        graph.including_crates.insert(context.krate);
+    }
     graph.gaps.extend(
-        unread
+        reading
+            .unread
             .into_iter()
             .map(|file| Gap::unread(context.krate, file)),
     );
@@ -957,13 +965,13 @@ fn item_macro_paths(base: &[String], facts: &FileFacts) -> Vec<Vec<String>> {
 
 /// The references of one file, with the references of the files that it
 /// includes as code or as documentation, and the module files that macros or
-/// blocks declare.
+/// blocks declare. Also returns the read of these files.
 fn file_refs(
     context: &CrateContext<'_>,
     path: &str,
     is_mod_rs: bool,
     facts: FileFacts,
-) -> (Vec<RawRef>, Vec<SkippedFile>) {
+) -> (Vec<RawRef>, Reading) {
     let declared = declared_files(context, path, is_mod_rs, &facts);
     let mut refs = facts.refs;
     let mut reading = Reading {
@@ -988,7 +996,7 @@ fn file_refs(
         &facts.doc_includes,
         facts.doc_link_includes,
     ));
-    (refs, reading.unread)
+    (refs, reading)
 }
 
 fn import_of(

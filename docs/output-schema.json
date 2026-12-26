@@ -6825,6 +6825,12 @@
           "format": "uint",
           "minimum": 0,
           "description": "Number of `test-no-production-reach` findings."
+        },
+        "held": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Number of `test-no-assertions` and `test-no-production-reach` findings\nthat the report leaves out, because code that the graph does not have\ncan make them wrong."
         }
       },
       "required": [
@@ -6832,7 +6838,8 @@
         "empty_body",
         "no_assertions",
         "discarded_result",
-        "no_production_reach"
+        "no_production_reach",
+        "held"
       ],
       "description": "The summary of a `test-integrity` section."
     },

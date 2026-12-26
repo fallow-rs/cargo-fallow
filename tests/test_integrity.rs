@@ -442,3 +442,226 @@ fn explain_documents_all_four_test_integrity_rules() {
         assert_eq!(doc["severity"], "warn");
     }
 }
+
+fn write_manifest(root: &Path) {
+    write_file(
+        root,
+        "Cargo.toml",
+        "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    );
+}
+
+/// The `(rule, test)` pairs of the findings, and the section of the report.
+fn run_preview(root: &Path) -> (Vec<(String, String)>, Value) {
+    let (code, doc) = run_json(root, &["check", "--only", "test-integrity", "--preview"]);
+    assert_eq!(code, 0, "{doc:#}");
+    let section = doc["sections"]["test-integrity"].clone();
+    let text = |value: &Value| value.as_str().expect("a string").to_owned();
+    let pairs = section["findings"]
+        .as_array()
+        .expect("findings array")
+        .iter()
+        .map(|finding| (text(&finding["rule"]), text(&finding["test"])))
+        .collect();
+    (pairs, section)
+}
+
+fn pair(rule: &str, test: &str) -> (String, String) {
+    (rule.to_owned(), test.to_owned())
+}
+
+#[test]
+fn a_test_that_can_use_generated_code_is_held() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    write_manifest(dir.path());
+    write_file(dir.path(), "build.rs", "fn main() {}\n");
+    write_file(
+        dir.path(),
+        "src/lib.rs",
+        "include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n",
+    );
+    write_file(
+        dir.path(),
+        "tests/generated.rs",
+        r"
+#[test]
+fn calls_generated_code() {
+    assert_eq!(sample::generated(), 1);
+}
+
+#[test]
+fn calls_a_generated_method_in_macro_tokens() {
+    assert_eq!(1.generated(), 1);
+}
+
+#[test]
+fn uses_no_hidden_code() {
+    assert_eq!(1 + 1, 2);
+    ::std::assert_eq!(2, 2);
+}
+
+#[test]
+fn empty() {}
+
+#[test]
+fn discards() {
+    let _ = sample::generated();
+}
+",
+    );
+
+    let (pairs, section) = run_preview(dir.path());
+    assert_eq!(
+        pairs,
+        [
+            pair("test-no-production-reach", "uses_no_hidden_code"),
+            pair("test-empty-body", "empty"),
+            pair("test-discarded-result", "discards"),
+        ]
+    );
+    // Two production-reach findings, and both reach rules of `discards`.
+    assert_eq!(section["summary"]["held"], 4, "{section:#}");
+}
+
+#[test]
+fn a_test_helper_in_an_unread_file_is_held() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    write_manifest(dir.path());
+    write_file(dir.path(), "src/lib.rs", "pub fn one() -> i32 { 1 }\n");
+    let nested = format!(
+        "pub fn run() {{ let _ = {}1{}; }}\n",
+        "(".repeat(20_000),
+        ")".repeat(20_000)
+    );
+    write_file(dir.path(), "tests/common/mod.rs", &nested);
+    write_file(
+        dir.path(),
+        "tests/integration.rs",
+        "mod common;\n\n#[test]\nfn calls_the_helper() {\n    common::run();\n}\n",
+    );
+
+    let (pairs, section) = run_preview(dir.path());
+    assert!(pairs.is_empty(), "{pairs:?}");
+    assert_eq!(section["summary"]["held"], 2, "{section:#}");
+}
+
+#[test]
+fn a_readable_include_holds_a_test_that_calls_it() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    write_manifest(dir.path());
+    write_file(dir.path(), "src/lib.rs", "include!(\"part.rs\");\n");
+    write_file(dir.path(), "src/part.rs", "pub fn part() {}\n");
+    write_file(
+        dir.path(),
+        "tests/part.rs",
+        "#[test]\nfn calls_the_included_function() {\n    assert_eq!(sample::part(), ());\n}\n",
+    );
+    // The assertion of this test is in the file that its body includes.
+    write_file(dir.path(), "tests/body.in", "assert_eq!(2, 2)\n");
+    write_file(
+        dir.path(),
+        "tests/body.rs",
+        "#[test]\nfn includes_its_body() {\n    include!(\"body.in\");\n}\n",
+    );
+
+    let (pairs, section) = run_preview(dir.path());
+    assert!(pairs.is_empty(), "{pairs:?}");
+    assert_eq!(section["summary"]["held"], 3, "{section:#}");
+}
+
+#[test]
+fn a_held_finding_keeps_its_suppression_in_use() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    write_manifest(dir.path());
+    write_file(
+        dir.path(),
+        "src/lib.rs",
+        "include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n",
+    );
+    let test = |rule: &str, body: &str| {
+        format!("// fallow-ignore-next-line {rule}\n#[test]\nfn t() {{ {body} }}\n")
+    };
+    write_file(
+        dir.path(),
+        "tests/held.rs",
+        &test(
+            "test-no-production-reach",
+            "assert_eq!(sample::generated(), 1);",
+        ),
+    );
+    // Positive control: this comment hides no finding and no held finding.
+    write_file(
+        dir.path(),
+        "tests/stale.rs",
+        &test("test-empty-body", "assert_eq!(sample::generated(), 1);"),
+    );
+
+    let (pairs, section) = run_preview(dir.path());
+    assert!(pairs.is_empty(), "{pairs:?}");
+    // The comment hides the finding of `held.rs`, so only `stale.rs` counts.
+    assert_eq!(section["summary"]["held"], 1, "{section:#}");
+    let stale: Vec<&str> = section["stale_suppressions"]
+        .as_array()
+        .expect("stale suppressions")
+        .iter()
+        .filter_map(|entry| entry["path"].as_str())
+        .collect();
+    assert_eq!(stale, ["tests/stale.rs"], "{section:#}");
+}
+
+/// Each case hides the assertion or the production code in a way that leaves no
+/// entry in the list of gaps, or that looks like a macro of the standard library.
+#[test]
+fn hidden_code_behind_another_name_holds_the_test() {
+    let part = ("src/part.in", "pub fn part() {}\n");
+    let include = "include!(\"part.in\");\n";
+    let body = ("tests/body.in", "assert_eq!(sample::value(), 1)\n");
+    let value = "pub fn value() -> i32 { 1 }\n";
+    let cases = [
+        (
+            "an include in macro tokens",
+            value,
+            "#[test]\nfn t() { dbg!(include!(\"body.in\")); }\n",
+            vec![body],
+        ),
+        (
+            "a renamed include",
+            value,
+            "use std::include as embed;\n#[test]\nfn t() { embed!(\"body.in\"); }\n",
+            vec![body],
+        ),
+        (
+            "a hidden macro with the name of a standard macro",
+            include,
+            "use sample::trace as dbg;\n#[test]\nfn t() { dbg!(); }\n",
+            vec![(
+                "src/part.in",
+                "#[macro_export]\nmacro_rules! trace { () => { assert!(true) } }\n",
+            )],
+        ),
+        (
+            "a module that a macro declares",
+            "macro_rules! add { () => { pub mod block; } }\nadd!();\n",
+            "#[test]\nfn t() { sample::block::part(); }\n",
+            vec![("src/block.rs", "pub fn part() {}\n")],
+        ),
+        (
+            "a second function on the line",
+            include,
+            "#[test] fn t() { sample::part(); } fn other() {}\n",
+            vec![part],
+        ),
+    ];
+    for (name, lib, test, files) in cases {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        write_manifest(dir.path());
+        write_file(dir.path(), "src/lib.rs", lib);
+        write_file(dir.path(), "tests/case.rs", test);
+        for (path, text) in files {
+            write_file(dir.path(), path, text);
+        }
+        let (pairs, section) = run_preview(dir.path());
+        assert!(pairs.is_empty(), "{name}: {pairs:?}");
+        assert_eq!(section["summary"]["held"], 2, "{name}: {section:#}");
+    }
+}

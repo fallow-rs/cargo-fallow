@@ -33,6 +33,7 @@ use crate::rules::{Level, Rules};
 use crate::scope::Scope;
 use crate::section::{Checked, Detail, Facts, Section};
 use crate::structure::report::{Action, Report, plural, shared_actions};
+use reach::Reached;
 
 /// The check name.
 pub const CHECK: &str = "test-integrity";
@@ -138,6 +139,10 @@ pub struct Summary {
     pub discarded_result: usize,
     /// Number of `test-no-production-reach` findings.
     pub no_production_reach: usize,
+    /// Number of `test-no-assertions` and `test-no-production-reach` findings
+    /// that the report leaves out, because code that the graph does not have
+    /// can make them wrong.
+    pub held: usize,
 }
 
 /// Effective severities for the four preview rules in one run.
@@ -176,6 +181,35 @@ impl RuleSeverities {
     }
 }
 
+/// The results of the rules for the tests of one run.
+#[derive(Default)]
+struct Collected {
+    findings: Vec<Finding>,
+    /// One finding in the shared shape for each entry of `findings`, in the
+    /// same order.
+    shared: Vec<shared::Finding>,
+    /// The number of findings that code outside the graph can make wrong.
+    held: usize,
+}
+
+impl Collected {
+    /// True when `reached` proves the finding of `rule`. An unknown answer
+    /// counts a held finding, when the scope shows findings at the place.
+    fn decides(
+        &mut self,
+        rule: Rule,
+        reached: Reached,
+        path: &str,
+        line: u32,
+        scope: &Scope,
+    ) -> bool {
+        if reached == Reached::Unknown && is_visible(rule, path, line, scope) {
+            self.held += 1;
+        }
+        reached == Reached::No
+    }
+}
+
 /// Runs the test-integrity check on `graph` using the per-file test facts in
 /// `loaded_tests`.
 pub fn section(
@@ -197,8 +231,7 @@ pub fn section(
     };
 
     let mut total_tests = 0usize;
-    let mut findings: Vec<Finding> = Vec::new();
-    let mut shared_findings: Vec<shared::Finding> = Vec::new();
+    let mut collected = Collected::default();
 
     for path in files_seen {
         let Some(tests) = file_tests.get(path) else {
@@ -207,25 +240,16 @@ pub fn section(
         for func in tests.functions.iter().filter(|func| func.is_test) {
             total_tests += 1;
             let reach = reach_map
-                .get(&(path.to_owned(), func.line))
+                .get(&(path.to_owned(), func.line, func.column))
                 .copied()
                 .unwrap_or_default();
-            evaluate_test(
-                path,
-                func,
-                reach,
-                severities,
-                scope,
-                &mut findings,
-                &mut shared_findings,
-            );
+            evaluate_test(path, func, reach, severities, scope, &mut collected);
         }
     }
 
     build_checked(
         total_tests,
-        findings,
-        shared_findings,
+        collected,
         enforced,
         scope,
         severities.active_rules(),
@@ -253,18 +277,23 @@ fn collect_file_tests<'a>(
 
 fn build_checked(
     total_tests: usize,
-    findings: Vec<Finding>,
-    mut shared_findings: Vec<shared::Finding>,
+    collected: Collected,
     enforced: bool,
     scope: &Scope,
     active_rules: Vec<&'static str>,
 ) -> Checked<Report<Summary, Finding>> {
+    let Collected {
+        findings,
+        shared: mut shared_findings,
+        held,
+    } = collected;
     let summary = Summary {
         tests: total_tests,
         empty_body: 0,
         no_assertions: 0,
         discarded_result: 0,
         no_production_reach: 0,
+        held,
     };
     let mut report = Report::new(CHECK, summary, findings);
     report.retain_baseline(scope, &mut shared_findings);
@@ -293,18 +322,13 @@ fn build_checked(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "evaluates the four rules for one test function"
-)]
 fn evaluate_test(
     path: &str,
     func: &analyze::FnFact,
     reach: reach::TestReach,
     severities: RuleSeverities,
     scope: &Scope,
-    findings: &mut Vec<Finding>,
-    shared_findings: &mut Vec<shared::Finding>,
+    collected: &mut Collected,
 ) {
     if func.is_empty {
         if let Some(severity) = severities.empty_body {
@@ -322,8 +346,7 @@ fn evaluate_test(
                 )],
                 &[path, &func.qual_path],
                 scope,
-                findings,
-                shared_findings,
+                collected,
             );
         }
         return;
@@ -331,7 +354,7 @@ fn evaluate_test(
 
     if let Some(severity) = severities.no_assertions
         && !func.same_file_assertion
-        && !reach.reaches_assertion
+        && collected.decides(Rule::NoAssertions, reach.assertion, path, func.line, scope)
     {
         push_finding(
             Rule::NoAssertions,
@@ -350,42 +373,22 @@ fn evaluate_test(
             )],
             &[path, &func.qual_path],
             scope,
-            findings,
-            shared_findings,
+            collected,
         );
     }
 
     if let Some(severity) = severities.discarded_result {
-        let mut target_counts: FxHashMap<&str, usize> = FxHashMap::default();
-        for discard in &func.discarded_results {
-            let count = target_counts.entry(discard.target.as_str()).or_insert(0);
-            let idx_str = count.to_string();
-            *count += 1;
-            push_finding(
-                Rule::DiscardedResult,
-                severity,
-                path,
-                discard.line,
-                discard.column,
-                &func.qual_path,
-                format!(
-                    "Test `{}` discards the result of `{}`.",
-                    func.qual_path, discard.target
-                ),
-                vec![Action::manual(
-                    "assert-result",
-                    "Assert the returned value or error instead of discarding it",
-                )],
-                &[path, &func.qual_path, &discard.target, &idx_str],
-                scope,
-                findings,
-                shared_findings,
-            );
-        }
+        report_discards(path, func, severity, scope, collected);
     }
 
     if let Some(severity) = severities.no_production_reach
-        && !reach.reaches_production
+        && collected.decides(
+            Rule::NoProductionReach,
+            reach.production,
+            path,
+            func.line,
+            scope,
+        )
     {
         push_finding(
             Rule::NoProductionReach,
@@ -404,8 +407,42 @@ fn evaluate_test(
             )],
             &[path, &func.qual_path],
             scope,
-            findings,
-            shared_findings,
+            collected,
+        );
+    }
+}
+
+/// Adds a finding for each discarded result in the body of `func`.
+fn report_discards(
+    path: &str,
+    func: &analyze::FnFact,
+    severity: Severity,
+    scope: &Scope,
+    collected: &mut Collected,
+) {
+    let mut target_counts: FxHashMap<&str, usize> = FxHashMap::default();
+    for discard in &func.discarded_results {
+        let count = target_counts.entry(discard.target.as_str()).or_insert(0);
+        let idx_str = count.to_string();
+        *count += 1;
+        push_finding(
+            Rule::DiscardedResult,
+            severity,
+            path,
+            discard.line,
+            discard.column,
+            &func.qual_path,
+            format!(
+                "Test `{}` discards the result of `{}`.",
+                func.qual_path, discard.target
+            ),
+            vec![Action::manual(
+                "assert-result",
+                "Assert the returned value or error instead of discarding it",
+            )],
+            &[path, &func.qual_path, &discard.target, &idx_str],
+            scope,
+            collected,
         );
     }
 }
@@ -445,10 +482,9 @@ fn push_finding(
     actions: Vec<Action>,
     identity: &[&str],
     scope: &Scope,
-    findings: &mut Vec<Finding>,
-    shared_findings: &mut Vec<shared::Finding>,
+    collected: &mut Collected,
 ) {
-    if !scope.keeps(path) || scope.hides(CHECK, rule.as_str(), path, Some(&(line..=line))) {
+    if !is_visible(rule, path, line, scope) {
         return;
     }
 
@@ -464,7 +500,7 @@ fn push_finding(
     })
     .with_actions(shared_actions(&actions));
 
-    findings.push(Finding {
+    collected.findings.push(Finding {
         rule: rule.as_str(),
         path: path.to_owned(),
         line,
@@ -473,7 +509,14 @@ fn push_finding(
         message,
         actions,
     });
-    shared_findings.push(shared);
+    collected.shared.push(shared);
+}
+
+/// True when the scope keeps a finding of `rule` and no suppression comment
+/// hides it. A comment that hides it counts as used, so the check for stale
+/// comments does not report it.
+fn is_visible(rule: Rule, path: &str, line: u32, scope: &Scope) -> bool {
+    scope.keeps(path) && !scope.hides(CHECK, rule.as_str(), path, Some(&(line..=line)))
 }
 
 /// The human report body without its gate block.
@@ -494,6 +537,15 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
             finding.line,
             finding.column,
             printable(&finding.test),
+        );
+    }
+    let held = report.summary.held;
+    if held > 0 {
+        let _ = writeln!(
+            text,
+            "{held} {} not reported, because code that the graph does not have can make {} wrong.",
+            plural(held, "finding is", "findings are"),
+            plural(held, "it", "them"),
         );
     }
     text

@@ -49,6 +49,34 @@ without `--preview`.
 Run `cargo fallow explain <rule>` to see the meaning, example, and fix for any
 rule.
 
+## Held findings
+
+The module graph does not have all the code that the compiler reads. It does
+not have the items of these files:
+
+- a source file that cannot be read or parsed;
+- a file that `include!`, or a macro that calls `include!`, adds;
+- a module file that a macro call or a block declares.
+
+A test can call a helper or production code in such a file. The check then
+holds the `test-no-assertions` and `test-no-production-reach` findings of the
+test, and does not report them. It holds a finding when both conditions are
+true:
+
+- The crate of the test, or a direct dependency of that crate in the workspace,
+  has such a file.
+- The test, or a helper that it reaches, uses a path, a method, an `include!`
+  file or a macro that is not from the standard library.
+
+`summary.held` in the JSON report counts the held findings. The human report
+shows the count when it is more than zero. A suppression comment on a held
+finding is not stale, and that finding is not in the count. A baseline entry of
+a held finding is stale. Save the baseline again when you use
+`--fail-on-stale-baseline`.
+
+The `test-empty-body` and `test-discarded-result` rules read only the body of
+the test, so the check never holds their findings.
+
 ## Suppressions
 
 The `test-integrity` check supports inline suppression comments:

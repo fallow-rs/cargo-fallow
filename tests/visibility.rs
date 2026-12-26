@@ -1481,42 +1481,11 @@ fn precise_mode_leaves_an_item_that_generated_code_can_name_undecided() {
     );
 }
 
-/// The workspace of the method call case: one candidate for `--precise`.
 #[cfg(feature = "precise")]
-fn method_call_files() -> Vec<(&'static str, &'static str)> {
-    vec![
-        ("app/src/main.rs", "fn main() { mid::run(); }\n"),
-        (
-            "mid/src/lib.rs",
-            "pub struct A;\nimpl A {\n    pub fn helper(&self) {}\n}\npub struct B;\nimpl B {\n    \
-             pub fn helper(&self) {}\n}\npub fn run() { B.helper(); }\n",
-        ),
-    ]
-}
-
-/// The output of a `--precise` run with extra environment variables.
+#[path = "visibility/precise.rs"]
+mod precise;
 #[cfg(feature = "precise")]
-fn precise_run(dir: &TempDir, extra: &[&str], env: &[(&str, &str)]) -> (Option<i32>, String) {
-    let mut command = Command::cargo_bin("cargo-fallow").expect("find the binary");
-    command
-        .args(["visibility", "--quiet", "--precise", "--manifest-path"])
-        .arg(dir.path().join("Cargo.toml"))
-        .args(extra)
-        .env_remove("CARGO_TARGET_DIR");
-    for (key, value) in env {
-        command.env(key, value);
-    }
-    let output = command.output().expect("run the binary");
-    (
-        output.status.code(),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-    )
-}
-
-/// The environment variable that makes the worker simulate a fault. Only the
-/// tests set it.
-#[cfg(feature = "precise")]
-const FAULT: &str = "CARGO_FALLOW_PRECISE_TEST_FAULT";
+use precise::{FAULT, method_call_files, precise_run};
 
 /// Without the source of the standard library, rust-analyzer does not know
 /// the standard types, and it misses uses. The run stops with exit code 2.
@@ -1627,38 +1596,47 @@ fn a_failed_worker_is_visible_in_the_exit_code_and_in_sarif() {
     );
 }
 
-/// A worker that hangs stops at the time limit. The run reports the limit, and
-/// no worker process stays.
 #[cfg(all(feature = "precise", unix))]
 #[test]
 fn a_hung_worker_stops_at_the_time_limit_and_leaves_no_process() {
-    let dir = workspace(&method_call_files());
-    let pid_file = dir.path().join("worker.pid");
-    let pid_text = pid_file.to_string_lossy().into_owned();
-    let started = std::time::Instant::now();
-    let (code, text) = precise_run(
-        &dir,
-        &["--format", "json", "--precise-timeout", "1"],
-        &[
-            (FAULT, "hang"),
-            ("CARGO_FALLOW_PRECISE_TEST_PID_FILE", &pid_text),
-            ("CARGO_FALLOW_PRECISE_TEST_STOP_GRACE_SECONDS", "2"),
-        ],
-    );
-    let elapsed = started.elapsed();
-    assert!(
-        elapsed < std::time::Duration::from_secs(15),
-        "expected the hung worker to stop within 15s, took {elapsed:?}"
-    );
-    assert_eq!(code, Some(0), "{text}");
-    let report: Value = serde_json::from_str(&text).expect("the output is JSON");
+    let (code, report) =
+        precise::stopped_worker("hang", &["--format", "json", "--precise-timeout", "1"], 15);
+    assert_eq!(code, Some(0), "{report}");
     assert_eq!(report["precise"]["status"], "time_limit", "{report}");
-    let pid = fs::read_to_string(&pid_file).expect("the worker wrote its process id");
-    let alive = std::process::Command::new("ps")
-        .args(["-o", "pid=", "-p", pid.trim()])
-        .output()
-        .is_ok_and(|output| !output.stdout.is_empty());
-    assert!(!alive, "the worker {pid} still runs");
+}
+
+#[cfg(all(feature = "precise", unix))]
+#[test]
+fn a_worker_over_the_memory_limit_is_stopped_and_leaves_no_process() {
+    let mut args = vec![
+        "--format",
+        "json",
+        "--precise-memory-limit",
+        "64",
+        "--precise-timeout",
+        "60",
+    ];
+    let (code, report) = precise::stopped_worker("grow", &args, 30);
+    assert_eq!(code, Some(0), "{report}");
+    let summary = &report["precise"];
+    assert_eq!(summary["status"], "memory_limit", "{summary}");
+    assert!(
+        summary["candidates"].as_u64().is_some_and(|n| n > 0),
+        "{summary}"
+    );
+    assert_eq!(summary["left"], summary["candidates"], "{summary}");
+    assert_eq!(summary["reported"], 0, "{summary}");
+    assert!(
+        summary["message"]
+            .as_str()
+            .is_some_and(|s| s.contains("MemoryLimit")),
+        "{summary}"
+    );
+
+    args.push("--fail-on-issues");
+    let (code, error) = precise::stopped_worker("grow", &args, 30);
+    assert_eq!(code, Some(2), "{error}");
+    assert_eq!(error["code"], "CARGO_FALLOW_PRECISE_FAILED", "{error}");
 }
 
 /// The JSON report is the same in each run, except the run times.

@@ -28,5 +28,9 @@ filter = "(binary(mutation) | binary(mutation_verdicts) | binary(mutants_cli)) &
 threads-required = "num-test-threads"
 
 [[profile.default.overrides]]
+filter = "binary(visibility) & (test(=a_worker_over_the_memory_limit_is_stopped_and_leaves_no_process) | test(=a_hung_worker_stops_at_the_time_limit_and_leaves_no_process))"
+threads-required = "num-test-threads"
+
+[[profile.default.overrides]]
 filter = "binary(mutation) | binary(mutation_verdicts) | binary(mutants_cli)"
 test-group = "mutation"

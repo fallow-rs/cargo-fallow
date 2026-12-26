@@ -193,6 +193,8 @@ pub enum Fault {
     /// The worker writes its process id to the file in
     /// `CARGO_FALLOW_PRECISE_TEST_PID_FILE` and then waits forever.
     Hang,
+    /// The worker holds 256 MiB until the memory guard stops it.
+    Grow,
     /// The load uses an empty folder as the source of the standard library.
     NoStdSource,
     /// The load starts no proc-macro server.
@@ -212,6 +214,7 @@ impl Fault {
         {
             "abort" => Some(Self::Abort),
             "hang" => Some(Self::Hang),
+            "grow" => Some(Self::Grow),
             "no-std-source" => Some(Self::NoStdSource),
             "no-proc-macro-server" => Some(Self::NoProcMacroServer),
             _ => None,
@@ -618,7 +621,8 @@ pub fn run_worker_command(args: &WorkerArgs) -> u8 {
 fn worker(args: &WorkerArgs) -> Result<(), String> {
     match Fault::from_env() {
         Some(Fault::Abort) => return Err("the test fault stopped the worker".to_owned()),
-        Some(Fault::Hang) => hang(),
+        Some(Fault::Hang) => hang(0),
+        Some(Fault::Grow) => hang(256 * 1024 * 1024),
         _ => {}
     }
     let text = fs::read_to_string(&args.input).map_err(|err| format!("read the request: {err}"))?;
@@ -633,14 +637,16 @@ fn worker(_args: &WorkerArgs) -> Result<(), String> {
     Err("this build has no `precise` feature".to_owned())
 }
 
-/// Writes the process id for the test, and then waits forever.
+/// Writes the process id before the allocation so the test can check cleanup.
 #[cfg(feature = "precise")]
-fn hang() -> ! {
+fn hang(bytes: usize) -> ! {
     if let Some(path) = std::env::var_os("CARGO_FALLOW_PRECISE_TEST_PID_FILE") {
         // The test reads the file. A failed write makes the test fail.
         let _ = fs::write(path, std::process::id().to_string());
     }
+    let buffer = vec![1_u8; bytes];
     loop {
+        std::hint::black_box(&buffer);
         std::thread::sleep(Duration::from_secs(60));
     }
 }
@@ -858,7 +864,18 @@ mod tests {
             (summary.reported, summary.kept_large_file, summary.left),
             (1, 1, 1)
         );
-        let killed = summarize(&candidates, &events[..3], &Exit::TimedOut, Path::new("."));
-        assert_eq!(killed.status, "time_limit");
+        let timed_out = summarize(&candidates, &events[..3], &Exit::TimedOut, Path::new("."));
+        assert_eq!(timed_out.status, "time_limit");
+
+        let exit = Exit::Killed(guard::KillReason::MemoryLimit {
+            footprint_kib: 65_537,
+            limit_kib: 65_536,
+        });
+        let killed = summarize(&candidates, &events[..3], &exit, Path::new("."));
+        assert_eq!(killed.status, "memory_limit");
+        assert_eq!(
+            (killed.reported, killed.kept_large_file, killed.left),
+            (1, 1, 1)
+        );
     }
 }

@@ -202,7 +202,7 @@ pub fn c(y: u8) -> bool { y == 3 }
 
 pub fn uninit(y: bool) -> u8 {
     let x;
-    if y && { x = 1; true } {
+    if y && { x = 1; x == 1 } {
         x
     } else {
         0
@@ -215,9 +215,18 @@ pub fn e(y: u8) -> bool { y == 5 }
     let stage = stage(&[("src/lib.rs", lib)]);
     let report = &stage.report;
     assert_eq!(report["status"], "compiled", "{report}");
-    // `==` five times, the `&&`, and the negated `if`.
-    assert_eq!(number(report, "candidates"), 7);
-    assert_eq!(number(report, "kept"), 5, "{report}");
+    // The compiler still reads the inner comparison without the two outer switches.
+    assert_eq!(number(report, "candidates"), 8);
+    assert_eq!(number(report, "kept"), 6, "{report}");
+    assert_eq!(number(report, "kept_compile_checked"), 6, "{report}");
+    assert_eq!(report["probe_verified"], true, "{report}");
+    let inner = stage.full["mutants"]
+        .as_array()
+        .expect("mutants")
+        .iter()
+        .find(|row| row["original"] == "x == 1")
+        .expect("the nested comparison");
+    assert_eq!(inner["status"], "pending", "{inner}");
     let removed = report["removed"].as_array().expect("removed");
     assert_eq!(removed.len(), 2);
     assert!(

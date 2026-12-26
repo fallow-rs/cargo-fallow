@@ -1,4 +1,4 @@
-//! The build of the schema: the removal loop and the probe of the kept mutants.
+//! The probe and the removal loop for the schema build.
 
 use std::collections::BTreeSet;
 use std::io;
@@ -11,7 +11,7 @@ use crate::mutation::removal::{
 };
 use crate::mutation::report::{RemovedMutant, SchemaInfo, SchemaStatus};
 use crate::mutation::schema::Mode;
-use crate::mutation::schema_build::SchemaWriter;
+use crate::mutation::schema_build::{Probed, SchemaWriter};
 use crate::mutation::target_cache::BuildKind;
 use crate::mutation::testrun::TestTree;
 
@@ -49,6 +49,8 @@ impl Engine<'_> {
         let mut writer = SchemaWriter::new(self.files, &self.dirs.schema);
         let tree = self.tree(package, &self.dirs.target);
         let start = site_mutants(self.files).collect();
+        // Probe first so Cargo can reuse the last successful build for the baseline.
+        let mut probed = self.probe_schema(package, &mut writer, &start)?;
         let (result, bytes) = self.removal_loop(&mut writer, tree, start, "round")?;
         info.schema_bytes = bytes;
         info.round_log.clone_from(&result.log);
@@ -77,12 +79,15 @@ impl Engine<'_> {
         };
         info.status = SchemaStatus::Compiled;
         info.rounds = i64::from(rounds);
-        let probed = self.probe(package, "probe", &result.kept, |left| {
-            writer
-                .write(&render_all(self.files, left, Mode::Probe))
-                .map(|_| ())
-        })?;
-        writer.write(&render_all(self.files, &result.kept, Mode::Schema))?;
+        // The last probe pass checks unread sites without the switches it already found.
+        // If a removed switch was still present, it could hide a nested site.
+        for removal in &result.removed {
+            if !probed.verified || !probed.read.remove(&removal.id) {
+                probed = self.probe_schema(package, &mut writer, &result.kept)?;
+                writer.write(&render_all(self.files, &result.kept, Mode::Schema))?;
+                break;
+            }
+        }
         info.kept_compile_checked = probed.read.len();
         info.probe_verified = probed.verified;
         Ok(SchemaStage {
@@ -93,6 +98,19 @@ impl Engine<'_> {
             read: probed.read,
             removed,
             never_compiled: false,
+        })
+    }
+
+    fn probe_schema(
+        &self,
+        package: &Path,
+        writer: &mut SchemaWriter<'_>,
+        ids: &BTreeSet<u64>,
+    ) -> io::Result<Probed> {
+        self.probe(package, "probe", ids, |left| {
+            writer
+                .write(&render_all(self.files, left, Mode::Probe))
+                .map(|_| ())
         })
     }
 

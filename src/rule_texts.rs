@@ -228,6 +228,30 @@ const TEXTS: &[Text] = &[
         fix: "Move the code to one function, or put `// fallow-ignore-next-line code-duplication` above a copy. To gate only the percentage, set the rule to `off` and keep `threshold`.",
     },
     Text {
+        rule: "test-empty-body",
+        meaning: "Preview rule. A test function has an empty body with zero statements and no tail expression.",
+        example: "`#[test] fn parses() {}` passes without testing any behavior.",
+        fix: "Add test logic and assertions, or remove the empty test.",
+    },
+    Text {
+        rule: "test-no-assertions",
+        meaning: "Preview rule. A non-empty test function performs no observable assertion, unwrap, fallible return check, or `#[should_panic]` check.",
+        example: "`#[test] fn runs() { compute(1); }` executes code without checking the result.",
+        fix: "Assert the expected outcome, return a `Result`, or call a helper that asserts.",
+    },
+    Text {
+        rule: "test-discarded-result",
+        meaning: "Preview rule. A statement inside a test function discards a call, method, macro, or block result with `let _ = ...` or `_ = ...`.",
+        example: "`let _ = parse(input);` inside a test hides an error or return value.",
+        fix: "Assert the returned value or error instead of discarding it.",
+    },
+    Text {
+        rule: "test-no-production-reach",
+        meaning: "Preview rule. A test function statically reaches zero production items of the workspace in the module graph.",
+        example: "A test that only exercises local helper structs or standard library types.",
+        fix: "Call workspace production code from the test, or remove the obsolete test.",
+    },
+    Text {
         rule: "stale-suppression",
         meaning: "A suppression comment with a kind of a check that ran hides no finding.",
         example: "`// fallow-ignore-next-line visibility` above a private function.",

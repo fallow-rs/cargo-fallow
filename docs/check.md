@@ -52,6 +52,7 @@ separate commands.
 | `--save-snapshot [PATH]` | Save a health snapshot. See [Snapshots and trend](#snapshots-and-trend). |
 | `--trend`, `--trend-from <PATH>` | Add `health_trend`: the change against a snapshot. |
 | `--coverage <LCOV>`, `--coverage-root <PATH>` | Give each function a CRAP score from an LCOV file. Needs the complexity check. See [CRAP score](structure.md#crap-score). |
+| `--preview` | Enable opt-in preview rules (such as `test-integrity`) at `warn` severity unless overridden in `[workspace.metadata.fallow.rules]`. See [Test integrity (preview)](test-integrity.md). |
 
 The `deps` check resolves the dependencies with `cargo metadata`, so Cargo can
 use the network. The run does not change `Cargo.lock`. For a run without

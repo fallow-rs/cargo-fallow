@@ -102,14 +102,14 @@ allow = [
 [[workspace.metadata.fallow.boundaries.modules]]
 rule = "layer-l4"
 package = "cargo-fallow"
-from = ["crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace"]
+from = ["crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace", "crate::test_integrity"]
 deny = ["crate"]
 allow = [
     "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format", "crate::console",
     "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
     "crate::source_set", "crate::graph",
     "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section", "crate::rule_texts",
-    "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace",
+    "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace", "crate::test_integrity",
     # `visibility::precise` runs its worker under the memory guard and process
     # runner of `mutation`, which stays in `mutation` because `guard.rs` reads
     # `mutation::target_cache::LOCK_FILE`.
@@ -129,7 +129,7 @@ allow = [
     "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
     "crate::source_set", "crate::graph",
     "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section", "crate::rule_texts",
-    "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace",
+    "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace", "crate::test_integrity",
     "crate::runner", "crate::part",
     "crate::mutation", "crate::affected",
 ]
@@ -144,7 +144,7 @@ allow = [
     "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
     "crate::source_set", "crate::graph",
     "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section", "crate::rule_texts",
-    "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace",
+    "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace", "crate::test_integrity",
     "crate::runner", "crate::part",
     "crate::render",
     "crate::mutation", "crate::affected",
@@ -160,7 +160,7 @@ allow = [
     "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
     "crate::source_set", "crate::graph",
     "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section", "crate::rule_texts",
-    "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace",
+    "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace", "crate::test_integrity",
     "crate::runner", "crate::part",
     "crate::render",
     "crate::check", "crate::fix", "crate::init", "crate::hooks", "crate::agent", "crate::doctor",

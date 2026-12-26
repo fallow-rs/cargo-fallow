@@ -48,6 +48,11 @@ pub enum Detail {
         /// The mutants that did not run.
         pending: usize,
     },
+    /// The extra facts of `test-integrity`.
+    TestIntegrity {
+        /// The test-integrity rule names that were active in the run.
+        active_rules: Vec<&'static str>,
+    },
 }
 
 /// The facts of a check that code outside the check reads.

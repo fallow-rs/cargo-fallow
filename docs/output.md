@@ -99,8 +99,9 @@ or a `stale-suppression` finding uses its line. The JavaScript CLI uses the same
 The gates of `check` are the gates of the checks that ran: `parse-error`,
 `error-severity-findings` (deps), `unused-files` (files),
 `visibility-findings`, `boundary-violations`, `file-growth` (size),
-`health-findings` (complexity), `duplication-findings` and
-`duplication-threshold` (dupes). The gates `parse-error`,
+`health-findings` (complexity), `duplication-findings`,
+`duplication-threshold` (dupes) and `test-integrity-findings` (preview
+`test-integrity`). The gates `parse-error`,
 `error-severity-findings`, `health-findings`, `duplication-findings`,
 `duplication-threshold` and `stale-baseline` have the same name as a gate of
 the JavaScript CLI. The gates `unused-files`, `visibility-findings`,

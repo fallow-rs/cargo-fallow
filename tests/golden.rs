@@ -286,5 +286,6 @@ fn the_format_list_is_the_list_of_the_cli() {
 fn the_command_list_is_the_check_list_of_the_cli() {
     let mut expected = vec!["parse".to_owned()];
     expected.extend(COMMANDS[1..].iter().map(|&name| name.to_owned()));
+    expected.push("test-integrity".to_owned());
     assert_eq!(possible_values("--only"), expected);
 }

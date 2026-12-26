@@ -39,6 +39,9 @@ pub fn human_body(part: &Part) -> String {
             crate::structure::boundaries::human_body(report),
             &part.policy,
         ),
+        Body::TestIntegrity(report) => {
+            with_stale(crate::test_integrity::human_body(report), &part.policy)
+        }
     }
 }
 
@@ -103,6 +106,7 @@ pub fn log(part: &Part, levels: &Rules) -> Log {
             part,
             levels,
         ),
+        Body::TestIntegrity(_) => of_findings(&crate::test_integrity::sarif_rules(), part, levels),
     }
 }
 

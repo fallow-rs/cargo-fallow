@@ -91,6 +91,8 @@ See "Module layers" in `CONTRIBUTING.md` for the nine-layer import order and its
   `src/schema.rs` the JSON Schema of each JSON document.
 - `src/hotspots/` holds the file scores, the hotspots, the snapshots and the
   trend of `check`. `src/trace.rs` holds the shared parts of `--trace`.
+- `src/test_integrity/` holds the preview `test-integrity` rules on the syntax
+  trees and the workspace module graph.
 
 Internal parts are modules, not crates. Shared wire types come from
 `fallow-report-protocol`. Do not define a second copy of them here.

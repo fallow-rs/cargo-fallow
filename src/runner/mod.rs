@@ -42,6 +42,7 @@ use crate::structure::config::{self, SourceScope};
 use crate::structure::report::Report as StructureReport;
 use crate::structure::source::{self, Heavy, Loaded, Needs, SourceFacts};
 use crate::structure::{boundaries, complexity, crap, dupes, size};
+use crate::test_integrity::{self, FileTests};
 use crate::visibility::config::VisibilityOptions;
 use crate::workspace::{self, Workspace};
 use crate::{deps, visibility};
@@ -70,11 +71,13 @@ pub enum CheckName {
     Complexity,
     /// Duplicated code, the same as `cargo fallow dupes`.
     Dupes,
+    /// Preview test-integrity checks on the workspace syntax trees and module graph.
+    TestIntegrity,
 }
 
 impl CheckName {
     /// Each check, in run and report order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Parse,
         Self::Deps,
         Self::Files,
@@ -83,6 +86,7 @@ impl CheckName {
         Self::Size,
         Self::Complexity,
         Self::Dupes,
+        Self::TestIntegrity,
     ];
 
     /// The name in the report.
@@ -96,6 +100,7 @@ impl CheckName {
             Self::Size => "size",
             Self::Complexity => "complexity",
             Self::Dupes => "dupes",
+            Self::TestIntegrity => "test-integrity",
         }
     }
 
@@ -113,6 +118,7 @@ impl CheckName {
                 RustGateName::DuplicationFindings,
                 RustGateName::DuplicationThreshold,
             ],
+            Self::TestIntegrity => &[RustGateName::TestIntegrityFindings],
         }
     }
 }
@@ -234,6 +240,10 @@ fn read_coverage(spec: &RunSpec, workspace: &Workspace) -> Result<Option<crap::L
 /// The checked report of `files`.
 type FilesChecked = Checked<StructureReport<files::Summary, files::Finding>>;
 
+/// The checked report of `test-integrity`.
+type TestIntegrityChecked =
+    Checked<StructureReport<test_integrity::Summary, test_integrity::Finding>>;
+
 /// What the graph thread gives back.
 #[derive(Default)]
 struct GraphPart {
@@ -241,6 +251,7 @@ struct GraphPart {
     dead_counts: Option<crate::hotspots::DeadCounts>,
     deps: Option<Checked<deps::report::DepsReport>>,
     visibility: Option<Checked<visibility::report::VisibilityReport>>,
+    test_integrity: Option<TestIntegrityChecked>,
     public_items: Option<usize>,
     dead_public: Option<usize>,
     unused_deps: Option<usize>,
@@ -390,12 +401,19 @@ pub struct SourceNeeds {
     pub source: Option<Needs>,
     /// A boundary source rule with `scope = "production"` runs.
     pub code: bool,
+    /// Preview `test-integrity` rules run.
+    pub test_integrity: bool,
 }
 
 impl SourceNeeds {
     /// True when no check of the run reads the source set.
     pub const fn is_empty(self) -> bool {
-        !self.parse && !self.graph && !self.scan && self.source.is_none() && !self.code
+        !self.parse
+            && !self.graph
+            && !self.scan
+            && self.source.is_none()
+            && !self.code
+            && !self.test_integrity
     }
 }
 
@@ -468,6 +486,8 @@ pub struct FileData {
     pub heavy: Mutex<Option<Heavy>>,
     /// The text and the test ranges for the source rules.
     pub code: Option<Arc<Code>>,
+    /// The extracted test-integrity facts of the file, when `test_integrity` is needed.
+    pub test_integrity: Option<Arc<FileTests>>,
 }
 
 /// Builds a source set for `root` with one shared parse loader for `needs`.
@@ -489,7 +509,8 @@ fn load_file_data(
     let generated =
         crate::source_set::is_generated(text) || crate::source_set::has_generated_marker(text);
     let skip_scan = needs.scan && files::skips_the_parse(text, generated);
-    let other_need = needs.parse || needs.graph || needs.source.is_some() || needs.code;
+    let other_need =
+        needs.parse || needs.graph || needs.source.is_some() || needs.code || needs.test_integrity;
     if skip_scan && !other_need {
         return Ok(skipped_file_data(
             ParseOutcome::Parsed,
@@ -520,6 +541,8 @@ fn load_file_data(
         let code = needs
             .code
             .then(|| Arc::new(boundaries::sources::code_of(file, normalized)));
+        let test_integrity = (needs.test_integrity && !generated)
+            .then(|| Arc::new(test_integrity::extract_file(file, normalized)));
         FileData {
             outcome: ParseOutcome::Parsed,
             skipped_parse: false,
@@ -530,6 +553,7 @@ fn load_file_data(
             source,
             heavy: Mutex::new(heavy),
             code,
+            test_integrity,
         }
     });
     match parsed {
@@ -555,6 +579,7 @@ fn skipped_file_data(
         source: None,
         heavy: Mutex::new(None),
         code: None,
+        test_integrity: None,
     }
 }
 
@@ -617,14 +642,26 @@ fn source_needs(
     } else {
         None
     };
+    let test_integrity = is_test_integrity_active(spec, scope);
     let needs = SourceNeeds {
         parse: runs(CheckName::Parse),
-        graph: runs(CheckName::Deps) || runs(CheckName::Visibility) || boundary_graph,
+        graph: runs(CheckName::Deps)
+            || runs(CheckName::Visibility)
+            || boundary_graph
+            || test_integrity,
         scan: runs(CheckName::Files),
         source: source_need,
         code,
+        test_integrity,
     };
     (needs, needs_walk)
+}
+
+/// True when `test-integrity` is selected and opted in via `--preview` or
+/// `[workspace.metadata.fallow.rules]`.
+fn is_test_integrity_active(spec: &RunSpec, scope: &Scope) -> bool {
+    spec.checks.contains(&CheckName::TestIntegrity)
+        && (spec.preview || test_integrity::has_enabled_rules(scope.rules()))
 }
 
 /// The values of a run that each check reads. It owns them, so the threads
@@ -653,6 +690,12 @@ impl ResolvedRun<'_> {
     /// True when the check is part of the run.
     pub fn runs(&self, check: CheckName) -> bool {
         self.spec.checks.contains(&check)
+    }
+
+    /// True when `test-integrity` is selected and opted in via `--preview` or
+    /// `[workspace.metadata.fallow.rules]`.
+    fn test_integrity_active(&self) -> bool {
+        is_test_integrity_active(self.spec, &self.scope)
     }
 
     /// True when a flag enforces the gate and the run does not save a baseline.
@@ -879,7 +922,8 @@ struct Results {
 
 /// Runs the checks on one thread for each group.
 fn run_threads(run: &ResolvedRun<'_>) -> Result<Results, CliError> {
-    let needs_graph = run.runs(CheckName::Deps) || run.runs(CheckName::Visibility);
+    let needs_graph =
+        run.runs(CheckName::Deps) || run.runs(CheckName::Visibility) || run.test_integrity_active();
     let drift_members = drift_members(run)?;
     let share_graph =
         needs_graph && run.runs(CheckName::Boundaries) && shares_graph(&run.workspace);
@@ -951,6 +995,7 @@ fn join_parts(
         (CheckName::Size, source.size.map(part)),
         (CheckName::Complexity, source.complexity.map(part)),
         (CheckName::Dupes, source.dupes.map(part)),
+        (CheckName::TestIntegrity, graph.test_integrity.map(part)),
     ];
     parts.extend(
         checked
@@ -1115,6 +1160,29 @@ fn graph_sections(
                 .count()
         });
         part.deps = Some(deps::section(report));
+    }
+    if run.test_integrity_active() {
+        let module_graph = session.graph();
+        let enforced = run.enforces(RustGateName::TestIntegrityFindings);
+        let loaded_tests: rustc_hash::FxHashMap<String, Arc<FileTests>> = module_graph
+            .items
+            .iter()
+            .filter(|item| !module_graph.crates[item.krate].consumer)
+            .filter_map(|item| {
+                let entry = run.files.loaded(&item.file)?;
+                let data = entry.as_ref().as_ref().ok()?;
+                let tests = data.test_integrity.as_ref().map(Arc::clone)?;
+                Some((item.file.clone(), tests))
+            })
+            .collect();
+        part.test_integrity = Some(test_integrity::section(
+            module_graph,
+            run.spec.preview,
+            enforced,
+            scope,
+            *progress,
+            &loaded_tests,
+        ));
     }
     if run.runs(CheckName::Visibility) {
         let options = &run.visibility;

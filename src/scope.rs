@@ -360,6 +360,10 @@ impl Scope {
                     ..
                 } if limit > 0.0
             ),
+            "test-integrity" => matches!(
+                &facts.detail,
+                Detail::TestIntegrity { active_rules } if active_rules.contains(&rule.as_str())
+            ),
             _ => true,
         }
     }

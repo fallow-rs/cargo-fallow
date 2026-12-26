@@ -84,6 +84,11 @@ mod tests {
                 .map(|kind| kind.as_str().to_owned()),
         );
         names.extend(
+            crate::test_integrity::Rule::ALL
+                .iter()
+                .map(|rule| rule.as_str().to_owned()),
+        );
+        names.extend(
             [
                 crate::files::RULE,
                 crate::report::RustGateName::ParseError.as_str(),
@@ -131,10 +136,12 @@ mod tests {
         kind: crate::visibility::FindingKind,
         size: crate::structure::size::Kind,
         boundary: crate::structure::boundaries::Kind,
+        test_integrity: crate::test_integrity::Rule,
     ) -> usize {
         use crate::deps::report::Rule as D;
         use crate::structure::boundaries::Kind as B;
         use crate::structure::size::Kind as S;
+        use crate::test_integrity::Rule as T;
         use crate::visibility::FindingKind as V;
         let deps = match deps {
             D::UnusedDependency
@@ -163,7 +170,12 @@ mod tests {
             | B::CfgPath
             | B::AllowEntry => B::ALL.len(),
         };
-        deps + kind + size + boundary
+        let test_integrity = match test_integrity {
+            T::EmptyBody | T::NoAssertions | T::DiscardedResult | T::NoProductionReach => {
+                T::ALL.len()
+            }
+        };
+        deps + kind + size + boundary + test_integrity
     }
 
     #[test]
@@ -214,6 +226,12 @@ mod tests {
             let row = find(crate::structure::size::rule(kind)).expect("size rule");
             assert_eq!(row.check, "size", "{}", row.id);
             assert!(row.suppress_kind, "{}", row.id);
+        }
+        for rule in crate::test_integrity::Rule::ALL {
+            let row = find(rule.as_str()).expect("test-integrity rule");
+            assert_eq!(row.check, "test-integrity", "{}", row.id);
+            assert!(row.suppress_kind, "{}", row.id);
+            assert!(row.preview, "{}", row.id);
         }
         let fixed: Vec<&str> = RULES
             .iter()

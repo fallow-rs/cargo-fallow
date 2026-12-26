@@ -20,6 +20,7 @@ use crate::structure::complexity;
 use crate::structure::dupes;
 use crate::structure::report::Report;
 use crate::structure::size;
+use crate::test_integrity;
 use crate::visibility::report::VisibilityReport;
 
 /// The typed report body of one check part.
@@ -45,6 +46,8 @@ pub enum Body {
     Dupes(Box<Report<dupes::Summary, dupes::CloneGroup>>),
     /// The report of `boundaries`.
     Boundaries(Report<boundaries::Summary, boundaries::Finding>),
+    /// The report of `test-integrity`.
+    TestIntegrity(Report<test_integrity::Summary, test_integrity::Finding>),
 }
 
 impl From<DepsReport> for Body {
@@ -101,6 +104,12 @@ impl From<Report<boundaries::Summary, boundaries::Finding>> for Body {
     }
 }
 
+impl From<Report<test_integrity::Summary, test_integrity::Finding>> for Body {
+    fn from(report: Report<test_integrity::Summary, test_integrity::Finding>) -> Self {
+        Self::TestIntegrity(report)
+    }
+}
+
 /// One check part with its shared section and per-check policy.
 #[derive(Debug, Clone)]
 pub struct Part {
@@ -136,6 +145,7 @@ impl Part {
             Body::Complexity(report) => to_value(report)?,
             Body::Dupes(report) => to_value(report.as_ref())?,
             Body::Boundaries(report) => to_value(report)?,
+            Body::TestIntegrity(report) => to_value(report)?,
         };
         if let Some(meta) = meta {
             insert(&mut value, "_meta", meta.clone());

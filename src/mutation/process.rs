@@ -474,17 +474,21 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn run(script: &str, limit: Duration) -> (Exit, String) {
         let Ok(dir) = tempfile::tempdir() else {
             panic!("a temporary directory");
         };
         let (out, err) = (dir.path().join("out"), dir.path().join("err"));
-        let mut command = new_command("sh");
-        command.args(["-c", script]);
+        let mut command = new_command(if cfg!(windows) { "cmd.exe" } else { "sh" });
+        if cfg!(windows) {
+            command.args(["/d", "/s", "/c", script]);
+        } else {
+            command.args(["-c", script]);
+        }
         let guard = Guard::disabled();
         let Ok(exit) = run_to_files(command, &out, &err, limit, &guard, Scope::Build) else {
-            panic!("sh must start");
+            panic!("the shell must start");
         };
         (exit, std::fs::read_to_string(out).unwrap_or_default())
     }
@@ -530,12 +534,17 @@ mod tests {
             .is_ok_and(|output| !output.stdout.is_empty())
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn exit_code_and_output_are_returned() {
-        let (exit, out) = run("echo hello; exit 3", Duration::from_secs(60));
+        let (script, expected) = if cfg!(windows) {
+            ("echo hello&exit /b 3", "hello\r\n")
+        } else {
+            ("echo hello; exit 3", "hello\n")
+        };
+        let (exit, out) = run(script, Duration::from_secs(60));
         assert_eq!(exit, Exit::Code(Some(3)));
-        assert_eq!(out, "hello\n");
+        assert_eq!(out, expected);
     }
 
     #[cfg(unix)]

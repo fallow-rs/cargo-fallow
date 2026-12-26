@@ -71,6 +71,8 @@ fn repo() -> tempfile::TempDir {
     );
     write(root, "helper/src/lib.rs", "");
     git(root, &["init", "-q"]);
+    // The fixture must track the hook files even if the user ignores their folder.
+    git(root, &["config", "core.excludesFile", "/dev/null"]);
     git(root, &["add", "-A"]);
     git(root, &["commit", "-q", "-m", "init"]);
     dir

@@ -1,5 +1,4 @@
 //! Black-box tests of `tests select` on a git repository with a written map.
-#![cfg(unix)]
 #![expect(
     clippy::expect_used,
     reason = "a test fails loudly when its setup does not work"
@@ -421,6 +420,18 @@ fn print_filter_short_circuits_on_workspace_wide_trigger() {
     assert_eq!(String::from_utf8_lossy(&filter.stdout).trim(), "all()");
 }
 
+/// Cargo can spell the workspace path differently from `fs::canonicalize` on Windows.
+fn maps_dir(root: &Path) -> std::path::PathBuf {
+    let workspace = cargo_metadata::MetadataCommand::new()
+        .current_dir(root)
+        .no_deps()
+        .exec()
+        .expect("read the workspace root")
+        .workspace_root;
+    let key = xxhash_rust::xxh3::xxh3_64(workspace.as_str().as_bytes());
+    root.join("target/fallow/tests").join(format!("{key:016x}"))
+}
+
 #[test]
 fn cached_map_lookup_picks_closest_ancestor_on_merge_history() {
     let (dir, base) = repo();
@@ -448,12 +459,7 @@ fn cached_map_lookup_picks_closest_ancestor_on_merge_history() {
     git(root, &["merge", "-q", "--no-ff", "feature", "-m", "merge"]);
 
     // Seed cached maps in the exact folder `tests select` scans.
-    let key = {
-        let canonical = fs::canonicalize(root).expect("canonical root");
-        // Match Dirs::new using `cargo metadata` target dir under `<root>/target`.
-        xxhash_rust::xxh3::xxh3_64(canonical.to_string_lossy().as_bytes())
-    };
-    let maps_dir = root.join("target/fallow/tests").join(format!("{key:016x}"));
+    let maps_dir = maps_dir(root);
     for commit in [&base, &main_tip, &feature_tip] {
         let mut map: Value = serde_json::from_str(&base_map).expect("parse map");
         map["commit"] = json!(commit);
@@ -479,9 +485,7 @@ fn unborn_head_with_cached_map_reports_no_test_map() {
     let (dir, base) = repo();
     let root = dir.path();
     let base_map = fs::read_to_string(root.join("map.json")).expect("read base map");
-    let canonical = fs::canonicalize(root).expect("canonical root");
-    let key = xxhash_rust::xxh3::xxh3_64(canonical.to_string_lossy().as_bytes());
-    let maps_dir = root.join("target/fallow/tests").join(format!("{key:016x}"));
+    let maps_dir = maps_dir(root);
     fs::create_dir_all(&maps_dir).expect("create maps dir");
     fs::write(maps_dir.join(format!("map-{base}.json")), base_map).expect("write cached map");
 

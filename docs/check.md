@@ -146,7 +146,8 @@ term. The Rust formula leaves it out.
 
 `hotspots` ranks the files that are complex and change often, the riskiest
 first. The run reads `git log --numstat` for the `--since` window, without
-merge commits. A commit of 90 days ago counts half, so `weighted_commits`
+merge commits. For a date, `--since` requires a valid calendar date in
+`YYYY-MM-DD` format. A commit of 90 days ago counts half, so `weighted_commits`
 favors recent work. A file needs `--min-commits` commits and some complexity:
 a file with no function is not a hotspot. The score is the weighted commits
 times the complexity density, each divided by the largest value of the ranked

@@ -55,7 +55,7 @@ pub fn git_since(value: &str) -> Result<String, CliError> {
         )
         .with_help("Give a number with `d`, `w`, `m` or `y`, for example `6m` or `90d`, or a date such as `2025-06-01`.")
     };
-    if is_iso_date(value) {
+    if iso_date(value).is_some() {
         return Ok(value.to_owned());
     }
     let unit = value.chars().last().ok_or_else(invalid)?;
@@ -75,13 +75,27 @@ pub fn git_since(value: &str) -> Result<String, CliError> {
     Ok(format!("{count}.{name}.ago"))
 }
 
-fn is_iso_date(value: &str) -> bool {
+fn iso_date(value: &str) -> Option<(i64, i64, i64)> {
     let bytes = value.as_bytes();
-    bytes.len() == 10
-        && bytes.iter().enumerate().all(|(index, byte)| match index {
+    if bytes.len() != 10
+        || !bytes.iter().enumerate().all(|(index, byte)| match index {
             4 | 7 => *byte == b'-',
             _ => byte.is_ascii_digit(),
         })
+    {
+        return None;
+    }
+    let year = value[..4].parse::<i64>().ok()?;
+    let month = value[5..7].parse().ok()?;
+    let day = value[8..].parse().ok()?;
+    let last = match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => return None,
+    };
+    (1..=last).contains(&day).then_some((year, month, day))
 }
 
 /// Reads the churn of the Rust files under `root` since `since`, a git date.
@@ -238,10 +252,7 @@ fn parse_u32_ascii(bytes: &[u8]) -> Option<u32> {
 /// epoch, or `None` for a value that is not valid. A month counts 30 days and
 /// a year 365 days, the same as git.
 pub fn window_start(value: &str, now: u64) -> Option<u64> {
-    if is_iso_date(value) {
-        let year: i64 = value[..4].parse().ok()?;
-        let month: i64 = value[5..7].parse().ok()?;
-        let day: i64 = value[8..].parse().ok()?;
+    if let Some((year, month, day)) = iso_date(value) {
         let seconds = days_from_civil(year, month, day).checked_mul(86_400)?;
         return u64::try_from(seconds).ok();
     }
@@ -299,6 +310,23 @@ mod tests {
         assert_eq!(git_since("2w").ok().as_deref(), Some("2.weeks.ago"));
         assert_eq!(git_since("1y").ok().as_deref(), Some("1.years.ago"));
         assert_eq!(git_since("2025-06-01").ok().as_deref(), Some("2025-06-01"));
+        for date in ["2000-02-29", "2024-02-29", "2025-04-30", "2025-12-31"] {
+            assert_eq!(git_since(date).ok().as_deref(), Some(date));
+            assert!(window_start(date, 0).is_some());
+        }
+        for date in [
+            "2025-00-01",
+            "2025-13-01",
+            "2025-02-30",
+            "2025-99-99",
+            "2025-01-00",
+            "2025-04-31",
+            "2025-02-29",
+            "2100-02-29",
+        ] {
+            assert!(git_since(date).is_err(), "{date}");
+            assert_eq!(window_start(date, 0), None, "{date}");
+        }
         for bad in ["", "m", "0d", "6x", "-1d", "2025-6-1", "6 m"] {
             assert!(git_since(bad).is_err(), "{bad}");
         }

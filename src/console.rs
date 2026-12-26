@@ -42,31 +42,26 @@ pub fn printable(text: &str) -> String {
 
 /// The text with each of its lines through [`printable`]. Use this function
 /// for a text that has more than one line by design, such as the output of a
-/// compiler. A line that starts with `::` goes on the line before it, because
-/// GitHub reads such a line as a workflow command.
+/// compiler. GitHub reads a line that starts with `::` as a workflow command.
+/// Append it to the last nonblank line or separate the colons at the start.
 pub fn printable_lines(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for (index, line) in text.split('\n').enumerate() {
         let line = printable(line);
-        if index > 0 {
-            if line.trim_start().starts_with("::") {
-                let on_blank_line = out
-                    .rsplit_once('\n')
-                    .map_or(out.as_str(), |(_, tail)| tail)
-                    .trim()
-                    .is_empty();
-                if on_blank_line {
-                    let end = out
-                        .trim_end_matches(|c: char| c == '\n' || c.is_whitespace())
-                        .len();
-                    out.truncate(end);
-                }
-                if !out.is_empty() {
-                    out.push(' ');
-                }
-            } else {
-                out.push('\n');
+        if let Some(rest) = line.trim_start().strip_prefix("::") {
+            let end = out.trim_end().len();
+            if end == 0 {
+                out.clear();
+                out.push_str(": :");
+                out.push_str(rest);
+                continue;
             }
+            if out[end..].contains('\n') {
+                out.truncate(end);
+            }
+            out.push(' ');
+        } else if index > 0 {
+            out.push('\n');
         }
         out.push_str(&line);
     }
@@ -163,7 +158,13 @@ mod tests {
             printable_lines("r1\n  \n::error::from-rule"),
             "r1 ::error::from-rule"
         );
-        assert_eq!(printable_lines("\n\n::error::first"), "::error::first");
+        for text in [
+            "::error::first",
+            "\n\n::error::first",
+            " \n  \r::error::first",
+        ] {
+            assert_eq!(printable_lines(text), ": :error::first");
+        }
     }
 
     #[test]

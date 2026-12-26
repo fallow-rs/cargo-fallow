@@ -51,6 +51,9 @@ pub struct RunSpec {
     pub visibility: VisibilityOptions,
     /// The counts for the health score.
     pub health: HealthCounts,
+    /// True when preview rules (such as test-integrity) are enabled at `warn`
+    /// unless overridden in `[workspace.metadata.fallow.rules]`.
+    pub preview: bool,
 }
 
 impl RunSpec {
@@ -73,6 +76,7 @@ impl RunSpec {
             clones: CloneSearch::default(),
             visibility: VisibilityOptions::table_only(),
             health: HealthCounts::Off,
+            preview: false,
         }
     }
 

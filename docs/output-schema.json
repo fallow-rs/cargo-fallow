@@ -842,6 +842,11 @@
           "type": "string",
           "const": "dupes",
           "description": "Duplicated code, the same as `cargo fallow dupes`."
+        },
+        {
+          "type": "string",
+          "const": "test-integrity",
+          "description": "Preview test-integrity checks on the workspace syntax trees and module graph."
         }
       ],
       "description": "One check of the run."
@@ -968,6 +973,7 @@
               "parse-error",
               "stale-baseline",
               "surviving-mutants",
+              "test-integrity-findings",
               "unused-files",
               "visibility-findings"
             ]
@@ -1108,6 +1114,17 @@
             }
           ],
           "description": "The report of `cargo fallow dupes`."
+        },
+        "test-integrity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Report_of_TestIntegritySummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The report of the preview `test-integrity` check."
         }
       },
       "description": "The schema of the `sections` member: the report of each check that ran.\nThe report writes the map, so the type only describes it."
@@ -1711,6 +1728,7 @@
               "parse-error",
               "stale-baseline",
               "surviving-mutants",
+              "test-integrity-findings",
               "unused-files",
               "visibility-findings"
             ]
@@ -4625,6 +4643,7 @@
               "parse-error",
               "stale-baseline",
               "surviving-mutants",
+              "test-integrity-findings",
               "unused-files",
               "visibility-findings"
             ]
@@ -5271,6 +5290,7 @@
               "parse-error",
               "stale-baseline",
               "surviving-mutants",
+              "test-integrity-findings",
               "unused-files",
               "visibility-findings"
             ]
@@ -5352,6 +5372,7 @@
               "parse-error",
               "stale-baseline",
               "surviving-mutants",
+              "test-integrity-findings",
               "unused-files",
               "visibility-findings"
             ]
@@ -5433,6 +5454,7 @@
               "parse-error",
               "stale-baseline",
               "surviving-mutants",
+              "test-integrity-findings",
               "unused-files",
               "visibility-findings"
             ]
@@ -5514,6 +5536,7 @@
               "parse-error",
               "stale-baseline",
               "surviving-mutants",
+              "test-integrity-findings",
               "unused-files",
               "visibility-findings"
             ]
@@ -5595,6 +5618,7 @@
               "parse-error",
               "stale-baseline",
               "surviving-mutants",
+              "test-integrity-findings",
               "unused-files",
               "visibility-findings"
             ]
@@ -5676,6 +5700,89 @@
               "parse-error",
               "stale-baseline",
               "surviving-mutants",
+              "test-integrity-findings",
+              "unused-files",
+              "visibility-findings"
+            ]
+          }
+        }
+      },
+      "required": [
+        "protocol_version",
+        "schema_version",
+        "version",
+        "kind",
+        "language",
+        "summary",
+        "total_issues",
+        "findings",
+        "gate_outcomes"
+      ],
+      "description": "The report of one structure check. The field order is the wire order."
+    },
+    "Report_of_TestIntegritySummary": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the report shape."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "The name of the subcommand."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "summary": {
+          "$ref": "#/$defs/TestIntegritySummary",
+          "description": "The counts and the settings of the run."
+        },
+        "total_issues": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of findings."
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TestIntegrityFinding"
+          },
+          "description": "The findings, in a fixed order."
+        },
+        "gate_outcomes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/GateOutcome"
+          },
+          "description": "The gate outcomes, keyed by gate name.",
+          "propertyNames": {
+            "enum": [
+              "api-removals",
+              "boundary-violations",
+              "duplication-findings",
+              "duplication-threshold",
+              "error-severity-findings",
+              "file-growth",
+              "health-findings",
+              "parse-error",
+              "stale-baseline",
+              "surviving-mutants",
+              "test-integrity-findings",
               "unused-files",
               "visibility-findings"
             ]
@@ -6636,6 +6743,99 @@
       ],
       "description": "One test, as nextest names it."
     },
+    "TestIntegrityFinding": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "The rule name (`test-empty-body`, `test-no-assertions`,\n`test-discarded-result`, or `test-no-production-reach`)."
+        },
+        "path": {
+          "type": "string",
+          "description": "The file, relative to the workspace root."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based line number."
+        },
+        "column": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based column number."
+        },
+        "test": {
+          "type": "string",
+          "description": "The qualified test function name in its file."
+        },
+        "message": {
+          "type": "string",
+          "description": "The message."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StructureAction"
+          },
+          "description": "The next steps."
+        }
+      },
+      "required": [
+        "rule",
+        "path",
+        "line",
+        "column",
+        "test",
+        "message",
+        "actions"
+      ],
+      "description": "One test-integrity finding in the section JSON report."
+    },
+    "TestIntegritySummary": {
+      "type": "object",
+      "properties": {
+        "tests": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Number of test functions analyzed."
+        },
+        "empty_body": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Number of `test-empty-body` findings."
+        },
+        "no_assertions": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Number of `test-no-assertions` findings."
+        },
+        "discarded_result": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Number of `test-discarded-result` findings."
+        },
+        "no_production_reach": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Number of `test-no-production-reach` findings."
+        }
+      },
+      "required": [
+        "tests",
+        "empty_body",
+        "no_assertions",
+        "discarded_result",
+        "no_production_reach"
+      ],
+      "description": "The summary of a `test-integrity` section."
+    },
     "TestRun": {
       "type": "object",
       "properties": {
@@ -7217,6 +7417,7 @@
               "parse-error",
               "stale-baseline",
               "surviving-mutants",
+              "test-integrity-findings",
               "unused-files",
               "visibility-findings"
             ]

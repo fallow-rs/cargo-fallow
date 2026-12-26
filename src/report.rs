@@ -51,6 +51,8 @@ pub enum RustGateName {
     StaleBaseline,
     /// Fails when a mutant survived the tests of a `mutants` run.
     SurvivingMutants,
+    /// `test-integrity`: a preview test-integrity rule with error severity found a problem.
+    TestIntegrityFindings,
     /// `files`: a `.rs` file that no target compiles.
     UnusedFiles,
     /// Fails when a `visibility` run has a finding.
@@ -59,7 +61,7 @@ pub enum RustGateName {
 
 impl RustGateName {
     /// Every gate name, in wire order.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::ApiRemovals,
         Self::BoundaryViolations,
         Self::DuplicationFindings,
@@ -70,6 +72,7 @@ impl RustGateName {
         Self::ParseError,
         Self::StaleBaseline,
         Self::SurvivingMutants,
+        Self::TestIntegrityFindings,
         Self::UnusedFiles,
         Self::VisibilityFindings,
     ];
@@ -87,6 +90,7 @@ impl RustGateName {
             Self::ParseError => "parse-error",
             Self::StaleBaseline => "stale-baseline",
             Self::SurvivingMutants => "surviving-mutants",
+            Self::TestIntegrityFindings => "test-integrity-findings",
             Self::UnusedFiles => "unused-files",
             Self::VisibilityFindings => "visibility-findings",
         }
@@ -109,6 +113,9 @@ impl RustGateName {
             Self::ParseError => "A target root file does not parse.",
             Self::StaleBaseline => "The baseline has an entry with no finding in the run.",
             Self::SurvivingMutants => "A mutant survived: each test passed with the change.",
+            Self::TestIntegrityFindings => {
+                "A test-integrity rule with error severity found a problem."
+            }
             Self::UnusedFiles => "A `.rs` file in a target folder is not part of a target.",
             Self::VisibilityFindings => "An item has a larger visibility than its uses need.",
         }

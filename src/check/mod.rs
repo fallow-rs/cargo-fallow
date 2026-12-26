@@ -65,8 +65,8 @@ impl Options {
     }
 
     /// The run of these options.
-    fn spec(&self) -> Result<RunSpec, CliError> {
-        let checks = selected_checks(self)?;
+    fn spec(&self, preview: bool) -> Result<RunSpec, CliError> {
+        let checks = selected_checks(self, preview)?;
         let mut enforced = BTreeSet::new();
         if self.fail_on_issues {
             enforced.extend(checks.iter().flat_map(|check| check.gates()).copied());
@@ -102,14 +102,15 @@ impl Options {
             } else {
                 HealthCounts::Score
             },
+            preview: preview || self.only.contains(&CheckName::TestIntegrity),
             ..RunSpec::new("check", checks)
         })
     }
 }
 
-/// Runs `check` and returns the process exit code.
-pub fn run(options: &Options) -> u8 {
-    execute(options)
+/// Runs `check` with optional preview rules and returns the process exit code.
+pub fn run_with_preview(options: &Options, preview: bool) -> u8 {
+    execute_with_options(options, true, preview)
         .and_then(|report| report.write(options.format))
         .unwrap_or_else(|err| {
             crate::render::error::emit(&err, options.format);
@@ -119,21 +120,22 @@ pub fn run(options: &Options) -> u8 {
 
 /// Runs the selected checks and joins their sections.
 pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
-    execute_with_baseline_config(options, true)
+    execute_with_options(options, true, false)
 }
 
 /// Runs the selected checks without reading a configured baseline from
 /// `[workspace.metadata.fallow]`.
 pub fn execute_without_config_baseline(options: &Options) -> Result<report::CheckReport, CliError> {
-    execute_with_baseline_config(options, false)
+    execute_with_options(options, false, false)
 }
 
 /// Runs the selected checks and joins their sections.
-fn execute_with_baseline_config(
+fn execute_with_options(
     options: &Options,
     reads_baseline: bool,
+    preview: bool,
 ) -> Result<report::CheckReport, CliError> {
-    let mut spec = options.spec()?;
+    let mut spec = options.spec(preview)?;
     spec.reads_baseline = reads_baseline;
     let run = runner::run(&spec)?;
     let root = run.workspace.root.clone().into_std_path_buf();
@@ -145,9 +147,12 @@ fn execute_with_baseline_config(
 
 /// The checks that run, or an input error when the flags leave none or when
 /// a health flag needs a check that does not run.
-fn selected_checks(options: &Options) -> Result<Vec<CheckName>, CliError> {
+fn selected_checks(options: &Options, preview: bool) -> Result<Vec<CheckName>, CliError> {
     let selected = options.selected();
-    if selected.is_empty() {
+    let only_inactive_preview = selected.as_slice() == [CheckName::TestIntegrity]
+        && !preview
+        && !options.only.contains(&CheckName::TestIntegrity);
+    if selected.is_empty() || only_inactive_preview {
         return Err(CliError::new(
             ErrorCode::InvalidArgument,
             "`--only` and `--skip` leave no check to run",

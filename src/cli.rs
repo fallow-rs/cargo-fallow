@@ -59,7 +59,12 @@ const CARGO_SUBCOMMAND: &str = "fallow";
 #[derive(Debug)]
 pub enum Parsed {
     /// Run `check` with these options.
-    Run(crate::check::Options),
+    Run {
+        /// The check options.
+        options: crate::check::Options,
+        /// True when `--preview` is active.
+        preview: bool,
+    },
     /// Run the `mutants` command with these options.
     Mutants(Box<crate::mutation::run::Options>),
     /// Run the visibility check.
@@ -667,6 +672,10 @@ struct CheckArgs {
     /// compared with HEAD.
     #[arg(long)]
     staged: bool,
+    /// Enable opt-in preview rules (such as test-integrity) at `warn` severity
+    /// unless overridden in `[workspace.metadata.fallow.rules]`.
+    #[arg(long)]
+    preview: bool,
     #[command(flatten)]
     scope: crate::scope::ScopeArgs,
     #[command(flatten)]
@@ -735,8 +744,14 @@ pub fn parse(args: &[OsString]) -> Parsed {
                 extra_sweep: sweep_only,
                 remove,
             },
-            Some(Command::Check(check)) => Parsed::Run(check.into()),
-            None => Parsed::Run(cli.check.into()),
+            Some(Command::Check(check)) => Parsed::Run {
+                preview: check.preview,
+                options: check.into(),
+            },
+            None => Parsed::Run {
+                preview: cli.check.preview,
+                options: cli.check.into(),
+            },
         },
         Err(err) => Parsed::Exit(report_usage_error(&err, args)),
     }
@@ -879,7 +894,10 @@ mod tests {
 
     #[test]
     fn check_is_the_default_command() {
-        let Parsed::Run(options) = parse(&os(&["cargo-fallow", "--format", "sarif", "--quiet"]))
+        let Parsed::Run {
+            options,
+            preview: _,
+        } = parse(&os(&["cargo-fallow", "--format", "sarif", "--quiet"]))
         else {
             panic!("the arguments are valid");
         };

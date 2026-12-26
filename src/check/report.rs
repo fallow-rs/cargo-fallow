@@ -148,6 +148,14 @@ struct Sections {
             crate::structure::dupes::CloneGroup,
         >,
     >,
+    /// The report of the preview `test-integrity` check.
+    #[schemars(rename = "test-integrity", skip_serializing_if = "Option::is_none")]
+    test_integrity: Option<
+        crate::structure::report::Report<
+            crate::test_integrity::Summary,
+            crate::test_integrity::Finding,
+        >,
+    >,
 }
 
 /// The workspace part of the report.

@@ -60,6 +60,7 @@ compile the workspace first.
 | Which public API does a change remove? | [Added, removed and changed items of each published library](docs/api.md) against a base ref | `cargo fallow api --base <REF>` |
 | Do the tests detect a code change? | [Mutation testing](docs/mutation-testing.md) with test selection from a coverage map (opt-in, runs the tests) | `cargo fallow mutants` |
 | Which tests can a change affect? | [A map from each function to the tests that run it](docs/test-selection.md), and a nextest filter for the changes since the map (opt-in, runs the tests) | `cargo fallow tests select` |
+| Which tests have empty bodies, missing assertions, discarded results, or zero production reach? | [Graph-decidable test-integrity rules](docs/test-integrity.md) (opt-in preview) | `cargo fallow check --preview` |
 
 `cargo fallow check` runs all the static checks and writes one report with a
 health score. It reads `cargo metadata` one time and parses each file one time

@@ -46,6 +46,8 @@ pub struct Rule {
     pub suppress_kind: bool,
     /// The legacy snake-case id used in finding fingerprints, when the rule had one.
     pub legacy_id: Option<&'static str>,
+    /// True for an opt-in preview rule that stays off by default.
+    pub preview: bool,
     /// The documentation address.
     pub docs: &'static str,
 }
@@ -62,6 +64,7 @@ pub const RULES: &[Rule] = &[
         fixed: true,
         suppress_kind: false,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/check.md",
     },
     Rule {
@@ -71,6 +74,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/dependencies.md",
     },
     Rule {
@@ -80,6 +84,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/dependencies.md",
     },
     Rule {
@@ -89,6 +94,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/dependencies.md",
     },
     Rule {
@@ -98,6 +104,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/dependencies.md",
     },
     Rule {
@@ -107,6 +114,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/dependencies.md",
     },
     Rule {
@@ -116,6 +124,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/dependencies.md",
     },
     Rule {
@@ -125,6 +134,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/dependencies.md",
     },
     Rule {
@@ -134,6 +144,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/dependencies.md",
     },
     Rule {
@@ -143,6 +154,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/dependencies.md",
     },
     Rule {
@@ -152,6 +164,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/dependencies.md",
     },
     Rule {
@@ -161,6 +174,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/unused-files.md",
     },
     Rule {
@@ -170,6 +184,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: Some("dead_public"),
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/visibility.md",
     },
     Rule {
@@ -179,6 +194,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: Some("unnecessary_public"),
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/visibility.md",
     },
     Rule {
@@ -188,6 +204,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: Some("unnecessary_restricted_visibility"),
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/visibility.md",
     },
     Rule {
@@ -197,6 +214,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: false,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/structure.md",
     },
     Rule {
@@ -206,6 +224,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: false,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/structure.md",
     },
     Rule {
@@ -215,6 +234,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: false,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/structure.md",
     },
     Rule {
@@ -224,6 +244,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: false,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/structure.md",
     },
     Rule {
@@ -233,6 +254,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: false,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/structure.md",
     },
     Rule {
@@ -242,6 +264,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: false,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/structure.md",
     },
     Rule {
@@ -251,6 +274,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: false,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/structure.md",
     },
     Rule {
@@ -260,6 +284,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: false,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/structure.md",
     },
     Rule {
@@ -269,6 +294,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/structure.md",
     },
     Rule {
@@ -278,6 +304,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/structure.md",
     },
     Rule {
@@ -287,6 +314,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: false,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/api.md",
     },
     Rule {
@@ -296,6 +324,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: false,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/api.md",
     },
     Rule {
@@ -305,6 +334,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: false,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/api.md",
     },
     Rule {
@@ -314,6 +344,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: false,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/structure.md",
     },
     Rule {
@@ -323,6 +354,7 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/structure.md",
     },
     Rule {
@@ -332,7 +364,48 @@ pub const RULES: &[Rule] = &[
         fixed: false,
         suppress_kind: true,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/structure.md",
+    },
+    Rule {
+        id: "test-empty-body",
+        check: "test-integrity",
+        level: DefaultLevel::Warn,
+        fixed: false,
+        suppress_kind: true,
+        legacy_id: None,
+        preview: true,
+        docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/test-integrity.md",
+    },
+    Rule {
+        id: "test-no-assertions",
+        check: "test-integrity",
+        level: DefaultLevel::Warn,
+        fixed: false,
+        suppress_kind: true,
+        legacy_id: None,
+        preview: true,
+        docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/test-integrity.md",
+    },
+    Rule {
+        id: "test-discarded-result",
+        check: "test-integrity",
+        level: DefaultLevel::Warn,
+        fixed: false,
+        suppress_kind: true,
+        legacy_id: None,
+        preview: true,
+        docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/test-integrity.md",
+    },
+    Rule {
+        id: "test-no-production-reach",
+        check: "test-integrity",
+        level: DefaultLevel::Warn,
+        fixed: false,
+        suppress_kind: true,
+        legacy_id: None,
+        preview: true,
+        docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/test-integrity.md",
     },
     Rule {
         id: "surviving-mutant",
@@ -341,6 +414,7 @@ pub const RULES: &[Rule] = &[
         fixed: true,
         suppress_kind: false,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/mutation-testing.md",
     },
     Rule {
@@ -350,12 +424,13 @@ pub const RULES: &[Rule] = &[
         fixed: true,
         suppress_kind: false,
         legacy_id: None,
+        preview: false,
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/adoption.md#suppressions",
     },
 ];
 
 /// The checks that honor suppression comments.
-pub const SUPPRESSIBLE_CHECKS: [&str; 7] = [
+pub const SUPPRESSIBLE_CHECKS: [&str; 8] = [
     "deps",
     "files",
     "visibility",
@@ -363,6 +438,7 @@ pub const SUPPRESSIBLE_CHECKS: [&str; 7] = [
     "size",
     "complexity",
     "dupes",
+    "test-integrity",
 ];
 
 /// The rule with this name. A `_` and a `-` are the same.

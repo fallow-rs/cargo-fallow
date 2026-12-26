@@ -51,6 +51,7 @@ mod section;
 mod source_set;
 mod structure;
 mod suppress;
+mod test_integrity;
 mod trace;
 mod visibility;
 mod work;
@@ -89,7 +90,7 @@ fn run_cli(args: Vec<OsString>) -> ExitCode {
         return ExitCode::from(code);
     }
     let code = match parsed {
-        Parsed::Run(options) => check::run(&options),
+        Parsed::Run { options, preview } => check::run_with_preview(&options, preview),
         Parsed::Mutants(options) => run_mutants(&options),
         Parsed::Deps(options) => exit_code(deps_report(&options), options.format),
         Parsed::Init(args) => exit_code(init::run(&args), args.format()),

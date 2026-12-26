@@ -135,7 +135,9 @@ command counts the dependency as used, or does not report it:
   counts as a use of `serde`. For a different pair, add the runtime crate to
   the `ignored` list.
 - The command reads each `cfg` branch. Thus a `[target.'cfg(..)'.dependencies]`
-  entry is in use when `#[cfg(..)]` code uses it.
+  entry is in use when `#[cfg(..)]` code uses it. A dotted key such as
+  `dependencies.beta = { workspace = true }` under `[target.'cfg(unix)']`
+  also counts as a reference to the workspace entry.
 
 Some crates are in `Cargo.toml` only to turn on a feature of another
 dependency. Such a crate looks unused. Add its name to an ignore list:

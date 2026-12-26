@@ -31,8 +31,8 @@ cargo fallow fix --yes --only visibility   # only the visibility edits
 
 - The command removes each `unused-dependency`, `unused-dev-dependency`,
   `unused-build-dependency` and `unused-workspace-dependency` entry. This
-  includes an entry in a `[target.<platform>.*]` table and an entry in the
-  `[dependencies.<key>]` form.
+  includes entries in `[target.<platform>.*]` and `[dependencies.<key>]`
+  tables, and dotted keys such as `dependencies.beta` under `[target.<platform>]`.
 - It moves each `misplaced-dependency` entry to the `[dev-dependencies]` table
   of the same platform. When that `[dev-dependencies]` table already has the
   entry, the command only removes the misplaced entry.

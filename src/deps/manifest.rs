@@ -1,9 +1,9 @@
-//! A line scanner for the dependency tables of a `Cargo.toml` file.
+//! The dependency tables of a `Cargo.toml` file.
 //!
-//! `cargo metadata` gives the dependencies, but not their lines and not the
-//! `[workspace.dependencies]` table. This scanner reads only the table headers
-//! and the keys of the dependency tables. Of a value it reads only
-//! `workspace = true`.
+//! `cargo metadata` omits source lines and the workspace dependency table.
+//! The TOML parser resolves dotted keys relative to each table header.
+
+use toml_edit::{Document, Item, TableLike};
 
 /// The section of a dependency table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,148 +55,59 @@ pub struct Entry {
     pub inherits: bool,
 }
 
-/// The table that the scanner is in.
-#[derive(Debug, Clone)]
-enum Table {
-    /// A table with one dependency for each key.
-    Deps(Section, Option<String>),
-    /// A `[dependencies.<key>]` table, with the index of its entry.
-    Dep(usize),
-    /// Any other table.
-    Other,
-}
-
 /// The dependency keys of a manifest, in file order. A key appears once for
 /// each table.
 pub fn entries(text: &str) -> Vec<Entry> {
-    let mut found: Vec<Entry> = Vec::new();
-    let mut table = Table::Other;
-    let mut lines = text.lines().enumerate();
-    while let Some((index, raw)) = lines.next() {
-        let line = u32::try_from(index + 1).unwrap_or(u32::MAX);
-        let trimmed = strip_comment(raw).trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Some(header) = trimmed.strip_prefix('[') {
-            table = header_table(header, &mut found, line);
-            continue;
-        }
-        let Some((key, value)) = trimmed.split_once('=') else {
-            continue;
+    let Ok(document) = Document::parse(text) else {
+        return Vec::new();
+    };
+    let newlines: Vec<_> = text.match_indices('\n').map(|(index, _)| index).collect();
+    let mut found = Vec::new();
+    let mut collect = |item: &Item, section: Section, platform: Option<&str>| {
+        let Some(table) = item.as_table_like() else {
+            return;
         };
-        // A value with an open bracket continues on the next lines.
-        let mut value = value.trim().to_owned();
-        let mut depth = bracket_balance(&value);
-        while depth > 0
-            && let Some((_, raw)) = lines.next()
-        {
-            let more = strip_comment(raw).trim();
-            depth += bracket_balance(more);
-            value.push('\n');
-            value.push_str(more);
+        for (key, dependency) in table.iter() {
+            let Some(span) = table.key(key).and_then(toml_edit::Key::span) else {
+                continue;
+            };
+            let line = newlines.partition_point(|&offset| offset < span.start) + 1;
+            found.push(Entry {
+                section,
+                platform: platform.map(str::to_owned),
+                key: key.to_owned(),
+                line: u32::try_from(line).unwrap_or(u32::MAX),
+                inherits: dependency.get("workspace").and_then(Item::as_bool) == Some(true),
+            });
         }
-        record_key(&table, key, &value, &mut found, line);
+    };
+    if let Some(deps) = document
+        .get("workspace")
+        .and_then(|workspace| workspace.get("dependencies"))
+    {
+        collect(deps, Section::Workspace, None);
     }
+    package_tables(document.as_table(), None, &mut collect);
+    if let Some(targets) = document.get("target").and_then(Item::as_table_like) {
+        for (platform, target) in targets.iter() {
+            if let Some(table) = target.as_table_like() {
+                package_tables(table, Some(platform), &mut collect);
+            }
+        }
+    }
+    found.sort_by_key(|entry| entry.line);
     found
 }
 
-/// The table that a header line opens. The text starts after the first `[`.
-/// A `[dependencies.<key>]` header adds its entry to `found`.
-fn header_table(header: &str, found: &mut Vec<Entry>, line: u32) -> Table {
-    if header.starts_with('[') {
-        return Table::Other;
-    }
-    let Some(name) = header.rfind(']').map(|end| &header[..end]) else {
-        return Table::Other;
-    };
-    let parts = split_dotted(name);
-    match dependency_table(&parts) {
-        Some((section, platform, Some(key))) => {
-            Table::Dep(push(found, section, platform, key, line))
+fn package_tables(
+    table: &dyn TableLike,
+    platform: Option<&str>,
+    collect: &mut impl FnMut(&Item, Section, Option<&str>),
+) {
+    for (name, item) in table.iter() {
+        if let Some(section) = Section::of(name) {
+            collect(item, section, platform);
         }
-        Some((section, platform, None)) => Table::Deps(section, platform),
-        None => Table::Other,
-    }
-}
-
-/// Records one `key = value` pair of the current table.
-fn record_key(table: &Table, key: &str, value: &str, found: &mut Vec<Entry>, line: u32) {
-    let parts = split_dotted(key);
-    match table {
-        Table::Deps(section, platform) => {
-            let inherits = match parts.as_slice() {
-                [_] => inline_inherits(value),
-                [_, field] => field == "workspace" && value == "true",
-                _ => false,
-            };
-            if let Some(first) = parts.into_iter().next() {
-                let index = push(found, *section, platform.clone(), first, line);
-                found[index].inherits |= inherits;
-            }
-        }
-        Table::Dep(index) => {
-            if parts == ["workspace"] && value == "true" {
-                found[*index].inherits = true;
-            }
-        }
-        Table::Other => {}
-    }
-}
-
-/// True when a value is an inline table with `workspace = true`.
-fn inline_inherits(value: &str) -> bool {
-    value.starts_with('{')
-        && value.parse::<toml_edit::Value>().is_ok_and(|table| {
-            table
-                .as_inline_table()
-                .and_then(|table| table.get("workspace"))
-                .and_then(toml_edit::Value::as_bool)
-                == Some(true)
-        })
-}
-
-fn push(
-    found: &mut Vec<Entry>,
-    section: Section,
-    platform: Option<String>,
-    key: String,
-    line: u32,
-) -> usize {
-    if let Some(index) = found.iter().position(|entry| {
-        entry.section == section && entry.platform == platform && entry.key == key
-    }) {
-        return index;
-    }
-    found.push(Entry {
-        section,
-        platform,
-        key,
-        line,
-        inherits: false,
-    });
-    found.len() - 1
-}
-
-/// The section, the platform and the dependency key of a table header.
-fn dependency_table(parts: &[String]) -> Option<(Section, Option<String>, Option<String>)> {
-    let strs: Vec<&str> = parts.iter().map(String::as_str).collect();
-    match strs.as_slice() {
-        ["workspace", "dependencies"] => Some((Section::Workspace, None, None)),
-        ["workspace", "dependencies", key] => {
-            Some((Section::Workspace, None, Some((*key).to_owned())))
-        }
-        [name] => Some((Section::of(name)?, None, None)),
-        [name, key] => Some((Section::of(name)?, None, Some((*key).to_owned()))),
-        ["target", platform, name] => {
-            Some((Section::of(name)?, Some((*platform).to_owned()), None))
-        }
-        ["target", platform, name, key] => Some((
-            Section::of(name)?,
-            Some((*platform).to_owned()),
-            Some((*key).to_owned()),
-        )),
-        _ => None,
     }
 }
 
@@ -215,25 +126,6 @@ fn strip_comment(line: &str) -> &str {
         }
     }
     line
-}
-
-/// The open `[` and `{` minus the closed `]` and `}`, outside strings.
-fn bracket_balance(text: &str) -> i32 {
-    let mut quote: Option<char> = None;
-    let mut balance = 0;
-    for ch in text.chars() {
-        match quote {
-            Some(open) if ch == open => quote = None,
-            Some(_) => {}
-            None => match ch {
-                '"' | '\'' => quote = Some(ch),
-                '[' | '{' => balance += 1,
-                ']' | '}' => balance -= 1,
-                _ => {}
-            },
-        }
-    }
-    balance
 }
 
 /// The parts of a dotted key, without quotes and without the spaces around
@@ -322,6 +214,41 @@ mod tests {
                     16
                 ),
                 (Section::Build, None, "cc".to_owned(), 20),
+            ]
+        );
+    }
+
+    #[test]
+    fn dotted_keys_complete_the_dependency_table_path() {
+        let text = "workspace.dependencies.beta = \"1\"\n\
+                    [target.'cfg(unix)']\ndependencies.beta = { workspace = true }\n\
+                    dev-dependencies.gamma.features = [\"std\"]\n\
+                    dev-dependencies.gamma.workspace = true\n\
+                    [package.metadata]\ndependencies.other.workspace = true\n";
+        assert_eq!(
+            entries(text),
+            [
+                Entry {
+                    section: Section::Workspace,
+                    platform: None,
+                    key: "beta".to_owned(),
+                    line: 1,
+                    inherits: false,
+                },
+                Entry {
+                    section: Section::Normal,
+                    platform: Some("cfg(unix)".to_owned()),
+                    key: "beta".to_owned(),
+                    line: 3,
+                    inherits: true,
+                },
+                Entry {
+                    section: Section::Dev,
+                    platform: Some("cfg(unix)".to_owned()),
+                    key: "gamma".to_owned(),
+                    line: 4,
+                    inherits: true,
+                },
             ]
         );
     }

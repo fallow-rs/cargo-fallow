@@ -12,6 +12,7 @@
 //! and in the crates that those crates can use. The output tokens of a helper
 //! crate of the proc-macro crate count in the same crates.
 
+mod alias;
 mod index;
 mod origins;
 
@@ -187,6 +188,10 @@ pub struct Resolver<'g> {
     /// The type names that have at least one entry in [`Self::members`].
     member_owners: FxHashSet<&'g str>,
     by_name: FxHashMap<&'g str, Vec<ItemId>>,
+    /// The indices in `Graph::refs` of the code paths of each type alias.
+    alias_refs: FxHashMap<ItemId, Vec<usize>>,
+    /// The struct at the end of each unambiguous alias chain.
+    alias_memo: RefCell<FxHashMap<ItemId, ItemId>>,
     /// The traits that declare a member of each name.
     traits: FxHashMap<&'g str, Vec<ItemId>>,
     named: FxHashMap<(ModuleId, &'g str), Vec<usize>>,
@@ -404,6 +409,8 @@ impl<'g> Resolver<'g> {
             members,
             member_owners,
             by_name,
+            alias_refs: alias::alias_refs(graph),
+            alias_memo: RefCell::default(),
             traits: trait_index(graph),
             named,
             globs,
@@ -1044,7 +1051,11 @@ impl<'g> Resolver<'g> {
             .collect();
         let outside =
             !targets.is_empty() && targets.iter().all(|target| *target == Target::Outside);
-        if !fields.is_empty() {
+        let alias = field == ALL_FIELDS
+            && class == Class::Exact
+            && !trail.missed
+            && self.credit_aliases(credits, base, &targets);
+        if !fields.is_empty() || alias {
             for item in fields {
                 credits.direct.push(Credit {
                     item,
@@ -1052,35 +1063,13 @@ impl<'g> Resolver<'g> {
                     ..base
                 });
             }
-            if trail.missed {
+            if trail.missed || (field == ALL_FIELDS && class == Class::Fallback) {
                 self.credit_unknown_field(credits, base, segments, field);
             }
         } else if !outside || self.macro_callers(base).is_some() {
             // The struct is unknown, so any field with the name can be
             // the one.
             self.credit_unknown_field(credits, base, segments, field);
-        }
-    }
-
-    /// The credits of a field when the graph does not know the struct: each field with
-    /// the name can be the one. A base credits each field of each struct with the last
-    /// name of the path, or with a name behind that alias.
-    fn credit_unknown_field(
-        &self,
-        credits: &mut Credits,
-        base: Credit,
-        segments: &[String],
-        field: &str,
-    ) {
-        if field != ALL_FIELDS {
-            self.credit_names(credits, base, field, Class::Untyped, NameFilter::Field);
-            return;
-        }
-        let Some(last) = segments.last() else {
-            return;
-        };
-        for name in self.real_names(last) {
-            self.credit_names(credits, base, name, Class::Untyped, NameFilter::SpreadField);
         }
     }
 
@@ -1162,9 +1151,10 @@ impl<'g> Resolver<'g> {
                 .filter(|&item| visible.contains(self.graph.items[item].krate));
             match filter {
                 NameFilter::TupleField => items.flat_map(|item| self.tuple_fields(item)).collect(),
-                NameFilter::SpreadField => items
-                    .flat_map(|item| self.fields_of(item, ALL_FIELDS))
-                    .collect(),
+                NameFilter::SpreadField { alias: Some(item) } => self.base_fields(item),
+                NameFilter::SpreadField { alias: None } => {
+                    items.flat_map(|item| self.base_fields(item)).collect()
+                }
                 NameFilter::Pattern => items.filter(|&item| self.is_pattern_item(item)).collect(),
                 _ => items
                     .filter(|&item| filter.keeps(self.graph.items[item].kind))

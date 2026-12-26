@@ -13,8 +13,11 @@ severity:
 
 ```bash
 cargo fallow check --preview
-cargo fallow check --only test-integrity --preview
+cargo fallow check --only test-integrity
 ```
+
+Passing `--only test-integrity` also enables all four preview rules at `warn`
+severity unless overridden in `[workspace.metadata.fallow.rules]`.
 
 Preview findings have `warn` severity by default, so `--fail-on-issues` does
 not fail a run unless you promote a rule to `error` in
@@ -39,7 +42,7 @@ without `--preview`.
 | Rule | Default with `--preview` | What it checks |
 | --- | --- | --- |
 | `test-empty-body` | `warn` | A test function (`#[test]`, `#[tokio::test]`, `#[rstest]`, and similar test attributes) whose body has zero statements and no tail expression. |
-| `test-no-assertions` | `warn` | A non-empty test function that has no `#[should_panic]`, no assertion or panic macro, no `.unwrap()`/`.expect()`/`.assert()`, no fallible return check, and no call to an asserting helper. |
+| `test-no-assertions` | `warn` | A non-empty test function that has no `#[should_panic]`, no assertion or panic macro, no `.unwrap()`/`.expect()`/`.assert()`/`.debug_assert()`, no fallible return check, and no call to an asserting helper (including helpers whose names start with `assert`, `check_`, `verify`, `expect_`, `ensure_`, `must_`, or `require_`). |
 | `test-discarded-result` | `warn` | A `let _ = expr;` or `_ = expr;` statement inside a test that discards a call, method, macro, or block result (excluding benign cleanup and infallible formatting idioms). |
 | `test-no-production-reach` | `warn` | A test function that statically reaches zero production items of the workspace in the module graph and does not invoke a workspace binary target. |
 

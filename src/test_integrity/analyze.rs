@@ -8,7 +8,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ra_ap_syntax::ast::{self, HasAttrs, HasName};
 use ra_ap_syntax::{AstNode, SyntaxKind, SyntaxNode, WalkEvent};
 
-use crate::attrs::{applied_bodies, is_bench_attribute, is_test_attribute, start_after_comments};
+use crate::attrs::{
+    AttrClass, applied_bodies, attributes_of, is_bench_attribute, is_test_attribute,
+    start_after_comments,
+};
 use crate::structure::source::LineIndex;
 
 /// One discarded call or block result inside a test function.
@@ -35,6 +38,9 @@ pub struct FnFact {
     pub column: u32,
     /// True when the function carries a test attribute (excluding `#[bench]`).
     pub is_test: bool,
+    /// True when the function is a non-method function inside a `#[cfg(test)]`
+    /// module (or is itself a test function), eligible for same-file propagation.
+    same_file_propagatable: bool,
     /// True when the function body has zero statements and no tail expression.
     pub is_empty: bool,
     /// True when the function or a same-file helper performs an assertion.
@@ -80,6 +86,9 @@ pub fn extract(file: &ast::SourceFile, normalized: &str) -> FileTests {
 #[derive(Default)]
 struct ExtractState {
     inline_mods: Vec<String>,
+    test_mod_stack: Vec<bool>,
+    test_mod_depth: usize,
+    impl_depth: usize,
     fn_depth: usize,
     functions: Vec<FnFact>,
     binary_const_lines: Vec<u32>,
@@ -88,7 +97,8 @@ struct ExtractState {
 impl ExtractState {
     fn enter(&mut self, node: SyntaxNode, lines: &LineIndex<'_>) {
         match node.kind() {
-            SyntaxKind::MODULE => self.enter_module(node),
+            SyntaxKind::MODULE => self.enter_module(&node),
+            SyntaxKind::IMPL => self.impl_depth += 1,
             SyntaxKind::FN => self.enter_fn(node, lines),
             SyntaxKind::CONST if self.fn_depth == 0 => self.record_binary_const(node, lines),
             SyntaxKind::STATIC if self.fn_depth == 0 => self.record_binary_static(node, lines),
@@ -98,35 +108,46 @@ impl ExtractState {
 
     fn leave(&mut self, node: SyntaxNode) {
         match node.kind() {
-            SyntaxKind::MODULE => {
-                if ast::Module::cast(node)
-                    .is_some_and(|module| module.item_list().is_some() && module.name().is_some())
-                {
-                    self.inline_mods.pop();
-                }
-            }
-            SyntaxKind::FN => {
-                self.fn_depth = self.fn_depth.saturating_sub(1);
-            }
+            SyntaxKind::MODULE => self.leave_module(node),
+            SyntaxKind::IMPL => self.impl_depth = self.impl_depth.saturating_sub(1),
+            SyntaxKind::FN => self.fn_depth = self.fn_depth.saturating_sub(1),
             _ => {}
         }
     }
 
-    fn enter_module(&mut self, node: SyntaxNode) {
-        if let Some(module) = ast::Module::cast(node)
+    fn enter_module(&mut self, node: &SyntaxNode) {
+        if let Some(module) = ast::Module::cast(node.clone())
             && module.item_list().is_some()
             && let Some(name) = module.name()
         {
+            let is_test_mod = attributes_of(node) == AttrClass::Test;
             self.inline_mods.push(name.text().to_string());
+            self.test_mod_stack.push(is_test_mod);
+            if is_test_mod {
+                self.test_mod_depth += 1;
+            }
+        }
+    }
+
+    fn leave_module(&mut self, node: SyntaxNode) {
+        if ast::Module::cast(node)
+            .is_some_and(|module| module.item_list().is_some() && module.name().is_some())
+        {
+            self.inline_mods.pop();
+            if self.test_mod_stack.pop() == Some(true) {
+                self.test_mod_depth = self.test_mod_depth.saturating_sub(1);
+            }
         }
     }
 
     fn enter_fn(&mut self, node: SyntaxNode, lines: &LineIndex<'_>) {
         let top_level = self.fn_depth == 0;
         self.fn_depth += 1;
+        let in_test_mod = self.test_mod_depth > 0;
+        let in_impl = self.impl_depth > 0;
         if top_level
             && let Some(func) = ast::Fn::cast(node)
-            && let Some(fact) = analyze_fn(&func, &self.inline_mods, lines)
+            && let Some(fact) = analyze_fn(&func, &self.inline_mods, in_test_mod, in_impl, lines)
         {
             self.functions.push(fact);
         }
@@ -154,28 +175,26 @@ impl ExtractState {
 }
 
 /// Analyzes one function item with a body.
-fn analyze_fn(func: &ast::Fn, inline_mods: &[String], lines: &LineIndex<'_>) -> Option<FnFact> {
+fn analyze_fn(
+    func: &ast::Fn,
+    inline_mods: &[String],
+    in_test_mod: bool,
+    in_impl: bool,
+    lines: &LineIndex<'_>,
+) -> Option<FnFact> {
     let body = func.body()?;
     let name_node = func.name()?;
     let name = name_node.text().to_string();
     let (line, column) = lines.position(name_node.syntax().text_range().start());
 
-    let mut is_test = false;
-    let mut has_should_panic = false;
-    for attr in func.attrs() {
-        for attr_text in applied_bodies(&attr) {
-            if is_non_bench_test_attr(&attr_text) {
-                is_test = true;
-            }
-            if is_should_panic_attr(&attr_text) {
-                has_should_panic = true;
-            }
-        }
-    }
+    let (is_test, has_should_panic) = read_fn_attrs(func);
 
     let is_empty = is_empty_block(&body);
     let has_non_unit_return = has_non_unit_ret_type(func);
-    let scan = scan_body(body.syntax(), is_test, lines);
+    // In a `#[should_panic]` test, the panic itself is the check, so discarded
+    // results are not flagged.
+    let collect_discards = is_test && !has_should_panic;
+    let scan = scan_body(body.syntax(), collect_discards, lines);
 
     // Only a `#[test]` function's return value is checked by the test harness
     // via `Termination`. A regular helper returning a value does not assert.
@@ -195,6 +214,7 @@ fn analyze_fn(func: &ast::Fn, inline_mods: &[String], lines: &LineIndex<'_>) -> 
         line,
         column,
         is_test,
+        same_file_propagatable: !in_impl && (is_test || in_test_mod),
         is_empty,
         same_file_assertion: direct_assertion,
         same_file_invokes_binary: scan.invokes_binary,
@@ -203,12 +223,29 @@ fn analyze_fn(func: &ast::Fn, inline_mods: &[String], lines: &LineIndex<'_>) -> 
     })
 }
 
+/// Returns `(is_test, has_should_panic)` for the attributes of `func`.
+fn read_fn_attrs(func: &ast::Fn) -> (bool, bool) {
+    let mut is_test = false;
+    let mut has_should_panic = false;
+    for attr in func.attrs() {
+        for attr_text in applied_bodies(&attr) {
+            is_test |= is_non_bench_test_attr(&attr_text);
+            has_should_panic |= is_should_panic_attr(&attr_text);
+        }
+    }
+    (is_test, has_should_panic)
+}
+
 /// Propagates `same_file_assertion` and `same_file_invokes_binary` across
-/// helper calls in the same file until a fixed point is reached.
+/// non-method test helper functions in `#[cfg(test)]` modules until a fixed
+/// point is reached. Production functions and `impl` methods are excluded so
+/// production `debug_assert!` or `Counter::new` never collide with test calls.
 fn propagate_same_file(functions: &mut [FnFact]) {
     let mut by_name: FxHashMap<String, Vec<usize>> = FxHashMap::default();
     for (idx, fact) in functions.iter().enumerate() {
-        by_name.entry(fact.name.clone()).or_default().push(idx);
+        if fact.same_file_propagatable {
+            by_name.entry(fact.name.clone()).or_default().push(idx);
+        }
     }
 
     while propagate_round(functions, &by_name) {}
@@ -217,7 +254,9 @@ fn propagate_same_file(functions: &mut [FnFact]) {
 fn propagate_round(functions: &mut [FnFact], by_name: &FxHashMap<String, Vec<usize>>) -> bool {
     let mut changed = false;
     for idx in 0..functions.len() {
-        if functions[idx].same_file_assertion && functions[idx].same_file_invokes_binary {
+        if !functions[idx].same_file_propagatable
+            || (functions[idx].same_file_assertion && functions[idx].same_file_invokes_binary)
+        {
             continue;
         }
         changed |= propagate_fn(functions, idx, by_name);
@@ -365,12 +404,67 @@ fn inspect_macro_call(call: &ast::MacroCall, scan: &mut BodyScan) {
     if is_assertion_macro(&last) {
         scan.has_assertion = true;
     }
+    if matches!(last.as_str(), "cargo_bin" | "cargo_bin_cmd") {
+        scan.invokes_binary = true;
+    }
+    let Some(tree) = call.token_tree() else {
+        return;
+    };
     if matches!(last.as_str(), "env" | "option_env")
-        && let Some(tree) = call.token_tree()
         && tree.syntax().text().to_string().contains("CARGO_BIN_EXE_")
     {
         scan.invokes_binary = true;
     }
+    scan_token_tree(tree.syntax(), scan);
+}
+
+/// Scans macro token trees (for example `tokio::select!`, `tokio::join!`,
+/// `insta::with_settings!`) for nested assertion macros, assertion method
+/// calls, and `cargo_bin!` invocations.
+fn scan_token_tree(tree: &SyntaxNode, scan: &mut BodyScan) {
+    let mut prev_kind: Option<SyntaxKind> = None;
+    let mut prev_ident: Option<String> = None;
+
+    for element in tree.descendants_with_tokens() {
+        let Some(token) = element.into_token() else {
+            continue;
+        };
+        let kind = token.kind();
+        if is_trivia(kind) {
+            continue;
+        }
+        process_macro_token(kind, token.text(), &mut prev_kind, &mut prev_ident, scan);
+    }
+}
+
+const fn is_trivia(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::WHITESPACE | SyntaxKind::COMMENT | SyntaxKind::DOC_COMMENT
+    )
+}
+
+fn process_macro_token(
+    kind: SyntaxKind,
+    text: &str,
+    prev_kind: &mut Option<SyntaxKind>,
+    prev_ident: &mut Option<String>,
+    scan: &mut BodyScan,
+) {
+    if kind == SyntaxKind::BANG
+        && let Some(ident) = prev_ident.as_deref()
+    {
+        scan.has_assertion |= is_assertion_macro(ident);
+        scan.invokes_binary |= matches!(ident, "cargo_bin" | "cargo_bin_cmd");
+    } else if kind == SyntaxKind::IDENT {
+        if *prev_kind == Some(SyntaxKind::DOT) && is_assertion_method(text) {
+            scan.has_assertion = true;
+        }
+        *prev_ident = Some(text.to_owned());
+    } else {
+        *prev_ident = None;
+    }
+    *prev_kind = Some(kind);
 }
 
 fn inspect_method_call(
@@ -480,7 +574,7 @@ fn discarded_target(expr: &ast::Expr) -> Option<String> {
             let name = call
                 .name_ref()
                 .map_or_else(|| "method".to_owned(), |n| n.text().to_string());
-            (!is_benign_discard_method(&name)).then_some(name)
+            (!is_benign_discard_method(&name) && !is_assertion_method(&name)).then_some(name)
         }
         ast::Expr::MacroExpr(macro_expr) => {
             let name = macro_expr
@@ -504,7 +598,7 @@ fn last_segment(path: &ast::Path) -> Option<String> {
 fn is_assertion_macro(name: &str) -> bool {
     matches!(
         name,
-        "assert" | "panic" | "unreachable" | "todo" | "unimplemented" | "bail" | "ensure"
+        "assert" | "check" | "panic" | "unreachable" | "todo" | "unimplemented" | "bail" | "ensure"
     ) || name.starts_with("assert_")
         || name.starts_with("debug_assert")
         || name.starts_with("prop_assert")
@@ -517,7 +611,7 @@ fn is_assertion_macro(name: &str) -> bool {
 fn is_assertion_method(name: &str) -> bool {
     matches!(
         name,
-        "unwrap" | "expect" | "unwrap_err" | "expect_err" | "assert"
+        "unwrap" | "expect" | "unwrap_err" | "expect_err" | "assert" | "debug_assert"
     ) || is_assertion_helper_name(name)
 }
 

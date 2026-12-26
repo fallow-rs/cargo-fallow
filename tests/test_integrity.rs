@@ -48,12 +48,18 @@ pub struct Counter {
 
 impl Counter {
     pub fn new() -> Self {
+        let _ = Some(0).unwrap();
         Self { value: 0 }
     }
 
     pub fn len(&self) -> usize {
         self.value
     }
+}
+
+pub fn div(a: i32, b: i32) -> i32 {
+    debug_assert!(b != 0);
+    a / b
 }
 
 pub fn add(a: i32, b: i32) -> i32 {
@@ -83,10 +89,13 @@ mod tests {
     fn empty_test() {}
 
     // Positive control 2: non-empty test with zero assertions, reaching production code.
+    // Calls `div` (which has `debug_assert!`) and `Vec::new()` (same name as `Counter::new`
+    // which has `.unwrap()`), proving production assertions do not propagate into tests.
     #[test]
     fn no_assertions_test() {
-        let sum = add(2, 3);
-        let _ = sum;
+        let items: Vec<i32> = Vec::new();
+        let sum = div(add(2, 3), 1);
+        let _ = (items, sum);
     }
 
     // Positive control 3: discarded call and assignment results.
@@ -118,12 +127,30 @@ mod tests {
         helper_chain(4);
     }
 
-    // Negative control: `#[should_panic]` counts as an assertion.
+    // Negative control: `#[should_panic]` counts as an assertion and does not flag discards.
     #[test]
     #[should_panic]
     fn should_panic_counts_as_assertion() {
-        let _ = add(1, 2);
-        panic!("expected");
+        let _ = div(1, 0);
+    }
+
+    // Negative control: `let _ = expr.unwrap()` and `.expect(...)` are checked, not discarded.
+    #[test]
+    fn checked_unwrap_discard_is_allowed() {
+        let _ = parse_positive("4").unwrap();
+        let _ = parse_positive("5").expect("valid");
+    }
+
+    // Negative control: assertions nested inside macro token trees are recognized.
+    macro_rules! run_block {
+        ($($tt:tt)*) => { $($tt)* };
+    }
+
+    #[test]
+    fn nested_macro_assertion_is_recognized() {
+        run_block! {
+            assert_eq!(add(2, 2), 4);
+        }
     }
 
     // Negative control: fallible return type with `?` counts as an assertion.
@@ -184,7 +211,7 @@ pub fn run_binary_and_check() {
     write_file(
         root,
         "tests/integration.rs",
-        "mod common;\n\n#[test]\nfn cross_file_binary_helper_reaches_production_and_asserts() {\n    common::run_binary_and_check();\n}\n",
+        "mod common;\n\nmacro_rules! cargo_bin_cmd {\n    ($name:expr) => { std::process::Command::new($name) };\n}\n\n#[test]\nfn cross_file_binary_helper_reaches_production_and_asserts() {\n    common::run_binary_and_check();\n}\n\n#[test]\nfn assert_cmd_macro_reaches_production() {\n    let _cmd = cargo_bin_cmd!(\"sample\");\n    assert!(true);\n}\n",
     );
 }
 
@@ -270,27 +297,78 @@ fn preview_reports_all_four_rules_as_non_gating_warnings_with_clean_negative_con
         "missing no-production-reach finding: {pairs:?}"
     );
 
-    // Negative controls must not be flagged.
+    // Negative controls must not be flagged by any rule.
     for clean in [
         "tests::direct_macro_assertion_reaches_production",
         "tests::helper_assertion_is_recognized",
+        "tests::should_panic_counts_as_assertion",
+        "tests::checked_unwrap_discard_is_allowed",
+        "tests::nested_macro_assertion_is_recognized",
         "tests::result_return_counts_as_assertion",
         "tests::benign_discards_are_allowed",
         "tests::suppressed_no_assertions",
         "cross_file_binary_helper_reaches_production_and_asserts",
+        "assert_cmd_macro_reaches_production",
     ] {
         assert!(
             !pairs.iter().any(|(_, test)| *test == clean),
             "unexpected finding on negative control `{clean}`: {pairs:?}"
         );
     }
-    // `should_panic_counts_as_assertion` has no `test-no-assertions` finding.
+}
+
+#[test]
+fn inactive_preview_rule_does_not_mark_suppressions_or_baselines_stale() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    build_fixture(
+        dir.path(),
+        "[workspace.metadata.fallow.rules]\ntest-empty-body = \"error\"\n",
+    );
+
+    // `suppressed_no_assertions` has `// fallow-ignore-next-line test-no-assertions`,
+    // which is NOT active when only `test-empty-body` is configured.
+    let (_, doc) = run_json(dir.path(), &["check", "--skip", "deps"]);
+    let stale = doc["sections"]["test-integrity"].get("stale_suppressions");
     assert!(
-        !pairs.contains(&(
-            "test-no-assertions",
-            "tests::should_panic_counts_as_assertion"
-        )),
-        "#[should_panic] must satisfy test-no-assertions: {pairs:?}"
+        stale.is_none() || stale.and_then(Value::as_array).is_some_and(Vec::is_empty),
+        "inactive rule suppression must not be stale: {doc:#}"
+    );
+
+    // Save a baseline with all preview rules active, then disable `test-empty-body`.
+    let baseline = dir.path().join("baseline.json");
+    let baseline_str = baseline.to_str().expect("UTF-8 path");
+    build_fixture(dir.path(), "");
+    let (save_code, _) = run_json(
+        dir.path(),
+        &[
+            "check",
+            "--only",
+            "test-integrity",
+            "--save-baseline",
+            baseline_str,
+        ],
+    );
+    assert_eq!(save_code, 0);
+
+    build_fixture(
+        dir.path(),
+        "[workspace.metadata.fallow.rules]\ntest-empty-body = \"off\"\n",
+    );
+    let (check_code, check_doc) = run_json(
+        dir.path(),
+        &[
+            "check",
+            "--only",
+            "test-integrity",
+            "--preview",
+            "--baseline",
+            baseline_str,
+            "--fail-on-stale-baseline",
+        ],
+    );
+    assert_eq!(
+        check_code, 0,
+        "disabling a preview rule must not make its baseline entry stale: {check_doc:#}"
     );
 }
 

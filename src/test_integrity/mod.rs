@@ -31,7 +31,7 @@ use crate::graph::Graph;
 use crate::report::RustGateName as Gate;
 use crate::rules::{Level, Rules};
 use crate::scope::Scope;
-use crate::section::{Checked, Facts, Section};
+use crate::section::{Checked, Detail, Facts, Section};
 use crate::structure::report::{Action, Report, plural, shared_actions};
 
 /// The check name.
@@ -162,6 +162,18 @@ impl RuleSeverities {
     const fn needs_reach(self) -> bool {
         self.no_assertions.is_some() || self.no_production_reach.is_some()
     }
+
+    fn active_rules(self) -> Vec<&'static str> {
+        [
+            (self.empty_body.is_some(), Rule::EmptyBody),
+            (self.no_assertions.is_some(), Rule::NoAssertions),
+            (self.discarded_result.is_some(), Rule::DiscardedResult),
+            (self.no_production_reach.is_some(), Rule::NoProductionReach),
+        ]
+        .into_iter()
+        .filter_map(|(active, rule)| active.then_some(rule.as_str()))
+        .collect()
+    }
 }
 
 /// Runs the test-integrity check on `graph` using the per-file test facts in
@@ -210,7 +222,14 @@ pub fn section(
         }
     }
 
-    build_checked(total_tests, findings, shared_findings, enforced, scope)
+    build_checked(
+        total_tests,
+        findings,
+        shared_findings,
+        enforced,
+        scope,
+        severities.active_rules(),
+    )
 }
 
 fn collect_file_tests<'a>(
@@ -238,6 +257,7 @@ fn build_checked(
     mut shared_findings: Vec<shared::Finding>,
     enforced: bool,
     scope: &Scope,
+    active_rules: Vec<&'static str>,
 ) -> Checked<Report<Summary, Finding>> {
     let summary = Summary {
         tests: total_tests,
@@ -259,7 +279,10 @@ fn build_checked(
         count_gate(error_count, enforced),
     )]);
     report.gate_outcomes = gates.clone();
-    let facts = Facts::new(CHECK, shared_findings.len());
+    let facts = Facts {
+        detail: Detail::TestIntegrity { active_rules },
+        ..Facts::new(CHECK, shared_findings.len())
+    };
     Checked {
         report,
         section: Section {
@@ -333,8 +356,11 @@ fn evaluate_test(
     }
 
     if let Some(severity) = severities.discarded_result {
-        for (idx, discard) in func.discarded_results.iter().enumerate() {
-            let idx_str = idx.to_string();
+        let mut target_counts: FxHashMap<&str, usize> = FxHashMap::default();
+        for discard in &func.discarded_results {
+            let count = target_counts.entry(discard.target.as_str()).or_insert(0);
+            let idx_str = count.to_string();
+            *count += 1;
             push_finding(
                 Rule::DiscardedResult,
                 severity,

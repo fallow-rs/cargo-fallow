@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-fallow"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "assert_cmd",
  "cargo_metadata",

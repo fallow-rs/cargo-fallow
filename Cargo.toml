@@ -1,6 +1,6 @@
 [package]
 name = "cargo-fallow"
-version = "0.7.3"
+version = "0.8.0"
 edition = "2024"
 # The floor of the pinned ra_ap_parser and ra_ap_syntax crates.
 rust-version = "1.98"

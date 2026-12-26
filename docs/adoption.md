@@ -178,9 +178,15 @@ The baseline file has `schema_version` 1, the `kind` of the command that
 saved it, `language: "rust"`, the key scheme in `identity` and the sorted
 `findings`.
 
+Use a regular UTF-8 file of at most 64 MiB for the baseline.
+
 `baseline = "<PATH>"` in `[workspace.metadata.fallow]` sets the baseline for
-each run without `--baseline`. The path is relative to the workspace root,
-and it must stay inside the root. When the file is missing, the run exits 2.
+each run without `--baseline`. The path is relative to the workspace root.
+Each symbolic link in the path must resolve inside that root. The check exits
+2 if the file is missing or a link leaves the workspace. `init --write`
+also checks the path before it changes the manifest.
+Use `--baseline <PATH>` for a file outside the workspace.
+
 A run with `--save-baseline` does not read this key. `--fail-on-stale-baseline`
 also works with the key. The path of the `--baseline` flag is relative to the
 current folder.

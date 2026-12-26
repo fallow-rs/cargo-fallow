@@ -401,3 +401,68 @@ fn init_without_write_rejects_what_write_rejects() {
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_configured_baseline_must_resolve_inside_the_workspace() {
+    use std::os::unix::fs::symlink;
+
+    let dir = package();
+    let root = dir.path();
+    let outside = tempfile::tempdir().expect("create a second folder");
+    let (code, text) = run(root, &["files", "--save-baseline", "base.json", "--quiet"]);
+    assert_eq!(code, 0, "{text}");
+    fs::copy(root.join("base.json"), outside.path().join("base.json")).expect("copy baseline");
+    symlink("base.json", root.join("inside.json")).expect("link inside");
+    symlink(outside.path().join("base.json"), root.join("linked.json")).expect("link outside");
+    symlink(outside.path(), root.join("dir")).expect("link the folder");
+    symlink("missing.json", root.join("dangling.json")).expect("link a missing file");
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).expect("read the manifest");
+    let args = ["files", "--quiet", "--format", "json", "--fail-on-issues"];
+    assert_eq!(run(root, &args).0, 1, "the package has an unused file");
+    for path in [
+        "inside.json",
+        "linked.json",
+        "dir/base.json",
+        "dangling.json",
+    ] {
+        write(
+            root,
+            "Cargo.toml",
+            &format!("{manifest}\n[workspace.metadata.fallow]\nbaseline = \"{path}\"\n"),
+        );
+        let (code, report) = run(root, &args);
+        if path == "inside.json" {
+            assert_eq!(code, 0, "{report}");
+            let json: serde_json::Value = serde_json::from_str(&report).expect("JSON");
+            assert_eq!(json["baseline"]["path"], path);
+        } else {
+            assert_eq!(code, 2, "{path}: {report}");
+            assert!(report.contains("leaves the workspace root"), "{report}");
+        }
+    }
+    let mut explicit = args.to_vec();
+    explicit.extend(["--baseline", "linked.json"]);
+    let (code, report) = run(root, &explicit);
+    assert_eq!(code, 0, "{report}");
+}
+
+#[cfg(unix)]
+#[test]
+fn init_does_not_write_through_a_linked_folder() {
+    let dir = package();
+    let root = dir.path();
+    let outside = tempfile::tempdir().expect("create a second folder");
+    std::os::unix::fs::symlink(outside.path(), root.join("dir")).expect("link the folder");
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).expect("read the manifest");
+    let before = format!("{manifest}\n[workspace.metadata.fallow]\nbaseline = \"dir/base.json\"\n");
+    write(root, "Cargo.toml", &before);
+    let (code, report) = run(root, &["init", "--write", "--quiet", "--format", "json"]);
+    assert_eq!(code, 2, "{report}");
+    assert!(report.contains("leaves the workspace root"), "{report}");
+    assert!(!outside.path().join("base.json").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("Cargo.toml")).expect("read the manifest"),
+        before
+    );
+}

@@ -510,7 +510,8 @@ also gives the time of each side.
 
 ### Saved report
 
-`--from-report <PATH>` reads the JSON report of a `--kill-matrix` run. It makes
+`--from-report <PATH>` reads the JSON report of a `--kill-matrix` run.
+Use a regular UTF-8 file of at most 128 MiB. The command makes
 the proposal again with the `--keep` and `--weight` values that you give. The
 command reads no workspace, compiles nothing and runs no test, so a new
 `--keep` value needs no new run.

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
 use crate::console;
+use crate::fsio::{self, Mode};
 use crate::mutation::coverage::{CoverageMap, MAP_FORMAT};
 
 /// The prefix of a map file. The folder keeps one map for each package.
@@ -144,10 +145,7 @@ impl Cache {
     fn try_write_map(&self, key: u64, map: &CoverageMap) -> io::Result<()> {
         fs::create_dir_all(&self.dir)?;
         let path = self.map_path(key);
-        // A rename means that a crash never leaves half a map.
-        let partial = path.with_extension("partial");
-        fs::write(&partial, serde_json::to_vec(map)?)?;
-        fs::rename(&partial, &path)?;
+        fsio::write_owned(&path, &serde_json::to_vec(map)?, Mode::Keep)?;
         for entry in fs::read_dir(&self.dir)? {
             let old = entry?.path();
             let is_map = old
@@ -236,6 +234,25 @@ mod tests {
         let left = hash_of(&[("RUSTFLAGS", "-C debuginfo=0"), ("NEXTEST_PROFILE", "ci")]);
         let right = hash_of(&[("NEXTEST_PROFILE", "ci"), ("RUSTFLAGS", "-C debuginfo=0")]);
         assert_eq!(left, right);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_at_the_partial_name_does_not_redirect_the_coverage_map() -> io::Result<()> {
+        let dir = folder();
+        let cache = Cache::new(dir.path(), "p");
+        fs::create_dir_all(&cache.dir)?;
+        let victim = dir.path().join("victim");
+        write(&victim, "keep");
+        std::os::unix::fs::symlink(&victim, cache.map_path(1).with_extension("partial"))?;
+        let map = CoverageMap {
+            format: MAP_FORMAT,
+            ..CoverageMap::default()
+        };
+        cache.try_write_map(1, &map)?;
+        assert_eq!(fs::read(&victim)?, b"keep");
+        assert_eq!(cache.read_map(1), Some(map));
+        Ok(())
     }
 
     #[test]

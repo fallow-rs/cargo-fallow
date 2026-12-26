@@ -121,32 +121,40 @@ pub fn run(args: &InitArgs) -> Result<u8, CliError> {
     progress.step("Running each static check");
     let scratch = temp_dir()?;
     let probe = scratch.path().join("probe.json");
-    let first = run_check(args, &probe)?;
+    let first = run_check(args, &probe, runner::spec::Limits::default())?;
     let root = first.workspace.root.as_std_path();
     let limits = limits(&first);
     let merged = merge(root, &limits)?;
     let tables = fallow_tables(&merged.doc);
     let mut findings = None;
     let mut written = false;
-    let baseline = configured_baseline(&merged.doc)?;
+    let baseline = configured_baseline(&merged.doc);
+    let path = crate::scope::resolve_baseline_key(root, &baseline)?;
     if args.write {
-        written = merged.write(root)?;
-        let path = root.join(&baseline);
         if fs::symlink_metadata(&path).is_ok() {
             console::warn(&format!(
                 "kept the baseline `{baseline}` that exists. Run `cargo fallow check \
                  --save-baseline {baseline}` to save the current findings."
             ));
         } else {
-            // The baseline comes from a run with the new limits, so it holds
-            // no entry that the new limits make stale.
+            // Apply the new limits in memory. A failed baseline must not
+            // leave a manifest that requires a missing file.
             progress.step("Saving the findings with the new limits");
             let saved = scratch.path().join("saved.json");
-            run_check(args, &saved)?;
-            findings = Some(baseline_entries(&saved)?);
-            write_baseline(&path, &saved)?;
-            written = true;
+            run_check(args, &saved, merged.new_limits)?;
+            let text = crate::fsio::read_bounded(&saved, crate::baseline::MAX_BASELINE_BYTES)
+                .map_err(|err| {
+                    CliError::new(
+                        ErrorCode::OutputFailed,
+                        format!("cannot read the saved baseline: {err}"),
+                    )
+                })?;
+            findings = Some(baseline_entries(&text)?);
+            // The folder can change while the checks run.
+            let path = crate::scope::resolve_baseline_key(root, &baseline)?;
+            write_baseline(&path, text.as_bytes())?;
         }
+        written = merged.write(root)? || findings.is_some();
     }
     let report = InitReport {
         kind: "init",
@@ -236,8 +244,13 @@ fn temp_dir() -> Result<tempfile::TempDir, CliError> {
 /// Runs each check with no gate and saves the findings to `save_to`, as a
 /// baseline of `check`. The `--save-baseline` flag also keeps the run from
 /// reading a configured baseline.
-fn run_check(args: &InitArgs, save_to: &Path) -> Result<runner::Report, CliError> {
+fn run_check(
+    args: &InitArgs,
+    save_to: &Path,
+    limits: runner::spec::Limits,
+) -> Result<runner::Report, CliError> {
     runner::run(&RunSpec {
+        limits,
         manifest_path: args.manifest_path.clone(),
         cargo_flags: args.cargo.flags(),
         quiet: true,
@@ -255,6 +268,9 @@ struct Merged {
     before: String,
     /// The manifest after the edit.
     doc: DocumentMut,
+    /// Only new complexity limits change the findings. The duplication
+    /// threshold affects only the gate.
+    new_limits: runner::spec::Limits,
 }
 
 impl Merged {
@@ -286,54 +302,50 @@ fn merge(root: &Path, limits: &Limits) -> Result<Merged, CliError> {
     let fallow = table(&mut doc, &["workspace", "metadata", "fallow"])?;
     keep_or_set(fallow, "baseline", value(BASELINE_FILE));
     let complexity = table(&mut doc, &["workspace", "metadata", "fallow", "complexity"])?;
-    keep_or_set(
-        complexity,
-        "max-cyclomatic",
-        value(i64::from(limits.max_cyclomatic)),
-    );
-    keep_or_set(
-        complexity,
-        "max-cognitive",
-        value(i64::from(limits.max_cognitive)),
-    );
+    let mut add_limit = |key: &str, limit: u32| {
+        keep_or_set(complexity, key, value(i64::from(limit))).then_some(limit)
+    };
+    let new_limits = runner::spec::Limits {
+        max_cyclomatic: add_limit("max-cyclomatic", limits.max_cyclomatic),
+        max_cognitive: add_limit("max-cognitive", limits.max_cognitive),
+    };
     let dupes = table(&mut doc, &["workspace", "metadata", "fallow", "dupes"])?;
     keep_or_set(dupes, "threshold", value(limits.threshold));
-    Ok(Merged { before, doc })
+    Ok(Merged {
+        before,
+        doc,
+        new_limits,
+    })
 }
 
-/// The number of entries in the baseline file at `path`. A clone group has
+/// The number of entries in the baseline. A clone group has
 /// one entry, so the number can be lower than the number of findings.
-fn baseline_entries(path: &Path) -> Result<usize, CliError> {
-    let text = fs::read_to_string(path).map_err(|err| failed(path, &err))?;
+fn baseline_entries(text: &str) -> Result<usize, CliError> {
     let file: crate::baseline::File =
-        serde_json::from_str(&text).map_err(|err| CliError::output(&std::io::Error::other(err)))?;
+        serde_json::from_str(text).map_err(|err| CliError::output(&std::io::Error::other(err)))?;
     Ok(file.findings.len())
 }
 
 /// The `baseline` key of the root manifest after the edit.
-fn configured_baseline(doc: &DocumentMut) -> Result<String, CliError> {
-    let path = doc
-        .get("workspace")
+fn configured_baseline(doc: &DocumentMut) -> String {
+    doc.get("workspace")
         .and_then(|item| item.get("metadata"))
         .and_then(|item| item.get("fallow"))
         .and_then(|item| item.get("baseline"))
         .and_then(Item::as_str)
         .unwrap_or(BASELINE_FILE)
-        .to_owned();
-    crate::scope::check_baseline_key(&path)?;
-    Ok(path)
+        .to_owned()
 }
 
 /// Writes the saved findings to a new baseline file. `create_new` does not
 /// follow a link at the path.
-fn write_baseline(path: &Path, saved: &Path) -> Result<(), CliError> {
-    let bytes = fs::read(saved).map_err(|err| failed(saved, &err))?;
+fn write_baseline(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
         .map_err(|err| failed(path, &err))?;
-    std::io::Write::write_all(&mut file, &bytes).map_err(|err| failed(path, &err))
+    std::io::Write::write_all(&mut file, bytes).map_err(|err| failed(path, &err))
 }
 
 /// The table at `path`, made when it is missing. The parent tables stay
@@ -360,11 +372,13 @@ fn table<'a>(doc: &'a mut DocumentMut, path: &[&str]) -> Result<&'a mut Table, C
     Ok(current)
 }
 
-/// Sets a key that the table does not have.
-fn keep_or_set(table: &mut Table, key: &str, item: Item) {
-    if !table.contains_key(key) {
-        table.insert(key, item);
+/// Returns true if the table needed a new key.
+fn keep_or_set(table: &mut Table, key: &str, item: Item) -> bool {
+    if table.contains_key(key) {
+        return false;
     }
+    table.insert(key, item);
+    true
 }
 
 fn failed(path: &Path, err: &std::io::Error) -> CliError {
@@ -490,6 +504,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let manifest = "[workspace]\nmembers = []\n\n[workspace.metadata.fallow.complexity]\nmax-cyclomatic = 50 # kept\n";
         fs::write(dir.path().join("Cargo.toml"), manifest).expect("write the manifest");
+        let limits = merge(dir.path(), &LIMITS).expect("merge").new_limits;
+        assert_eq!(limits.max_cyclomatic, None);
+        assert_eq!(limits.max_cognitive, Some(LIMITS.max_cognitive));
         let write = || {
             merge(dir.path(), &LIMITS)
                 .and_then(|merged| merged.write(dir.path()))
@@ -504,7 +521,7 @@ mod tests {
         let second = fs::read_to_string(dir.path().join("Cargo.toml")).expect("read the manifest");
         assert_eq!(first, second);
         assert_eq!(
-            configured_baseline(&merge(dir.path(), &LIMITS).expect("a merge").doc).expect("a key"),
+            configured_baseline(&merge(dir.path(), &LIMITS).expect("a merge").doc),
             BASELINE_FILE
         );
     }
@@ -513,12 +530,10 @@ mod tests {
     #[test]
     fn a_link_at_the_baseline_path_is_not_followed() {
         let dir = tempfile::tempdir().expect("a temporary directory");
-        let saved = dir.path().join("saved.json");
-        fs::write(&saved, "{}").expect("write a baseline");
         let target = dir.path().join("elsewhere.txt");
         let link = dir.path().join(BASELINE_FILE);
         std::os::unix::fs::symlink(&target, &link).expect("make a link");
-        assert!(write_baseline(&link, &saved).is_err());
+        assert!(write_baseline(&link, b"{}").is_err());
         assert!(!target.exists(), "the write followed the link");
     }
 }

@@ -69,6 +69,20 @@ run that leaves out `size` exits 2. A growth finding depends on the old
 version, so a run with one of the flags does not judge stale baseline
 entries, the same as `size`.
 
+## Input files
+
+Use regular UTF-8 files for these inputs. Save the output of a pipe to a
+file first. The command exits 2 if a file exceeds its limit.
+
+| Input | Maximum size |
+| --- | ---: |
+| `--baseline` or the `baseline` key | 64 MiB |
+| `--trend-from` | 1 MiB |
+| `--coverage` | 512 MiB |
+
+The same limits apply to the individual checks. With `--trend`, the command
+skips a snapshot that exceeds the limit and tries the next older file.
+
 ## Health score
 
 The report has a health score for the Rust code. The score uses the model of

@@ -487,3 +487,32 @@ fn special_fifo_in_scripts_does_not_hang_doctor() {
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(report["healthy"], true, "{report:#}");
 }
+
+#[cfg(unix)]
+#[test]
+fn doctor_warns_about_a_baseline_behind_a_link() {
+    let dir = workspace();
+    let outside = tempfile::tempdir().expect("create another folder");
+    write(outside.path(), "base.json", "{}");
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("dir")).expect("link the folder");
+    write(
+        dir.path(),
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\"]\nresolver = \"3\"\n\n\
+        [workspace.metadata.fallow]\nbaseline = \"dir/base.json\"\n",
+    );
+    let (_, report) = run_json(dir.path(), &["doctor", "--format", "json", "--quiet"]);
+    assert!(
+        report["warnings"]
+            .as_array()
+            .expect("warnings")
+            .iter()
+            .any(|warning| {
+                warning["code"] == "invalid-config"
+                    && warning["message"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("dir/base.json"))
+            }),
+        "{report}"
+    );
+}

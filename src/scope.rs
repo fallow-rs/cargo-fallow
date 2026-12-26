@@ -7,7 +7,7 @@
 //! an earlier run.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use clap::Args;
 use serde_json::Value;
@@ -147,8 +147,7 @@ fn baseline_path(
         )
         .with_help("Set `baseline = \"fallow-baseline.json\"`, a path from the workspace root."));
     };
-    check_baseline_key(path)?;
-    let full = workspace.root.as_std_path().join(path);
+    let full = resolve_baseline_key(workspace.root.as_std_path(), path)?;
     if !full.is_file() {
         return Err(CliError::new(
             crate::error::ErrorCode::InvalidConfig,
@@ -161,25 +160,49 @@ fn baseline_path(
     Ok(Some((full, path.to_owned())))
 }
 
-/// Checks that the `baseline` key is a path in the workspace root: relative,
-/// with no `..` part.
-pub fn check_baseline_key(path: &str) -> Result<(), CliError> {
-    let relative = std::path::Path::new(path);
-    let inside = relative.is_relative()
-        && relative.components().all(|part| {
-            matches!(
-                part,
-                std::path::Component::Normal(_) | std::path::Component::CurDir
-            )
-        });
-    if inside {
-        return Ok(());
+/// Resolves each existing component of the manifest path inside the workspace.
+/// A missing suffix is valid because `init` can create the baseline.
+pub fn resolve_baseline_key(root: &Path, path: &str) -> Result<PathBuf, CliError> {
+    let invalid = || {
+        CliError::new(
+            ErrorCode::InvalidConfig,
+            format!(
+                "the baseline `{path}` of `[workspace.metadata.fallow]` leaves the workspace root"
+            ),
+        )
+        .with_help(
+            "Use a path inside the workspace with no `..` part. \
+             Use `--baseline <PATH>` for a file outside the workspace.",
+        )
+    };
+    let relative = Path::new(path);
+    if !relative
+        .components()
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+    {
+        return Err(invalid());
     }
-    Err(CliError::new(
-        crate::error::ErrorCode::InvalidConfig,
-        format!("the baseline `{path}` of `[workspace.metadata.fallow]` leaves the workspace root"),
-    )
-    .with_help("Use a path from the workspace root, with no `..` part."))
+    let root = root.canonicalize().map_err(|_| invalid())?;
+    let mut resolved = root.clone();
+    let mut parts = relative.components();
+    while let Some(part) = parts.next() {
+        resolved.push(part);
+        match resolved.symlink_metadata() {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                resolved.extend(parts);
+                break;
+            }
+            Err(_) => return Err(invalid()),
+            Ok(_) => {
+                // A dangling link exists, but it has no safe destination.
+                resolved = resolved.canonicalize().map_err(|_| invalid())?;
+                if !resolved.starts_with(&root) {
+                    return Err(invalid());
+                }
+            }
+        }
+    }
+    Ok(resolved)
 }
 
 /// The findings that a run keeps.

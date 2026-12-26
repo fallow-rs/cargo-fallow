@@ -85,6 +85,9 @@ cargo fallow tests select --print-filter
 cargo fallow tests select --map test-map.json
 ```
 
+Use a regular UTF-8 file of at most 256 MiB for `--map`. The same limit
+applies to cached maps.
+
 Without `--map`, the command reads the cached map of the commit that is
 closest to `HEAD` among the ancestors of `HEAD`. The diff starts from the
 commit of the map. It holds the commits after the map commit, the changes of

@@ -10,6 +10,8 @@ use crate::diff::git;
 use crate::error::{CliError, ErrorCode};
 use crate::health::Health;
 
+const MAX_SNAPSHOT_BYTES: u64 = 1024 * 1024;
+
 /// The `kind` of a snapshot file.
 pub const KIND: &str = "health-snapshot";
 /// The version of the snapshot shape.
@@ -236,7 +238,7 @@ pub fn load(path: &Path) -> Result<Snapshot, CliError> {
         )
         .with_help("Give a file that `--save-snapshot` wrote.")
     };
-    let text = fs::read_to_string(path).map_err(|err| failed(&err))?;
+    let text = crate::fsio::read_bounded(path, MAX_SNAPSHOT_BYTES).map_err(|err| failed(&err))?;
     let snapshot: Snapshot = serde_json::from_str(&text).map_err(|err| failed(&err))?;
     if snapshot.kind != KIND {
         return Err(failed(&format!("the `kind` is not `{KIND}`")));

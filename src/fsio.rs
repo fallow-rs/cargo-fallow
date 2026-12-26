@@ -1,13 +1,70 @@
-//! The one way to replace a file: a temporary file in the same folder, then
-//! a rename.
+//! Bounded reads and atomic writes. The writer creates a temporary file in
+//! the same folder as the target and renames it.
 //!
 //! A stop of the process between the two steps leaves the old file. The
 //! module does not call `fsync`, so it gives no promise for a loss of power.
 //! A stop can leave a `.cargo-fallow-*.tmp` file next to the target.
 
 use std::fs;
-use std::io::{self, Write as _};
+use std::io::{self, Read, Write as _};
 use std::path::Path;
+
+/// Reads a regular UTF-8 file of at most `limit` bytes.
+pub fn read_bounded(path: &Path, limit: u64) -> io::Result<String> {
+    let mut options = fs::File::options();
+    options.read(true);
+    // A FIFO can wait for a writer before we can check the file type.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(|err| open_error(path, err))?;
+    let meta = file.metadata()?;
+    if meta.is_dir() {
+        return Err(directory_error());
+    }
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path is not a regular file. Save the input to a file first.",
+        ));
+    }
+    let too_large = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("the file is larger than {limit} bytes. Use a smaller file."),
+        )
+    };
+    if meta.len() > limit {
+        return Err(too_large());
+    }
+    // A file can grow after the metadata check.
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(too_large());
+    }
+    String::from_utf8(bytes).map_err(|err| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("the file is not valid UTF-8: {}", err.utf8_error()),
+        )
+    })
+}
+
+fn directory_error() -> io::Error {
+    io::Error::new(io::ErrorKind::IsADirectory, "path is a directory")
+}
+
+fn open_error(path: &Path, err: io::Error) -> io::Error {
+    // Windows can refuse to open a directory before the handle check.
+    if err.kind() == io::ErrorKind::PermissionDenied && path.is_dir() {
+        directory_error()
+    } else {
+        err
+    }
+}
 
 /// The mode of a file of the tool after the write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +176,61 @@ const fn set_executable(_file: &fs::File) -> io::Result<()> {
 #[expect(clippy::expect_used, reason = "a test fails loudly")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_bounded_checks_the_type_size_and_encoding() {
+        let dir = tempfile::tempdir().expect("create a temporary directory");
+        let dir_err = read_bounded(dir.path(), 64).expect_err("directory is refused");
+        assert_eq!(dir_err.to_string(), "path is a directory");
+
+        let large = dir.path().join("large.json");
+        fs::write(&large, [b' '; 64]).expect("write at the limit");
+        assert_eq!(
+            read_bounded(&large, 64).expect("read at the limit"),
+            " ".repeat(64)
+        );
+        fs::write(&large, [b' '; 65]).expect("write large file");
+        let size_err = read_bounded(&large, 64).expect_err("oversized file is refused");
+        assert!(
+            size_err.to_string().contains("larger than 64 bytes"),
+            "{size_err}"
+        );
+
+        let bad_utf8 = dir.path().join("bad.json");
+        fs::write(&bad_utf8, [0xff, 0xfe]).expect("write invalid utf8");
+        let utf8_err = read_bounded(&bad_utf8, 64).expect_err("invalid utf8 is refused");
+        assert_eq!(utf8_err.kind(), io::ErrorKind::InvalidData);
+        assert!(utf8_err.to_string().contains("UTF-8"), "{utf8_err}");
+
+        let missing = dir.path().join("missing.json");
+        assert!(read_bounded(&missing, 64).is_err());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_device_is_refused() {
+        let err = read_bounded(Path::new("/dev/zero"), 64).expect_err("refuse a device");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(err.to_string().contains("not a regular file"), "{err}");
+    }
+
+    #[test]
+    fn open_error_identifies_directories_and_preserves_other_errors() {
+        let dir = tempfile::tempdir().expect("create a temporary directory");
+        let denied = io::ErrorKind::PermissionDenied;
+        assert_eq!(
+            open_error(dir.path(), denied.into()).kind(),
+            io::ErrorKind::IsADirectory
+        );
+
+        let file = dir.path().join("report.json");
+        fs::write(&file, "{}").expect("write report file");
+        assert_eq!(open_error(&file, denied.into()).kind(), denied);
+
+        let missing = dir.path().join("missing.json");
+        let not_found = io::ErrorKind::NotFound;
+        assert_eq!(open_error(&missing, not_found.into()).kind(), not_found);
+    }
 
     #[test]
     fn a_new_file_and_an_old_file_get_the_bytes() {

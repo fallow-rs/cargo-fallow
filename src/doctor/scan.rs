@@ -34,16 +34,18 @@ const MERGEABLE_SUBCOMMANDS: [&str; 8] = [
 ];
 
 /// Flags whose value is the next shell token, not a positional subcommand.
-const OTHER_VALUE_FLAGS: [&str; 9] = [
+const OTHER_VALUE_FLAGS: [&str; 11] = [
     "--skip",
-    "--compare-snapshot",
+    "--since",
+    "--min-commits",
+    "--trend-from",
     "--kind",
     "--mode",
     "--min-tokens",
     "--min-lines",
     "--threshold",
     "--coverage",
-    "--crap-threshold",
+    "--coverage-root",
 ];
 
 /// Compatibility key for merging two `cargo fallow` invocations into one pass.
@@ -1525,6 +1527,15 @@ mod tests {
         };
         assert_eq!(parse("cargo fallow"), vec!["check"]);
         assert_eq!(parse("cargo fallow check --fail-on-issues"), vec!["check"]);
+        for line in [
+            "cargo fallow --trend-from old.json",
+            "cargo fallow --skip deps",
+            "cargo fallow --hotspots --since 90d",
+            "cargo fallow --hotspots --min-commits 4",
+            "cargo fallow --coverage file.lcov --coverage-root src",
+        ] {
+            assert_eq!(parse(line), vec!["check"], "{line}");
+        }
         assert_eq!(
             parse("cargo fallow check --only deps,files"),
             vec!["check --only deps,files"]

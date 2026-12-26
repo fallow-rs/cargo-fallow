@@ -11,6 +11,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::fsio::{self, Mode};
+
+const MAX_MAP_BYTES: u64 = 256 * 1024 * 1024;
+
 /// The version of the map layout. A change of the layout changes this value.
 pub const MAP_FORMAT: u32 = 1;
 
@@ -153,7 +157,7 @@ impl TestMap {
     /// does not fit together, is an error: a hole in the data must not become a
     /// smaller selection.
     pub fn read(path: &Path) -> io::Result<Self> {
-        let text = fs::read_to_string(path)?;
+        let text = fsio::read_bounded(path, MAX_MAP_BYTES)?;
         let map: Self = serde_json::from_str(&text).map_err(io::Error::other)?;
         if map.format != MAP_FORMAT {
             return Err(io::Error::other(format!(
@@ -216,10 +220,7 @@ impl TestMap {
     pub fn write(&self, path: &Path) -> io::Result<()> {
         let folder = path.parent().unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(folder)?;
-        let text = serde_json::to_string(self).map_err(io::Error::other)?;
-        let partial = path.with_extension(format!("json.{}.partial", std::process::id()));
-        fs::write(&partial, text)?;
-        fs::rename(&partial, path)
+        fsio::write_owned(path, &serde_json::to_vec(self)?, Mode::Keep)
     }
 }
 
@@ -425,6 +426,21 @@ mod tests {
             .expect("write the map");
             assert!(TestMap::read(&path).is_err());
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_planted_link_at_the_partial_name_is_not_followed() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("map.json");
+        let victim = folder.path().join("victim");
+        fs::write(&victim, "keep")?;
+        let partial = path.with_extension(format!("json.{}.partial", std::process::id()));
+        std::os::unix::fs::symlink(&victim, partial)?;
+        map().write(&path)?;
+        assert_eq!(fs::read(&victim)?, b"keep");
+        assert_eq!(TestMap::read(&path)?, map());
+        Ok(())
     }
 
     #[test]

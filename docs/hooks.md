@@ -117,9 +117,11 @@ Code handler has a timeout of 300 seconds. A timeout keeps the commit open.
 | `CARGO_FALLOW_GATE_REPORT` | The path of the JSON report. The default is `.fallow/cargo-gate-report.json` in the workspace root. A relative path is relative to the workspace root. |
 | `CARGO_FALLOW_GATE_DEBUG=1` | Also log each command that the gate skips. |
 
-The report is the JSON report of `check`. The gate never writes through a
-symbolic link: when the report path or one of its folders is a link, the gate
-writes the report to a temporary file and names that file. The gate writes
+The report is the JSON report of `check`. The gate refuses a symbolic link
+at the report file or in a folder below the workspace root. This rule also
+applies to absolute paths. For an absolute path outside the workspace, the
+gate permits links in the folders. If the gate refuses a link, it writes the
+report to a temporary file and names that file. The gate writes
 `.fallow/.gitignore` with `*`, so the report does not make the work tree
 dirty.
 

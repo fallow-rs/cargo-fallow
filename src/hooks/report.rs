@@ -2,9 +2,8 @@
 //! workspace root.
 //!
 //! The workspace can hold symbolic links, for example a committed `.fallow`
-//! link to a folder outside the tree. The gate never writes through a link.
-//! When the path or one of its folders is a link, the gate writes the report
-//! to a new temporary file and the block message names that file.
+//! link to a folder outside the tree. The gate refuses links below the root.
+//! For a path outside the workspace, the gate checks only the last component.
 
 use std::fs;
 use std::io::{self, Write};
@@ -69,17 +68,29 @@ pub fn write_text(root: &Path, relative: &Path, default: bool, text: &str) -> Re
     }
 }
 
-/// Writes the file when no existing part of the path is a link. The data goes
-/// to a temporary file in the target folder, and a rename then replaces the
-/// target. A link that appears at the target after the check is replaced, not
-/// followed.
-fn write_no_follow(root: &Path, relative: &Path, text: &str) -> io::Result<PathBuf> {
-    let path = if relative.is_absolute() {
-        relative.to_path_buf()
-    } else {
-        refuse_links(root, relative)?;
-        root.join(relative)
-    };
+/// Absolute paths can leave the workspace and enter it again. The parent of
+/// a link determines whether that link belongs to the workspace.
+fn check_report_path(root: &Path, path: &Path) -> io::Result<()> {
+    if !path.is_absolute() {
+        return refuse_links(root, path);
+    }
+    let root = root.canonicalize()?;
+    for prefix in path.ancestors() {
+        if prefix.is_symlink()
+            && let Some(parent) = prefix.parent()
+            && parent.canonicalize()?.starts_with(&root)
+        {
+            return Err(io::Error::other("the report path holds a link"));
+        }
+    }
+    Ok(())
+}
+
+/// Check the folders before and after creation. The rename replaces any link
+/// that appears at the target after the check.
+fn write_no_follow(root: &Path, configured: &Path, text: &str) -> io::Result<PathBuf> {
+    check_report_path(root, configured)?;
+    let path = root.join(configured);
     let refused = || io::Error::other("the report path is a link or a folder");
     if fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink() || meta.is_dir())
     {
@@ -88,9 +99,7 @@ fn write_no_follow(root: &Path, relative: &Path, text: &str) -> io::Result<PathB
     let parent = path.parent().ok_or_else(refused)?;
     fs::create_dir_all(parent)?;
     // A link that appeared during the creation of the folders.
-    if !relative.is_absolute() {
-        refuse_links(root, relative)?;
-    }
+    check_report_path(root, configured)?;
     crate::fsio::write_owned(&path, text.as_bytes(), Mode::Keep)?;
     Ok(path)
 }
@@ -169,6 +178,57 @@ mod tests {
         assert!(!outside.path().join(".gitignore").exists());
         assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("{}\n"));
         let _ = fs::remove_file(path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_absolute_report_path_can_leave_and_reenter_the_workspace() -> io::Result<()> {
+        let parent = temp();
+        let root = parent.path().join("ws");
+        fs::create_dir(&root)?;
+        let external = root.join("../reports/report.json");
+        assert_eq!(
+            write_text(&root, &external, false, "{}\n"),
+            ReportTarget::Written(external)
+        );
+        let outside = temp();
+        std::os::unix::fs::symlink(outside.path(), root.join(".fallow"))?;
+        let reentry = root.join("../ws").join(DEFAULT_REPORT);
+        let target = write_text(&root, &reentry, false, "{}\n");
+        let ReportTarget::Fallback(file) = target else {
+            panic!("expected a temporary file, got {target:?}");
+        };
+        fs::remove_file(file)?;
+        assert!(fs::read_dir(outside.path())?.next().is_none());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_absolute_report_path_checks_linked_folders_inside_the_workspace() -> io::Result<()> {
+        let root = temp();
+        let outside = temp();
+        let destination = temp();
+        for dir in [root.path(), outside.path()] {
+            std::os::unix::fs::symlink(destination.path(), dir.join(".fallow"))?;
+        }
+        let inside = root.path().join(DEFAULT_REPORT);
+        let target = write_text(&root.path().canonicalize()?, &inside, false, "{}\n");
+        let ReportTarget::Fallback(file) = target else {
+            panic!("expected a temporary file, got {target:?}");
+        };
+        fs::remove_file(file)?;
+        assert!(fs::read_dir(destination.path())?.next().is_none());
+        let external = outside.path().join(DEFAULT_REPORT);
+        assert_eq!(
+            write_text(root.path(), &external, false, "{}\n"),
+            ReportTarget::Written(external)
+        );
+        assert_eq!(
+            fs::read_to_string(destination.path().join("cargo-gate-report.json"))?,
+            "{}\n"
+        );
+        Ok(())
     }
 
     #[cfg(unix)]

@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::fsio::{self, Mode};
 use crate::mutation::cache::tree_hash;
 use crate::mutation::errors::stop_on_kill;
 use crate::mutation::guard::{Guard, Scope};
@@ -60,23 +61,7 @@ impl TargetCache {
         ensure_folder(path)?;
         let canonical = path.canonicalize()?;
         let lock_path = canonical.join(LOCK_FILE);
-        if fs::symlink_metadata(&lock_path)
-            .is_ok_and(|meta| meta.file_type().is_symlink() || meta.is_dir())
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!(
-                    "the lock path `{}` in the target cache is not a regular file",
-                    lock_path.display()
-                ),
-            ));
-        }
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&lock_path)?;
+        let lock = open_lock(&lock_path)?;
         match lock.try_lock() {
             Ok(()) => Ok(Self {
                 path: canonical,
@@ -92,6 +77,33 @@ impl TargetCache {
             Err(TryLockError::Error(err)) => Err(err),
         }
     }
+}
+
+fn open_lock(path: &Path) -> io::Result<File> {
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "the lock path `{}` in the target cache is not a regular file",
+                path.display()
+            ),
+        )
+    };
+    if fs::symlink_metadata(path).is_ok_and(|meta| !meta.is_file()) {
+        return Err(invalid());
+    }
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let lock = options.open(path)?;
+    if !lock.metadata()?.is_file() {
+        return Err(invalid());
+    }
+    Ok(lock)
 }
 
 impl Drop for TargetCache {
@@ -215,9 +227,7 @@ fn read_state(target: &Path) -> Option<CacheState> {
 
 fn write_state(target: &Path, state: &CacheState) -> io::Result<()> {
     let path = target.join(STATE_FILE);
-    let temp = target.join(".cargo-fallow-state.tmp");
-    fs::write(&temp, serde_json::to_vec(state)?)?;
-    fs::rename(&temp, &path)
+    fsio::write_owned(&path, &serde_json::to_vec(state)?, Mode::Keep)
 }
 
 /// Selects which workspace packages must be cleaned before a run starts in a
@@ -521,6 +531,40 @@ mod tests {
         };
         assert!(reopened.path.is_dir());
         drop(copy);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_planted_link_at_the_state_temp_name_is_not_followed() -> io::Result<()> {
+        let dir = temporary();
+        let victim = dir.path().join("victim");
+        fs::write(&victim, "keep")?;
+        std::os::unix::fs::symlink(&victim, dir.path().join(".cargo-fallow-state.tmp"))?;
+        for tree_hash in [1, 2] {
+            let state = CacheState {
+                version: STATE_VERSION,
+                tree_hash,
+                ..CacheState::default()
+            };
+            write_state(dir.path(), &state)?;
+            assert_eq!(fs::read(&victim)?, b"keep");
+            assert_eq!(read_state(dir.path()), Some(state));
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_cache_refuses_a_link_at_the_lock_path() -> io::Result<()> {
+        let dir = temporary();
+        let victim = dir.path().join("victim");
+        std::os::unix::fs::symlink(&victim, dir.path().join(LOCK_FILE))?;
+        let Err(err) = TargetCache::open(dir.path()) else {
+            panic!("the lock must be a regular file");
+        };
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(!victim.exists());
+        Ok(())
     }
 
     #[cfg(unix)]

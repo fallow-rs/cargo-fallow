@@ -204,6 +204,7 @@ dependencies = [
  "clap",
  "fallow-report-protocol",
  "jsonschema",
+ "libc",
  "mimalloc",
  "ra_ap_hir",
  "ra_ap_ide_db",

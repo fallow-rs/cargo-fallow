@@ -11,7 +11,6 @@
 //! functions (see [`Loaded::absorbs_edited_clones`]).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -20,6 +19,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CliError, ErrorCode};
 use crate::finding::Finding;
+
+/// The largest baseline that a run can read, in bytes.
+pub const MAX_BASELINE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The version of the baseline file shape.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -238,7 +240,7 @@ impl Loaded {
     /// `display`. A missing file, a file that is not JSON, or a file of
     /// another shape is an error.
     pub fn read_as(path: &Path, display: String) -> Result<Self, CliError> {
-        let text = fs::read_to_string(path).map_err(|err| {
+        let text = crate::fsio::read_bounded(path, MAX_BASELINE_BYTES).map_err(|err| {
             CliError::new(
                 ErrorCode::InvalidArgument,
                 format!("cannot read the baseline `{display}`: {err}"),

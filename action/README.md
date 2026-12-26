@@ -107,7 +107,7 @@ does not fail on them:
 | `summary` | `true` | Write the job summary. |
 | `changed-since` | empty | Report only the findings in the files that changed since this ref. The action passes it as `--changed-since`. Only the static commands use it. |
 | `auto-changed-since` | `false` | On a pull request, pass the base commit of the pull request as `--changed-since` when `changed-since` is empty. |
-| `baseline` | empty | A baseline file from `--save-baseline`, relative to `working-directory`. The action passes it as `--baseline`. |
+| `baseline` | empty | A baseline file from `--save-baseline`, relative to `working-directory`. Use a regular UTF-8 file of at most 64 MiB. The action passes it as `--baseline`. |
 | `save-baseline` | empty | Write the findings of the run to this file (`--save-baseline`). The run then exits 0. |
 | `comment` | `false` | Post one sticky comment on the pull request, or update it. A clean run posts no first comment. See [Pull request comment](#pull-request-comment). |
 | `comment-key` | empty | The key of the sticky comment. Use letters, digits, `.`, `-` and `_`. When empty, the action uses the command name. Give each call its own key when two calls run the same command. |

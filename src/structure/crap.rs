@@ -13,7 +13,6 @@
 //! coverage map of `mutants`, which keeps other data for each test.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
@@ -25,6 +24,8 @@ use crate::structure::complexity::Function;
 use crate::structure::config::CyclomaticPolicy;
 use crate::structure::source::{File, Loaded};
 use crate::workspace::Workspace;
+
+const MAX_LCOV_BYTES: u64 = 512 * 1024 * 1024;
 
 /// The rule of a function at or over the CRAP limit.
 pub const RULE: &str = crate::registry::CRAP_RULE;
@@ -108,7 +109,7 @@ pub fn read(args: &CoverageArgs, workspace: &Workspace) -> Result<Option<Lcov>, 
     let Some(path) = &args.path else {
         return Ok(None);
     };
-    let text = fs::read_to_string(path).map_err(|err| {
+    let text = crate::fsio::read_bounded(path, MAX_LCOV_BYTES).map_err(|err| {
         CliError::new(
             ErrorCode::InvalidArgument,
             format!("cannot read the coverage file `{}`: {err}", path.display()),

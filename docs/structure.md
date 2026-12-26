@@ -399,6 +399,8 @@ do not infer types.
 
 ## CRAP score
 
+Use a regular UTF-8 file of at most 512 MiB for `--coverage`.
+
 `complexity --coverage <LCOV>` and `check --coverage <LCOV>` read an LCOV
 file and give each function a CRAP score (change risk anti-pattern). The
 score is high for a function with high complexity and low test coverage. The

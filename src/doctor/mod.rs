@@ -364,17 +364,14 @@ fn check_manifest_baseline(
         ));
         return;
     };
-    if let Err(err) = crate::scope::check_baseline_key(path) {
-        warnings.push(simple_warning(
-            "invalid-config",
-            manifest_rel.to_owned(),
-            None,
-            format!("invalid baseline path `{path}`: {}", err.message),
-            "Use a relative path inside the workspace root.".to_owned(),
-        ));
-        return;
-    }
-    if !workspace_root.join(path).is_file() {
+    let resolved = match crate::scope::resolve_baseline_key(workspace_root, path) {
+        Ok(resolved) => resolved,
+        Err(err) => {
+            push_config_error(manifest_rel, &err, warnings);
+            return;
+        }
+    };
+    if !resolved.is_file() {
         warnings.push(simple_warning(
             "missing-baseline",
             path.replace('\\', "/"),

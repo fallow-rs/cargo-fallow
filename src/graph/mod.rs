@@ -39,8 +39,8 @@ use crate::graph::extract::{
     RawRef, RefKind, UNKNOWN_CFG, Vis, doc_refs_of_markdown,
 };
 use crate::graph::gaps::{Gap, GapKind, add_include_gaps};
-use crate::graph::refs::{Ref, RefNames, plain};
-use crate::graph::shared_list::SharedList;
+use crate::graph::refs::{Place, Ref, plain};
+use crate::graph::shared_list::{ListPool, SharedList};
 use crate::graph::symbols::Symbols;
 use crate::macro_modules::{DefinedModules, folder_files};
 use crate::modules::{
@@ -298,6 +298,8 @@ pub struct Graph {
     refs: Vec<Ref>,
     /// The names of the references.
     symbols: Symbols,
+    /// The `cfg` conditions of the references.
+    cfgs: ListPool,
     /// The files of the items, the imports and the references, relative to the
     /// workspace root. A file in more than one crate has one entry for each
     /// crate, so compare the paths and not the ids.
@@ -514,6 +516,7 @@ fn build_inner(
         add_files(&mut graph, &contexts[id], crate_files);
     }
     graph.symbols.finish();
+    graph.cfgs.finish();
     add_include_gaps(&mut graph);
     graph.gaps.sort_by(|a, b| {
         (a.krate, &a.path, a.line, a.api_relevant).cmp(&(b.krate, &b.path, b.line, b.api_relevant))
@@ -1014,30 +1017,23 @@ fn add_refs(
     flags: FileFlags,
     site_cfg: &SharedList,
 ) {
-    for raw in refs {
+    for mut raw in refs {
         if raw.origin == Origin::Doc && !context.doctest {
             continue;
         }
         let module = modules.inline(graph, &raw.inline);
-        graph.refs.push(Ref {
+        raw.test_only |= flags.test_only;
+        raw.under_cfg |= flags.cfg_off;
+        if !site_cfg.is_empty() {
+            raw.cfg = site_cfg.joined(&raw.cfg);
+        }
+        let place = Place {
             krate: context.krate,
             module,
             owner: raw.owner.map(|index| ids[index]),
-            names: RefNames::new(&mut graph.symbols, &raw.kind),
-            origin: raw.origin,
-            test_only: raw.test_only || flags.test_only,
-            under_cfg: raw.under_cfg || flags.cfg_off,
             file: file_id,
-            line: raw.line,
-            cfg: if site_cfg.is_empty() {
-                raw.cfg
-            } else {
-                site_cfg.joined(&raw.cfg)
-            },
-            output: raw.output,
-            invocation: raw.invocation,
-            included: raw.included,
-        });
+        };
+        graph.add_ref(&place, &raw);
     }
 }
 

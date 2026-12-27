@@ -7,6 +7,10 @@
 use std::ops::Deref;
 use std::sync::Arc;
 
+use rustc_hash::FxHashMap;
+
+use super::symbols::compact;
+
 /// A list of names with a cheap clone. The empty list has no allocation and no
 /// shared counter, so the parse threads do not write to the same memory.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -46,6 +50,48 @@ impl Deref for SharedList {
 impl From<Vec<String>> for SharedList {
     fn from(names: Vec<String>) -> Self {
         Self((!names.is_empty()).then(|| names.into()))
+    }
+}
+
+/// The number of one list in a [`ListPool`].
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct ListId(u32);
+
+/// Different lists, each one stored once. A small number then stands for a
+/// list.
+#[derive(Debug, Clone, Default)]
+pub(super) struct ListPool {
+    lists: Vec<SharedList>,
+    /// The number of each list. It is empty after [`Self::finish`].
+    known: FxHashMap<SharedList, ListId>,
+    /// The list of the last call of [`Self::add`]. Most references have the
+    /// same list as the one before them.
+    last: ListId,
+}
+
+impl ListPool {
+    /// The number of `list`.
+    pub(super) fn add(&mut self, list: &SharedList) -> ListId {
+        if self.lists.get(self.last.0 as usize) == Some(list) {
+            return self.last;
+        }
+        let next = ListId(compact(self.lists.len()));
+        self.last = *self.known.entry(list.clone()).or_insert(next);
+        if self.last.0 == next.0 {
+            self.lists.push(list.clone());
+        }
+        self.last
+    }
+
+    /// Frees the memory that only [`Self::add`] needs. Call it after the last
+    /// list.
+    pub(super) fn finish(&mut self) {
+        self.known = FxHashMap::default();
+    }
+
+    /// The names of a list.
+    pub(super) fn get(&self, id: ListId) -> &[String] {
+        &self.lists[id.0 as usize]
     }
 }
 

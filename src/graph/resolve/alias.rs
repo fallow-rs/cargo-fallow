@@ -10,7 +10,7 @@ use crate::graph::{Graph, ItemId};
 
 pub(super) fn alias_refs(graph: &Graph) -> FxHashMap<ItemId, Vec<usize>> {
     let mut refs: FxHashMap<ItemId, Vec<usize>> = FxHashMap::default();
-    for (index, reference) in graph.refs.iter().enumerate() {
+    for (index, reference) in graph.refs().enumerate() {
         if let Some(owner) = reference.owner
             && graph.items[owner].kind == ItemKind::TypeAlias
             && matches!(reference.names, RefNames::Path { .. })
@@ -110,7 +110,7 @@ impl Resolver<'_> {
 
     /// Each path in the alias can name the struct, also in a type argument.
     fn alias_targets(&self, index: usize) -> Vec<ItemId> {
-        let reference = &self.graph.refs[index];
+        let reference = self.graph.reference(index);
         let RefNames::Path { segments, global } = reference.names else {
             return Vec::new();
         };

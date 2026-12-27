@@ -27,7 +27,7 @@ impl<'g> Resolver<'g> {
         path: &mut Vec<&'g str>,
         index: usize,
     ) {
-        let reference = &self.graph.refs[index];
+        let reference = self.graph.reference(index);
         let base = Credit {
             item: 0,
             krate: reference.krate,

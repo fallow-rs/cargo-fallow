@@ -497,7 +497,7 @@ impl<'g> Resolver<'g> {
             self.credit_import(&mut credits, index);
         }
         let mut path = Vec::new();
-        for index in 0..self.graph.refs.len() {
+        for index in 0..self.graph.refs().len() {
             self.credit_ref_at(&mut credits, &mut path, index);
         }
         credits
@@ -669,7 +669,8 @@ impl<'g> Resolver<'g> {
             return;
         };
         let doc = base.origin == Origin::Doc;
-        let included = matches!(base.source, Source::Ref(index) if self.graph.refs[index].included);
+        let included =
+            matches!(base.source, Source::Ref(index) if self.graph.reference(index).included);
         let module = (!doc && !included).then_some(base.module);
         let scope = if doc { Scope::Doc } else { Scope::Code };
         let key = (NameFilter::Trait { module }, base.krate, scope);
@@ -837,7 +838,7 @@ impl<'g> Resolver<'g> {
         let targets = self.lookup(base.module, name);
         if targets.is_empty() {
             let included =
-                matches!(base.source, Source::Ref(index) if self.graph.refs[index].included);
+                matches!(base.source, Source::Ref(index) if self.graph.reference(index).included);
             if included {
                 self.credit_names(credits, base, name, Class::Fallback, NameFilter::Pattern);
             }
@@ -1161,7 +1162,7 @@ impl<'g> Resolver<'g> {
         let Source::Ref(index) = base.source else {
             return false;
         };
-        let reference = &self.graph.refs[index];
+        let reference = self.graph.reference(index);
         reference.output && !reference.test_only && self.expansion.contains_key(&base.krate)
     }
 

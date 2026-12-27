@@ -43,15 +43,30 @@ pub fn checkout(workspace: &Path, commit: &str) -> Result<BaseTree, CliError> {
     let (top, rest) = paths.split_once('\n').unwrap_or((paths.as_str(), ""));
     let top = PathBuf::from(top.trim_end_matches('\r'));
     let prefix = rest.trim_end_matches(['\r', '\n']);
-    let mut args = vec!["archive", "--format=tar", commit, "--"];
-    args.extend(PATHSPECS);
     let dir = tempfile::Builder::new()
         .prefix("cargo-fallow-api-")
         .tempdir()
         .map_err(|err| fail(&format!("cannot make a temporary folder: {err}")))?;
+    let mut with_includes = archive_pathspecs(&top, commit, dir.path(), &PATHSPECS)?;
+    checkout_extra_includes(&top, commit, dir.path(), &mut with_includes)?;
+    let root = dir.path().join(prefix);
+    Ok(BaseTree { _dir: dir, root })
+}
+
+/// Streams `git archive` for `pathspecs` into `dest`, returning the relative
+/// names of extracted files whose contents mention `include!`.
+fn archive_pathspecs(
+    top: &Path,
+    commit: &str,
+    dest: &Path,
+    pathspecs: &[&str],
+) -> Result<Vec<String>, CliError> {
+    let mut args = vec!["archive", "--format=tar", commit, "--"];
+    args.extend_from_slice(pathspecs);
     let mut refused = None;
-    stream_git(&top, &args, |stream| {
-        untar(stream, dir.path()).map_err(|err| match err {
+    let mut with_includes = Vec::new();
+    stream_git(top, &args, |stream| {
+        untar(stream, dest, &mut with_includes).map_err(|err| match err {
             UntarError::Stream(err) => err,
             UntarError::Entry(detail) => {
                 refused = Some(detail);
@@ -63,8 +78,82 @@ pub fn checkout(workspace: &Path, commit: &str) -> Result<BaseTree, CliError> {
         Some(entry) => fail(entry),
         None => fail(&format!("git archive {commit}: {detail}")),
     })?;
-    let root = dir.path().join(prefix);
-    Ok(BaseTree { _dir: dir, root })
+    Ok(with_includes)
+}
+
+/// Extracts non-`.rs` files (such as `.in` or `.inc`) reached by literal
+/// `include!` calls from files already extracted in `dest`.
+fn checkout_extra_includes(
+    top: &Path,
+    commit: &str,
+    dest: &Path,
+    frontier: &mut Vec<String>,
+) -> Result<(), CliError> {
+    const MAX_ROUNDS: usize = 8;
+    let mut seen: FxHashSet<String> = FxHashSet::default();
+    for _ in 0..MAX_ROUNDS {
+        let candidates = collect_non_rs_includes(dest, frontier, &mut seen);
+        if candidates.is_empty() {
+            break;
+        }
+        let existing = existing_in_commit(top, commit, &candidates);
+        if existing.is_empty() {
+            break;
+        }
+        let specs: Vec<&str> = existing.iter().map(String::as_str).collect();
+        *frontier = archive_pathspecs(top, commit, dest, &specs)?;
+    }
+    Ok(())
+}
+
+/// Collects unseen non-`.rs` paths referenced by literal `include!` calls in
+/// `frontier`.
+fn collect_non_rs_includes(
+    dest: &Path,
+    frontier: &mut Vec<String>,
+    seen: &mut FxHashSet<String>,
+) -> Vec<String> {
+    let mut candidates = Vec::new();
+    for name in frontier.drain(..) {
+        let Ok(source) = fs::read_to_string(dest.join(&name)) else {
+            continue;
+        };
+        let Ok(facts) = crate::graph::extract::extract(&source, crate::parse::Edition::Edition2024)
+        else {
+            continue;
+        };
+        let folder = Path::new(&name).parent().unwrap_or_else(|| Path::new(""));
+        for include in facts.code_includes {
+            if let Some(target) = non_rs_target(folder, &include.path)
+                && seen.insert(target.clone())
+            {
+                candidates.push(target);
+            }
+        }
+    }
+    candidates
+}
+
+fn non_rs_target(folder: &Path, include_path: &str) -> Option<String> {
+    let target = crate::modules::normalize(&folder.join(include_path))?;
+    let is_rs = Path::new(&target)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("rs"));
+    (!is_rs).then_some(target)
+}
+
+/// Returns the subset of `candidates` that exist in `commit`.
+fn existing_in_commit(top: &Path, commit: &str, candidates: &[String]) -> Vec<String> {
+    let mut ls_args = vec!["ls-tree", "-z", "--name-only", commit, "--"];
+    ls_args.extend(candidates.iter().map(String::as_str));
+    let Ok(output) = git(top, &ls_args) else {
+        return Vec::new();
+    };
+    output
+        .split(|&byte| byte == 0)
+        .filter(|slice| !slice.is_empty())
+        .filter_map(|slice| String::from_utf8(slice.to_vec()).ok())
+        .collect()
 }
 
 fn text(output: Result<Vec<u8>, String>, subject: &str) -> Result<String, CliError> {
@@ -118,15 +207,22 @@ impl FileEntry {
 /// normal form. The last entry in the stream must win. From the first path that
 /// can be the file of an earlier path, one thread writes the rest in the order
 /// of the stream.
-fn untar(stream: &mut (impl Read + Send), dest: &Path) -> Result<(), UntarError> {
+fn untar(
+    stream: &mut (dyn Read + Send),
+    dest: &Path,
+    with_includes: &mut Vec<String>,
+) -> Result<(), UntarError> {
     let mut entries = Entries {
         stream,
         dest,
         count: 0,
         created_dirs: FxHashSet::default(),
     };
-    let mut next = write_parallel(&mut entries)?;
+    let mut next = write_parallel(&mut entries, with_includes)?;
     while let Some(file) = next {
+        if mentions_include(&file.data) {
+            with_includes.push(file.name.clone());
+        }
         file.write().map_err(UntarError::Entry)?;
         next = entries.next_file()?;
     }
@@ -135,11 +231,17 @@ fn untar(stream: &mut (impl Read + Send), dest: &Path) -> Result<(), UntarError>
     Ok(())
 }
 
+fn mentions_include(data: &[u8]) -> bool {
+    data.windows(8).any(|window| window == b"include!")
+}
+
 /// The state that the writer threads share.
-struct Shared<'e, 'a, R> {
-    entries: &'e mut Entries<'a, R>,
+struct Shared<'e, 'a> {
+    entries: &'e mut Entries<'a>,
     /// The lowercase paths of the files up to now.
     seen: FxHashSet<String>,
+    /// Files whose contents mention `include!`.
+    with_includes: Vec<String>,
     /// True when no thread reads a next file.
     stopped: bool,
     /// The file that must wait for each earlier write.
@@ -148,7 +250,7 @@ struct Shared<'e, 'a, R> {
     failed: Option<(usize, UntarError)>,
 }
 
-impl<R: Read> Shared<'_, '_, R> {
+impl Shared<'_, '_> {
     /// The next file that a thread can write in parallel.
     fn next_file(&mut self) -> Option<FileEntry> {
         if self.stopped {
@@ -158,6 +260,9 @@ impl<R: Read> Shared<'_, '_, R> {
             Ok(Some(file))
                 if file.name.is_ascii() && self.seen.insert(file.name.to_ascii_lowercase()) =>
             {
+                if mentions_include(&file.data) {
+                    self.with_includes.push(file.name.clone());
+                }
                 return Some(file);
             }
             Ok(rest) => self.rest = rest,
@@ -178,7 +283,8 @@ impl<R: Read> Shared<'_, '_, R> {
 /// Writes files on parallel threads. Returns the first file that must wait for
 /// the earlier writes, after the last write.
 fn write_parallel(
-    entries: &mut Entries<'_, impl Read + Send>,
+    entries: &mut Entries<'_>,
+    with_includes: &mut Vec<String>,
 ) -> Result<Option<FileEntry>, UntarError> {
     let workers = thread::available_parallelism()
         .map_or(1, usize::from)
@@ -186,6 +292,7 @@ fn write_parallel(
     let shared = Mutex::new(Shared {
         entries,
         seen: FxHashSet::default(),
+        with_includes: Vec::new(),
         stopped: false,
         rest: None,
         failed: None,
@@ -206,6 +313,7 @@ fn write_parallel(
         }
     });
     let shared = shared.into_inner().unwrap_or_else(PoisonError::into_inner);
+    with_includes.extend(shared.with_includes);
     shared.failed.map_or(Ok(shared.rest), |(_, err)| Err(err))
 }
 
@@ -214,15 +322,15 @@ fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The entries of a tar stream.
-struct Entries<'a, R> {
-    stream: &'a mut R,
+struct Entries<'a> {
+    stream: &'a mut (dyn Read + Send),
     dest: &'a Path,
     /// The number of files that the reader returned.
     count: usize,
     created_dirs: FxHashSet<PathBuf>,
 }
 
-impl<R: Read> Entries<'_, R> {
+impl Entries<'_> {
     /// Reads up to the next regular file, and makes its folder.
     fn next_file(&mut self) -> Result<Option<FileEntry>, UntarError> {
         let mut long_name: Option<String> = None;
@@ -263,7 +371,7 @@ impl<R: Read> Entries<'_, R> {
 
 /// Reads the next header. Returns false at the end of the stream or at the
 /// empty block that ends the archive.
-fn next_header(stream: &mut impl Read, header: &mut [u8; BLOCK]) -> Result<bool, UntarError> {
+fn next_header(stream: &mut dyn Read, header: &mut [u8; BLOCK]) -> Result<bool, UntarError> {
     let read = io::copy(&mut stream.take(BLOCK as u64), &mut header.as_mut_slice())?;
     match usize::try_from(read) {
         Ok(0) => Ok(false),
@@ -273,7 +381,7 @@ fn next_header(stream: &mut impl Read, header: &mut [u8; BLOCK]) -> Result<bool,
 }
 
 /// Reads the data of an entry and the padding after it.
-fn read_data(stream: &mut impl Read, size: usize) -> Result<Vec<u8>, UntarError> {
+fn read_data(stream: &mut dyn Read, size: usize) -> Result<Vec<u8>, UntarError> {
     let mut data = Vec::new();
     stream.take(size as u64).read_to_end(&mut data)?;
     if data.len() < size {
@@ -368,7 +476,8 @@ mod tests {
         tar.extend(entry("PaxHeader", record.as_bytes(), b'x'));
         tar.extend(entry("ignored-name", b"pub fn f() {}\n", b'0'));
         tar.extend(vec![0; BLOCK * 2]);
-        untar(&mut tar.as_slice(), dir.path()).map_err(|err| format!("{err:?}"))?;
+        untar(&mut tar.as_slice(), dir.path(), &mut Vec::new())
+            .map_err(|err| format!("{err:?}"))?;
         let main =
             fs::read_to_string(dir.path().join("src/main.rs")).map_err(|err| err.to_string())?;
         assert_eq!(main, "fn main() {}\n");
@@ -382,7 +491,7 @@ mod tests {
         let mut tar = entry("../evil.rs", b"x", b'0');
         tar.extend(vec![0; BLOCK * 2]);
         assert!(matches!(
-            untar(&mut tar.as_slice(), dir.path()),
+            untar(&mut tar.as_slice(), dir.path(), &mut Vec::new()),
             Err(UntarError::Entry(detail)) if detail.contains("../evil.rs")
         ));
         Ok(())
@@ -404,7 +513,7 @@ mod tests {
             tar.extend(entry(&format!("taken{index}"), b"x", b'0'));
         }
         assert!(matches!(
-            untar(&mut tar.as_slice(), dir.path()),
+            untar(&mut tar.as_slice(), dir.path(), &mut Vec::new()),
             Err(UntarError::Entry(detail)) if detail.contains("cannot write `taken`")
         ));
         Ok(())
@@ -425,7 +534,8 @@ mod tests {
             tar.extend(entry(first, &vec![b'/'; 1 << 20], b'0'));
             tar.extend(entry(last, b"last", b'0'));
         }
-        untar(&mut tar.as_slice(), dir.path()).map_err(|err| format!("{err:?}"))?;
+        untar(&mut tar.as_slice(), dir.path(), &mut Vec::new())
+            .map_err(|err| format!("{err:?}"))?;
         for (_, last) in pairs {
             let text = fs::read(dir.path().join(last)).map_err(|err| err.to_string())?;
             assert_eq!(text, b"last", "{last}");
@@ -439,7 +549,7 @@ mod tests {
         let mut tar = header("src/lib.rs", 100, b'0');
         tar.extend_from_slice(b"pub fn");
         assert!(matches!(
-            untar(&mut tar.as_slice(), dir.path()),
+            untar(&mut tar.as_slice(), dir.path(), &mut Vec::new()),
             Err(UntarError::Stream(_))
         ));
         Ok(())

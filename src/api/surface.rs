@@ -19,6 +19,7 @@ use xxhash_rust::xxh3::xxh3_128;
 
 use crate::api::headers::{self, Fact, Facts};
 use crate::graph::extract::{Binding, ItemKind, Vis, extract_and};
+use crate::graph::gaps::GapKind;
 use crate::graph::resolve::Resolver;
 use crate::graph::{self, CrateId, CrateKind, Graph, GraphFile, ImportScope, ItemId, ModuleId};
 use crate::macro_modules::folder_files;
@@ -55,6 +56,9 @@ pub struct CrateApi {
     pub features: BTreeSet<String>,
     /// The items at each key.
     pub entries: BTreeMap<String, Vec<Entry>>,
+    /// Sorted multiset of unresolvable `include!` call keys reachable from this
+    /// library, independent of line number.
+    pub opaque_includes: Vec<String>,
 }
 
 /// The packages of the workspace, by name: the version, and the API when the
@@ -284,6 +288,7 @@ pub fn surface(
         };
         let mut api = manifest_api(member);
         walker.crate_api(id, &mut api.entries);
+        api.opaque_includes = opaque_includes(&module_graph, id, &source_set);
         if let Some(reason) = unread_reason(&module_graph, id) {
             found.unread.insert(krate.package.clone(), reason);
         }
@@ -309,6 +314,86 @@ fn manifest_api(member: &Member) -> CrateApi {
         root_file,
         features: member.features.iter().cloned().collect(),
         entries: BTreeMap::new(),
+        opaque_includes: Vec::new(),
+    }
+}
+
+/// Sorted multiset of unresolvable `include!` call keys in `krate` and its
+/// non-dev workspace dependencies that can contribute public API items.
+fn opaque_includes(
+    graph: &Graph,
+    krate: CrateId,
+    source_set: &SourceSet<LoadedFile>,
+) -> Vec<String> {
+    let has_opaque = graph.gaps.iter().any(|gap| {
+        gap.api_relevant && matches!(gap.kind, GapKind::OpaqueInclude | GapKind::MacroInclude)
+    });
+    if !has_opaque {
+        return Vec::new();
+    }
+    let macros = crate::graph::includes::include_macros(graph);
+    let reachable = normal_closure(graph, krate);
+    let mut keys: Vec<String> = Vec::new();
+    for gap in &graph.gaps {
+        if !gap.api_relevant
+            || !matches!(gap.kind, GapKind::OpaqueInclude | GapKind::MacroInclude)
+            || !reachable.contains(&gap.krate)
+        {
+            continue;
+        }
+        let edition = graph.crates[gap.krate].edition;
+        let krate_name = &graph.crates[gap.krate].name;
+        let module = gap
+            .module
+            .map_or_else(String::new, |module| graph.modules[module].path.join("::"));
+        let before = keys.len();
+        if let Some(line) = gap.line {
+            let loaded = source_set.get(&gap.path, edition);
+            if let Ok(file) = loaded.as_ref() {
+                push_gap_calls(
+                    &file.headers.macro_calls,
+                    line,
+                    gap.kind,
+                    &macros,
+                    &format!("{krate_name}\0{module}\0{}\0", gap.path),
+                    &mut keys,
+                );
+            }
+        }
+        if keys.len() == before {
+            keys.push(format!(
+                "{krate_name}\0{module}\0{}\0{}",
+                gap.path, gap.reason
+            ));
+        }
+    }
+    keys.sort();
+    keys
+}
+
+fn push_gap_calls(
+    macro_calls: &[(u32, String)],
+    line: u32,
+    kind: GapKind,
+    macros: &FxHashSet<&str>,
+    prefix: &str,
+    keys: &mut Vec<String>,
+) {
+    for (call_line, entry) in macro_calls {
+        if *call_line == line
+            && let Some((name, text)) = entry.split_once('\0')
+            && matches_gap_kind(kind, name, macros)
+        {
+            keys.push(format!("{prefix}{text}"));
+        }
+    }
+}
+
+fn matches_gap_kind(kind: GapKind, name: &str, macros: &FxHashSet<&str>) -> bool {
+    match kind {
+        GapKind::OpaqueInclude => name == "include",
+        GapKind::MacroInclude => name != "include" && macros.contains(name),
+        GapKind::UnreadFile => false,
     }
 }
 
@@ -572,6 +657,13 @@ fn header_facts(
             files
                 .entry(graph.item_file(item))
                 .or_insert(graph.crates[item.krate].edition);
+        }
+    }
+    for import in &graph.imports {
+        if import.vis == Vis::Public {
+            files
+                .entry(&graph.paths[import.file as usize])
+                .or_insert(graph.crates[import.krate].edition);
         }
     }
     files

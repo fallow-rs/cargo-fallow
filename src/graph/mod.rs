@@ -863,12 +863,21 @@ fn add_file(
     } = file;
     // Another target or the cache of the caller can still hold the facts.
     let mut facts = Arc::unwrap_or_clone(facts);
-    for raw in std::mem::take(&mut facts.uses) {
-        let module = modules.inline(graph, &raw.inline);
-        graph
-            .imports
-            .push(import_of(raw, context.krate, module, &ids, file_id));
-    }
+    let site_cfg = SharedList::default();
+    let base_flags = FileFlags {
+        under_cfg,
+        cfg_off,
+        test_only,
+    };
+    add_uses(
+        graph,
+        &mut modules,
+        context.krate,
+        std::mem::take(&mut facts.uses),
+        &ids,
+        file_id,
+        &site_cfg,
+    );
     if extra.reads {
         graph.including_crates.insert(context.krate);
     }
@@ -878,35 +887,19 @@ fn add_file(
             .into_iter()
             .map(|file| Gap::unread(context.krate, file)),
     );
-    let file_flags = FileFlags {
-        under_cfg,
-        cfg_off,
-        test_only,
-    };
     for included in extra.included {
-        add_included_file(graph, &mut modules, context, included, file_flags);
+        add_included_file(graph, &mut modules, context, included, base_flags);
     }
-    for raw in file_refs(context, &path, facts, extra.refs) {
-        if raw.origin == Origin::Doc && !context.doctest {
-            continue;
-        }
-        let module = modules.inline(graph, &raw.inline);
-        graph.refs.push(Ref {
-            krate: context.krate,
-            module,
-            owner: raw.owner.map(|index| ids[index]),
-            kind: unraw_kind(raw.kind),
-            origin: raw.origin,
-            test_only: raw.test_only || test_only,
-            under_cfg: raw.under_cfg || cfg_off,
-            file: file_id,
-            line: raw.line,
-            cfg: raw.cfg,
-            output: raw.output,
-            invocation: raw.invocation,
-            included: raw.included,
-        });
-    }
+    add_refs(
+        graph,
+        &mut modules,
+        context,
+        file_refs(context, &path, facts, extra.refs),
+        &ids,
+        file_id,
+        base_flags,
+        &site_cfg,
+    );
 }
 
 /// Module-level flags inherited by files included from a parsed file.
@@ -942,9 +935,11 @@ fn add_included_file(
         let module = module_id(graph, inc_modules.by_path, &inc_modules.base);
         graph.modules[module].allow_dead = true;
     }
-    let site_under_cfg = flags.under_cfg || included.site.under_cfg;
-    let site_cfg_off = flags.cfg_off || included.site.under_cfg;
-    let site_test_only = flags.test_only || included.site.test_only;
+    let inc_flags = FileFlags {
+        under_cfg: flags.under_cfg || included.site.under_cfg,
+        cfg_off: flags.cfg_off || included.site.under_cfg,
+        test_only: flags.test_only || included.site.test_only,
+    };
     let ids = add_raw_items(
         graph,
         &mut inc_modules,
@@ -952,8 +947,8 @@ fn add_included_file(
         ItemScope {
             krate: context.krate,
             file_id,
-            under_cfg: site_under_cfg,
-            test_only: site_test_only,
+            under_cfg: inc_flags.under_cfg,
+            test_only: inc_flags.test_only,
             cfg: &included.site.cfg,
         },
     );
@@ -961,31 +956,79 @@ fn add_included_file(
         let module = module_id(graph, inc_modules.by_path, &path);
         graph.macro_modules.insert(module);
     }
-    for mut raw in std::mem::take(&mut included.facts.uses) {
-        if !included.site.cfg.is_empty() {
-            raw.cfg = included.site.cfg.joined(&raw.cfg);
+    add_uses(
+        graph,
+        &mut inc_modules,
+        context.krate,
+        std::mem::take(&mut included.facts.uses),
+        &ids,
+        file_id,
+        &included.site.cfg,
+    );
+    add_refs(
+        graph,
+        &mut inc_modules,
+        context,
+        file_refs(context, &included.path, included.facts, Vec::new()),
+        &ids,
+        file_id,
+        inc_flags,
+        &included.site.cfg,
+    );
+}
+
+#[allow(clippy::too_many_arguments, reason = "graph assembly helper")]
+fn add_uses(
+    graph: &mut Graph,
+    modules: &mut FileModules<'_>,
+    krate: CrateId,
+    uses: Vec<crate::graph::extract::RawUse>,
+    ids: &[ItemId],
+    file_id: FileId,
+    site_cfg: &SharedList,
+) {
+    for mut raw in uses {
+        if !site_cfg.is_empty() {
+            raw.cfg = site_cfg.joined(&raw.cfg);
         }
-        let module = inc_modules.inline(graph, &raw.inline);
+        let module = modules.inline(graph, &raw.inline);
         graph
             .imports
-            .push(import_of(raw, context.krate, module, &ids, file_id));
+            .push(import_of(raw, krate, module, ids, file_id));
     }
-    for raw in file_refs(context, &included.path, included.facts, Vec::new()) {
+}
+
+#[allow(clippy::too_many_arguments, reason = "graph assembly helper")]
+fn add_refs(
+    graph: &mut Graph,
+    modules: &mut FileModules<'_>,
+    context: &CrateContext<'_>,
+    refs: Vec<RawRef>,
+    ids: &[ItemId],
+    file_id: FileId,
+    flags: FileFlags,
+    site_cfg: &SharedList,
+) {
+    for raw in refs {
         if raw.origin == Origin::Doc && !context.doctest {
             continue;
         }
-        let module = inc_modules.inline(graph, &raw.inline);
+        let module = modules.inline(graph, &raw.inline);
         graph.refs.push(Ref {
             krate: context.krate,
             module,
             owner: raw.owner.map(|index| ids[index]),
             kind: unraw_kind(raw.kind),
             origin: raw.origin,
-            test_only: raw.test_only || site_test_only,
-            under_cfg: raw.under_cfg || site_cfg_off,
+            test_only: raw.test_only || flags.test_only,
+            under_cfg: raw.under_cfg || flags.cfg_off,
             file: file_id,
             line: raw.line,
-            cfg: included.site.cfg.joined(&raw.cfg),
+            cfg: if site_cfg.is_empty() {
+                raw.cfg
+            } else {
+                site_cfg.joined(&raw.cfg)
+            },
             output: raw.output,
             invocation: raw.invocation,
             included: raw.included,

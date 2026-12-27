@@ -419,13 +419,14 @@ fn compare_crate(
     found: &mut Vec<Finding>,
 ) {
     let breaking = versions.same_breaking_part();
+    let hold_removals = has_new_or_changed_opaque_include(old, new);
     let keys: BTreeSet<&String> = old.entries.keys().chain(new.entries.keys()).collect();
     for key in keys {
         let finding = match (old.entries.get(key), new.entries.get(key)) {
             // The members of a type alias are the members of its target,
             // which the command does not follow. A member below an alias can
             // still exist, so its removal gives no finding.
-            (Some(_), None) if below_alias(key, new) => None,
+            (Some(_), None) if hold_removals || below_alias(key, new) => None,
             (Some(before), None) => {
                 let (file, line) = removal_place(key, new);
                 Some(Finding {
@@ -467,6 +468,19 @@ fn compare_crate(
             ..base_finding(name, feature, Change::FeatureRemoved, versions)
         });
     }
+}
+
+/// True when HEAD has an unresolvable `include!` call that the merge base
+/// does not have, or has more times. A library with an unchanged generated
+/// `include!` in both trees keeps reporting genuine removals.
+fn has_new_or_changed_opaque_include(old: &CrateApi, new: &CrateApi) -> bool {
+    let mut old_iter = old.opaque_includes.iter();
+    for key in &new.opaque_includes {
+        if !old_iter.by_ref().any(|prev| prev == key) {
+            return true;
+        }
+    }
+    false
 }
 
 /// True when a key around `key` is a type alias at HEAD.

@@ -883,3 +883,216 @@ fn a_dropped_dependency_removes_no_item_of_an_unchanged_library() {
         "{report:#}"
     );
 }
+
+#[test]
+fn moving_an_item_into_a_literal_include_file_is_not_a_removal() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let repo = Repo { dir };
+    let root = repo.root();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .expect("write Cargo.toml");
+    fs::create_dir_all(root.join("src")).expect("create src");
+    fs::write(root.join("src/lib.rs"), "pub fn kept() {}\n").expect("write lib.rs");
+    repo.git(&["init", "-q"]);
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "-m", "base"]);
+    repo.git(&["checkout", "-q", "-b", "feature"]);
+    fs::write(root.join("src/lib.rs"), "include!(\"part.rs\");\n").expect("write lib.rs");
+    fs::write(root.join("src/part.rs"), "pub fn kept() {}\n").expect("write part.rs");
+
+    let (code, report) = repo.json(&["api", "--base", "main", "--fail-on-issues"]);
+    assert_eq!(code, 0, "{report:#}");
+    assert!(changes(&report).is_empty(), "{report:#}");
+}
+
+#[test]
+fn unresolvable_include_holds_removals_only_when_new_or_changed() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let repo = Repo { dir };
+    let root = repo.root();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .expect("write Cargo.toml");
+    fs::create_dir_all(root.join("src")).expect("create src");
+    fs::write(
+        root.join("src/lib.rs"),
+        "pub fn moved() {}\npub fn gone() {}\n",
+    )
+    .expect("write lib.rs");
+    repo.git(&["init", "-q"]);
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "-m", "base"]);
+    repo.git(&["checkout", "-q", "-b", "feature"]);
+
+    // Case 1: a new unresolvable include! holds removals conservatively.
+    fs::write(
+        root.join("src/lib.rs"),
+        "include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n",
+    )
+    .expect("write lib.rs");
+    let (code, report) = repo.json(&["api", "--base", "main", "--fail-on-issues"]);
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(report["summary"]["removed"], 0, "{report:#}");
+
+    // Case 2: an unchanged unresolvable include! in both trees keeps reporting
+    // genuine removals of other items, even when lines above it shift.
+    fs::write(
+        root.join("src/lib.rs"),
+        "pub fn gone() {}\ninclude!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\npub fn kept() {}\n",
+    )
+    .expect("write lib.rs");
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "-m", "with-gen"]);
+    repo.git(&["branch", "-f", "with-gen"]);
+    fs::write(
+        root.join("src/lib.rs"),
+        "include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\npub fn kept() {}\n",
+    )
+    .expect("write lib.rs");
+    let (code, report) = repo.json(&["api", "--base", "with-gen", "--fail-on-issues"]);
+    assert_eq!(code, 1, "{report:#}");
+    assert_eq!(
+        changes(&report),
+        [entry("app", "removed", "app::gone")],
+        "{report:#}"
+    );
+}
+
+#[test]
+fn reexport_through_alias_in_include_file_reports_removal() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let repo = Repo { dir };
+    let root = repo.root();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .expect("write Cargo.toml");
+    fs::create_dir_all(root.join("src")).expect("create src");
+    fs::write(
+        root.join("src/lib.rs"),
+        "include!(\"imports.rs\");\nmod inner { pub mod sub { pub fn gone() {} pub fn kept() {} } }\npub use facade::sub::*;\n",
+    )
+    .expect("write lib.rs");
+    fs::write(root.join("src/imports.rs"), "use inner as facade;\n").expect("write imports.rs");
+    repo.git(&["init", "-q"]);
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "-m", "base"]);
+    repo.git(&["checkout", "-q", "-b", "feature"]);
+    fs::write(
+        root.join("src/lib.rs"),
+        "include!(\"imports.rs\");\nmod inner { pub mod sub { pub fn kept() {} } }\npub use facade::sub::*;\n",
+    )
+    .expect("write lib.rs");
+
+    let (code, report) = repo.json(&["api", "--base", "main", "--fail-on-issues"]);
+    assert_eq!(code, 1, "{report:#}");
+    assert_eq!(
+        changes(&report),
+        [entry("demo", "removed", "demo::gone")],
+        "{report:#}"
+    );
+}
+
+#[test]
+fn cyclic_include_files_terminate_without_looping() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let repo = Repo { dir };
+    let root = repo.root();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .expect("write Cargo.toml");
+    fs::create_dir_all(root.join("src")).expect("create src");
+    fs::write(root.join("src/lib.rs"), "include!(\"a.rs\");\n").expect("write lib.rs");
+    fs::write(
+        root.join("src/a.rs"),
+        "include!(\"b.rs\");\npub fn from_a() {}\n",
+    )
+    .expect("write a.rs");
+    fs::write(
+        root.join("src/b.rs"),
+        "include!(\"a.rs\");\npub fn from_b() {}\n",
+    )
+    .expect("write b.rs");
+    repo.git(&["init", "-q"]);
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "-m", "base"]);
+    repo.git(&["checkout", "-q", "-b", "feature"]);
+    fs::write(root.join("src/b.rs"), "include!(\"a.rs\");\n").expect("write b.rs");
+
+    let (code, report) = repo.json(&["api", "--base", "main", "--fail-on-issues"]);
+    assert_eq!(code, 1, "{report:#}");
+    assert_eq!(
+        changes(&report),
+        [entry("app", "removed", "app::from_b")],
+        "{report:#}"
+    );
+}
+
+#[test]
+fn include_edge_cases_for_modules_non_rs_and_opaque_calls() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let repo = Repo { dir };
+    let root = repo.root();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .expect("write Cargo.toml");
+    fs::create_dir_all(root.join("src")).expect("create src");
+    fs::write(
+        root.join("src/lib.rs"),
+        "include!(concat!(env!(\"OUT_DIR\"), \"/a.rs\")); include!(concat!(env!(\"OUT_DIR\"), \"/b.rs\"));\n\
+         include!(\"part.in\");\n\
+         pub mod inner;\n\
+         pub fn value() -> i32 { 1 }\n\
+         pub fn gone() {}\n",
+    )
+    .expect("write lib.rs");
+    fs::write(
+        root.join("src/part.in"),
+        "pub fn from_in() {}\npub fn gone_in() {}\n",
+    )
+    .expect("write part.in");
+    fs::write(root.join("src/inner.rs"), "pub fn inside() {}\n").expect("write inner.rs");
+    repo.git(&["init", "-q"]);
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "-m", "base"]);
+    repo.git(&["checkout", "-q", "-b", "feature"]);
+
+    // Split the two generated includes across lines, move `pub mod inner;` into
+    // `part.rs`, add an expression-position `include!` and a `#[cfg(test)]`
+    // generated `include!`, and remove `gone` and `gone_in`.
+    fs::write(
+        root.join("src/lib.rs"),
+        "include!(concat!(env!(\"OUT_DIR\"), \"/a.rs\"));\n\
+         include!(concat!(env!(\"OUT_DIR\"), \"/b.rs\"));\n\
+         include!(\"part.in\");\n\
+         include!(\"part.rs\",);\n\
+         #[cfg(test)]\n\
+         include!(concat!(env!(\"OUT_DIR\"), \"/test_gen.rs\"));\n\
+         pub fn value() -> i32 { include!(\"expr.rs\") }\n",
+    )
+    .expect("write lib.rs");
+    fs::write(root.join("src/part.rs"), "pub mod inner;\n").expect("write part.rs");
+    fs::write(root.join("src/part.in"), "pub fn from_in() {}\n").expect("write part.in");
+    fs::write(root.join("src/expr.rs"), "1\n").expect("write expr.rs");
+
+    let (code, report) = repo.json(&["api", "--base", "main", "--fail-on-issues"]);
+    assert_eq!(code, 1, "{report:#}");
+    assert_eq!(
+        changes(&report),
+        [
+            entry("app", "removed", "app::gone"),
+            entry("app", "removed", "app::gone_in"),
+        ],
+        "{report:#}"
+    );
+}

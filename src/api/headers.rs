@@ -42,6 +42,8 @@ pub struct Facts {
     /// The lines of each `use` item and each `impl` block with
     /// `#[doc(hidden)]`.
     pub hidden_lines: FxHashSet<u32>,
+    /// Normalized `(line, "macro_name\0tokens")` of each item-level macro call.
+    pub macro_calls: Vec<(u32, String)>,
 }
 
 /// Reads the facts of a parsed file. `text` is the text of the syntax tree.
@@ -65,7 +67,6 @@ fn visit_node(node: &SyntaxNode, index: &LineIndex, found: &mut Facts) -> bool {
     match node.kind() {
         SyntaxKind::BLOCK_EXPR
         | SyntaxKind::TOKEN_TREE
-        | SyntaxKind::MACRO_CALL
         | SyntaxKind::ATTR
         | SyntaxKind::PARAM_LIST
         | SyntaxKind::GENERIC_PARAM_LIST
@@ -73,6 +74,10 @@ fn visit_node(node: &SyntaxNode, index: &LineIndex, found: &mut Facts) -> bool {
         | SyntaxKind::RET_TYPE
         | SyntaxKind::TYPE_BOUND_LIST
         | SyntaxKind::VISIBILITY => return true,
+        SyntaxKind::MACRO_CALL => {
+            record_macro_call(node, index, found);
+            return true;
+        }
         SyntaxKind::USE => {
             record_hidden_lines(node, index, found);
             return true;
@@ -105,6 +110,35 @@ fn record_hidden_lines(node: &SyntaxNode, index: &LineIndex, found: &mut Facts) 
         let last = index.end_line(node.text_range().end());
         found.hidden_lines.extend(first..=last);
     }
+}
+
+fn record_macro_call(node: &SyntaxNode, index: &LineIndex, found: &mut Facts) {
+    let Some(call) = ast::MacroCall::cast(node.clone()) else {
+        return;
+    };
+    let Some(name) = call
+        .path()
+        .and_then(|path| path.segment())
+        .and_then(|segment| segment.name_ref())
+    else {
+        return;
+    };
+    let line = index.position(start_after_comments(node)).0;
+    let mut buf = format!("{}\0", name.text());
+    let mut first = true;
+    for token in node
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+    {
+        if !is_space_or_comment(token.kind()) {
+            if !first {
+                buf.push(' ');
+            }
+            first = false;
+            buf.push_str(token.text());
+        }
+    }
+    found.macro_calls.push((line, buf));
 }
 
 fn is_leaf_item(kind: SyntaxKind) -> bool {

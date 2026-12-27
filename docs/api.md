@@ -95,6 +95,13 @@ and `feature-removed` findings stay, because they come from the manifests.
 `summary.skipped_packages` names each skipped library and gives the reason. The
 human output has one line for each skipped library.
 
+The command reads literal `include!("path")` files as part of the enclosing
+module. Some `include!` calls cannot be resolved, such as generated files from
+`OUT_DIR`. For those calls, the command holds `removed` findings only when the
+call is new or changed between the merge base and HEAD. A library with an
+unchanged generated `include!` in both trees keeps reporting genuine removals
+of its other items.
+
 ## The gate
 
 The `api-removals` gate counts each `removed`, `crate-removed` and

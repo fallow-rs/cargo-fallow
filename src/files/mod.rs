@@ -37,8 +37,8 @@ use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity
 use crate::gates::count_gate;
 use crate::macro_modules::{DefinedModules, folder_files};
 use crate::modules::{
-    SkippedFile, TargetRoot, Walk, is_rust_file, matches_prefix, normalize, parent, target_files,
-    walk,
+    SkippedFile, TargetRoot, Walk, is_rust_file, matches_prefix, missing, normalize, parent,
+    target_files, walk,
 };
 use crate::parse::Edition;
 use crate::report::RustGateName as Gate;
@@ -289,7 +289,7 @@ fn reach(
     files.extend(doc_files(root, &walked_files, read));
     for file in &walked_skipped {
         files.insert(file.path.clone());
-        let reason = format!("`{}` does not parse", file.path);
+        let reason = format!("`{}`: {}", file.path, file.reason);
         record_undecided(
             &file.path,
             &reason,
@@ -404,7 +404,7 @@ fn walk_once(
     defined: &DefinedModules,
     read: &(dyn Fn(&str, Edition, bool) -> Result<Scan, Failure> + Sync),
 ) -> Walk<(String, Edition, Scan)> {
-    walk(root, roots, |visit| {
+    walk(root, roots, |visit, skipped| {
         let found = read(&visit.path, visit.edition, false).map_err(format_failure)?;
         // Put speculative macro declarations first because `walk` pops from
         // the end, so real `mod` items visit files before a `#[path]` guess.
@@ -414,7 +414,7 @@ fn walk_once(
         }
         modules.extend(found.modules.iter().cloned());
         for folder in &found.module_folders {
-            modules.extend(folder_files(root, visit, folder));
+            modules.extend(folder_files(root, visit, folder, skipped));
         }
         Ok(((visit.path.clone(), visit.edition, found), modules))
     })
@@ -523,7 +523,8 @@ fn included_reach(
             found.undecided
         }
         Ok(_) => Some("an included file declares a module or includes a file"),
-        Err(Failure::Read(_)) => None,
+        Err(Failure::Read(error)) if missing(&error) => None,
+        Err(Failure::Read(_)) => Some("the command cannot read an included file"),
         Err(Failure::Parse(_)) => Some("an included file does not parse"),
     }
 }

@@ -251,7 +251,7 @@ pub fn surface(
     source_set.warm(&library_roots, |visit, loaded| {
         let mut modules = loaded.graph.facts.modules.clone();
         for (_, folder) in &loaded.graph.facts.module_folders {
-            modules.extend(folder_files(root, visit, folder));
+            modules.extend(folder_files(root, visit, folder, &mut Vec::new()));
         }
         modules
     });

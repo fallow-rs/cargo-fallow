@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
@@ -19,10 +20,16 @@ pub const MAX_WORKERS: usize = 8;
 /// Why the set has no data for a file.
 #[derive(Debug, Clone)]
 pub enum Failure {
-    /// The read failed. The text is the message of the `io::Error`.
-    Read(String),
+    /// The read failed. A missing file and a file without access have different effects.
+    Read(Arc<io::Error>),
     /// The bounded parse gave no tree.
     Parse(ParseOutcome),
+}
+
+impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        Self::Read(Arc::new(error))
+    }
 }
 
 /// Makes the data of one file from its path, its edition and its text.
@@ -108,8 +115,7 @@ impl<T> SourceSet<T> {
 
     fn load(&self, path: &str, edition: Edition) -> Result<T, Failure> {
         work::count(Work::FilesRead);
-        let source = fs::read_to_string(self.root.join(path))
-            .map_err(|err| Failure::Read(err.to_string()))?;
+        let source = fs::read_to_string(self.root.join(path))?;
         (self.loader)(path, edition, &source).map_err(Failure::Parse)
     }
 }
@@ -174,7 +180,10 @@ impl<T: Send + Sync> SourceSet<T> {
             let entry = self.get(&visit.path, visit.edition);
             if let Ok(data) = entry.as_ref() {
                 let decls = modules(&visit, data);
-                active.pending = children(&self.root, &visit, &decls);
+                // The walk reports errors. The cache needs only the files it can load.
+                active.pending = children(&self.root, &visit, &decls)
+                    .filter_map(Result::ok)
+                    .collect();
             }
         }
     }

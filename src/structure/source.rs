@@ -161,7 +161,9 @@ pub fn load_from(workspace: &Workspace, needs: Needs, files: &Files<'_>) -> Load
         .collect();
     // The walk visits test code last, so a file that a test target and
     // another target both reach does not count as test code.
-    let walked = walk(root, &roots, |visit| load_file(root, visit, needs, files));
+    let walked = walk(root, &roots, |visit, skipped| {
+        load_file(root, visit, needs, files, skipped)
+    });
     Loaded {
         files: walked.files,
         skipped: walked.skipped,
@@ -174,8 +176,7 @@ fn read_direct(
     edition: Edition,
     needs: Needs,
 ) -> Result<SourceFileData, Failure> {
-    let source =
-        fs::read_to_string(root.join(path)).map_err(|err| Failure::Read(err.to_string()))?;
+    let source = fs::read_to_string(root.join(path))?;
     let lines = count_lines(&source);
     let generated = is_generated(&source) || has_generated_marker(&source);
     let (facts, heavy) = with_parsed(&source, edition, |file, text| {
@@ -202,6 +203,7 @@ fn load_file(
     visit: &Visit,
     needs: Needs,
     files: &Files<'_>,
+    skipped: &mut Vec<SkippedFile>,
 ) -> Result<(File, Vec<ModuleDecl>), String> {
     let (path, edition) = (visit.path.as_str(), visit.edition);
     let want_heavy = needs.functions || needs.tokens.is_some();
@@ -214,7 +216,7 @@ fn load_file(
     let test_only = visit.test_only || loaded.facts.test_item;
     let mut modules = loaded.facts.modules;
     for folder in &loaded.facts.module_folders {
-        modules.extend(macro_modules::folder_files(root, visit, folder));
+        modules.extend(macro_modules::folder_files(root, visit, folder, skipped));
     }
     if test_only {
         for decl in &mut modules {

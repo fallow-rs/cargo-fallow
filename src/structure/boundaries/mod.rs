@@ -476,13 +476,13 @@ fn count_walked_files(
             test_only: target.kind.iter().any(|kind| kind == "test"),
         })
         .collect();
-    walk(root, &roots, |visit| {
+    walk(root, &roots, |visit, skipped| {
         let Some(file) = by_file.get(&(visit.path.as_str(), visit.edition)) else {
             return Err("skipped".to_owned());
         };
         let mut modules = file.source_modules.clone();
         for folder in &file.source_folders {
-            modules.extend(macro_modules::folder_files(root, visit, folder));
+            modules.extend(macro_modules::folder_files(root, visit, folder, skipped));
         }
         Ok(((), modules))
     })
@@ -1263,7 +1263,7 @@ fn used_paths(root: &Path, target: &workspace::Target) -> Walk<FileScan> {
         edition: parse_edition(&target.edition),
         test_only: false,
     }];
-    walk(root, &roots, |visit| {
+    walk(root, &roots, |visit, skipped| {
         let text = fs::read_to_string(root.join(&visit.path))
             .map_err(|err| format!("cannot read the file: {err}"))?;
         let mut base = vec!["crate".to_owned()];
@@ -1295,11 +1295,11 @@ fn used_paths(root: &Path, target: &workspace::Target) -> Walk<FileScan> {
                     scan.decls.extend(token_decls);
                     for dir in &dirs {
                         scan.decls
-                            .extend(macro_modules::folder_files(root, visit, dir));
+                            .extend(macro_modules::folder_files(root, visit, dir, skipped));
                     }
                 } else {
                     scan.decls.extend(macro_modules::declarations(
-                        root, visit, call, inline, false,
+                        root, visit, call, inline, false, skipped,
                     ));
                 }
             }

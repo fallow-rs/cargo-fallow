@@ -625,6 +625,65 @@ fn an_unread_file_at_head_gives_no_removal() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_module_in_an_inaccessible_folder_gives_no_removal() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Restore<'a>(&'a Path, fs::Permissions);
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            fs::set_permissions(self.0, self.1.clone()).expect("restore access to the folder");
+        }
+    }
+
+    let repo = Repo {
+        dir: tempfile::tempdir().expect("create a temporary directory"),
+    };
+    fs::write(
+        repo.root().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"demo\"]\nresolver = \"3\"\n",
+    )
+    .expect("write the root manifest");
+    package(repo.root(), "demo", "0.1.0", "", "", "pub mod private;\n");
+    let folder = repo.root().join("demo/src/private");
+    let module = folder.join("mod.rs");
+    fs::create_dir(&folder).expect("create the module folder");
+    fs::write(&module, "pub fn keep() {}\n").expect("write the module");
+    repo.git(&["init", "-q"]);
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "-m", "base"]);
+
+    let args = ["api", "--base", "main", "--fail-on-issues"];
+    let restore = Restore(
+        &folder,
+        folder.metadata().expect("read the mode").permissions(),
+    );
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o600)).expect("restrict the folder");
+    match module.metadata() {
+        Ok(_) => return, // A privileged user can still access the file.
+        Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied),
+    }
+    let (code, report) = repo.json(&args);
+    drop(restore);
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(skipped(&report), ["demo"], "{report:#}");
+    assert_eq!(report["summary"]["removed"], 0, "{report:#}");
+    let reason = report["summary"]["skipped_packages"][0]["reason"].as_str();
+    assert!(
+        reason.is_some_and(|text| text.contains("src/private/mod.rs")),
+        "{report:#}"
+    );
+
+    fs::write(&module, "").expect("remove the public function");
+    let (code, report) = repo.json(&args);
+    assert_eq!(code, 1, "{report:#}");
+    assert_eq!(
+        changes(&report),
+        [entry("demo", "removed", "demo::private::keep")]
+    );
+}
+
 /// A library re-exports the items of its dependencies, so an unread file of a
 /// dependency skips the library too. The findings of the manifests stay.
 #[test]

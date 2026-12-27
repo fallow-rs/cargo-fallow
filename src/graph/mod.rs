@@ -27,7 +27,6 @@ mod use_tree;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
@@ -43,8 +42,8 @@ use crate::graph::refs::Ref;
 use crate::graph::shared_list::SharedList;
 use crate::macro_modules::{DefinedModules, folder_files};
 use crate::modules::{
-    FolderLists, ModuleDecl, SkippedFile, TargetRoot, Visit, child_dir, normalize, resolve_module,
-    walk,
+    FolderLists, ModuleDecl, SkippedFile, TargetRoot, Visit, child_dir, missing, normalize,
+    resolve_module, walk,
 };
 use crate::parse::Edition;
 use crate::source_set::Failure;
@@ -372,8 +371,7 @@ pub fn build(workspace: &Workspace, production: &Production) -> Graph {
         workspace,
         production,
         &|path, edition| {
-            let source = fs::read_to_string(root.join(path))
-                .map_err(|err| Failure::Read(err.to_string()))?;
+            let source = fs::read_to_string(root.join(path))?;
             let generated = is_generated(&source) || has_generated_marker(&source);
             let facts = extract(&source, edition).map_err(Failure::Parse)?;
             Ok(GraphFile {
@@ -613,12 +611,12 @@ fn parse_target(
         edition,
         test_only: false,
     }];
-    let walked = walk(root, &roots, |visit| {
+    let walked = walk(root, &roots, |visit, skipped| {
         let GraphFile {
             mut facts,
             generated,
         } = files(&visit.path, visit.edition).map_err(format_failure)?;
-        declare_folders(root, visit, &mut facts);
+        declare_folders(root, visit, &mut facts, skipped);
         let modules = facts.modules.clone();
         Ok((
             ParsedFile {
@@ -645,13 +643,18 @@ fn parse_target(
 
 /// Adds a module for each file that an `automod::dir!` call of the file
 /// declares.
-fn declare_folders(root: &Path, visit: &Visit, facts: &mut Arc<FileFacts>) {
+fn declare_folders(
+    root: &Path,
+    visit: &Visit,
+    facts: &mut Arc<FileFacts>,
+    skipped: &mut Vec<SkippedFile>,
+) {
     if facts.module_folders.is_empty() {
         return;
     }
     let facts = Arc::make_mut(facts);
     for (template, folder) in std::mem::take(&mut facts.module_folders) {
-        for decl in folder_files(root, visit, &folder) {
+        for decl in folder_files(root, visit, &folder, skipped) {
             facts.items.push(RawItem {
                 name: decl.name.clone(),
                 ..template.clone()
@@ -775,7 +778,7 @@ impl DirCache {
                     }
                     Some(names)
                 }
-                Err(error) if error.kind() == ErrorKind::NotFound => Some(FxHashSet::default()),
+                Err(error) if missing(&error) => Some(FxHashSet::default()),
                 Err(_) => None,
             }
         });
@@ -1007,7 +1010,7 @@ fn extra_code(context: &CrateContext<'_>, file: &ParsedFile) -> ExtraCode {
         .facts
         .code_includes
         .iter()
-        .map(|include| include_file(&file.path, include.clone()))
+        .map(|include| Ok(include_file(&file.path, include.clone())))
         .chain(declared)
         .collect();
     let refs = included_code(context, &mut vec![file.path.clone()], files, &mut reading);
@@ -1172,7 +1175,7 @@ fn module_file(
     is_mod_rs: bool,
     decl: &ModuleDecl,
     site: RawRef,
-) -> Option<CodeFile> {
+) -> Option<Result<CodeFile, SkippedFile>> {
     let dir = child_dir(file, is_mod_rs);
     if decl.path_attr.is_none() && decl.inline_folder.is_none() {
         let mut folder = dir.clone();
@@ -1184,13 +1187,13 @@ fn module_file(
             return None;
         }
     }
-    let (path, is_mod_rs) = resolve_module(context.root, file, &dir, decl)?;
-    Some(CodeFile {
+    let resolved = resolve_module(context.root, file, &dir, decl)?;
+    Some(resolved.map(|(path, is_mod_rs)| CodeFile {
         path: Some(path),
         site,
         is_mod_rs,
         required: false,
-    })
+    }))
 }
 
 /// The module files that the code of one file declares and that the walk of the
@@ -1200,11 +1203,17 @@ fn declared_files(
     path: &str,
     is_mod_rs: bool,
     facts: &FileFacts,
-) -> Vec<CodeFile> {
+) -> Vec<Result<CodeFile, SkippedFile>> {
+    let mut inaccessible = FxHashSet::default();
     macro_declarations(context.defined, facts)
         .into_iter()
         .chain(facts.block_modules.iter().cloned())
         .filter_map(|(decl, mut place)| {
+            let guessed = matches!(place.kind, RefKind::Path { .. })
+                && matches!(place.origin, Origin::Macro | Origin::PublicMacro);
+            if guessed && inaccessible.contains(&decl.inline_path) {
+                return None;
+            }
             if decl.cfg_off && !place.cfg.iter().any(|cond| cond == UNKNOWN_CFG) {
                 place.cfg = place.cfg.extended(&[UNKNOWN_CFG.to_owned()]);
             }
@@ -1214,7 +1223,22 @@ fn declared_files(
                 under_cfg: place.under_cfg || decl.cfg_off,
                 ..place
             };
-            module_file(context, path, is_mod_rs, &decl, site)
+            let mut file = module_file(context, path, is_mod_rs, &decl, site)?;
+            // Each name in the macro input can be a module. Report a folder
+            // that blocks all of those probes once, without a guessed name.
+            if guessed && let Err(error) = &mut file {
+                let mut folder = child_dir(path, is_mod_rs);
+                folder.extend(&decl.inline_path);
+                if let Err(cause) = fs::metadata(context.root.join(&folder).join("."))
+                    && !missing(&cause)
+                    && let Some(path) = normalize(&folder)
+                {
+                    inaccessible.insert(decl.inline_path);
+                    error.path = path;
+                    error.reason = format!("cannot access the module folder: {cause}");
+                }
+            }
+            Some(file)
         })
         .collect()
 }
@@ -1332,11 +1356,18 @@ struct Reading {
 fn included_code(
     context: &CrateContext<'_>,
     chain: &mut Vec<String>,
-    files: Vec<CodeFile>,
+    files: Vec<Result<CodeFile, SkippedFile>>,
     reading: &mut Reading,
 ) -> Vec<RawRef> {
     let mut refs = Vec::new();
     for file in files {
+        let file = match file {
+            Ok(file) => file,
+            Err(error) => {
+                reading.unread.push(error);
+                continue;
+            }
+        };
         let site = file.site;
         // The graph has the code of a file on the chain.
         let Some(path) = file.path.filter(|path| !chain.contains(path)) else {
@@ -1397,13 +1428,13 @@ fn nested_files(
     is_mod_rs: bool,
     site: &RawRef,
     facts: &FileFacts,
-) -> Vec<CodeFile> {
+) -> Vec<Result<CodeFile, SkippedFile>> {
     let includes = facts.code_includes.iter().map(|include| {
         let include = CodeInclude {
             path: include.path.clone(),
             site: at_site(site, include.site.clone()),
         };
-        include_file(path, include)
+        Ok(include_file(path, include))
     });
     let modules = facts.modules.iter().filter_map(|decl| {
         let mut items = facts.items.iter().filter(|item| {
@@ -1427,9 +1458,11 @@ fn nested_files(
     });
     let declared = declared_files(context, path, is_mod_rs, facts)
         .into_iter()
-        .map(|file| CodeFile {
-            site: at_site(site, file.site),
-            ..file
+        .map(|result| {
+            result.map(|file| CodeFile {
+                site: at_site(site, file.site),
+                ..file
+            })
         });
     includes.chain(modules).chain(declared).collect()
 }

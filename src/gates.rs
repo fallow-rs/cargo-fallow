@@ -73,7 +73,7 @@ fn parse_error(
             }
             Err(Failure::Read(error)) => unreadable.push(UnreadableFile {
                 path: path.to_owned(),
-                error,
+                error: error.to_string(),
             }),
         }
     }

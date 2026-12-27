@@ -248,7 +248,7 @@ each place in `graph.gaps`:
 
 | `kind` | The code |
 | --- | --- |
-| `unread-file` | A file that the command cannot read or parse. |
+| `unread-file` | A file that the command cannot read or parse, or a module folder that it cannot access. |
 | `opaque-include` | The file of an `include!` call. The path is not a literal, for example `include!(concat!(env!("OUT_DIR"), "/gen.rs"))`, or the command cannot read the file. |
 | `macro-include` | The file of a macro that calls `include!`, for example `tonic::include_proto!`. |
 

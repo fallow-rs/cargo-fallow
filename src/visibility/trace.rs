@@ -149,7 +149,7 @@ pub fn trace(
                 crate_kind: krate.kind.label(),
                 item_kind: entry.kind.label(),
                 visibility: super::report::written(&entry.vis, entry.kind),
-                file: entry.file.clone(),
+                file: graph.item_file(entry).to_owned(),
                 line: entry.line,
                 exported: surface.exported(item),
                 is_used: !uses.is_empty() || !holds.is_empty(),
@@ -352,7 +352,7 @@ fn holds_of(
         (derived, "derive"),
         (main, "main-function"),
         (
-            graph.generated_files.contains(&entry.file),
+            graph.generated_files.contains(graph.item_file(entry)),
             "generated-file",
         ),
         (

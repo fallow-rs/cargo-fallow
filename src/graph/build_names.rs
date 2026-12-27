@@ -19,7 +19,7 @@ pub fn build_script_names(graph: &Graph, root: &Path) -> BTreeMap<String, BTreeS
             .items
             .iter()
             .filter(|item| item.krate == id)
-            .map(|item| item.file.as_str())
+            .map(|item| graph.item_file(item))
             .collect();
         let package = names.entry(krate.package.clone()).or_default();
         for file in files {

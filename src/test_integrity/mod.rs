@@ -262,8 +262,9 @@ fn collect_file_tests<'a>(
 ) -> (BTreeSet<&'a str>, FxHashMap<String, &'a FileTests>) {
     let mut files_seen: BTreeSet<&'a str> = BTreeSet::new();
     for item in &graph.items {
-        if !graph.crates[item.krate].consumer && !graph.generated_files.contains(&item.file) {
-            files_seen.insert(item.file.as_str());
+        let path = graph.item_file(item);
+        if !graph.crates[item.krate].consumer && !graph.generated_files.contains(path) {
+            files_seen.insert(path);
         }
     }
     let mut file_tests: FxHashMap<String, &'a FileTests> = FxHashMap::default();

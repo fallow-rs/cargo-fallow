@@ -470,7 +470,7 @@ impl<'g> Walker<'g> {
         let mut members: Vec<ItemId> = self.children.get(&item).cloned().unwrap_or_default();
         for &block in self.impls.get(&item).into_iter().flatten() {
             let entry = &self.graph.items[block];
-            if !self.hidden_line(&entry.file, entry.line) {
+            if !self.hidden_line(self.graph.item_file(entry), entry.line) {
                 members.extend(self.children.get(&block).into_iter().flatten().copied());
             }
         }
@@ -491,7 +491,7 @@ impl<'g> Walker<'g> {
         walk.entries.entry(key.to_owned()).or_default().push(Entry {
             kind: entry.kind.label(),
             header: self.fact(item).map_or_default(|fact| fact.header.clone()),
-            file: entry.file.clone(),
+            file: self.graph.item_file(entry).to_owned(),
             line: entry.line,
         });
     }
@@ -503,7 +503,7 @@ impl<'g> Walker<'g> {
     fn fact(&self, item: ItemId) -> Option<&Fact> {
         let entry = &self.graph.items[item];
         self.facts
-            .get(&entry.file)
+            .get(self.graph.item_file(entry))
             .and_then(|facts| facts.items.get(&(entry.line, entry.name.clone())))
     }
 }
@@ -530,7 +530,7 @@ fn read_facts(
     for item in &graph.items {
         if item.vis == Vis::Public && reachable.contains(&item.krate) {
             files
-                .entry(item.file.as_str())
+                .entry(graph.item_file(item))
                 .or_insert(graph.crates[item.krate].edition);
         }
     }

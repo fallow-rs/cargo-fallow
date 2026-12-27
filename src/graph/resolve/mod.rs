@@ -1846,7 +1846,7 @@ impl<'g> Resolver<'g> {
         } = self.graph;
         let glob = &imports[glob];
         let (file, cfg) = match explicit {
-            Explicit::Item(item) => (&items[item].file, &items[item].cfg),
+            Explicit::Item(item) => (&paths[items[item].file as usize], &items[item].cfg),
             Explicit::Import(index) => {
                 let import = &imports[index];
                 (&paths[import.file as usize], &import.cfg)

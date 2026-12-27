@@ -401,7 +401,7 @@ fn candidate(graph: &Graph, id: usize, finding: &Finding) -> Candidate {
     Candidate {
         id,
         kind: finding.kind.label().to_owned(),
-        file: item.file.clone(),
+        file: graph.item_file(item).to_owned(),
         line: item.line,
         column: item.column,
         name: item.name.clone(),

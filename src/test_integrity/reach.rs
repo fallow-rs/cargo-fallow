@@ -246,7 +246,7 @@ pub fn compute(
         }
         let reach = index.walk_test(item_id, item.krate, fact);
         let entry = results
-            .entry((item.file.clone(), item.line, item.column))
+            .entry((graph.item_file(item).to_owned(), item.line, item.column))
             .or_default();
         entry.production = entry.production.max(reach.production);
         entry.assertion = entry.assertion.max(reach.assertion);
@@ -313,10 +313,10 @@ fn index_items<'a>(
     let mut fact_by_item = FxHashMap::default();
     let mut binary_items = FxHashSet::default();
     for (item_id, item) in graph.items.iter().enumerate() {
-        if let Some(&fact) = fact_index.get(&(item.file.as_str(), item.line, item.column)) {
+        if let Some(&fact) = fact_index.get(&(graph.item_file(item), item.line, item.column)) {
             fact_by_item.insert(item_id, fact);
         }
-        if has_bin_target && binary_const_index.contains(&(item.file.as_str(), item.line)) {
+        if has_bin_target && binary_const_index.contains(&(graph.item_file(item), item.line)) {
             binary_items.insert(item_id);
         }
     }

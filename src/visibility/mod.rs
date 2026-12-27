@@ -141,14 +141,14 @@ impl Analysis {
     /// after [`refine`] and [`Self::retain_kinds`]: a re-export finding
     /// outside the scope still holds back its target.
     pub fn retain_scope(&mut self, graph: &Graph, scope: &crate::scope::Scope) {
-        let in_files = |finding: &Finding| scope.keeps(&graph.items[finding.item].file);
+        let in_files = |finding: &Finding| scope.keeps(graph.item_file(&graph.items[finding.item]));
         self.findings.retain(|finding| {
             let item = &graph.items[finding.item];
             in_files(finding)
                 && !scope.hides(
                     "visibility",
                     finding.kind.label(),
-                    &item.file,
+                    graph.item_file(item),
                     Some(&(item.line..=item.line)),
                 )
                 && scope.keeps_entry_of(|| report::baseline_entry(graph, finding))
@@ -296,7 +296,7 @@ pub fn skip_generated(graph: &Graph, analysis: &mut Analysis) {
     let keep = |finding: &Finding| {
         !graph
             .generated_files
-            .contains(&graph.items[finding.item].file)
+            .contains(graph.item_file(&graph.items[finding.item]))
     };
     analysis.findings.retain(keep);
     analysis.undecided.retain(keep);
@@ -1876,7 +1876,7 @@ fn keep_shared_files(graph: &Graph, findings: &mut Vec<Finding>) {
     type Place<'a> = (&'a str, u32, u32);
     let place = |item: ItemId| -> Place<'_> {
         let entry = &graph.items[item];
-        (entry.file.as_str(), entry.line, entry.column)
+        (graph.item_file(entry), entry.line, entry.column)
     };
     let mut instances: FxHashMap<Place<'_>, Vec<ItemId>> = FxHashMap::default();
     for (id, entry) in graph.items.iter().enumerate() {

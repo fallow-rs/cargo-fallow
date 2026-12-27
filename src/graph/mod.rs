@@ -199,8 +199,8 @@ pub struct Item {
     pub kind: ItemKind,
     /// The written visibility.
     pub vis: Vis,
-    /// The file, relative to the workspace root.
-    pub file: String,
+    /// The file. [`Graph::item_file`] gives its path.
+    pub file: FileId,
     /// The one-based line of the name.
     pub line: u32,
     /// The one-based column of the name.
@@ -329,9 +329,9 @@ pub struct Graph {
     pub imports: Vec<Import>,
     /// The references.
     pub refs: Vec<Ref>,
-    /// The files of the imports and the references, relative to the
+    /// The files of the items, the imports and the references, relative to the
     /// workspace root. A file in more than one crate has one entry for each
-    /// crate.
+    /// crate, so compare the paths and not the ids.
     pub paths: Vec<String>,
     /// The number of parsed files, counted once for each crate.
     pub files: u32,
@@ -860,7 +860,7 @@ fn add_file(
         let module = module_id(graph, modules.by_path, &modules.base);
         graph.modules[module].allow_dead = true;
     }
-    let ids = add_items(graph, &mut modules, context.krate, &file);
+    let ids = add_items(graph, &mut modules, context.krate, &file, file_id);
     for path in item_macro_paths(&modules.base, &file.facts) {
         let module = module_id(graph, modules.by_path, &path);
         graph.macro_modules.insert(module);
@@ -920,6 +920,7 @@ fn add_items(
     modules: &mut FileModules<'_>,
     krate: CrateId,
     file: &ParsedFile,
+    file_id: FileId,
 ) -> Vec<ItemId> {
     let mut ids = Vec::with_capacity(file.facts.items.len());
     for raw in &file.facts.items {
@@ -948,7 +949,7 @@ fn add_items(
             name: raw.name.clone(),
             kind: raw.kind,
             vis: raw.vis.clone(),
-            file: file.path.clone(),
+            file: file_id,
             line: raw.line,
             column: raw.column,
             end_line: raw.end_line,
@@ -1567,6 +1568,11 @@ fn included_doc_links(
 }
 
 impl Graph {
+    /// The path of the file that holds `item`, relative to the workspace root.
+    pub fn item_file(&self, item: &Item) -> &str {
+        &self.paths[item.file as usize]
+    }
+
     /// The module path of an item, with the item name, as hawk prints it:
     /// `module::Type::method`.
     pub fn item_path(&self, item: ItemId) -> String {

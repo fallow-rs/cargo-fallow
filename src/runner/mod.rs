@@ -1172,10 +1172,10 @@ fn graph_sections(
             .iter()
             .filter(|item| !module_graph.crates[item.krate].consumer)
             .filter_map(|item| {
-                let entry = run.files.loaded(&item.file)?;
+                let entry = run.files.loaded(module_graph.item_file(item))?;
                 let data = entry.as_ref().as_ref().ok()?;
                 let tests = data.test_integrity.as_ref().map(Arc::clone)?;
-                Some((item.file.clone(), tests))
+                Some((module_graph.item_file(item).to_owned(), tests))
             })
             .collect();
         part.test_integrity = Some(test_integrity::section(
@@ -1221,7 +1221,8 @@ fn dead_counts(
     let mut counts = crate::hotspots::DeadCounts::new();
     for item in &module_graph.items {
         if item.vis == Vis::Public && !is_api(&module_graph.crates[item.krate], options) {
-            counts.entry(item.file.clone()).or_default().0 += 1;
+            let file = module_graph.item_file(item).to_owned();
+            counts.entry(file).or_default().0 += 1;
         }
     }
     for finding in &report.findings {

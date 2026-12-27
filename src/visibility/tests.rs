@@ -68,7 +68,12 @@ fn precise_findings(proto_header: &str) -> Vec<String> {
         .iter()
         .map(|finding| {
             let item = &module_graph.items[finding.item];
-            format!("{:?} {} {}", finding.kind, item.file, item.name)
+            format!(
+                "{:?} {} {}",
+                finding.kind,
+                module_graph.item_file(item),
+                item.name
+            )
         })
         .collect()
 }
@@ -195,7 +200,12 @@ fn analyze_workspace(files: &[(&str, &str)]) -> Vec<String> {
         .iter()
         .map(|finding| {
             let item = &module_graph.items[finding.item];
-            format!("{:?} {} {}", finding.kind, item.file, item.name)
+            format!(
+                "{:?} {} {}",
+                finding.kind,
+                module_graph.item_file(item),
+                item.name
+            )
         })
         .collect()
 }

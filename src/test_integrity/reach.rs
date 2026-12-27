@@ -208,8 +208,9 @@ fn shadowed_macros(graph: &Graph) -> FxHashSet<&str> {
 
 /// True when code that the graph does not have can define the target of
 /// `reference`. An item with an `include!` file in its body also uses the code
-/// of that file. A method call in macro tokens is a [`RefForm::Member`]. A test
-/// does not run its documentation.
+/// of that file. A method call in macro tokens is a [`RefForm::Member`], or a
+/// [`RefForm::Method`] in the tokens of an output macro such as `quote!`. A
+/// test does not run its documentation.
 fn can_name_hidden_code(reference: RefView<'_>, shadowed: &FxHashSet<&str>) -> bool {
     if matches!(reference.origin, Origin::Doc | Origin::DocLink) {
         return false;

@@ -84,7 +84,8 @@ impl<'g> RefPath<'g> {
         self.segments.last().map(String::as_str)
     }
 
-    /// True when the path starts with `::`.
+    /// True when the graph knows that the path starts with `::`. For a record
+    /// field in macro tokens, the graph can miss the `::` of the struct path.
     pub const fn is_global(self) -> bool {
         self.global
     }

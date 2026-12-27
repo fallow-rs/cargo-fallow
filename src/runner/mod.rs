@@ -428,21 +428,21 @@ pub fn warm_modules(root: &Path, visit: &Visit, data: &FileData) -> Vec<ModuleDe
     if let Some(facts) = facts {
         let mut modules = facts.modules.clone();
         for (_, folder) in &facts.module_folders {
-            modules.extend(folder_files(root, visit, folder));
+            modules.extend(folder_files(root, visit, folder, &mut Vec::new()));
         }
         return modules;
     }
     if let Some(scan) = &data.scan {
         let mut modules = scan.modules.clone();
         for folder in &scan.module_folders {
-            modules.extend(folder_files(root, visit, folder));
+            modules.extend(folder_files(root, visit, folder, &mut Vec::new()));
         }
         return modules;
     }
     if let Some(source) = &data.source {
         let mut modules = source.modules.clone();
         for folder in &source.module_folders {
-            modules.extend(folder_files(root, visit, folder));
+            modules.extend(folder_files(root, visit, folder, &mut Vec::new()));
         }
         return modules;
     }
@@ -848,7 +848,7 @@ fn count_source_files(run: &ResolvedRun<'_>) -> usize {
             test_only: target.kind.iter().any(|kind| kind == "test"),
         })
         .collect();
-    crate::modules::walk(root, &roots, |visit| {
+    crate::modules::walk(root, &roots, |visit, _| {
         let entry = run.files.get(&visit.path, visit.edition);
         match entry.as_ref() {
             Ok(data) => Ok(((), warm_modules(root, visit, data))),
@@ -1041,8 +1041,7 @@ fn scan_file(
                 }
                 if data.skipped_parse {
                     let source =
-                        std::fs::read_to_string(run.workspace.root.as_std_path().join(path))
-                            .map_err(|err| Failure::Read(err.to_string()))?;
+                        std::fs::read_to_string(run.workspace.root.as_std_path().join(path))?;
                     return with_parsed(&source, edition, |file, _| files::scan_file(file, path))
                         .map_err(Failure::Parse);
                 }

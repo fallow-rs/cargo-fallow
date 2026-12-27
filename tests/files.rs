@@ -501,6 +501,17 @@ fn included_file_with_modules_skips_the_package() {
     let (_, report) = run(&dir, &[]);
     assert_eq!(paths(&report), set(&[]));
     assert_eq!(report["summary"]["skipped_packages"][0]["package"], "app");
+
+    // Invalid UTF-8 makes the read fail even for a privileged user.
+    let included = dir.path().join("app/src/gen.rs");
+    fs::write(&included, b"mod inner;\n// \xff").expect("write the unreadable file");
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&[]), "{report}");
+    assert_eq!(report["summary"]["skipped_packages"][0]["package"], "app");
+
+    fs::remove_file(included).expect("remove the included file");
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(paths(&report), set(&["app/src/inner.rs"]), "{report}");
 }
 
 /// `gen` is a keyword only since edition 2024.

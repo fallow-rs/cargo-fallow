@@ -24,7 +24,10 @@ use ra_ap_syntax::{
 };
 
 use crate::attrs::{AttrClass, attributes_of, plain_name};
-use crate::modules::{InlineModule, ModuleDecl, Visit, enclosing_modules, module_folder};
+use crate::modules::{
+    InlineModule, ModuleDecl, SkippedFile, Visit, enclosing_modules, is_rust_file, missing,
+    module_file, module_folder, normalize,
+};
 use crate::parse::{Edition, with_parsed};
 
 /// The files that `automod::dir!` does not declare.
@@ -371,16 +374,41 @@ pub fn folders(call: &ast::MacroCall, inline: &[String]) -> Vec<ModuleDecl> {
 /// `mod` items, so rustc loads the files from the module folder of the call.
 /// The function reads the module folder. When the argument names another
 /// folder, a file that only the module folder has also counts as declared.
-pub fn folder_files(workspace: &Path, visit: &Visit, folder: &ModuleDecl) -> Vec<ModuleDecl> {
-    let entries = module_folder(visit, folder)
-        .and_then(|path| fs::read_dir(workspace.join(path)).ok())
-        .into_iter()
-        .flatten();
-    let mut files: Vec<String> = entries
-        .flatten()
-        .filter(|entry| entry.path().is_file())
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|file| !AUTOMOD_SKIPS.contains(&file.as_str()))
+pub fn folder_files(
+    workspace: &Path,
+    visit: &Visit,
+    folder: &ModuleDecl,
+    skipped: &mut Vec<SkippedFile>,
+) -> Vec<ModuleDecl> {
+    let Some(path) = module_folder(visit, folder).and_then(|dir| normalize(&dir)) else {
+        return Vec::new();
+    };
+    let unread = |error| SkippedFile {
+        path: path.clone(),
+        reason: format!("cannot list the module folder: {error}"),
+    };
+    let entries = match fs::read_dir(workspace.join(&path)) {
+        Ok(entries) => entries,
+        Err(error) => {
+            if !missing(&error) {
+                skipped.push(unread(error));
+            }
+            return Vec::new();
+        }
+    };
+    let mut files: Vec<_> = entries
+        .filter_map(|entry| {
+            let entry = entry.map_err(|error| skipped.push(unread(error))).ok()?;
+            let file = entry.file_name().into_string().ok()?;
+            if !is_rust_file(&file) || AUTOMOD_SKIPS.contains(&file.as_str()) {
+                return None;
+            }
+            let candidate = normalize(&Path::new(&path).join(&file))?;
+            module_file(workspace, candidate)?
+                .map_err(|error| skipped.push(error))
+                .ok()?;
+            Some(file)
+        })
         .collect();
     files.sort();
     files
@@ -409,10 +437,11 @@ pub fn declarations(
     call: &ast::MacroCall,
     inline: &[String],
     test_only: bool,
+    skipped: &mut Vec<SkippedFile>,
 ) -> Vec<ModuleDecl> {
     let mut found = token_declarations(call, inline, visit.edition);
     for folder in folders(call, inline) {
-        found.extend(folder_files(workspace, visit, &folder));
+        found.extend(folder_files(workspace, visit, &folder, skipped));
     }
     for decl in &mut found {
         decl.test_only |= test_only;

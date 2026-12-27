@@ -178,8 +178,7 @@ fn graph_file(
             // Cached facts were released; re-extract on demand for any later
             // graph read.
             crate::work::count(crate::work::Work::FilesRead);
-            let source = fs::read_to_string(root.join(path))
-                .map_err(|err| Failure::Read(err.to_string()))?;
+            let source = fs::read_to_string(root.join(path))?;
             let facts = graph::extract::extract(&source, edition).map_err(Failure::Parse)?;
             Ok(GraphFile {
                 facts: Arc::new(facts),

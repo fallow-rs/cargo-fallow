@@ -81,7 +81,8 @@ does not follow the alias.
 The command cannot compare a library when it cannot read or parse one of the
 source files. The items of that file then look removed or added. The file can
 be in the library or in a workspace library that it uses, at the merge base or
-at HEAD. A file of a dev-dependency does not count, because it adds nothing to
+at HEAD. This includes a module in a folder that the command cannot access.
+A file of a dev-dependency does not count, because it adds nothing to
 the public API.
 
 The command skips the `added`, `removed` and `changed` findings of such a

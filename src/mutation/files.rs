@@ -44,7 +44,7 @@ pub struct Collected {
 
 /// Walks the module tree of each target.
 pub fn collect(workspace: &Path, targets: &[TargetRoot]) -> Collected {
-    let walked = walk(workspace, targets, |visit| {
+    let walked = walk(workspace, targets, |visit, _| {
         let file = load_file(workspace, visit)?;
         let modules = file.found.modules.clone();
         Ok((file, modules))

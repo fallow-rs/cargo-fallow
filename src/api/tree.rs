@@ -7,12 +7,11 @@
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::{fs, thread};
 
 use rustc_hash::FxHashSet;
 use tempfile::TempDir;
-use xxhash_rust::xxh3::xxh3_64;
 
 use crate::diff::{git, stream_git};
 use crate::error::{CliError, ErrorCode};
@@ -20,9 +19,6 @@ use crate::source_set::MAX_WORKERS;
 
 /// The size of one tar block.
 const BLOCK: usize = 512;
-/// The files that can wait for one writer thread. The reader waits when a queue
-/// is full, so the full archive is not in memory.
-const QUEUED_FILES: usize = 32;
 /// The pathspecs of the files that `cargo metadata` and the module graph read.
 const PATHSPECS: [&str; 2] = [":(glob)**/*.rs", ":(glob)**/Cargo.toml"];
 
@@ -119,10 +115,10 @@ impl FileEntry {
 /// `dest` is an error. Links and other entries do not count.
 ///
 /// Two paths can be one file on a file system that ignores case or the Unicode
-/// normal form. The last entry in the stream must win. The writer threads keep
-/// that order for ASCII paths. From the first other path, one thread writes the
-/// rest in the order of the stream.
-fn untar(stream: &mut impl Read, dest: &Path) -> Result<(), UntarError> {
+/// normal form. The last entry in the stream must win. From the first path that
+/// can be the file of an earlier path, one thread writes the rest in the order
+/// of the stream.
+fn untar(stream: &mut (impl Read + Send), dest: &Path) -> Result<(), UntarError> {
     let mut entries = Entries {
         stream,
         dest,
@@ -139,65 +135,82 @@ fn untar(stream: &mut impl Read, dest: &Path) -> Result<(), UntarError> {
     Ok(())
 }
 
-/// Writes the files up to the first path that is not ASCII, and returns that
-/// file after the last write.
-fn write_parallel(entries: &mut Entries<'_, impl Read>) -> Result<Option<FileEntry>, UntarError> {
+/// The state that the writer threads share.
+struct Shared<'e, 'a, R> {
+    entries: &'e mut Entries<'a, R>,
+    /// The lowercase paths of the files up to now.
+    seen: FxHashSet<String>,
+    /// True when no thread reads a next file.
+    stopped: bool,
+    /// The file that must wait for each earlier write.
+    rest: Option<FileEntry>,
+    /// The error of the first entry that failed, with its position.
+    failed: Option<(usize, UntarError)>,
+}
+
+impl<R: Read> Shared<'_, '_, R> {
+    /// The next file that a thread can write in parallel.
+    fn next_file(&mut self) -> Option<FileEntry> {
+        if self.stopped {
+            return None;
+        }
+        match self.entries.next_file() {
+            Ok(Some(file))
+                if file.name.is_ascii() && self.seen.insert(file.name.to_ascii_lowercase()) =>
+            {
+                return Some(file);
+            }
+            Ok(rest) => self.rest = rest,
+            Err(err) => self.fail(self.entries.count + 1, err),
+        }
+        self.stopped = true;
+        None
+    }
+
+    fn fail(&mut self, index: usize, err: UntarError) {
+        self.stopped = true;
+        if self.failed.as_ref().is_none_or(|(first, _)| index < *first) {
+            self.failed = Some((index, err));
+        }
+    }
+}
+
+/// Writes files on parallel threads. Returns the first file that must wait for
+/// the earlier writes, after the last write.
+fn write_parallel(
+    entries: &mut Entries<'_, impl Read + Send>,
+) -> Result<Option<FileEntry>, UntarError> {
     let workers = thread::available_parallelism()
         .map_or(1, usize::from)
         .clamp(1, MAX_WORKERS);
+    let shared = Mutex::new(Shared {
+        entries,
+        seen: FxHashSet::default(),
+        stopped: false,
+        rest: None,
+        failed: None,
+    });
     thread::scope(|scope| {
-        let (senders, writers): (Vec<_>, Vec<_>) = std::iter::repeat_with(|| {
-            let (sender, files) = sync_channel(QUEUED_FILES);
-            (sender, scope.spawn(move || write_files(&files)))
-        })
-        .take(workers)
-        .unzip();
-        let read = send_files(entries, &senders);
-        // A writer stops when its sender goes away.
-        drop(senders);
-        let failed = writers
-            .into_iter()
-            .filter_map(|writer| {
-                writer
-                    .join()
-                    .unwrap_or_else(|_| Err((usize::MAX, "a writer thread stopped".to_owned())))
-                    .err()
-            })
-            .min();
-        // Each failed file comes before the entry that stopped the reader.
-        match failed {
-            Some((_, detail)) => Err(UntarError::Entry(detail)),
-            None => read,
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let next = lock(&shared).next_file();
+                    let Some(file) = next else {
+                        break;
+                    };
+                    if let Err(detail) = file.write() {
+                        lock(&shared).fail(file.index, UntarError::Entry(detail));
+                    }
+                }
+            });
         }
-    })
+    });
+    let shared = shared.into_inner().unwrap_or_else(PoisonError::into_inner);
+    shared.failed.map_or(Ok(shared.rest), |(_, err)| Err(err))
 }
 
-/// Writes each file of the queue, up to the first error. The error has the
-/// position of its file.
-fn write_files(files: &Receiver<FileEntry>) -> Result<(), (usize, String)> {
-    for file in files {
-        file.write().map_err(|detail| (file.index, detail))?;
-    }
-    Ok(())
-}
-
-/// Gives each file to a writer, up to the first path that is not ASCII.
-fn send_files(
-    entries: &mut Entries<'_, impl Read>,
-    writers: &[SyncSender<FileEntry>],
-) -> Result<Option<FileEntry>, UntarError> {
-    while let Some(file) = entries.next_file()? {
-        if !file.name.is_ascii() {
-            return Ok(Some(file));
-        }
-        // One writer gets all paths that differ only in case.
-        let hash = xxh3_64(file.name.to_ascii_lowercase().as_bytes());
-        let index = usize::try_from(hash % writers.len() as u64).unwrap_or(0);
-        if writers[index].send(file).is_err() {
-            return Err(UntarError::Entry("a writer thread stopped".to_owned()));
-        }
-    }
-    Ok(None)
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The entries of a tar stream.
@@ -375,15 +388,20 @@ mod tests {
         Ok(())
     }
 
-    /// The reader must not wait for a writer that stopped, and the error names
-    /// the file that the writer could not write.
+    /// A write error on a thread stops the run, and the error names the first
+    /// file of the stream that failed.
     #[test]
-    fn untar_stops_at_a_write_error_with_a_full_queue() -> Result<(), String> {
+    fn untar_gives_the_first_write_error_of_the_stream() -> Result<(), String> {
         let dir = tempfile::tempdir().map_err(|err| err.to_string())?;
-        let mut tar = entry("taken/lib.rs", b"x", b'0');
-        // The path is a folder, so each write to it fails.
-        for _ in 0..QUEUED_FILES * 2 {
-            tar.extend(entry("taken", b"x", b'0'));
+        // Each of these paths is a folder, so a write to it fails.
+        for index in 0..32 {
+            fs::create_dir(dir.path().join(format!("taken{index}")))
+                .map_err(|err| err.to_string())?;
+        }
+        fs::create_dir(dir.path().join("taken")).map_err(|err| err.to_string())?;
+        let mut tar = entry("taken", &vec![b'/'; 1 << 20], b'0');
+        for index in 0..32 {
+            tar.extend(entry(&format!("taken{index}"), b"x", b'0'));
         }
         assert!(matches!(
             untar(&mut tar.as_slice(), dir.path()),
@@ -398,12 +416,16 @@ mod tests {
     fn untar_keeps_the_stream_order_of_names_that_can_be_one_file() -> Result<(), String> {
         let dir = tempfile::tempdir().map_err(|err| err.to_string())?;
         let mut tar = Vec::new();
-        for (first, last) in [("S.rs", "\u{17f}.rs"), ("e\u{301}.rs", "\u{e9}.rs")] {
+        for (first, last) in [
+            ("S.rs", "s.rs"),
+            ("S.rs", "\u{17f}.rs"),
+            ("e\u{301}.rs", "\u{e9}.rs"),
+        ] {
             tar.extend(entry(first, &vec![b'/'; 1 << 20], b'0'));
             tar.extend(entry(last, b"last", b'0'));
         }
         untar(&mut tar.as_slice(), dir.path()).map_err(|err| format!("{err:?}"))?;
-        for last in ["\u{17f}.rs", "\u{e9}.rs"] {
+        for last in ["s.rs", "\u{17f}.rs", "\u{e9}.rs"] {
             let text = fs::read(dir.path().join(last)).map_err(|err| err.to_string())?;
             assert_eq!(text, b"last", "{last}");
         }

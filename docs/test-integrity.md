@@ -55,7 +55,8 @@ The module graph does not have all the code that the compiler reads. It does
 not have the items of these files:
 
 - a source file that cannot be read or parsed;
-- a file that `include!`, or a macro that calls `include!`, adds;
+- a file that a non-literal `include!`, an expression-level `include!`, or a
+  macro that calls `include!` adds;
 - a module file that a macro call or a block declares.
 
 A test can call a helper or production code in such a file. The check then

@@ -235,8 +235,7 @@ pub fn sites(graph: &Graph, package: &str, names: &[String], include: bool) -> V
         if krate.package != package {
             continue;
         }
-        let Some(context) = context_of(krate.kind, is_test_module(graph, import.module), false)
-        else {
+        let Some(context) = context_of(krate.kind, import_is_test(graph, import), false) else {
             continue;
         };
         if let Some(name) = import.path.first().and_then(|first| wanted(first)) {
@@ -421,8 +420,7 @@ pub fn collect(graph: &Graph, root: &Path) -> BTreeMap<String, PackageUsage> {
     }
     for import in &graph.imports {
         let krate = &graph.crates[import.krate];
-        let Some(context) = context_of(krate.kind, is_test_module(graph, import.module), false)
-        else {
+        let Some(context) = context_of(krate.kind, import_is_test(graph, import), false) else {
             continue;
         };
         if let Some(first) = import.path.first() {
@@ -640,6 +638,11 @@ const fn context_of(kind: CrateKind, test: bool, doc: bool) -> Option<Context> {
         CrateKind::Bin => Context::Bin,
     };
     Some(context)
+}
+
+/// True when `import` is inside a test module or gated by a test-only `cfg`.
+fn import_is_test(graph: &Graph, import: &crate::graph::Import) -> bool {
+    is_test_module(graph, import.module) || import.cfg.iter().any(|cfg| requires_test(cfg))
 }
 
 /// True when the module or a parent module exists only in test builds.

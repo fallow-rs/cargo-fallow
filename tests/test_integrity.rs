@@ -566,7 +566,9 @@ fn a_readable_include_holds_a_test_that_calls_it() {
 
     let (pairs, section) = run_preview(dir.path());
     assert!(pairs.is_empty(), "{pairs:?}");
-    assert_eq!(section["summary"]["held"], 3, "{section:#}");
+    // `sample::part` is in the graph, so `calls_the_included_function` reaches
+    // production directly; `includes_its_body` still holds its two findings.
+    assert_eq!(section["summary"]["held"], 2, "{section:#}");
 }
 
 #[test]
@@ -613,7 +615,6 @@ fn a_held_finding_keeps_its_suppression_in_use() {
 /// entry in the list of gaps, or that looks like a macro of the standard library.
 #[test]
 fn hidden_code_behind_another_name_holds_the_test() {
-    let part = ("src/part.in", "pub fn part() {}\n");
     let include = "include!(\"part.in\");\n";
     let body = ("tests/body.in", "assert_eq!(sample::value(), 1)\n");
     let value = "pub fn value() -> i32 { 1 }\n";
@@ -647,9 +648,9 @@ fn hidden_code_behind_another_name_holds_the_test() {
         ),
         (
             "a second function on the line",
-            include,
+            "include!(concat!(env!(\"OUT_DIR\"), \"/part.in\"));\n",
             "#[test] fn t() { sample::part(); } fn other() {}\n",
-            vec![part],
+            vec![],
         ),
     ];
     for (name, lib, test, files) in cases {

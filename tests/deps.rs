@@ -1546,3 +1546,27 @@ fn a_cfg_attr_path_that_no_build_loads_is_not_part_of_the_graph() {
         "{report}"
     );
 }
+
+#[test]
+fn cfg_test_include_import_is_reported_as_misplaced_dependency() {
+    let deps = format!("[dependencies]\n{}", path_dep("alpha"));
+    let dir = workspace(
+        &deps,
+        &[
+            (
+                "app/src/lib.rs",
+                "#[cfg(test)]\ninclude!(\"test_part.rs\");\n",
+            ),
+            (
+                "app/src/test_part.rs",
+                "use alpha::f;\n#[test]\nfn t() { f(); }\n",
+            ),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        findings(&report),
+        set(&["misplaced-dependency app dependencies alpha"]),
+        "{report}"
+    );
+}

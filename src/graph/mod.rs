@@ -310,9 +310,8 @@ pub struct Graph {
     /// The modules with a macro call or an `include!` call at the level of
     /// the items. Such a module can have items that the graph does not see.
     pub macro_modules: BTreeSet<ModuleId>,
-    /// The crates with a file that the graph reads only for its references: an
-    /// `include!` file or a module file that a macro or a block declares. The
-    /// graph does not have the items of such a file.
+    /// The crates with an extra file read through `include!` or a macro- or
+    /// block-declared module.
     pub including_crates: BTreeSet<CrateId>,
 }
 
@@ -337,10 +336,22 @@ struct ParsedFile {
     extra: ExtraCode,
 }
 
-/// The code of the files that the graph reads only for the references of one
-/// parsed file, see [`CodeFile`].
+/// One literal `include!` file at module item level whose items, imports and
+/// references join the enclosing module of the call.
+struct IncludedFile {
+    path: String,
+    site: RawRef,
+    generated: bool,
+    facts: FileFacts,
+}
+
+/// The code of the extra files of one parsed file, see [`CodeFile`].
 #[derive(Default)]
 struct ExtraCode {
+    /// Literal `include!` files at module item level.
+    included: Vec<IncludedFile>,
+    /// References from non-item-level `include!` files, macro/block-declared
+    /// module files, and unresolvable `include!` call sites.
     refs: Vec<RawRef>,
     /// The module files that the graph cannot read or parse.
     unread: Vec<SkippedFile>,
@@ -499,9 +510,9 @@ fn build_inner(
         add_files(&mut graph, &contexts[id], crate_files);
     }
     add_include_gaps(&mut graph);
-    graph
-        .gaps
-        .sort_by(|a, b| (a.krate, &a.path, a.line).cmp(&(b.krate, &b.path, b.line)));
+    graph.gaps.sort_by(|a, b| {
+        (a.krate, &a.path, a.line, a.api_relevant).cmp(&(b.krate, &b.path, b.line, b.api_relevant))
+    });
     graph.gaps.dedup();
     crate::work::add(crate::work::Work::Refs, graph.refs.len());
     crate::work::add(crate::work::Work::Items, graph.items.len());
@@ -843,6 +854,7 @@ fn add_file(
     }
     let ParsedFile {
         path,
+        under_cfg,
         cfg_off,
         test_only,
         facts,
@@ -866,6 +878,14 @@ fn add_file(
             .into_iter()
             .map(|file| Gap::unread(context.krate, file)),
     );
+    let file_flags = FileFlags {
+        under_cfg,
+        cfg_off,
+        test_only,
+    };
+    for included in extra.included {
+        add_included_file(graph, &mut modules, context, included, file_flags);
+    }
     for raw in file_refs(context, &path, facts, extra.refs) {
         if raw.origin == Origin::Doc && !context.doctest {
             continue;
@@ -889,6 +909,100 @@ fn add_file(
     }
 }
 
+/// Module-level flags inherited by files included from a parsed file.
+#[derive(Clone, Copy)]
+struct FileFlags {
+    under_cfg: bool,
+    cfg_off: bool,
+    test_only: bool,
+}
+
+/// Adds the items, imports and references of a module-level literal `include!`
+/// file to the enclosing module of its call site.
+fn add_included_file(
+    graph: &mut Graph,
+    modules: &mut FileModules<'_>,
+    context: &CrateContext<'_>,
+    mut included: IncludedFile,
+    flags: FileFlags,
+) {
+    if included.generated {
+        graph.generated_files.insert(included.path.clone());
+    }
+    let file_id = FileId::try_from(graph.paths.len()).unwrap_or(FileId::MAX);
+    graph.paths.push(included.path.clone());
+    let mut inc_base = modules.base.clone();
+    inc_base.extend(included.site.inline.iter().cloned());
+    let mut inc_modules = FileModules {
+        by_path: modules.by_path,
+        base: inc_base,
+        last: None,
+    };
+    if included.facts.allow_dead {
+        let module = module_id(graph, inc_modules.by_path, &inc_modules.base);
+        graph.modules[module].allow_dead = true;
+    }
+    let site_under_cfg = flags.under_cfg || included.site.under_cfg;
+    let site_cfg_off = flags.cfg_off || included.site.under_cfg;
+    let site_test_only = flags.test_only || included.site.test_only;
+    let ids = add_raw_items(
+        graph,
+        &mut inc_modules,
+        &included.facts.items,
+        ItemScope {
+            krate: context.krate,
+            file_id,
+            under_cfg: site_under_cfg,
+            test_only: site_test_only,
+            cfg: &included.site.cfg,
+        },
+    );
+    for path in item_macro_paths(&inc_modules.base, &included.facts) {
+        let module = module_id(graph, inc_modules.by_path, &path);
+        graph.macro_modules.insert(module);
+    }
+    for mut raw in std::mem::take(&mut included.facts.uses) {
+        if !included.site.cfg.is_empty() {
+            raw.cfg = included.site.cfg.joined(&raw.cfg);
+        }
+        let module = inc_modules.inline(graph, &raw.inline);
+        graph
+            .imports
+            .push(import_of(raw, context.krate, module, &ids, file_id));
+    }
+    for raw in file_refs(context, &included.path, included.facts, Vec::new()) {
+        if raw.origin == Origin::Doc && !context.doctest {
+            continue;
+        }
+        let module = inc_modules.inline(graph, &raw.inline);
+        graph.refs.push(Ref {
+            krate: context.krate,
+            module,
+            owner: raw.owner.map(|index| ids[index]),
+            kind: unraw_kind(raw.kind),
+            origin: raw.origin,
+            test_only: raw.test_only || site_test_only,
+            under_cfg: raw.under_cfg || site_cfg_off,
+            file: file_id,
+            line: raw.line,
+            cfg: included.site.cfg.joined(&raw.cfg),
+            output: raw.output,
+            invocation: raw.invocation,
+            included: raw.included,
+        });
+    }
+}
+
+/// Scope inherited by every item of a file or an included file.
+#[derive(Clone, Copy)]
+struct ItemScope<'a> {
+    krate: CrateId,
+    file_id: FileId,
+    under_cfg: bool,
+    test_only: bool,
+    cfg: &'a SharedList,
+}
+
 /// Adds the items of one file to the graph, and returns their ids in the
 /// order of the file facts.
 fn add_items(
@@ -898,13 +1012,33 @@ fn add_items(
     file: &ParsedFile,
     file_id: FileId,
 ) -> Vec<ItemId> {
-    let mut ids = Vec::with_capacity(file.facts.items.len());
-    for raw in &file.facts.items {
+    add_raw_items(
+        graph,
+        modules,
+        &file.facts.items,
+        ItemScope {
+            krate,
+            file_id,
+            under_cfg: file.under_cfg,
+            test_only: file.test_only,
+            cfg: &SharedList::default(),
+        },
+    )
+}
+
+fn add_raw_items(
+    graph: &mut Graph,
+    modules: &mut FileModules<'_>,
+    items: &[RawItem],
+    scope: ItemScope<'_>,
+) -> Vec<ItemId> {
+    let mut ids = Vec::with_capacity(items.len());
+    for raw in items {
         let module = modules.inline(graph, &raw.inline);
         let id = graph.items.len();
         ids.push(id);
         let child_module = (raw.kind == ItemKind::Module).then(|| {
-            let mut child = file.module_path.clone();
+            let mut child = modules.base.clone();
             child.extend(raw.inline.iter().cloned());
             child.push(raw.name.clone());
             let child_id = module_id(graph, modules.by_path, &child);
@@ -920,12 +1054,12 @@ fn add_items(
             child_id
         });
         graph.items.push(Item {
-            krate,
+            krate: scope.krate,
             module,
             name: raw.name.clone(),
             kind: raw.kind,
             vis: raw.vis.clone(),
-            file: file_id,
+            file: scope.file_id,
             line: raw.line,
             column: raw.column,
             end_line: raw.end_line,
@@ -935,13 +1069,13 @@ fn add_items(
             impl_self: raw.impl_self.clone(),
             impl_trait: raw.impl_trait.is_some(),
             child_module,
-            test_only: raw.test_only || file.test_only || module_is_test(graph, module),
-            under_cfg: raw.under_cfg || file.under_cfg,
-            cfg: raw.cfg.clone(),
+            test_only: raw.test_only || scope.test_only || module_is_test(graph, module),
+            under_cfg: raw.under_cfg || scope.under_cfg,
+            cfg: scope.cfg.joined(&raw.cfg),
             flags: raw.flags,
         });
     }
-    for (raw, id) in file.facts.items.iter().zip(&ids) {
+    for (raw, id) in items.iter().zip(&ids) {
         graph.items[*id].parent = raw.parent.map(|parent| ids[parent]);
     }
     ids
@@ -1010,15 +1144,23 @@ fn extra_code(context: &CrateContext<'_>, file: &ParsedFile) -> ExtraCode {
         .facts
         .code_includes
         .iter()
-        .map(|include| Ok(include_file(&file.path, include.clone())))
+        .map(|include| {
+            let include_items = include.site.owner.is_none();
+            Ok(include_file(&file.path, include.clone(), include_items))
+        })
         .chain(declared)
         .collect();
-    let refs = included_code(context, &mut vec![file.path.clone()], files, &mut reading);
-    ExtraCode {
-        refs,
-        unread: reading.unread,
-        reads: reading.budget < MAX_INCLUDED_FILES,
-    }
+    let mut extra = ExtraCode::default();
+    included_code(
+        context,
+        &mut vec![file.path.clone()],
+        files,
+        &mut reading,
+        &mut extra,
+    );
+    extra.unread = reading.unread;
+    extra.reads = reading.budget < MAX_INCLUDED_FILES;
+    extra
 }
 
 /// The references of one file, with `extra`, the references of its extra
@@ -1153,16 +1295,20 @@ struct CodeFile {
     /// True for an `include!` file. A macro can drop a declaration, so its
     /// file is not required.
     required: bool,
+    /// True for a module-level literal `include!` file whose items and imports
+    /// join the enclosing module of the call.
+    include_items: bool,
 }
 
 /// The file of a literal `include!` call in `file`.
-fn include_file(file: &str, include: CodeInclude) -> CodeFile {
+fn include_file(file: &str, include: CodeInclude, include_items: bool) -> CodeFile {
     let folder = Path::new(file).parent().unwrap_or_else(|| Path::new(""));
     CodeFile {
         path: normalize(&folder.join(&include.path)),
         site: include.site,
         is_mod_rs: true,
         required: true,
+        include_items,
     }
 }
 
@@ -1193,6 +1339,7 @@ fn module_file(
         site,
         is_mod_rs,
         required: false,
+        include_items: false,
     }))
 }
 
@@ -1329,7 +1476,7 @@ fn at_site(site: &RawRef, raw: RawRef) -> RawRef {
         kind: raw.kind,
         origin: raw.origin,
         test_only: raw.test_only || site.test_only,
-        under_cfg: site.under_cfg,
+        under_cfg: site.under_cfg || raw.under_cfg,
         line: site.line,
         cfg: site.cfg.joined(&raw.cfg),
         output: false,
@@ -1346,20 +1493,21 @@ struct Reading {
     unread: Vec<SkippedFile>,
 }
 
-/// The references of the files that `include!("path")` reads and of the module
-/// files that these files declare. An import of the file becomes a path
-/// reference, because the graph does not add the items of the file. `chain`
-/// holds the file of the call and the files that include it. When an
-/// `include!` file cannot be read or parsed, is on the chain, is too deep or is
-/// over the budget, the `include` reference at the call stays. A module file
-/// that cannot be read or parsed goes into `reading.unread`.
+/// Reads the files that `include!("path")` reaches and the module files that
+/// they declare. Module-level literal `include!` files contribute their items,
+/// imports and references to `extra.included`. Other files contribute only
+/// references to `extra.refs`. `chain` holds the file of the call and the files
+/// that include it. When an `include!` file cannot be read or parsed, is on the
+/// chain, is too deep or is over the budget, the `include` reference at the
+/// call stays. A module file that cannot be read or parsed goes into
+/// `reading.unread`.
 fn included_code(
     context: &CrateContext<'_>,
     chain: &mut Vec<String>,
     files: Vec<Result<CodeFile, SkippedFile>>,
     reading: &mut Reading,
-) -> Vec<RawRef> {
-    let mut refs = Vec::new();
+    extra: &mut ExtraCode,
+) {
     for file in files {
         let file = match file {
             Ok(file) => file,
@@ -1372,14 +1520,14 @@ fn included_code(
         // The graph has the code of a file on the chain.
         let Some(path) = file.path.filter(|path| !chain.contains(path)) else {
             if file.required {
-                refs.push(site);
+                extra.refs.push(site);
             }
             continue;
         };
-        let facts = match read_code(context, &path, chain.len(), &mut reading.budget) {
-            Ok(facts) => facts,
+        let (facts, generated) = match read_code(context, &path, chain.len(), &mut reading.budget) {
+            Ok(loaded) => loaded,
             Err(_) if file.required => {
-                refs.push(site);
+                extra.refs.push(site);
                 continue;
             }
             Err(reason) => {
@@ -1387,23 +1535,39 @@ fn included_code(
                 continue;
             }
         };
-        let nested = nested_files(context, &path, file.is_mod_rs, &site, &facts);
-        refs.extend(code_refs(context, &path, &site, facts));
+        let nested = nested_files(
+            context,
+            &path,
+            file.is_mod_rs,
+            &site,
+            file.include_items,
+            &facts,
+        );
+        if file.include_items {
+            extra.included.push(IncludedFile {
+                path: path.clone(),
+                site,
+                generated,
+                facts,
+            });
+        } else {
+            extra.refs.extend(code_refs(context, &path, &site, facts));
+        }
         chain.push(path);
-        refs.extend(included_code(context, chain, nested, reading));
+        included_code(context, chain, nested, reading, extra);
         chain.pop();
     }
-    refs
 }
 
-/// The facts of an extra file, or the reason that the graph does not have them.
-/// `depth` is the number of files on the chain to this file.
+/// The facts and generated flag of an extra file, or the reason that the graph
+/// does not have them. `depth` is the number of files on the chain to this
+/// file.
 fn read_code(
     context: &CrateContext<'_>,
     path: &str,
     depth: usize,
     budget: &mut u32,
-) -> Result<FileFacts, String> {
+) -> Result<(FileFacts, bool), String> {
     if depth > MAX_INCLUDE_DEPTH {
         return Err(format!(
             "more than {MAX_INCLUDE_DEPTH} files include each other"
@@ -1416,7 +1580,7 @@ fn read_code(
     }
     *budget -= 1;
     (context.files)(path, context.edition)
-        .map(|file| Arc::unwrap_or_clone(file.facts))
+        .map(|file| (Arc::unwrap_or_clone(file.facts), file.generated))
         .map_err(format_failure)
 }
 
@@ -1427,14 +1591,16 @@ fn nested_files(
     path: &str,
     is_mod_rs: bool,
     site: &RawRef,
+    include_items: bool,
     facts: &FileFacts,
 ) -> Vec<Result<CodeFile, SkippedFile>> {
     let includes = facts.code_includes.iter().map(|include| {
+        let nested_items = include_items && include.site.owner.is_none();
         let include = CodeInclude {
             path: include.path.clone(),
             site: at_site(site, include.site.clone()),
         };
-        Ok(include_file(path, include))
+        Ok(include_file(path, include, nested_items))
     });
     let modules = facts.modules.iter().filter_map(|decl| {
         let mut items = facts.items.iter().filter(|item| {
@@ -1454,7 +1620,12 @@ fn nested_files(
             cfg,
             ..site.clone()
         };
-        module_file(context, path, is_mod_rs, decl, at_site(site, raw))
+        module_file(context, path, is_mod_rs, decl, at_site(site, raw)).map(|result| {
+            result.map(|file| CodeFile {
+                include_items,
+                ..file
+            })
+        })
     });
     let declared = declared_files(context, path, is_mod_rs, facts)
         .into_iter()

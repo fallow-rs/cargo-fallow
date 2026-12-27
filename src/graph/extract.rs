@@ -1776,8 +1776,8 @@ fn loads_macros(body: &str) -> bool {
         || (body.starts_with("cfg_attr(") && body.contains("macro_use"))
 }
 
-/// The value of a token tree with one string literal and no other token,
-/// for example `("inc.rs")`.
+/// The value of a token tree with one string literal and an optional trailing
+/// comma, for example `("inc.rs")`, `("inc.rs",)` or `{"inc.rs"}`.
 fn single_string(tree: &ast::TokenTree) -> Option<String> {
     let mut tokens = tree
         .syntax()
@@ -1785,10 +1785,21 @@ fn single_string(tree: &ast::TokenTree) -> Option<String> {
         .filter_map(ra_ap_syntax::NodeOrToken::into_token)
         .filter(|token| {
             !token.kind().is_trivia()
-                && !matches!(token.kind(), SyntaxKind::L_PAREN | SyntaxKind::R_PAREN)
+                && !matches!(
+                    token.kind(),
+                    SyntaxKind::L_PAREN
+                        | SyntaxKind::R_PAREN
+                        | SyntaxKind::L_CURLY
+                        | SyntaxKind::R_CURLY
+                        | SyntaxKind::L_BRACK
+                        | SyntaxKind::R_BRACK
+                )
         });
     let token = tokens.next()?;
-    if tokens.next().is_some() || tree.syntax().children().next().is_some() {
+    let trailing = tokens.next();
+    let valid_end = trailing.is_none()
+        || (trailing.is_some_and(|tok| tok.kind() == SyntaxKind::COMMA) && tokens.next().is_none());
+    if !valid_end || tree.syntax().children().next().is_some() {
         return None;
     }
     let literal = ast::String::cast(token)?;

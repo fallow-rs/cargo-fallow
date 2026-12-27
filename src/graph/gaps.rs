@@ -1,6 +1,7 @@
 //! The gaps of the graph: code that the compiler reads and that the graph does
 //! not have. A rule holds each finding that such code can make wrong.
 
+use super::extract::ItemKind;
 use super::includes::include_macros;
 use super::refs::RefView;
 use super::{CrateId, Graph, ModuleId};
@@ -44,6 +45,9 @@ pub struct Gap {
     pub line: Option<u32>,
     /// The reason.
     pub reason: String,
+    /// True when the gap can contribute public API items: not test-only, and
+    /// at module, `impl` or `trait` item level.
+    pub api_relevant: bool,
 }
 
 impl Gap {
@@ -57,6 +61,7 @@ impl Gap {
             path,
             line: None,
             reason,
+            api_relevant: true,
         }
     }
 
@@ -73,6 +78,9 @@ impl Gap {
                 format!("the file that `{name}!` includes"),
             )
         };
+        let item_position = call.owner.is_none_or(|owner| {
+            matches!(graph.items[owner].kind, ItemKind::Impl | ItemKind::Trait)
+        });
         Self {
             kind,
             krate: call.krate,
@@ -80,6 +88,7 @@ impl Gap {
             path: graph.paths[call.file as usize].clone(),
             line: Some(call.line).filter(|line| *line > 0),
             reason: format!("the graph does not have {file}"),
+            api_relevant: !call.test_only && item_position,
         }
     }
 }

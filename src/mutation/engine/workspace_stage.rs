@@ -4,9 +4,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::time::{Duration, Instant};
 
-use super::{
-    Engine, Job, RunState, SchemaStage, TierRun, baseline_with, rebuild_limit, workspace_select,
-};
+use super::{Engine, Job, RunState, SchemaStage, TierRun, rebuild_limit, workspace_select};
 use crate::mutation::errors::detail;
 use crate::mutation::report::{MutantRow, StopReason, WorkspaceTests};
 use crate::mutation::run::millis;
@@ -78,7 +76,7 @@ impl Engine<'_> {
             ..RunSpec::new(self.options.jobs)
         };
         self.progress("running the baseline of the workspace");
-        let clean = baseline_with(clean_tree, &clean_meta, &spec)?;
+        let clean = self.baseline_with(clean_tree, &clean_meta, &spec)?;
         info.failures = failures(&clean).into_iter().collect();
         if clean.nextest.pass + clean.doc.pass == 0 {
             // No test of the workspace passes, so the package result stays.
@@ -119,7 +117,7 @@ impl Engine<'_> {
                 label: "workspace-schema".to_owned(),
                 ..spec
             };
-            let run = baseline_with(schema_tree, &meta, &spec)?;
+            let run = self.baseline_with(schema_tree, &meta, &spec)?;
             let mut setup = self.schema_tier(schema_tree, meta, &clean, &run, &no_tests)?;
             setup.order = None;
             setup.retry_a_pass = false;

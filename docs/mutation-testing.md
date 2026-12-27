@@ -326,7 +326,7 @@ constant context when the code around it is a constant context.
 | Status | Meaning |
 | --- | --- |
 | `killed` | A test failed with the mutant. The test failed again in a second check with no other test process of the run. `killed_by` names the test. |
-| `survived` | Each test passed, also in the retry. A test can fail while other tests run in parallel, and then pass when it runs alone. Such a failure also gives this status, and `reason` says so. This applies to a failure in the first run and to a failure in the retry. With `-j 1`, no other test runs in parallel with the mutant, so such a failure gives `flaky`, in the first run and in the retry. When the retry reaches the time limit, the status stays `survived`. |
+| `survived` | The tests did not detect the mutant. A test can fail while other tests run in parallel, and then pass when it runs alone. Such a failure also gives this status, and `reason` says so. This applies to a failure in the first run and to a failure in the retry. With `-j 1`, no other test runs in parallel with the mutant, so such a failure gives `flaky`, in the first run and in the retry. When the retry reaches the time limit, the status stays `survived`. |
 | `timeout` | The tests did not finish within the time limit of cargo-fallow, or the nextest config of the project stopped a test at its limit. When the limit is at most 10 times the baseline, the mutant gets a retry with twice the limit, because host load can explain the timeout. If a test fails in that retry and the failure does not repeat when the test runs alone, the status stays `timeout`. With `-j 1`, the status is then `flaky`. |
 | `flaky` | Two runs of the mutant gave different results. |
 | `no_coverage` | No test executes the mutant, no build compiles it (for example, it is under a `cfg` that is off), or the package has no test that passes. `reason` says which. |
@@ -607,10 +607,10 @@ another test. In a run of selected tests, the command cannot use the result of
 such a test, so that result does not set the status of a mutant.
 `selection.tests_fail_alone` and the human report name these tests.
 
-With `--file` or `--in-diff`, the map keeps line data only for the selected files,
-and the command does not write that map to the cache. The command still runs each
-test one time to build the map, because no other data shows which test executes a
-line.
+`--file` and `--in-diff` limit the mutants. When the command builds a coverage
+map, it keeps line data for the whole package. It saves the complete map in
+the cache unless you pass `--no-cache`. A later run or `--inspect` can reuse
+the map, even for files outside the filter.
 
 The command adds the coverage flag only to the crates of the selected package.
 The other crates compile without coverage counters, and the map has no data on
@@ -640,14 +640,18 @@ not apply to doctests, with these results:
 - When the selected tests do not kill a mutant, the command still runs all
   doctests against it, as a run without selection does. A doctest can then kill
   the mutant.
+- When a mutant survives and all doctests pass, only nextest runs again.
+  The command still repeats doctests to confirm a kill or retry a timeout.
 - When no nextest test executes a mutant, the command also runs all doctests
   against it. A failed doctest gives `killed`. When the doctests pass, the mutant
   gets `no_coverage`, with a reason that says so. The map has no data on
   doctests, so the command cannot know if a doctest executed the mutant. For
   that reason, the status is not `survived`. Without selection,
   the same mutant gets `survived`.
-- `--no-doctests` skips the doctests, and the `gaps` part of the report records
-  this.
+- `--no-doctests` skips doctests for each baseline and each mutant. The report
+  sets `gaps.doctests` to `false`. Each baseline reports `doc.status` as
+  `did_not_run` with zero counts and zero elapsed time. Only nextest results
+  count toward the baseline comparison.
 
 ### Cache and journal
 

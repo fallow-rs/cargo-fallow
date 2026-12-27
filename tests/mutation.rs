@@ -884,6 +884,42 @@ fn doctests_can_stay_out() {
 }
 
 #[test]
+fn a_doctest_only_package_has_no_passing_test_with_no_doctests() {
+    let lib = r"
+/// ```
+/// assert!(fixture::f(1));
+/// ```
+pub fn f(x: u8) -> bool { x == 1 }
+";
+    let files = [("src/lib.rs", lib)];
+    let enabled = run(&files, &["--tier", "schema"]);
+    assert_eq!(enabled.find("!=")["status"], "killed", "{}", enabled.report);
+
+    let skipped = run(&files, &["--tier", "schema", "--no-doctests"]);
+    assert_eq!(
+        skipped.report["gaps"]["doctests"], false,
+        "{}",
+        skipped.report
+    );
+    let baseline = &skipped.report["baseline"];
+    for tree in ["clean", "schema"] {
+        let doc = &baseline[tree]["doc"];
+        assert_eq!(doc["status"], "did_not_run", "{baseline}");
+        assert_eq!(doc["pass"], 0, "{baseline}");
+        assert_eq!(doc["elapsed_ms"], 0, "{baseline}");
+    }
+    assert_eq!(baseline["tests_pass_with_schema"], true, "{baseline}");
+    let mutant = skipped.find("!=");
+    assert_eq!(mutant["status"], "no_coverage", "{mutant}");
+    assert_eq!(
+        mutant["reason"], "the package has no test that passes",
+        "{mutant}"
+    );
+    assert_eq!(mutant["tests_run"], 0, "{mutant}");
+    assert_eq!(mutant["doctests_run"], 0, "{mutant}");
+}
+
+#[test]
 fn no_run_compiles_and_reports_pending_mutants() {
     let run = run(&[("src/lib.rs", CHECK)], &["--no-run"]);
     let report = &run.report;
@@ -1399,6 +1435,54 @@ fn a_doctest_still_decides_a_mutant_with_no_test_coverage() {
         "{unseen}"
     );
     assert!(unseen["doctests_run"].as_u64() > Some(0), "{unseen}");
+}
+
+#[test]
+fn a_file_filter_keeps_the_package_map_for_inspect() {
+    let source = tempfile::tempdir().expect("create a temporary directory");
+    let lib = r"
+pub mod other;
+pub fn local(x: u8) -> bool { x == 1 }
+#[test]
+fn check_local() { assert!(local(1)); }
+#[test]
+fn check_other() { assert!(other::check(1)); }
+";
+    let other = "pub fn check(x: u8) -> bool { x == 1 }\n";
+    write_crate(
+        source.path(),
+        &[("src/lib.rs", lib), ("src/other.rs", other)],
+    );
+    let (full, _, _) = run_in(source.path(), &["--tier", "schema"], None);
+    let id = full["mutants"]
+        .as_array()
+        .expect("mutants")
+        .iter()
+        .find(|row| row["file"] == "src/other.rs" && row["replacement"] == "!=")
+        .and_then(|row| row["id"].as_str())
+        .expect("the mutant outside the filter");
+    let cache = source.path().join("target/fallow-mutation/fixture");
+    let saved = source.path().join("target/full");
+    fs::rename(&cache, &saved).expect("save the full map");
+
+    let (narrow, _, _) = run_in(
+        source.path(),
+        &["--tier", "schema", "--file", "src/lib.rs"],
+        None,
+    );
+    assert_eq!(narrow["selection"]["map"], "built", "{narrow}");
+    let (inspect, _, _) = run_in(source.path(), &["--inspect", id], None);
+    assert_eq!(inspect["coverage"]["map"], "cached", "{inspect}");
+    assert_eq!(inspect["coverage"]["state"], "covered", "{inspect}");
+    let map = fs::read_dir(&saved)
+        .expect("the full cache")
+        .map(|entry| entry.expect("a cache entry").file_name())
+        .find(|name| name.to_string_lossy().starts_with("coverage-"))
+        .expect("the full map");
+    assert_eq!(
+        fs::read(cache.join(&map)).expect("the narrow map"),
+        fs::read(saved.join(map)).expect("the full map")
+    );
 }
 
 #[test]

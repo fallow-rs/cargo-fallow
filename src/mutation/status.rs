@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 pub enum Status {
     /// A test failed with the mutant.
     Killed,
-    /// Each test passed with the mutant, also in the retry.
+    /// The tests did not detect the mutant.
     Survived,
     /// The tests did not end within the limit.
     Timeout,

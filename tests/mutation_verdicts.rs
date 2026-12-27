@@ -474,6 +474,36 @@ fn a_known_failure_does_not_hide_a_test_with_the_same_name() {
     assert_eq!(run.mutants()[0]["killed_by"], "fixture::b check");
 }
 
+#[test]
+fn a_survivor_retries_only_nextest_but_a_doctest_kill_gets_confirmation() {
+    let lib = r"
+/// ```
+/// assert!(fixture::checked(1));
+/// ```
+pub fn checked(x: u8) -> bool { x == 1 }
+pub fn unchecked(x: u8) -> bool { x == 2 }
+#[test]
+fn exercise_both() {
+    let _ = checked(1);
+    let _ = unchecked(2);
+}
+";
+    for jobs in ["1", "2"] {
+        let run = run(&[("src/lib.rs", lib)], &["--tier", "schema", "-j", jobs]);
+        let [killed, survivor] = run.mutants().as_slice() else {
+            panic!("expected both mutants: {}", run.report);
+        };
+        assert_eq!(killed["status"], "killed", "{killed}");
+        assert_eq!(killed["doctests_run"], 2, "{killed}");
+        assert_eq!(survivor["status"], "survived", "{survivor}");
+        assert!(survivor["reason"].is_null(), "{survivor}");
+        assert_eq!(survivor["retried"], true, "{survivor}");
+        assert_eq!(survivor["tests_run"], 2, "{survivor}");
+        assert_eq!(survivor["doctests_run"], 1, "{survivor}");
+        assert_eq!(run.report["selection"]["doctests_run"], 3, "{}", run.report);
+    }
+}
+
 /// A doctest name has no line number, so the count of failures tells two doctests
 /// of one item apart.
 #[test]

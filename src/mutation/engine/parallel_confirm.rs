@@ -4,7 +4,7 @@ use std::io;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::{Done, Engine, Job, MutantRun, NO_TEST_BUT_DOCTESTS, Pass, RunState, TierRun};
+use super::{Attempt, Done, Engine, Job, MutantRun, NO_TEST_BUT_DOCTESTS, Pass, RunState, TierRun};
 use crate::mutation::id::id_text;
 use crate::mutation::report::{MutantRow, StopReason};
 use crate::mutation::selection::Picked;
@@ -150,7 +150,7 @@ impl Engine<'_> {
             label,
             picked,
         };
-        let first = self.one_pass(run, 1, false)?;
+        let first = self.one_pass(run, Attempt::First)?;
         let mut done = Done {
             elapsed: start.elapsed(),
             tests_run: first.tests_run,
@@ -164,12 +164,7 @@ impl Engine<'_> {
             });
         }
         if self.retry_wanted(setup, picked, limit, &done) {
-            let factor = if done.verdict.status == Status::Timeout {
-                2
-            } else {
-                1
-            };
-            let retry = self.one_pass(run, factor, false)?;
+            let retry = self.one_pass(run, Attempt::Retry(&first))?;
             done.elapsed = start.elapsed();
             if retry.verdict.status == Status::Killed {
                 return Ok(ParallelEval::Confirm {

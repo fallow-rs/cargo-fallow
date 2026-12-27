@@ -100,26 +100,6 @@ fn mutant_limit(timeout: Option<Duration>, baseline_ms: u64) -> Duration {
         .unwrap_or_else(|| (Duration::from_millis(baseline_ms) * TIMEOUT_FACTOR).max(MIN_TIMEOUT))
 }
 
-fn baseline_run(tree: TestTree<'_>, meta: &BuildMeta, label: &str) -> io::Result<TestRun> {
-    baseline_with(
-        tree,
-        meta,
-        &RunSpec {
-            label: label.to_owned(),
-            limit: BASELINE_LIMIT,
-            ..RunSpec::new(1)
-        },
-    )
-}
-
-fn baseline_with(tree: TestTree<'_>, meta: &BuildMeta, spec: &RunSpec) -> io::Result<TestRun> {
-    let (exit, nextest) = run_nextest(tree, meta, spec)?;
-    stop_on_kill(&exit)?;
-    let (exit, doc) = run_doctests(tree, spec)?;
-    stop_on_kill(&exit)?;
-    Ok(TestRun { nextest, doc })
-}
-
 /// The compile command. It runs in the package folder, because `-p name` is
 /// ambiguous when a dependency has the same name. `select` holds the flags for the
 /// cases where that folder does not select the right packages.
@@ -332,7 +312,7 @@ impl Engine<'_> {
             .map_err(|err| baseline_failure("run the schema baseline", &err))?;
         baseline.timeout_ms.rebuild_nextest = millis(self.limit_for(clean.nextest.elapsed_ms));
         baseline.timeout_ms.rebuild_doc = millis(self.limit_for(clean.doc.elapsed_ms));
-        let doctests = self.options.doctests && clean.doc.status == SuiteStatus::Completed;
+        let doctests = clean.doc.status == SuiteStatus::Completed;
         let clean_setup = self
             .clean_setup(clean_tree, clean_meta, &clean, &fail_alone, rebuild_limit)
             .map_err(|err| failure("write the test order", &err))?;
@@ -485,6 +465,41 @@ impl Engine<'_> {
         Ok(workspace)
     }
 
+    fn baseline_run(
+        &self,
+        tree: TestTree<'_>,
+        meta: &BuildMeta,
+        label: &str,
+    ) -> io::Result<TestRun> {
+        self.baseline_with(
+            tree,
+            meta,
+            &RunSpec {
+                label: label.to_owned(),
+                limit: BASELINE_LIMIT,
+                ..RunSpec::new(1)
+            },
+        )
+    }
+
+    fn baseline_with(
+        &self,
+        tree: TestTree<'_>,
+        meta: &BuildMeta,
+        spec: &RunSpec,
+    ) -> io::Result<TestRun> {
+        let (exit, nextest) = run_nextest(tree, meta, spec)?;
+        stop_on_kill(&exit)?;
+        let doc = if self.options.doctests {
+            let (exit, doc) = run_doctests(tree, spec)?;
+            stop_on_kill(&exit)?;
+            doc
+        } else {
+            Suite::new(SuiteStatus::DidNotRun)
+        };
+        Ok(TestRun { nextest, doc })
+    }
+
     fn clean_stage(&self, tree: TestTree<'_>) -> Result<(BuildMeta, TestRun), CliError> {
         self.target_state
             .prepare()
@@ -505,7 +520,8 @@ impl Engine<'_> {
             })?;
         self.target_state.set_kind(BuildKind::Clean);
         self.progress("running the clean baseline");
-        let clean = baseline_run(tree, &meta, "clean")
+        let clean = self
+            .baseline_run(tree, &meta, "clean")
             .map_err(|err| baseline_failure("run the baseline", &err))?;
         self.check_baseline(&clean)?;
         Ok((meta, clean))
@@ -545,9 +561,7 @@ impl Engine<'_> {
             nextest_limit: self.limit_for(clean.nextest.elapsed_ms),
             nextest_baseline_ms: clean.nextest.elapsed_ms,
             doc_limit: self.limit_for(clean.doc.elapsed_ms),
-            doctests: self.options.doctests
-                && clean.doc.status == SuiteStatus::Completed
-                && clean.doc.pass > 0,
+            doctests: clean.doc.status == SuiteStatus::Completed && clean.doc.pass > 0,
             doctest_names: crate::mutation::kill_matrix::passing_doctests(&clean.doc),
         })
     }
@@ -665,15 +679,8 @@ impl Engine<'_> {
             ))
         })?;
         let tests = ordered_tests(&clean.nextest, &BTreeSet::new());
-        // A run on a part of the package needs line data only for that part. Such a
-        // map stays out of the cache.
-        let narrowed = self.is_narrowed();
-        let files: BTreeSet<String> = self
-            .files
-            .iter()
-            .map(|file| file.path.clone())
-            .filter(|path| !narrowed || self.in_narrow_scope(path))
-            .collect();
+        // The cache key covers the package, even when a filter limits the mutants.
+        let files = self.files.iter().map(|file| file.path.clone()).collect();
         let built = build_map(&MapInput {
             tree,
             meta: &meta,
@@ -687,7 +694,6 @@ impl Engine<'_> {
             console::warn("no test wrote usable coverage data, so each mutant runs each test");
         }
         if built.complete
-            && !narrowed
             && let Some(cached) = cached
         {
             cached.cache.write_map(cached.key, &built.map);
@@ -898,13 +904,13 @@ impl Engine<'_> {
         let meta = prepare(tree, "schema")?.map_err(|failure| {
             io::Error::other(format!("the schema does not build: {}", detail(&failure)))
         })?;
-        let run = baseline_run(tree, &meta, "schema")?;
+        let run = self.baseline_run(tree, &meta, "schema")?;
         if run.nextest.status != SuiteStatus::Completed && !self.options.no_run {
             return Err(io::Error::other(
                 "the baseline test run of the schema build did not complete",
             ));
         }
-        let comparison = compare(clean, &run);
+        let comparison = compare(clean, &run, self.options.doctests);
         baseline.regressions = comparison.regressions;
         baseline.tests_pass_with_schema = comparison.tests_pass_with_schema;
         baseline.timeout_ms.schema_nextest = millis(self.limit_for(run.nextest.elapsed_ms));
@@ -948,9 +954,7 @@ impl Engine<'_> {
             nextest_limit: self.limit_for(run.nextest.elapsed_ms),
             nextest_baseline_ms: run.nextest.elapsed_ms,
             doc_limit: self.limit_for(run.doc.elapsed_ms),
-            doctests: self.options.doctests
-                && run.doc.status == SuiteStatus::Completed
-                && run.doc.pass > 0,
+            doctests: run.doc.status == SuiteStatus::Completed && run.doc.pass > 0,
             doctest_names: crate::mutation::kill_matrix::passing_doctests(&run.doc),
         })
     }
@@ -1353,7 +1357,7 @@ impl Engine<'_> {
             label,
             picked,
         };
-        let first = self.one_pass(run, 1, false)?;
+        let first = self.one_pass(run, Attempt::First)?;
         let mut done = Done {
             elapsed: start.elapsed(),
             tests_run: first.tests_run,
@@ -1365,7 +1369,7 @@ impl Engine<'_> {
             done.elapsed = start.elapsed();
         }
         if self.retry_wanted(setup, picked, limit, &done) {
-            self.retry_pass(run, state, &mut done)?;
+            self.retry_pass(run, state, &first, &mut done)?;
             done.elapsed = start.elapsed();
         }
         if picked.empty && done.verdict.status == Status::Survived {
@@ -1396,15 +1400,10 @@ impl Engine<'_> {
         &self,
         run: MutantRun<'_>,
         state: RunState<'_>,
+        first: &Pass,
         done: &mut Done,
     ) -> io::Result<()> {
-        // Host load often lasts into the retry, so a timeout waits twice as long.
-        let factor = if done.verdict.status == Status::Timeout {
-            2
-        } else {
-            1
-        };
-        let retry = self.one_pass(run, factor, false)?;
+        let retry = self.one_pass(run, Attempt::Retry(first))?;
         let mut second = Done {
             tests_run: retry.tests_run,
             doctests_run: retry.doctests_run,
@@ -1463,7 +1462,7 @@ impl Engine<'_> {
                 return Ok(());
             }
         }
-        let again = self.one_pass(run, 1, true)?;
+        let again = self.one_pass(run, Attempt::ConfirmKill)?;
         done.tests_run += again.tests_run;
         done.doctests_run += again.doctests_run;
         done.verdict = match again.verdict.status {
@@ -1508,9 +1507,9 @@ impl Engine<'_> {
         }
     }
 
-    fn one_pass(&self, run: MutantRun<'_>, factor: u32, one_at_a_time: bool) -> io::Result<Pass> {
+    fn one_pass(&self, run: MutantRun<'_>, attempt: Attempt<'_>) -> io::Result<Pass> {
         let MutantRun { setup, picked, .. } = run;
-        let mut spec = if one_at_a_time {
+        let mut spec = if matches!(attempt, Attempt::ConfirmKill) {
             self.second_look_spec(run, picked.only.clone())
         } else {
             RunSpec {
@@ -1523,11 +1522,19 @@ impl Engine<'_> {
                 ..self.second_look_spec(run, picked.only.clone())
             }
         };
+        // A timeout gets twice the limit. A survivor needs only the nextest retry
+        // when all doctests passed.
+        let (factor, doctests) = match attempt {
+            Attempt::Retry(first) if first.verdict.status == Status::Timeout => (2, setup.doctests),
+            Attempt::Retry(first) if first.doctests_passed => (1, false),
+            _ => (1, setup.doctests),
+        };
         spec.limit = self.nextest_limit(setup, picked) * factor;
         let mut pass = Pass {
             verdict: Verdict::new(Status::Survived),
             tests_run: 0,
             doctests_run: 0,
+            doctests_passed: false,
             failed: Vec::new(),
         };
         if !picked.empty {
@@ -1542,12 +1549,14 @@ impl Engine<'_> {
                 return Ok(pass);
             }
         }
-        if !setup.doctests {
+        if !doctests {
             return Ok(pass);
         }
         spec.limit = setup.doc_limit * factor;
         let (exit, suite) = run_doctests(setup.tree, &spec)?;
         pass.doctests_run = u64::from(suite.pass + suite.fail);
+        pass.doctests_passed =
+            suite.status == SuiteStatus::Completed && suite.pass > 0 && suite.fail == 0;
         if let Some(verdict) = classify("cargo test --doc", &exit, &suite, &setup.doc_known) {
             pass.verdict = verdict;
         }
@@ -1679,11 +1688,20 @@ struct MutantRun<'a> {
     picked: &'a Picked,
 }
 
+#[derive(Clone, Copy)]
+enum Attempt<'a> {
+    First,
+    Retry(&'a Pass),
+    ConfirmKill,
+}
+
 /// The result of one run of one mutant.
 struct Pass {
     verdict: Verdict,
     tests_run: u64,
     doctests_run: u64,
+    /// A known failure can leave a survivor, but the doctests still need a retry.
+    doctests_passed: bool,
     /// The full name of each killer: a nextest test that failed, did not fail
     /// before, and did not reach its time limit.
     failed: Vec<String>,

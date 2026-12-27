@@ -10,7 +10,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use ra_ap_hir::{Crate, Semantics, Symbol};
+use ra_ap_hir::{Crate, Module, Semantics, Symbol};
 use ra_ap_ide_db::RootDatabase;
 use ra_ap_ide_db::base_db::{
     CrateOrigin, EditionedFileId, ProcMacroLoadingError, SourceDatabase, all_crates,
@@ -43,6 +43,8 @@ struct Files {
 struct SearchFile {
     id: EditionedFileId,
     package: Option<Symbol>,
+    /// A shared file can contain uses from outside the home module.
+    sole_module: Option<Module>,
 }
 
 fn package(db: &RootDatabase, krate: Crate) -> Option<Symbol> {
@@ -83,7 +85,8 @@ impl Files {
             reason.map_or(Ok(()), Err)
         };
         if restricted {
-            return search(self.scope(|_| true));
+            let module = definition.module(sema.db);
+            return search(self.scope(|file| module.is_none() || file.sole_module != module));
         }
         let home_package = package(sema.db, home);
         search(self.scope(|file| file.package != home_package))?;
@@ -263,10 +266,12 @@ fn files(
         if text.len() as u64 > request.file_limit_bytes {
             large.push(text.to_string());
         } else {
-            let module = sema.file_to_module_defs(file_id).next();
+            let mut modules = sema.file_to_module_defs(file_id);
+            let module = modules.next();
             small.push(SearchFile {
                 id: sema.attach_first_edition(file_id),
                 package: module.and_then(|m| package(db, m.krate(db))),
+                sole_module: module.filter(|_| modules.next().is_none()),
             });
         }
     }
@@ -346,7 +351,7 @@ fn reference_keep(
     db: &RootDatabase,
     reference: &FileReference,
     restricted: bool,
-    home_module: Option<ra_ap_hir::Module>,
+    home_module: Option<Module>,
 ) -> Option<KeepReason> {
     let node = reference.name.syntax().parent()?;
     if !restricted {
@@ -368,7 +373,7 @@ fn contains_word(text: &str, name: &str) -> bool {
 }
 
 /// True when `module` is `home` or a module below it.
-fn within(db: &RootDatabase, module: ra_ap_hir::Module, home: ra_ap_hir::Module) -> bool {
+fn within(db: &RootDatabase, module: Module, home: Module) -> bool {
     let mut current = Some(module);
     while let Some(next) = current {
         if next == home {
@@ -561,6 +566,55 @@ mod tests {
                 });
                 assert_eq!(result, Err(KeepReason::OtherCrate));
                 assert_eq!(visits, [app]);
+                Ok(())
+            },
+        )
+    }
+
+    #[test]
+    fn restricted_search_skips_only_the_unambiguous_home_file() -> TestResult {
+        let source = "pub(crate) fn pick() {}\nfn local() { pick(); }";
+        with_workspace(
+            &[
+                (
+                    "Cargo.toml",
+                    "[package]\nname = 'items'\nversion = '0.1.0'\nedition = '2024'\n",
+                ),
+                (
+                    "src/lib.rs",
+                    "mod single;\n#[path = \"shared.rs\"] mod left;\n\
+                    #[path = \"shared.rs\"] mod right;\nmod inner { pub(crate) fn pick() {} }\n\
+                    fn caller() { single::pick(); inner::pick(); }",
+                ),
+                ("src/single.rs", source),
+                ("src/shared.rs", source),
+            ],
+            |db, vfs, request| {
+                let sema = Semantics::new(db);
+                let files = files(&sema, db, vfs, request);
+                let calls = |path: &str, line, column| -> Result<_, &'static str> {
+                    let path = request.root.join(path);
+                    let def =
+                        definition_at(&sema, db, vfs, &path, line, column).ok_or("missing pick")?;
+                    let home = def.krate(db).ok_or("missing crate")?;
+                    let mut visits = Vec::new();
+                    let result = files.search(&sema, &def, home, true, |file, _| {
+                        visits.push(file.file_id(db));
+                        None
+                    });
+                    assert_eq!(result, Ok(()));
+                    Ok(visits)
+                };
+                let file = |path: &str| {
+                    let path = abs_path(&request.root.join(path))?;
+                    vfs.file_id(&VfsPath::from(path)).map(|(id, _)| id)
+                };
+                let root = file("src/lib.rs").ok_or("missing root")?;
+                let shared = file("src/shared.rs").ok_or("missing shared file")?;
+                assert_eq!(sema.file_to_module_defs(shared).count(), 2);
+                assert_eq!(calls("src/shared.rs", 1, 15)?, [shared]);
+                assert_eq!(calls("src/lib.rs", 4, 27)?, [root]);
+                assert_eq!(calls("src/single.rs", 1, 15)?, [root]);
                 Ok(())
             },
         )

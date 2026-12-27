@@ -281,15 +281,20 @@ pub fn loaded_root() -> Option<&'static Path> {
     LOADED_ROOT.get().map(PathBuf::as_path)
 }
 
-fn model(metadata: &cargo_metadata::Metadata) -> Workspace {
-    let root = metadata.workspace_root.clone();
-    LOADED_ROOT.get_or_init(|| root.clone().into_std_path_buf());
-    let mut members = members(&metadata.workspace_packages(), Origin::Workspace(metadata));
+/// Sorts the members by name and then by manifest path.
+pub fn sort_members(members: &mut [Member]) {
     members.sort_by(|a, b| {
         a.name
             .cmp(&b.name)
             .then_with(|| a.manifest_path.cmp(&b.manifest_path))
     });
+}
+
+fn model(metadata: &cargo_metadata::Metadata) -> Workspace {
+    let root = metadata.workspace_root.clone();
+    LOADED_ROOT.get_or_init(|| root.clone().into_std_path_buf());
+    let mut members = members(&metadata.workspace_packages(), Origin::Workspace(metadata));
+    sort_members(&mut members);
     Workspace {
         root,
         target_dir: metadata.target_directory.clone(),

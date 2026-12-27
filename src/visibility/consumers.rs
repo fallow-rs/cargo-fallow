@@ -55,11 +55,7 @@ pub fn extend(
     extended
         .members
         .extend(workspace::consumer_members(workspace, &packages));
-    extended.members.sort_by(|a, b| {
-        a.name
-            .cmp(&b.name)
-            .then_with(|| a.manifest_path.cmp(&b.manifest_path))
-    });
+    workspace::sort_members(&mut extended.members);
     Ok(Some(Extended {
         workspace: extended,
         manifests,

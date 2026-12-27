@@ -783,6 +783,11 @@ fn passes_line_rules(files: &[&File], group: &Raw, settings: &Duplication) -> bo
     true
 }
 
+/// Sorts the places by file and start.
+fn sort_places(places: &mut [Spot]) {
+    places.sort_by_key(|place| (place.file, place.start));
+}
+
 /// The places of `suffixes`, sorted by file and start. `starts` holds the start
 /// of each file in the joined sequence.
 fn sorted_places(suffixes: &[u32], starts: &[usize]) -> Vec<Spot> {
@@ -797,7 +802,7 @@ fn sorted_places(suffixes: &[u32], starts: &[usize]) -> Vec<Spot> {
             }
         })
         .collect();
-    places.sort_by_key(|place| (place.file, place.start));
+    sort_places(&mut places);
     places
 }
 
@@ -816,7 +821,7 @@ fn overlap_distance(places: &[Spot], length: usize) -> Option<usize> {
 /// The group of one copy of `length` tokens at `places`. Two repeats can give the
 /// same place.
 fn copy_group(length: usize, mut places: Vec<Spot>, most_places: usize) -> Raw {
-    places.sort_by_key(|place| (place.file, place.start));
+    sort_places(&mut places);
     drop_overlaps(&mut places, length);
     places.truncate(most_places);
     Raw { length, places }

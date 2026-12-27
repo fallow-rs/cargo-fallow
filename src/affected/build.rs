@@ -210,8 +210,10 @@ fn prune_maps(folder: &Path, keep: &Path, max_maps: usize) {
     if others.len() <= keep_others {
         return;
     }
-    others.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
-    for (_, path) in others.into_iter().skip(keep_others) {
+    // The oldest maps come first.
+    others.sort();
+    others.truncate(others.len() - keep_others);
+    for (_, path) in others {
         let _ = fs::remove_file(path);
     }
 }

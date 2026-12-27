@@ -351,21 +351,25 @@ fn an_included_module_file_is_parsed_one_time_for_two_graphs() {
     }
 }
 
+/// `deps` builds a graph without the consumer, and `visibility` builds one with
+/// it. Each counter is the sum over both graphs.
 #[test]
-fn the_work_counters_show_the_size_of_the_module_graph() {
+fn the_work_counters_add_the_sizes_of_the_module_graphs() {
     let dir = workspace("fuzz", "");
     write(
         dir.path(),
         "app/src/main.rs",
         "use core_lib::used;\nfn main() {\n    used();\n}\n",
     );
-    let (code, report) = check_with_work(&dir, &["--only", "visibility"]);
-    assert_eq!(code, 0, "{report:#}");
-    let work = &report["_meta"]["work"];
-    assert_eq!(work["graph_builds"], 1, "{work:#}");
-    // `used` calls `fuzzed` and `helper`, and each `main` has one call.
-    assert_eq!(work["refs"], 4, "{work:#}");
-    // Three functions in `core`, one in `app` and two in `fuzz`.
-    assert_eq!(work["items"], 6, "{work:#}");
-    assert_eq!(work["imports"], 1, "{work:#}");
+    for (checks, builds, refs, items, imports) in
+        [("visibility", 1, 4, 6, 1), ("deps,visibility", 2, 7, 10, 2)]
+    {
+        let (code, report) = check_with_work(&dir, &["--only", checks]);
+        assert_eq!(code, 0, "{checks} {report:#}");
+        let work = &report["_meta"]["work"];
+        assert_eq!(work["graph_builds"], builds, "{checks} {work:#}");
+        assert_eq!(work["refs"], refs, "{checks} {work:#}");
+        assert_eq!(work["items"], items, "{checks} {work:#}");
+        assert_eq!(work["imports"], imports, "{checks} {work:#}");
+    }
 }

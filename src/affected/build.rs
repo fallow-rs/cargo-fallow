@@ -16,7 +16,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use std::time::SystemTime;
@@ -671,7 +671,28 @@ struct Functions {
     /// A test that ran a function outside this set ran a binary whose export
     /// failed, so its data is not complete.
     known: FxHashSet<u64>,
+    /// Count each file and range once per hash, even across binaries.
     spans: usize,
+}
+
+impl Functions {
+    fn insert(&mut self, hash: u64, location: (String, LineRange)) {
+        let locations = self.by_hash.entry(hash).or_default();
+        if !locations.contains(&location) {
+            locations.push(location);
+            self.spans += 1;
+        }
+    }
+
+    fn merge(mut self, other: Self) -> Self {
+        self.known.extend(other.known);
+        for (hash, locations) in other.by_hash {
+            for location in locations {
+                self.insert(hash, location);
+            }
+        }
+        self
+    }
 }
 
 #[derive(Deserialize)]
@@ -726,31 +747,32 @@ fn export(root: &Path, tools: &Tools, dirs: &Dirs, suites: &Suites) -> Result<Fu
             "`llvm-profdata merge` of the seed profiles failed".to_owned(),
         ));
     }
-    let next = Mutex::new(suites.tests.keys().chain(&suites.other));
-    let found: Mutex<Functions> = Mutex::new(Functions::default());
-    let jobs = thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let binaries: Vec<_> = suites.tests.keys().chain(&suites.other).collect();
+    let next = AtomicUsize::new(0);
+    let jobs = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(binaries.len());
+    let mut parts: Vec<_> = std::iter::repeat_with(Functions::default)
+        .take(jobs)
+        .collect();
     thread::scope(|scope| {
-        for index in 0..jobs {
-            let (next, found, seed) = (&next, &found, &seed);
+        for (index, found) in parts.iter_mut().enumerate() {
+            let (next, binaries, seed) = (&next, &binaries, &seed);
+            let out = dirs.profiles.join(format!("export-{index}.json"));
             scope.spawn(move || {
-                loop {
-                    let Some(binary) = next.lock().ok().and_then(|mut queue| queue.next()) else {
-                        return;
-                    };
-                    let out = dirs.profiles.join(format!("export-{index}.json"));
-                    let Some(export) = export_one(tools, seed, binary, &out) else {
-                        continue;
-                    };
-                    if let Ok(mut found) = found.lock() {
-                        add_functions(&mut found, root, export);
+                let mut paths = FxHashMap::default();
+                while let Some(binary) = binaries.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if let Some(export) = export_one(tools, seed, binary, &out) {
+                        add_functions(found, root, &mut paths, export);
                     }
                 }
             });
         }
     });
-    found
-        .into_inner()
-        .map_err(|_| failed("a thread of the export stopped".to_owned()))
+    Ok(parts
+        .into_iter()
+        .reduce(Functions::merge)
+        .unwrap_or_default())
 }
 
 fn export_one(tools: &Tools, seed: &Path, binary: &Path, out: &Path) -> Option<Export> {
@@ -778,27 +800,27 @@ fn export_one(tools: &Tools, seed: &Path, binary: &Path, out: &Path) -> Option<E
     export
 }
 
-fn add_functions(found: &mut Functions, root: &Path, export: Export) {
+fn add_functions(
+    found: &mut Functions,
+    root: &Path,
+    paths: &mut FxHashMap<String, Option<String>>,
+    export: Export,
+) {
     for data in export.data {
         for function in data.functions {
-            found.known.insert(runner::name_hash(&function.name));
-            let Some(file) = function
-                .filenames
-                .first()
-                .and_then(|name| relative(root, name))
+            let hash = runner::name_hash(&function.name);
+            found.known.insert(hash);
+            let Some(name) = function.filenames.into_iter().next() else {
+                continue;
+            };
+            let Some(file) = paths
+                .entry(name)
+                .or_insert_with_key(|name| relative(root, name))
             else {
                 continue;
             };
-            let Some(range) = span(&function.regions) else {
-                continue;
-            };
-            let entry = found
-                .by_hash
-                .entry(runner::name_hash(&function.name))
-                .or_default();
-            if !entry.contains(&(file.clone(), range)) {
-                entry.push((file, range));
-                found.spans += 1;
+            if let Some(range) = span(&function.regions) {
+                found.insert(hash, (file.clone(), range));
             }
         }
     }
@@ -1047,15 +1069,18 @@ mod tests {
             PathBuf::from("/t/deps/core-1"),
             ("core".to_owned(), "core".to_owned()),
         );
-        let mut functions = Functions::default();
+        let location = ("src/lib.rs".to_owned(), (1, 5));
+        let mut first = Functions::default();
+        first.known.insert(1);
+        first.insert(1, location.clone());
+        let mut second = Functions::default();
         // Hash 3 is a function outside the workspace. Hash 4 is in no export.
-        functions.known.extend([1, 2, 3]);
-        functions
-            .by_hash
-            .insert(1, vec![("src/lib.rs".to_owned(), (1, 5))]);
-        functions
-            .by_hash
-            .insert(2, vec![("src/lib.rs".to_owned(), (8, 9))]);
+        second.known.extend([1, 2, 3]);
+        second.insert(1, location.clone());
+        second.insert(2, location);
+        second.insert(2, ("src/lib.rs".to_owned(), (8, 9)));
+        let functions = first.merge(second);
+        assert_eq!(functions.spans, 3);
         let record = |name: &str, usable: bool, functions: Vec<u64>| Record {
             binary: PathBuf::from("/t/deps/core-1"),
             name: name.to_owned(),

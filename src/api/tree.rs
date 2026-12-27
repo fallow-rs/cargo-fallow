@@ -20,7 +20,8 @@ use crate::source_set::MAX_WORKERS;
 
 /// The size of one tar block.
 const BLOCK: usize = 512;
-/// The files that can wait for one writer thread. The limit bounds the memory.
+/// The files that can wait for one writer thread. The reader waits when a queue
+/// is full, so the full archive is not in memory.
 const QUEUED_FILES: usize = 32;
 /// The pathspecs of the files that `cargo metadata` and the module graph read.
 const PATHSPECS: [&str; 2] = [":(glob)**/*.rs", ":(glob)**/Cargo.toml"];
@@ -98,16 +99,49 @@ impl From<io::Error> for UntarError {
     }
 }
 
-/// One file for a writer thread.
+/// One regular file of the stream.
 struct FileEntry {
+    /// The position in the stream.
+    index: usize,
     path: PathBuf,
     name: String,
     data: Vec<u8>,
 }
 
+impl FileEntry {
+    fn write(&self) -> Result<(), String> {
+        fs::write(&self.path, &self.data)
+            .map_err(|err| format!("cannot write `{}`: {err}", self.name))
+    }
+}
+
 /// Writes the regular files of a tar stream below `dest`. A path that leaves
 /// `dest` is an error. Links and other entries do not count.
+///
+/// Two paths can be one file on a file system that ignores case or the Unicode
+/// normal form. The last entry in the stream must win. The writer threads keep
+/// that order for ASCII paths. From the first other path, one thread writes the
+/// rest in the order of the stream.
 fn untar(stream: &mut impl Read, dest: &Path) -> Result<(), UntarError> {
+    let mut entries = Entries {
+        stream,
+        dest,
+        count: 0,
+        created_dirs: FxHashSet::default(),
+    };
+    let mut next = write_parallel(&mut entries)?;
+    while let Some(file) = next {
+        file.write().map_err(UntarError::Entry)?;
+        next = entries.next_file()?;
+    }
+    // git fails when the pipe closes before it wrote the last padding.
+    io::copy(entries.stream, &mut io::sink())?;
+    Ok(())
+}
+
+/// Writes the files up to the first path that is not ASCII, and returns that
+/// file after the last write.
+fn write_parallel(entries: &mut Entries<'_, impl Read>) -> Result<Option<FileEntry>, UntarError> {
     let workers = thread::available_parallelism()
         .map_or(1, usize::from)
         .clamp(1, MAX_WORKERS);
@@ -118,71 +152,100 @@ fn untar(stream: &mut impl Read, dest: &Path) -> Result<(), UntarError> {
         })
         .take(workers)
         .unzip();
-        let read = read_entries(stream, dest, &senders);
+        let read = send_files(entries, &senders);
         // A writer stops when its sender goes away.
         drop(senders);
-        let mut written = Ok(());
-        for writer in writers {
-            let result = writer
-                .join()
-                .unwrap_or_else(|_| Err("a writer thread stopped".to_owned()));
-            written = written.and(result);
+        let failed = writers
+            .into_iter()
+            .filter_map(|writer| {
+                writer
+                    .join()
+                    .unwrap_or_else(|_| Err((usize::MAX, "a writer thread stopped".to_owned())))
+                    .err()
+            })
+            .min();
+        // Each failed file comes before the entry that stopped the reader.
+        match failed {
+            Some((_, detail)) => Err(UntarError::Entry(detail)),
+            None => read,
         }
-        // The write error is the cause when the reader found a closed queue.
-        written.map_err(UntarError::Entry).and(read)
     })
 }
 
-/// Writes each file of the queue, up to the first error.
-fn write_files(files: &Receiver<FileEntry>) -> Result<(), String> {
+/// Writes each file of the queue, up to the first error. The error has the
+/// position of its file.
+fn write_files(files: &Receiver<FileEntry>) -> Result<(), (usize, String)> {
     for file in files {
-        fs::write(&file.path, &file.data)
-            .map_err(|err| format!("cannot write `{}`: {err}", file.name))?;
+        file.write().map_err(|detail| (file.index, detail))?;
     }
     Ok(())
 }
 
-/// Reads the entries of a tar stream to its end, makes the folders and gives
-/// each regular file to a writer.
-fn read_entries(
-    stream: &mut impl Read,
-    dest: &Path,
+/// Gives each file to a writer, up to the first path that is not ASCII.
+fn send_files(
+    entries: &mut Entries<'_, impl Read>,
     writers: &[SyncSender<FileEntry>],
-) -> Result<(), UntarError> {
-    let mut long_name: Option<String> = None;
-    let mut created_dirs: FxHashSet<PathBuf> = FxHashSet::default();
-    let mut header = [0; BLOCK];
-    while next_header(stream, &mut header)? {
-        let size = octal(&header[124..136])
-            .ok_or_else(|| UntarError::Entry("the tar stream has a bad size field".to_owned()))?;
-        let name = long_name.take().unwrap_or_else(|| {
-            let prefix = field(&header[345..500]);
-            let name = field(&header[..100]);
-            if prefix.is_empty() {
-                name
-            } else {
-                format!("{prefix}/{name}")
-            }
-        });
-        let data = read_data(stream, size)?;
-        match header[156] {
-            b'x' => long_name = pax_path(&data),
-            b'0' | 0 => {
-                let path = file_path(dest, &name, &mut created_dirs).map_err(UntarError::Entry)?;
-                // Two paths that differ only in case can be one file. One
-                // writer gets both, so the last entry always wins.
-                let hash = xxh3_64(name.to_lowercase().as_bytes());
-                let index = usize::try_from(hash % writers.len() as u64).unwrap_or(0);
-                if writers[index].send(FileEntry { path, name, data }).is_err() {
-                    return Err(UntarError::Entry("a writer thread stopped".to_owned()));
-                }
-            }
-            _ => {}
+) -> Result<Option<FileEntry>, UntarError> {
+    while let Some(file) = entries.next_file()? {
+        if !file.name.is_ascii() {
+            return Ok(Some(file));
+        }
+        // One writer gets all paths that differ only in case.
+        let hash = xxh3_64(file.name.to_ascii_lowercase().as_bytes());
+        let index = usize::try_from(hash % writers.len() as u64).unwrap_or(0);
+        if writers[index].send(file).is_err() {
+            return Err(UntarError::Entry("a writer thread stopped".to_owned()));
         }
     }
-    // git fails when the pipe closes before it wrote the last padding.
-    io::copy(stream, &mut io::sink())?;
-    Ok(())
+    Ok(None)
+}
+
+/// The entries of a tar stream.
+struct Entries<'a, R> {
+    stream: &'a mut R,
+    dest: &'a Path,
+    /// The number of files that the reader returned.
+    count: usize,
+    created_dirs: FxHashSet<PathBuf>,
+}
+
+impl<R: Read> Entries<'_, R> {
+    /// Reads up to the next regular file, and makes its folder.
+    fn next_file(&mut self) -> Result<Option<FileEntry>, UntarError> {
+        let mut long_name: Option<String> = None;
+        let mut header = [0; BLOCK];
+        while next_header(self.stream, &mut header)? {
+            let size = octal(&header[124..136]).ok_or_else(|| {
+                UntarError::Entry("the tar stream has a bad size field".to_owned())
+            })?;
+            let name = long_name.take().unwrap_or_else(|| {
+                let prefix = field(&header[345..500]);
+                let name = field(&header[..100]);
+                if prefix.is_empty() {
+                    name
+                } else {
+                    format!("{prefix}/{name}")
+                }
+            });
+            let data = read_data(self.stream, size)?;
+            match header[156] {
+                b'x' => long_name = pax_path(&data),
+                b'0' | 0 => {
+                    let path = file_path(self.dest, &name, &mut self.created_dirs)
+                        .map_err(UntarError::Entry)?;
+                    self.count += 1;
+                    return Ok(Some(FileEntry {
+                        index: self.count,
+                        path,
+                        name,
+                        data,
+                    }));
+                }
+                _ => {}
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// Reads the next header. Returns false at the end of the stream or at the
@@ -326,6 +389,24 @@ mod tests {
             untar(&mut tar.as_slice(), dir.path()),
             Err(UntarError::Entry(detail)) if detail.contains("cannot write `taken`")
         ));
+        Ok(())
+    }
+
+    /// On a file system where the two names are one file, the last entry wins.
+    /// On each other file system, both files exist.
+    #[test]
+    fn untar_keeps_the_stream_order_of_names_that_can_be_one_file() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|err| err.to_string())?;
+        let mut tar = Vec::new();
+        for (first, last) in [("S.rs", "\u{17f}.rs"), ("e\u{301}.rs", "\u{e9}.rs")] {
+            tar.extend(entry(first, &vec![b'/'; 1 << 20], b'0'));
+            tar.extend(entry(last, b"last", b'0'));
+        }
+        untar(&mut tar.as_slice(), dir.path()).map_err(|err| format!("{err:?}"))?;
+        for last in ["\u{17f}.rs", "\u{e9}.rs"] {
+            let text = fs::read(dir.path().join(last)).map_err(|err| err.to_string())?;
+            assert_eq!(text, b"last", "{last}");
+        }
         Ok(())
     }
 

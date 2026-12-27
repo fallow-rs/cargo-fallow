@@ -253,15 +253,19 @@ fn metadata(
         check_manifest(path)?;
         command.manifest_path(path);
     }
+    run_metadata(&command).map_err(|err| metadata_error(&err, resolve))
+}
+
+/// Runs a configured Cargo metadata command and counts the process.
+pub fn run_metadata(
+    command: &MetadataCommand,
+) -> Result<cargo_metadata::Metadata, cargo_metadata::Error> {
     crate::work::count(crate::work::Work::CargoSpawns);
     #[expect(
         clippy::disallowed_methods,
         reason = "the workspace loader is the one module that spawns a process: `cargo metadata`"
     )]
-    let metadata = command
-        .exec()
-        .map_err(|err| metadata_error(&err, resolve))?;
-    Ok(metadata)
+    command.exec()
 }
 
 /// The root of the first workspace that the run read.

@@ -479,21 +479,19 @@ fn incomplete_packages(
     root: &Path,
     host: &str,
 ) -> Result<FxHashSet<String>, CliError> {
-    let output = env
-        .cargo(input.root)
-        .args(["metadata", "--format-version=1", "--filter-platform", host])
-        .args(input.cargo_flags)
-        .args(input.feature_flags)
-        .output()
-        .map_err(|err| io_failed("run cargo metadata", &err))?;
-    if !output.status.success() {
-        return Err(failed(format!(
-            "cargo metadata failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        )));
+    let mut flags = vec!["--filter-platform".to_owned(), host.to_owned()];
+    flags.extend_from_slice(input.cargo_flags);
+    flags.extend_from_slice(input.feature_flags);
+    let mut command = cargo_metadata::MetadataCommand::new();
+    command
+        .cargo_path("cargo")
+        .current_dir(input.root)
+        .other_options(flags);
+    for (key, value) in &env.vars {
+        command.env(key, value);
     }
-    let metadata: cargo_metadata::Metadata = serde_json::from_slice(&output.stdout)
-        .map_err(|err| failed(format!("cannot read cargo metadata: {err}")))?;
+    let metadata = crate::workspace::run_metadata(&command)
+        .map_err(|err| failed(format!("cargo metadata failed: {err}")))?;
     let resolve = metadata
         .resolve
         .ok_or_else(|| failed("cargo metadata gave no dependencies".to_owned()))?;

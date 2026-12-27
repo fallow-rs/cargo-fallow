@@ -6,6 +6,7 @@
 //! of the enabled mutants and halves the range until one mutant stays.
 
 use std::collections::BTreeSet;
+use std::io;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -13,9 +14,11 @@ use serde::{Deserialize, Serialize};
 use crate::mutation::files::{CrateFile, normalize};
 use crate::mutation::schema::{Mode, Owner, PROBE_PREFIX, Rendered, render};
 
-/// The largest number of compile rounds. A crate over this number counts as a
-/// crate that never compiles, and its mutants go to the rebuild tier.
+/// The maximum number of full builds in one removal loop.
 pub const MAX_ROUNDS: u32 = 15;
+
+/// Bound the cost of repeated searches when no prefix compiles.
+const MAX_TOTAL_ROUNDS: u32 = 64;
 
 /// One compiler error.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -239,9 +242,13 @@ pub fn site_mutants(files: &[CrateFile]) -> impl Iterator<Item = u64> {
 
 /// Runs the loop from the mutants in `start`. `build` writes the rendered files and
 /// compiles them.
-pub fn run_loop<B>(files: &[CrateFile], start: BTreeSet<u64>, mut build: B) -> LoopResult
+pub fn run_loop<B>(
+    files: &[CrateFile],
+    start: BTreeSet<u64>,
+    mut build: B,
+) -> io::Result<LoopResult>
 where
-    B: FnMut(&[Rendered]) -> Build,
+    B: FnMut(&[Rendered]) -> io::Result<Build>,
 {
     let order: Vec<u64> = site_mutants(files).collect();
     let mut state = LoopState {
@@ -252,9 +259,10 @@ where
             ..LoopResult::default()
         },
         round: 0,
+        compiled_prefix: BTreeSet::new(),
     };
-    state.run(&order);
-    state.result
+    state.run(&order)?;
+    Ok(state.result)
 }
 
 struct LoopState<'a, B> {
@@ -262,6 +270,8 @@ struct LoopState<'a, B> {
     build: &'a mut B,
     result: LoopResult,
     round: u32,
+    /// The largest prefix that compiled and still has the same mutants.
+    compiled_prefix: BTreeSet<u64>,
 }
 
 /// The mutants that one set of errors selects.
@@ -269,48 +279,49 @@ type Selection = Vec<(u64, Via, CompilerError)>;
 
 impl<B> LoopState<'_, B>
 where
-    B: FnMut(&[Rendered]) -> Build,
+    B: FnMut(&[Rendered]) -> io::Result<Build>,
 {
-    fn run(&mut self, order: &[u64]) {
-        while self.round < MAX_ROUNDS {
+    fn run(&mut self, order: &[u64]) -> io::Result<()> {
+        for full in 1..=MAX_ROUNDS {
             let enabled = self.result.kept.clone();
-            let Some((build, rendered)) = self.compile(&enabled, "full") else {
-                return;
+            let Some((build, rendered)) = self.compile(&enabled, "full")? else {
+                break;
             };
             if build.success {
                 self.result.rounds = Some(self.round);
                 self.result.last_errors.clear();
-                return;
+                break;
             }
             let selected = select(self.files, &rendered, &enabled, &build.errors);
-            let selected = if selected.is_empty() {
+            let selected = if selected.is_empty() && full < MAX_ROUNDS {
                 let list: Vec<u64> = order
                     .iter()
                     .copied()
                     .filter(|id| enabled.contains(id))
                     .collect();
-                self.bisect(&list, &build)
+                self.bisect(&list, &build)?
             } else {
                 selected
             };
             if selected.is_empty() {
-                return;
+                break;
             }
             self.remove(selected);
         }
+        Ok(())
     }
 
     fn compile(
         &mut self,
         enabled: &BTreeSet<u64>,
         phase: &'static str,
-    ) -> Option<(Build, Vec<Rendered>)> {
-        if self.round >= MAX_ROUNDS {
-            return None;
+    ) -> io::Result<Option<(Build, Vec<Rendered>)>> {
+        if self.round >= MAX_TOTAL_ROUNDS {
+            return Ok(None);
         }
         self.round += 1;
         let rendered = render_all(self.files, enabled, Mode::Schema);
-        let build = (self.build)(&rendered);
+        let build = (self.build)(&rendered)?;
         self.result.log.push(RoundRecord {
             round: self.round,
             phase,
@@ -321,42 +332,51 @@ where
         if !build.success {
             self.result.last_errors.clone_from(&build.errors);
         }
-        Some((build, rendered))
+        Ok(Some((build, rendered)))
     }
 
     /// Finds one mutant that breaks the build. A build of a prefix can also
     /// give an error that selects a mutant: then the search stops there.
-    fn bisect(&mut self, list: &[u64], failed: &Build) -> Selection {
-        let (mut low, mut high) = (0, list.len());
+    fn bisect(&mut self, list: &[u64], failed: &Build) -> io::Result<Selection> {
+        let (mut low, mut high) = (self.compiled_prefix.len(), list.len());
+        let budget = (high - low).next_power_of_two().ilog2() + 2;
         let mut last_error = failed.errors.first().cloned().unwrap_or_default();
-        while high - low > 1 {
+        for _ in 0..budget {
+            if high - low <= 1 {
+                return Ok(list
+                    .get(low)
+                    .map(|&id| (id, Via::Bisection, last_error))
+                    .into_iter()
+                    .collect());
+            }
             let middle = low + (high - low) / 2;
             let enabled: BTreeSet<u64> = list[..middle].iter().copied().collect();
-            let Some((build, rendered)) = self.compile(&enabled, "bisection") else {
-                return Vec::new();
+            let Some((build, rendered)) = self.compile(&enabled, "bisection")? else {
+                return Ok(Vec::new());
             };
             if build.success {
                 low = middle;
+                self.compiled_prefix = enabled;
                 continue;
             }
             let selected = select(self.files, &rendered, &enabled, &build.errors);
             if !selected.is_empty() {
-                return selected;
+                return Ok(selected);
             }
             if let Some(error) = build.errors.first() {
                 last_error.clone_from(error);
             }
             high = middle;
         }
-        list.get(high.wrapping_sub(1))
-            .map(|&id| (id, Via::Bisection, last_error))
-            .into_iter()
-            .collect()
+        Ok(Vec::new())
     }
 
     fn remove(&mut self, selected: Selection) {
         for (id, how, error) in selected {
             if self.result.kept.remove(&id) {
+                if self.compiled_prefix.contains(&id) {
+                    self.compiled_prefix.clear();
+                }
                 self.result.removed.push(Removal {
                     id,
                     round: self.round,
@@ -446,8 +466,13 @@ mod tests {
     }
 
     /// Runs the loop from all mutants.
-    fn run_loop(files: &[CrateFile], build: impl FnMut(&[Rendered]) -> Build) -> LoopResult {
-        super::run_loop(files, site_mutants(files).collect(), build)
+    fn run_loop(files: &[CrateFile], mut build: impl FnMut(&[Rendered]) -> Build) -> LoopResult {
+        let Ok(result) = super::run_loop(files, site_mutants(files).collect(), |rendered| {
+            Ok(build(rendered))
+        }) else {
+            panic!("the build has no I/O");
+        };
+        result
     }
 
     fn error_at(rendered: &str, needle: &str) -> CompilerError {
@@ -602,22 +627,112 @@ mod tests {
         assert!(result.log.iter().any(|record| record.phase == "bisection"));
     }
 
-    #[test]
-    fn loop_stops_at_the_round_cap() {
+    fn comparisons(count: usize) -> Vec<CrateFile> {
         let mut source = String::new();
-        for index in 0..64 {
+        for index in 0..count {
             // A write to a `String` cannot fail.
             let _ = writeln!(source, "fn f{index}(a: u8) -> bool {{ a == {index} }}");
         }
-        let files = files(&source);
+        files(&source)
+    }
+
+    #[test]
+    fn later_bisections_start_after_the_largest_compiled_prefix() {
+        let files = comparisons(192);
+        let result = run_loop(&files, |rendered| {
+            if ["a != 63", "a != 127", "a != 191"]
+                .iter()
+                .any(|arm| rendered[0].text.contains(arm))
+            {
+                fail(vec![CompilerError::default()])
+            } else {
+                pass()
+            }
+        });
+        assert!(result.rounds.is_some_and(|rounds| rounds > MAX_ROUNDS));
+        assert_eq!(result.kept.len(), 189);
+        let mut prefix = 0;
+        for record in result.log.iter().filter(|r| r.phase == "bisection") {
+            assert!(record.mutants > prefix, "{record:?} after {prefix}");
+            if record.success {
+                prefix = record.mutants;
+            }
+        }
+    }
+
+    #[test]
+    fn a_mapped_removal_invalidates_a_prefix_that_contains_it() {
+        let files = comparisons(4);
+        let result = run_loop(&files, |rendered| {
+            let text = &rendered[0].text;
+            if !text.contains("a != 2") {
+                pass()
+            } else if text.contains("a != 0") && !text.contains("a != 3") {
+                fail(vec![error_at(text, "a != 0")])
+            } else {
+                fail(vec![CompilerError::default()])
+            }
+        });
+        let ids: Vec<_> = site_mutants(&files).collect();
+        assert!(result.rounds.is_some());
+        assert_eq!(result.kept, [ids[1], ids[3]].into());
+    }
+
+    #[test]
+    fn loop_stops_at_the_round_cap() {
+        let files = comparisons(64);
         let mut calls = 0;
         let result = run_loop(&files, |rendered| {
             calls += 1;
-            fail(vec![error_at(&rendered[0].text, "fn f0")])
+            fail(vec![error_at(&rendered[0].text, "a != ")])
         });
         assert_eq!(result.rounds, None);
         assert_eq!(calls, 15);
         assert_eq!(result.log.len(), MAX_ROUNDS as usize);
+        assert!(result.log.iter().all(|record| record.phase == "full"));
+    }
+
+    #[test]
+    fn a_build_error_stops_the_search_immediately() {
+        let files = comparisons(8);
+        let mut calls = 0;
+        let result = super::run_loop(&files, site_mutants(&files).collect(), |_| {
+            calls += 1;
+            if calls == 1 {
+                Ok(fail(vec![CompilerError::default()]))
+            } else {
+                Err(io::Error::other("cannot write the schema"))
+            }
+        });
+        assert!(result.is_err());
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn the_last_full_failure_cannot_start_a_bisection() {
+        let files = comparisons(32);
+        let mut calls = 0;
+        let result = run_loop(&files, |rendered| {
+            calls += 1;
+            if calls < MAX_ROUNDS {
+                fail(vec![error_at(&rendered[0].text, "a != ")])
+            } else {
+                fail(vec![CompilerError::default()])
+            }
+        });
+        assert_eq!(result.rounds, None);
+        assert_eq!(calls, MAX_ROUNDS);
+        assert_eq!(result.removed.len(), MAX_ROUNDS as usize - 1);
+    }
+
+    #[test]
+    fn unmapped_failures_stop_at_the_total_cap() {
+        let files = comparisons(64);
+        let result = run_loop(&files, |_| fail(vec![CompilerError::default()]));
+        assert_eq!(result.rounds, None);
+        assert_eq!(result.log.len(), MAX_TOTAL_ROUNDS as usize);
+        assert!(!result.last_errors.is_empty());
+        assert!(!result.kept.is_empty());
     }
 
     #[test]

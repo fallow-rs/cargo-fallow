@@ -341,6 +341,25 @@ pub fn walk<T>(
     mut load: impl FnMut(&Visit, &mut Vec<SkippedFile>) -> Result<(T, Vec<ModuleDecl>), String>,
 ) -> Walk<T> {
     let mut files: BTreeMap<String, T> = BTreeMap::new();
+    let walked = walk_modules(workspace, roots, &mut |visit, unread| {
+        let (file, modules) = load(visit, unread)?;
+        files.insert(visit.path.clone(), file);
+        Ok(modules)
+    });
+    Walk {
+        files: files.into_values().collect(),
+        skipped: walked.skipped,
+        folders: walked.folders,
+        seen: walked.seen,
+    }
+}
+
+/// Reads the module declarations of one file for [`walk_modules`].
+type Load<'a> = dyn FnMut(&Visit, &mut Vec<SkippedFile>) -> Result<Vec<ModuleDecl>, String> + 'a;
+
+/// The steps of [`walk`] that do not depend on the type of a loaded file. The
+/// loader is a trait object, so the binary has one copy of these steps.
+fn walk_modules(workspace: &Path, roots: &[TargetRoot], load: &mut Load<'_>) -> Walk<()> {
     let mut skipped = Vec::new();
     let mut seen = BTreeSet::new();
     let mut folders = BTreeSet::new();
@@ -370,7 +389,7 @@ pub fn walk<T>(
         }
         let mut unread = Vec::new();
         match load(&next, &mut unread) {
-            Ok((file, modules)) => {
+            Ok(modules) => {
                 for child in children(workspace, &next, &modules) {
                     match child {
                         Ok(visit) if visit.test_only => tests.push(visit),
@@ -378,7 +397,6 @@ pub fn walk<T>(
                         Err(file) => unread.push(file),
                     }
                 }
-                files.insert(next.path.clone(), file);
             }
             Err(reason) => skipped.push(SkippedFile {
                 path: next.path,
@@ -392,7 +410,7 @@ pub fn walk<T>(
         );
     }
     Walk {
-        files: files.into_values().collect(),
+        files: Vec::new(),
         skipped,
         folders,
         seen,

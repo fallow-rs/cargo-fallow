@@ -1,8 +1,8 @@
 //! Builds the map from each test to the lines that it executes.
 //!
 //! One build has `-C instrument-coverage`. Each test then runs alone through
-//! nextest, with its own profile folder. The run converts the profiles of a test
-//! to line ranges at once and deletes them, because one profile can be 20 MB.
+//! nextest, with its own profile folder. A separate pool converts the profiles
+//! to line ranges. The queue has a limit because one profile can be 20 MB.
 //!
 //! A map must never say that a test reaches nothing when the data is only
 //! missing. So a test with no usable data stays out of the map, and each mutant
@@ -15,11 +15,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tempfile::TempDir;
 
 use crate::mutation::guard::Scope;
 use crate::mutation::process::{Exit, new_command, run_to_files};
@@ -292,8 +294,10 @@ enum OneTest {
     Mapped(TestLines),
     Unmapped,
     Killed,
-    /// The test ran and failed. Another test at the same time can cause that.
-    Failed,
+    /// Another test or a concurrent conversion can cause a failure.
+    Failed {
+        during_conversion: bool,
+    },
 }
 
 /// The coverage runs that go at the same time, for the profiles with the default name.
@@ -313,6 +317,8 @@ struct Flight {
     running: BTreeSet<usize>,
     /// The runs that can have written a file with the default name.
     suspects: BTreeSet<usize>,
+    /// Profile folders in the queue or with a converter.
+    pending: usize,
 }
 
 impl Flight {
@@ -332,21 +338,64 @@ impl Flight {
     }
 }
 
-/// Runs each test alone and builds the map.
-pub fn build_map(input: &MapInput<'_>) -> io::Result<Built> {
-    let objects = input.meta.read_objects()?;
+/// The queue owns the profile folder until a worker converts or drops it.
+enum TestOutput<'a> {
+    Done(OneTest),
+    Profiles(TestName<'a>, TempDir),
+}
+
+impl TestOutput<'_> {
+    fn finish(
+        self,
+        input: &MapInput<'_>,
+        objects: &Objects,
+        flight: &Mutex<Flight>,
+    ) -> io::Result<OneTest> {
+        match self {
+            Self::Done(one) => Ok(one),
+            Self::Profiles(test, folder) => {
+                let result = convert(input, objects, &test, folder.path());
+                flight
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .pending -= 1;
+                result
+            }
+        }
+    }
+}
+
+type Pending<'a> = (usize, io::Result<TestOutput<'a>>);
+
+/// Each converter can have two more folders in the queue. Each test worker
+/// holds at most one more folder while it waits for space.
+fn profile_queue<'a>(jobs: usize) -> (SyncSender<Pending<'a>>, Receiver<Pending<'a>>) {
+    sync_channel(2 * jobs)
+}
+
+fn parallel_runs(
+    input: &MapInput<'_>,
+    objects: &Objects,
+    flight: &Mutex<Flight>,
+) -> Vec<(usize, io::Result<OneTest>)> {
     let next = AtomicUsize::new(0);
-    let flight = Mutex::new(Flight::default());
-    let results: Mutex<Vec<(usize, io::Result<OneTest>)>> = Mutex::new(Vec::new());
+    let results = Mutex::new(Vec::new());
     thread::scope(|scope| {
-        for _ in 0..input.jobs {
-            scope.spawn(|| {
+        let converters = input.tree.build_jobs.min(input.tests.len());
+        let (send, receive) = profile_queue(converters);
+        let receive = Arc::new(Mutex::new(receive));
+        for _ in 0..converters {
+            let receive = Arc::clone(&receive);
+            let results = &results;
+            scope.spawn(move || {
                 loop {
-                    let index = next.fetch_add(1, Ordering::SeqCst);
-                    let Some((name, baseline_ms)) = input.tests.get(index) else {
-                        return;
-                    };
-                    let one = run_one(input, &objects, &flight, index, name, *baseline_ms);
+                    // Release the lock before either LLVM tool starts.
+                    let job = receive
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .recv();
+                    let Ok((index, run)) = job else { return };
+                    let one = run.and_then(|run| run.finish(input, objects, flight));
                     results
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
@@ -354,8 +403,32 @@ pub fn build_map(input: &MapInput<'_>) -> io::Result<Built> {
                 }
             });
         }
+        for _ in 0..input.jobs.min(input.tests.len()) {
+            let send = send.clone();
+            let next = &next;
+            scope.spawn(move || {
+                loop {
+                    let index = next.fetch_add(1, Ordering::SeqCst);
+                    if index >= input.tests.len() {
+                        return;
+                    }
+                    let run = run_one(input, flight, index);
+                    if send.send((index, run)).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
     });
-    let mut results = results.into_inner().unwrap_or_else(PoisonError::into_inner);
+    results.into_inner().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs each test alone and builds the map.
+pub fn build_map(input: &MapInput<'_>) -> io::Result<Built> {
+    let objects = input.meta.read_objects()?;
+    let kills = input.tree.guard.kills();
+    let flight = Mutex::new(Flight::default());
+    let mut results = parallel_runs(input, &objects, &flight);
     results.sort_by_key(|(index, _)| *index);
     let suspects = std::mem::take(
         &mut flight
@@ -365,22 +438,27 @@ pub fn build_map(input: &MapInput<'_>) -> io::Result<Built> {
     );
     let mut collector = Collector::default();
     for (index, one) in results {
-        let (name, baseline_ms) = &input.tests[index];
+        let (name, _) = &input.tests[index];
         let mut one = one?;
         // No other test runs now. A second failure is the result of the test, and
         // a file with the default name is the file of the test.
         if run_again(&one, suspects.contains(&index), input.jobs) {
-            one = run_one(input, &objects, &flight, index, name, *baseline_ms)?;
+            one = run_one(input, &flight, index)?.finish(input, &objects, &flight)?;
         }
         collector.add(name, one);
     }
+    // A tool failure leaves the test unmapped. A guard kill also prevents a cache write.
+    collector.killed |= input.tree.guard.kills() != kills;
     Ok(collector.finish())
 }
 
-/// True when a test runs again alone after the parallel pass: it failed, or it can
-/// have written a profile with the default name. With one job each run was alone.
+/// A conversion can overlap a test even with one test job. A profile with the
+/// default name has more than one possible writer only with multiple test jobs.
 fn run_again(one: &OneTest, suspect: bool, jobs: usize) -> bool {
-    (matches!(one, OneTest::Failed) || suspect) && jobs > 1
+    match one {
+        OneTest::Failed { during_conversion } => jobs > 1 || *during_conversion,
+        _ => suspect && jobs > 1,
+    }
 }
 
 /// Adds the results of each test, in the order of the tests.
@@ -399,7 +477,7 @@ impl Collector {
                 self.map.unmapped.push(name.to_owned());
             }
             OneTest::Unmapped => self.map.unmapped.push(name.to_owned()),
-            OneTest::Failed => self.map.fail_alone.push(name.to_owned()),
+            OneTest::Failed { .. } => self.map.fail_alone.push(name.to_owned()),
             // A test always executes its own lines. No executed line means that
             // the profile of the test process is missing, and that only a listing
             // process wrote a profile.
@@ -433,30 +511,33 @@ impl Collector {
     }
 }
 
-fn run_one(
-    input: &MapInput<'_>,
-    objects: &Objects,
+fn run_one<'a>(
+    input: &MapInput<'a>,
     flight: &Mutex<Flight>,
     index: usize,
-    name: &str,
-    baseline_ms: u64,
-) -> io::Result<OneTest> {
+) -> io::Result<TestOutput<'a>> {
+    let (name, baseline_ms) = &input.tests[index];
     let Some(parsed) = TestName::parse(name) else {
-        return Ok(OneTest::Unmapped);
+        return Ok(TestOutput::Done(OneTest::Unmapped));
     };
-    let folder = input.tree.logs.join(format!("coverage-{index:06}"));
-    fs::create_dir_all(&folder)?;
-    let limit = (Duration::from_millis(baseline_ms) * COVERAGE_FACTOR).max(MIN_COVERAGE_LIMIT);
+    let folder = tempfile::Builder::new()
+        .prefix("coverage-")
+        .tempdir_in(input.tree.logs)?;
+    let limit = (Duration::from_millis(*baseline_ms) * COVERAGE_FACTOR).max(MIN_COVERAGE_LIMIT);
     let spec = RunSpec {
         label: format!("coverage-{index:06}"),
         limit,
         only: Some(parsed.filter()),
-        profile_file: Some(folder.join("%p-%m.profraw")),
+        profile_file: Some(folder.path().join("%p-%m.profraw")),
         remove_logs: true,
         ..RunSpec::new(1)
     };
     let lock = || flight.lock().unwrap_or_else(PoisonError::into_inner);
-    lock().start(index);
+    let during_conversion = {
+        let mut flight = lock();
+        flight.start(index);
+        flight.pending > 0
+    };
     let ran = run_nextest(input.tree, input.meta, &spec);
     let lost_profile = {
         let mut flight = lock();
@@ -472,13 +553,16 @@ fn run_one(
         // With other runs at the same time, the file can be the file of another run:
         // `Flight` makes each suspect run again alone.
         Exit::Code(Some(0)) if lost_profile => OneTest::Unmapped,
-        Exit::Code(Some(0)) if suite.pass >= 1 => convert(input, objects, &parsed, &folder)?,
-        Exit::Code(Some(NEXTEST_TESTS_FAILED)) if suite.fail >= 1 => OneTest::Failed,
+        Exit::Code(Some(0)) if suite.pass >= 1 => {
+            lock().pending += 1;
+            return Ok(TestOutput::Profiles(parsed, folder));
+        }
+        Exit::Code(Some(NEXTEST_TESTS_FAILED)) if suite.fail >= 1 => {
+            OneTest::Failed { during_conversion }
+        }
         _ => OneTest::Unmapped,
     };
-    // A failed removal only leaves files in a work folder.
-    let _ = fs::remove_dir_all(&folder);
-    Ok(one)
+    Ok(TestOutput::Done(one))
 }
 
 /// Removes the profiles with the default name from the working folder of the tests,
@@ -595,6 +679,35 @@ pub fn parse_test_map(root: &Path, file: &str, tests: &[(&str, &str)]) -> Covera
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc::TrySendError;
+
+    #[test]
+    fn a_full_queue_limits_profiles_and_releases_abandoned_folders() -> io::Result<()> {
+        let logs = tempfile::tempdir()?;
+        let job = |index| {
+            let folder = tempfile::tempdir_in(logs.path())?;
+            fs::write(folder.path().join("test.profraw"), b"profile")?;
+            let test = TestName {
+                package: "p",
+                binary: "b",
+                test: "t",
+            };
+            Ok::<_, io::Error>((index, Ok(TestOutput::Profiles(test, folder))))
+        };
+        let (send, receive) = profile_queue(2);
+        for index in 0..4 {
+            assert!(send.try_send(job(index)?).is_ok());
+        }
+        assert!(matches!(send.try_send(job(4)?), Err(TrySendError::Full(_))));
+        assert_eq!(fs::read_dir(logs.path())?.count(), 4);
+        drop(receive);
+        assert!(matches!(
+            send.try_send(job(5)?),
+            Err(TrySendError::Disconnected(_))
+        ));
+        assert_eq!(fs::read_dir(logs.path())?.count(), 0);
+        Ok(())
+    }
 
     fn files(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
@@ -717,13 +830,16 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_or_suspect_test_runs_again_only_beside_other_jobs() {
-        assert!(run_again(&OneTest::Failed, false, 2));
+    fn a_failure_needs_a_retry_beside_other_tests_or_a_conversion() {
+        let failure = |during_conversion| OneTest::Failed { during_conversion };
+        assert!(run_again(&failure(false), false, 2));
+        assert!(run_again(&failure(true), false, 1));
+        assert!(!run_again(&failure(false), true, 1));
         assert!(run_again(&OneTest::Unmapped, true, 2));
         assert!(run_again(&OneTest::Mapped(TestLines::default()), true, 2));
         assert!(!run_again(&OneTest::Unmapped, false, 2));
         assert!(!run_again(&OneTest::Mapped(TestLines::default()), false, 2));
-        assert!(!run_again(&OneTest::Failed, true, 1));
+        assert!(!run_again(&OneTest::Unmapped, true, 1));
     }
 
     #[test]

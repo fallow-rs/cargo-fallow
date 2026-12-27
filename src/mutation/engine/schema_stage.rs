@@ -79,13 +79,17 @@ impl Engine<'_> {
         };
         info.status = SchemaStatus::Compiled;
         info.rounds = i64::from(rounds);
-        // The last probe pass checks unread sites without the switches it already found.
-        // If a removed switch was still present, it could hide a nested site.
-        for removal in &result.removed {
-            if !probed.verified || !probed.read.remove(&removal.id) {
+        if !result.removed.is_empty() {
+            // A switch that the probe missed can hide a nested site in the last pass.
+            for removal in &result.removed {
+                probed.verified &= probed.read.remove(&removal.id);
+            }
+            // Each confirmed site stays valid even if the probe missed a removed switch.
+            if probed.read.len() == result.kept.len() {
+                probed.verified = true;
+            } else if !probed.verified {
                 probed = self.probe_schema(package, &mut writer, &result.kept)?;
                 writer.write(&render_all(self.files, &result.kept, Mode::Schema))?;
-                break;
             }
         }
         info.kept_compile_checked = probed.read.len();

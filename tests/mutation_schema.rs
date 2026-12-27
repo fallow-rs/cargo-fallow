@@ -288,6 +288,43 @@ fn a_schema_that_never_compiles_reports_the_last_failure_at_the_total_cap() {
 }
 
 #[test]
+fn a_removed_switch_does_not_hide_the_probe_of_a_nested_comparison() {
+    let lib = r"
+pub fn uninit(y: bool) -> u8 {
+    let x;
+    if y && {
+        x = 1;
+        #[cfg(any())]
+        let _ = x == 2;
+        x == 1
+    } { x } else { 0 }
+}
+";
+    // A real value for one outer probe hides its name from the compiler errors.
+    let first = stage(&[("src/lib.rs", lib)]);
+    let outer = first.report["removed"][0]["id"]
+        .as_str()
+        .expect("the outer switch");
+    let lib = format!(
+        "{lib}pub const __fallow_probe_{}: bool = true;\n",
+        outer.trim_start_matches('0')
+    );
+    let stage = stage(&[("src/lib.rs", &lib)]);
+    let report = &stage.report;
+    assert_eq!(report["kept"], 2, "{report}");
+    assert_eq!(report["kept_compile_checked"], 1, "{report}");
+    assert_eq!(report["probe_verified"], true, "{report}");
+    let rows = stage.full["mutants"].as_array().expect("mutants");
+    for (expression, status) in [("x == 1", "pending"), ("x == 2", "no_coverage")] {
+        let row = rows
+            .iter()
+            .find(|row| row["original"] == expression)
+            .expect("the nested comparison");
+        assert_eq!(row["status"], status, "{row}");
+    }
+}
+
+#[test]
 fn block_like_operand_stays_an_operand() {
     // In a match arm, `unsafe { x } == 1` ends after the block unless the arm
     // has parentheses. The same holds for each other block-like expression.

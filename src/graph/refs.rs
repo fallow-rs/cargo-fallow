@@ -7,6 +7,7 @@ use std::ops::Deref;
 
 use super::extract::{Origin, RefKind};
 use super::shared_list::SharedList;
+use super::symbols::{Segments, Symbol, Symbols};
 use super::{CrateId, FileId, Graph, ItemId, ModuleId};
 
 /// One reference.
@@ -19,7 +20,7 @@ pub struct Ref {
     /// The item that holds the code.
     pub owner: Option<ItemId>,
     /// The way that the code names something. Read it through [`RefView`].
-    pub(super) kind: RefKind,
+    pub(super) names: RefNames,
     /// Where the reference is.
     pub origin: Origin,
     /// True in test code.
@@ -47,6 +48,65 @@ pub struct Ref {
     pub included: bool,
 }
 
+/// The names of a reference: a [`RefKind`] with its names in the [`Symbols`]
+/// of the graph.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum RefNames {
+    /// See [`RefKind::Path`].
+    Path { segments: Segments, global: bool },
+    /// See [`RefKind::Method`].
+    Method(Symbol),
+    /// See [`RefKind::Field`].
+    Field(Symbol),
+    /// See [`RefKind::RecordField`].
+    RecordField {
+        segments: Segments,
+        global: bool,
+        field: Symbol,
+    },
+    /// See [`RefKind::Macro`].
+    Macro(Symbol),
+    /// See [`RefKind::Member`].
+    Member(Symbol),
+    /// See [`RefKind::Attribute`].
+    Attribute(Symbol),
+}
+
+impl RefNames {
+    /// Adds the names of `kind` to `symbols`, without the `r#` prefix of a raw
+    /// identifier.
+    pub(super) fn new(symbols: &mut Symbols, kind: &RefKind) -> Self {
+        let mut path =
+            |segments: &[String]| symbols.add_path(&mut segments.iter().map(|name| plain(name)));
+        match kind {
+            RefKind::Path { segments, global } => Self::Path {
+                segments: path(segments),
+                global: *global,
+            },
+            RefKind::RecordField {
+                segments,
+                global,
+                field,
+            } => Self::RecordField {
+                segments: path(segments),
+                global: *global,
+                field: symbols.add(plain(field)),
+            },
+            RefKind::Method(name) => Self::Method(symbols.add(plain(name))),
+            RefKind::Field(name) => Self::Field(symbols.add(plain(name))),
+            RefKind::Macro(name) => Self::Macro(symbols.add(plain(name))),
+            RefKind::Member(name) => Self::Member(symbols.add(plain(name))),
+            RefKind::Attribute(name) => Self::Attribute(symbols.add(plain(name))),
+        }
+    }
+}
+
+/// The name without the `r#` prefix of a raw identifier. The items have their
+/// names in this form.
+pub(super) fn plain(name: &str) -> &str {
+    name.strip_prefix("r#").unwrap_or(name)
+}
+
 /// The form of a reference, without its names. See [`RefKind`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefForm {
@@ -69,19 +129,26 @@ pub enum RefForm {
 /// The path of a reference.
 #[derive(Debug, Clone, Copy)]
 pub struct RefPath<'g> {
-    pub(super) segments: &'g [String],
-    pub(super) global: bool,
+    symbols: &'g Symbols,
+    segments: Segments,
+    global: bool,
 }
 
 impl<'g> RefPath<'g> {
     /// The first segment.
     pub fn first(self) -> Option<&'g str> {
-        self.segments.first().map(String::as_str)
+        self.names().next()
     }
 
     /// The last segment.
     pub fn last(self) -> Option<&'g str> {
-        self.segments.last().map(String::as_str)
+        let last = self.symbols.path(self.segments).last()?;
+        Some(self.symbols.name(*last))
+    }
+
+    /// The segments.
+    pub(super) fn names(self) -> impl Iterator<Item = &'g str> {
+        self.symbols.names(self.segments)
     }
 
     /// True when the graph knows that the path starts with `::`. For a record
@@ -96,6 +163,7 @@ impl<'g> RefPath<'g> {
 #[derive(Debug, Clone, Copy)]
 pub struct RefView<'g> {
     data: &'g Ref,
+    symbols: &'g Symbols,
 }
 
 impl Deref for RefView<'_> {
@@ -109,39 +177,41 @@ impl Deref for RefView<'_> {
 impl<'g> RefView<'g> {
     /// The form of the reference.
     pub const fn form(self) -> RefForm {
-        match self.data.kind {
-            RefKind::Path { .. } => RefForm::Path,
-            RefKind::Method(_) => RefForm::Method,
-            RefKind::Field(_) => RefForm::Field,
-            RefKind::RecordField { .. } => RefForm::RecordField,
-            RefKind::Macro(_) => RefForm::Macro,
-            RefKind::Member(_) => RefForm::Member,
-            RefKind::Attribute(_) => RefForm::Attribute,
+        match self.data.names {
+            RefNames::Path { .. } => RefForm::Path,
+            RefNames::Method(_) => RefForm::Method,
+            RefNames::Field(_) => RefForm::Field,
+            RefNames::RecordField { .. } => RefForm::RecordField,
+            RefNames::Macro(_) => RefForm::Macro,
+            RefNames::Member(_) => RefForm::Member,
+            RefNames::Attribute(_) => RefForm::Attribute,
+        }
+    }
+
+    const fn path_of(self, segments: Segments, global: bool) -> RefPath<'g> {
+        RefPath {
+            symbols: self.symbols,
+            segments,
+            global,
         }
     }
 
     /// The path of a path in code, or `None` for each other form.
-    pub fn path(self) -> Option<RefPath<'g>> {
-        match &self.data.kind {
-            RefKind::Path { segments, global } => Some(RefPath {
-                segments,
-                global: *global,
-            }),
+    pub const fn path(self) -> Option<RefPath<'g>> {
+        match self.data.names {
+            RefNames::Path { segments, global } => Some(self.path_of(segments, global)),
             _ => None,
         }
     }
 
     /// The path that the code writes: a path in code, or the path of the struct
     /// or the variant around a record field.
-    pub fn written_path(self) -> Option<RefPath<'g>> {
-        match &self.data.kind {
-            RefKind::Path { segments, global }
-            | RefKind::RecordField {
+    pub const fn written_path(self) -> Option<RefPath<'g>> {
+        match self.data.names {
+            RefNames::Path { segments, global }
+            | RefNames::RecordField {
                 segments, global, ..
-            } => Some(RefPath {
-                segments,
-                global: *global,
-            }),
+            } => Some(self.path_of(segments, global)),
             _ => None,
         }
     }
@@ -149,24 +219,26 @@ impl<'g> RefView<'g> {
     /// The name of a method call, a field access or a member name in tokens.
     /// The type that holds the member is unknown.
     pub fn member_name(self) -> Option<&'g str> {
-        match &self.data.kind {
-            RefKind::Method(name) | RefKind::Field(name) | RefKind::Member(name) => Some(name),
+        match self.data.names {
+            RefNames::Method(name) | RefNames::Field(name) | RefNames::Member(name) => {
+                Some(self.symbols.name(name))
+            }
             _ => None,
         }
     }
 
     /// The name of a macro call `name!`.
     pub fn macro_name(self) -> Option<&'g str> {
-        match &self.data.kind {
-            RefKind::Macro(name) => Some(name),
+        match self.data.names {
+            RefNames::Macro(name) => Some(self.symbols.name(name)),
             _ => None,
         }
     }
 
     /// The name of a one-name attribute, see [`RefKind::Attribute`].
     pub fn attribute_name(self) -> Option<&'g str> {
-        match &self.data.kind {
-            RefKind::Attribute(name) => Some(name),
+        match self.data.names {
+            RefNames::Attribute(name) => Some(self.symbols.name(name)),
             _ => None,
         }
     }
@@ -180,39 +252,43 @@ impl<'g> RefView<'g> {
 impl Graph {
     /// The references, in the order of their indexes.
     pub fn refs(&self) -> impl ExactSizeIterator<Item = RefView<'_>> {
-        self.refs.iter().map(|data| RefView { data })
+        self.refs.iter().map(|data| RefView {
+            data,
+            symbols: &self.symbols,
+        })
     }
 
     /// The reference at `index`.
     pub fn reference(&self, index: usize) -> RefView<'_> {
         RefView {
             data: &self.refs[index],
+            symbols: &self.symbols,
         }
     }
 
     /// A graph with one reference: a path with one segment.
     #[cfg(test)]
     pub fn with_path_ref(name: &str, origin: Origin) -> Self {
-        Self {
-            refs: vec![Ref {
-                krate: 0,
-                module: 0,
-                owner: None,
-                kind: RefKind::Path {
-                    segments: vec![name.to_owned()],
-                    global: false,
-                },
-                origin,
-                test_only: false,
-                under_cfg: false,
-                file: 0,
-                line: 1,
-                cfg: SharedList::default(),
-                output: false,
-                invocation: false,
-                included: false,
-            }],
-            ..Self::default()
-        }
+        let mut graph = Self::default();
+        let kind = RefKind::Path {
+            segments: vec![name.to_owned()],
+            global: false,
+        };
+        graph.refs.push(Ref {
+            krate: 0,
+            module: 0,
+            owner: None,
+            names: RefNames::new(&mut graph.symbols, &kind),
+            origin,
+            test_only: false,
+            under_cfg: false,
+            file: 0,
+            line: 1,
+            cfg: SharedList::default(),
+            output: false,
+            invocation: false,
+            included: false,
+        });
+        graph
     }
 }

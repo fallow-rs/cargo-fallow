@@ -4,7 +4,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{Class, Credit, Resolver, Target};
 use crate::graph::credits::{Credits, NameFilter};
-use crate::graph::extract::{ALL_FIELDS, ItemKind, Origin, RefKind};
+use crate::graph::extract::{ALL_FIELDS, ItemKind, Origin};
+use crate::graph::refs::RefNames;
 use crate::graph::{Graph, ItemId};
 
 pub(super) fn alias_refs(graph: &Graph) -> FxHashMap<ItemId, Vec<usize>> {
@@ -12,7 +13,7 @@ pub(super) fn alias_refs(graph: &Graph) -> FxHashMap<ItemId, Vec<usize>> {
     for (index, reference) in graph.refs.iter().enumerate() {
         if let Some(owner) = reference.owner
             && graph.items[owner].kind == ItemKind::TypeAlias
-            && matches!(reference.kind, RefKind::Path { .. })
+            && matches!(reference.names, RefNames::Path { .. })
             && !matches!(reference.origin, Origin::Doc | Origin::DocLink)
         {
             refs.entry(owner).or_default().push(index);
@@ -28,7 +29,7 @@ impl Resolver<'_> {
         &self,
         credits: &mut Credits,
         base: Credit,
-        segments: &[String],
+        segments: &[&str],
         field: &str,
     ) {
         if field != ALL_FIELDS {
@@ -110,11 +111,12 @@ impl Resolver<'_> {
     /// Each path in the alias can name the struct, also in a type argument.
     fn alias_targets(&self, index: usize) -> Vec<ItemId> {
         let reference = &self.graph.refs[index];
-        let RefKind::Path { segments, global } = &reference.kind else {
+        let RefNames::Path { segments, global } = reference.names else {
             return Vec::new();
         };
+        let segments: Vec<&str> = self.graph.symbols.names(segments).collect();
         let (mut targets, class, trail) =
-            self.resolve_path(reference.krate, reference.module, segments, *global, false);
+            self.resolve_path(reference.krate, reference.module, &segments, global, false);
         if (class != Class::Exact || trail.missed)
             && let Some(last) = segments.last()
         {

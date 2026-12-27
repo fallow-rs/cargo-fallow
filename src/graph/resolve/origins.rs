@@ -50,7 +50,7 @@ impl Resolver<'_> {
     fn import_origins(&self, index: usize, name: Option<&str>) -> Vec<String> {
         let import = &self.graph.imports[index];
         let mut path = self.edition_path(import.krate, import.global, &import.path);
-        path.extend(name.map(str::to_owned));
+        path.extend(name);
         self.path_origins(import.krate, import.module, &path, import.global)
     }
 
@@ -60,7 +60,7 @@ impl Resolver<'_> {
         &self,
         krate: CrateId,
         module: ModuleId,
-        path: &[String],
+        path: &[&str],
         global: bool,
     ) -> Vec<String> {
         let Some((last, prefix)) = path.split_last() else {

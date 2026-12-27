@@ -289,6 +289,11 @@ fn trait_index(graph: &Graph) -> FxHashMap<&str, Vec<ItemId>> {
     traits
 }
 
+/// The names of a path of an item or an import.
+fn names(path: &[String]) -> Vec<&str> {
+    path.iter().map(String::as_str).collect()
+}
+
 /// The type name that owns the members of a parent item: the self type of an
 /// impl block, or else the name of the parent.
 fn member_owner(parent: &Item) -> Option<&String> {
@@ -467,7 +472,7 @@ impl<'g> Resolver<'g> {
                 let (sources, _, _) = self.resolve_path(
                     import.krate,
                     import.module,
-                    &import.path,
+                    &names(&import.path),
                     import.global,
                     false,
                 );
@@ -491,8 +496,9 @@ impl<'g> Resolver<'g> {
         for index in 0..self.graph.imports.len() {
             self.credit_import(&mut credits, index);
         }
+        let mut path = Vec::new();
         for index in 0..self.graph.refs.len() {
-            self.credit_ref_at(&mut credits, index);
+            self.credit_ref_at(&mut credits, &mut path, index);
         }
         credits
     }
@@ -503,14 +509,16 @@ impl<'g> Resolver<'g> {
         for &index in imports {
             self.credit_import(&mut credits, index);
         }
+        let mut path = Vec::new();
         for &index in refs {
-            self.credit_ref_at(&mut credits, index);
+            self.credit_ref_at(&mut credits, &mut path, index);
         }
         credits
     }
 
     fn credit_import(&self, credits: &mut Credits, index: usize) {
         let import = &self.graph.imports[index];
+        let path = names(&import.path);
         let base = Credit {
             item: 0,
             krate: import.krate,
@@ -525,37 +533,27 @@ impl<'g> Resolver<'g> {
             outside: false,
         };
         if import.binding == Binding::Glob {
-            let (targets, class, trail) = self.resolve_path(
-                import.krate,
-                import.module,
-                &import.path,
-                import.global,
-                false,
-            );
+            let (targets, class, trail) =
+                self.resolve_path(import.krate, import.module, &path, import.global, false);
             self.push_targets(&mut credits.direct, base, class, &targets, &trail);
             if class != Class::Exact || trail.missed {
-                self.credit_import_name(credits, base, &import.path);
+                self.credit_import_name(credits, base, &path);
             }
             return;
         }
         let targets = self.import_targets(index);
-        let (_, class, trail) = self.resolve_path(
-            import.krate,
-            import.module,
-            &import.path,
-            import.global,
-            false,
-        );
+        let (_, class, trail) =
+            self.resolve_path(import.krate, import.module, &path, import.global, false);
         self.push_targets(&mut credits.direct, base, class, &targets, &trail);
         let own = import.item.map(Target::Item);
         if targets.iter().all(|target| Some(*target) == own) || trail.missed {
-            self.credit_import_name(credits, base, &import.path);
+            self.credit_import_name(credits, base, &path);
         }
     }
 
     /// The credit of an import that does not resolve: each item with the last
     /// name of its path can be the one.
-    fn credit_import_name(&self, credits: &mut Credits, base: Credit, path: &[String]) {
+    fn credit_import_name(&self, credits: &mut Credits, base: Credit, path: &[&str]) {
         if let Some(last) = path.last() {
             self.credit_names(credits, base, last, Class::Fallback, NameFilter::NotMember);
         }
@@ -586,7 +584,7 @@ impl<'g> Resolver<'g> {
         let (targets, _, _) = self.resolve_path(
             import.krate,
             import.module,
-            &import.path,
+            &names(&import.path),
             import.global,
             false,
         );
@@ -608,6 +606,16 @@ impl<'g> Resolver<'g> {
         krate: CrateId,
         module: ModuleId,
         segments: &[String],
+        global: bool,
+    ) -> PathResolution {
+        self.resolve_names(krate, module, &names(segments), global)
+    }
+
+    fn resolve_names(
+        &self,
+        krate: CrateId,
+        module: ModuleId,
+        segments: &[&str],
         global: bool,
     ) -> PathResolution {
         let guessed = segments
@@ -635,7 +643,7 @@ impl<'g> Resolver<'g> {
     pub fn resolve_import(&self, index: usize) -> PathResolution {
         let import = &self.graph.imports[index];
         let path = self.edition_path(import.krate, import.global, &import.path);
-        self.resolve(import.krate, import.module, &path, import.global)
+        self.resolve_names(import.krate, import.module, &path, import.global)
     }
 
     /// The type that an `impl` block is for, when its self path resolves to
@@ -743,7 +751,7 @@ impl<'g> Resolver<'g> {
     }
 
     /// The credits of a path in code.
-    fn credit_path(&self, credits: &mut Credits, base: Credit, segments: &[String], global: bool) {
+    fn credit_path(&self, credits: &mut Credits, base: Credit, segments: &[&str], global: bool) {
         if base.origin == Origin::Pattern {
             self.credit_pattern(credits, base, segments);
             return;
@@ -759,7 +767,7 @@ impl<'g> Resolver<'g> {
             self.credit_constructors(
                 credits,
                 base,
-                &segments[0],
+                segments[0],
                 Class::Untyped,
                 NameFilter::NotMember,
             );
@@ -822,7 +830,7 @@ impl<'g> Resolver<'g> {
     /// The credits of a bare identifier in a pattern. When the name is in
     /// scope as a constant, a unit struct or a unit variant, it credits that
     /// item. Otherwise it is a local binding and gives no credit.
-    fn credit_pattern(&self, credits: &mut Credits, base: Credit, segments: &[String]) {
+    fn credit_pattern(&self, credits: &mut Credits, base: Credit, segments: &[&str]) {
         let [name] = segments else {
             return;
         };
@@ -892,7 +900,7 @@ impl<'g> Resolver<'g> {
         &self,
         credits: &mut Credits,
         base: Credit,
-        segments: &[String],
+        segments: &[&str],
         global: bool,
         targets: &[Target],
     ) {
@@ -918,7 +926,7 @@ impl<'g> Resolver<'g> {
         credits: &mut Credits,
         base: Credit,
         expansion: &Expansion,
-        segments: &[String],
+        segments: &[&str],
         global: bool,
     ) {
         let mut unresolved = expansion.callers.is_empty();
@@ -961,7 +969,7 @@ impl<'g> Resolver<'g> {
         &self,
         credits: &mut Credits,
         base: Credit,
-        segments: &[String],
+        segments: &[&str],
         global: bool,
         field: &str,
     ) {
@@ -1182,7 +1190,7 @@ impl<'g> Resolver<'g> {
         &self,
         krate: CrateId,
         module: ModuleId,
-        segments: &'a [String],
+        segments: &[&'a str],
         global: bool,
         doc: bool,
     ) -> (Vec<Target>, Class, Trail<'a>) {
@@ -1220,7 +1228,7 @@ impl<'g> Resolver<'g> {
     fn add_hidden_macro_members(
         &self,
         krate: CrateId,
-        segments: &[String],
+        segments: &[&str],
         doc: bool,
         trail: &Trail<'_>,
         current: &mut Vec<Target>,
@@ -1237,7 +1245,7 @@ impl<'g> Resolver<'g> {
         let macro_only = trail
             .lookups
             .iter()
-            .any(|&(module, name)| name == owner.as_str() && self.macro_only_name(module, name));
+            .any(|&(module, name)| name == *owner && self.macro_only_name(module, name));
         if !macro_only {
             return;
         }
@@ -1272,13 +1280,13 @@ impl<'g> Resolver<'g> {
 
     /// The targets of a path whose first name is not in scope, how sure they
     /// are, and the segments after them.
-    fn guess<'a>(
+    fn guess<'a, 'n>(
         &self,
         krate: CrateId,
         first: &str,
-        rest: &'a [String],
+        rest: &'a [&'n str],
         doc: bool,
-    ) -> (Vec<Target>, Class, &'a [String]) {
+    ) -> (Vec<Target>, Class, &'a [&'n str]) {
         let Some((second, after)) = rest.split_first() else {
             return (Vec::new(), Class::Fallback, rest);
         };
@@ -1885,26 +1893,19 @@ impl<'g> Resolver<'g> {
     }
 
     /// In edition 2015 an import path starts at the crate root.
-    fn edition_path(&self, krate: CrateId, global: bool, path: &[String]) -> Vec<String> {
+    fn edition_path<'a>(&self, krate: CrateId, global: bool, path: &'a [String]) -> Vec<&'a str> {
         let entry = &self.graph.crates[krate];
-        let relative = path
-            .first()
-            .is_some_and(|first| !matches!(first.as_str(), "crate" | "self" | "super"));
-        if entry.edition == Edition::Edition2015 && !global && relative {
-            let root = &self.graph.modules[entry.root_module];
-            if root.parent.is_none()
-                && path.first().is_some_and(|first| {
-                    self.declared[entry.root_module].contains_key(first.as_str())
-                        || self
-                            .named
-                            .contains_key(&(entry.root_module, first.as_str()))
-                })
-            {
-                let mut full = vec!["crate".to_owned()];
-                full.extend(path.iter().cloned());
-                return full;
-            }
+        let root = entry.root_module;
+        let mut full = names(path);
+        if let Some(&first) = full.first()
+            && entry.edition == Edition::Edition2015
+            && !global
+            && !matches!(first, "crate" | "self" | "super")
+            && self.graph.modules[root].parent.is_none()
+            && (self.declared[root].contains_key(first) || self.named.contains_key(&(root, first)))
+        {
+            full.insert(0, "crate");
         }
-        path.to_vec()
+        full
     }
 }

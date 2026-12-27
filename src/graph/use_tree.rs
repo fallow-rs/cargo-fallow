@@ -46,6 +46,8 @@ pub fn flatten_use(
         return;
     }
     if tree.star_token().is_some() {
+        // The graph keeps the path, so it has no spare capacity.
+        path.shrink_to_fit();
         out.push((path, global, Binding::Glob, tree.clone()));
         return;
     }
@@ -63,5 +65,6 @@ pub fn flatten_use(
             None => return,
         },
     };
+    path.shrink_to_fit();
     out.push((path, global, binding, tree.clone()));
 }

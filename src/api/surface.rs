@@ -163,7 +163,10 @@ pub fn surface(workspace: &Workspace, selection: &Selection, cache: &Cache) -> S
             }
             let generated = is_generated(source) || has_generated_marker(source);
             let facts = extract(source, edition)?;
-            let file = GraphFile { facts, generated };
+            let file = GraphFile {
+                facts: Arc::new(facts),
+                generated,
+            };
             graph_cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)

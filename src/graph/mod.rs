@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -367,14 +368,27 @@ struct ParsedFile {
     /// True when only a test build loads the file.
     test_only: bool,
     generated: bool,
-    facts: FileFacts,
+    facts: Arc<FileFacts>,
+    extra: ExtraCode,
+}
+
+/// The code of the files that the graph reads only for the references of one
+/// parsed file, see [`CodeFile`].
+#[derive(Default)]
+struct ExtraCode {
+    refs: Vec<RawRef>,
+    /// The module files that the graph cannot read or parse.
+    unread: Vec<SkippedFile>,
+    /// True when the graph tried to read a file.
+    reads: bool,
 }
 
 /// The parsed facts and generated flag of one file for [`build_from`].
 #[derive(Debug, Clone)]
 pub struct GraphFile {
-    /// The extracted module graph facts of the file.
-    pub facts: FileFacts,
+    /// The extracted module graph facts of the file. The graph shares them
+    /// with the cache of the caller.
+    pub facts: Arc<FileFacts>,
     /// True when the file has a generator header or an `@generated` marker.
     pub generated: bool,
 }
@@ -397,15 +411,19 @@ pub fn build(workspace: &Workspace, production: &Production) -> Graph {
                 .map_err(|err| Failure::Read(err.to_string()))?;
             let generated = is_generated(&source) || has_generated_marker(&source);
             let facts = extract(&source, edition).map_err(Failure::Parse)?;
-            Ok(GraphFile { facts, generated })
+            Ok(GraphFile {
+                facts: Arc::new(facts),
+                generated,
+            })
         },
         &|| {},
     )
 }
 
 /// Builds the graph of a workspace using `files` to load each source file.
-/// Calls `parsed` immediately after all target files are parsed, before the
-/// graph is assembled.
+/// Calls `parsed` after the last call of `files` and before the graph is
+/// assembled. A caller that drops its cached facts in `parsed` lets the graph
+/// take the facts of each file without a copy.
 pub fn build_from(
     workspace: &Workspace,
     production: &Production,
@@ -436,10 +454,32 @@ fn build_inner(
         .flat_map(|member| member.targets.iter().map(move |target| (member, target)))
         .filter(|(_, target)| !libraries_only || CrateKind::of(target).is_library())
         .collect();
-    let parsed = parse_all(root, &targets, files);
+    let mut parsed = parse_all(root, &targets, files);
     let defined = collect_defined(&parsed);
-    let mut graph = Graph::default();
     let dir_cache = DirCache::default();
+    let contexts: Vec<CrateContext<'_>> = targets
+        .iter()
+        .enumerate()
+        .map(|(krate, (member, target))| CrateContext {
+            root,
+            package: Path::new(&member.manifest_path)
+                .parent()
+                .unwrap_or_else(|| Path::new("")),
+            krate,
+            edition: parse_edition(&target.edition),
+            doctest: CrateKind::of(target).is_library() && target.doctest,
+            defined: &defined,
+            files,
+            dir_cache: &dir_cache,
+        })
+        .collect();
+    for (context, crate_files) in contexts.iter().zip(&mut parsed) {
+        for file in &mut crate_files.files {
+            file.extra = extra_code(context, file);
+        }
+    }
+    on_parsed();
+    let mut graph = Graph::default();
     let libs = libraries(&targets, true);
     let own_libs = libraries(&targets, false);
     for (id, ((member, target), crate_files)) in targets.iter().zip(parsed).enumerate() {
@@ -484,22 +524,8 @@ fn build_inner(
         graph
             .generated_files
             .extend(generated.map(|file| file.path.clone()));
-        let package = Path::new(&member.manifest_path)
-            .parent()
-            .unwrap_or_else(|| Path::new(""));
-        let context = CrateContext {
-            root,
-            package,
-            krate: id,
-            edition,
-            doctest: kind.is_library() && target.doctest,
-            defined: &defined,
-            files,
-            dir_cache: &dir_cache,
-        };
-        add_files(&mut graph, &context, crate_files);
+        add_files(&mut graph, &contexts[id], crate_files);
     }
-    on_parsed();
     add_include_gaps(&mut graph);
     graph
         .gaps
@@ -628,6 +654,7 @@ fn parse_target(
                 test_only: visit.test_only,
                 generated,
                 facts,
+                extra: ExtraCode::default(),
             },
             modules,
         ))
@@ -642,7 +669,11 @@ fn parse_target(
 
 /// Adds a module for each file that an `automod::dir!` call of the file
 /// declares.
-fn declare_folders(root: &Path, visit: &Visit, facts: &mut FileFacts) {
+fn declare_folders(root: &Path, visit: &Visit, facts: &mut Arc<FileFacts>) {
+    if facts.module_folders.is_empty() {
+        return;
+    }
+    let facts = Arc::make_mut(facts);
     for (template, folder) in std::mem::take(&mut facts.module_folders) {
         for decl in folder_files(root, visit, &folder) {
             facts.items.push(RawItem {
@@ -829,29 +860,30 @@ fn add_file(
     }
     let ParsedFile {
         path,
-        is_mod_rs,
         cfg_off,
         test_only,
-        mut facts,
+        facts,
+        extra,
         ..
     } = file;
+    // Another target or the cache of the caller can still hold the facts.
+    let mut facts = Arc::unwrap_or_clone(facts);
     for raw in std::mem::take(&mut facts.uses) {
         let module = inline_module(graph, by_path, &base, &raw.inline);
         graph
             .imports
             .push(import_of(raw, context.krate, module, &ids, file_id));
     }
-    let (refs, reading) = file_refs(context, &path, is_mod_rs, facts);
-    if reading.budget < MAX_INCLUDED_FILES {
+    if extra.reads {
         graph.including_crates.insert(context.krate);
     }
     graph.gaps.extend(
-        reading
+        extra
             .unread
             .into_iter()
             .map(|file| Gap::unread(context.krate, file)),
     );
-    for raw in refs {
+    for raw in file_refs(context, &path, facts, extra.refs) {
         if raw.origin == Origin::Doc && !context.doctest {
             continue;
         }
@@ -965,40 +997,47 @@ fn item_macro_paths(base: &[String], facts: &FileFacts) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// The references of one file, with the references of the files that it
-/// includes as code or as documentation, and the module files that macros or
-/// blocks declare. Also returns the read of these files.
-fn file_refs(
-    context: &CrateContext<'_>,
-    path: &str,
-    is_mod_rs: bool,
-    facts: FileFacts,
-) -> (Vec<RawRef>, Reading) {
-    let declared = declared_files(context, path, is_mod_rs, &facts);
-    let mut refs = facts.refs;
+/// The code of the files that one file includes as code, and of the module
+/// files that macros or blocks declare. It does not read the graph, so the
+/// reads are complete before the assembly starts.
+fn extra_code(context: &CrateContext<'_>, file: &ParsedFile) -> ExtraCode {
+    let declared = declared_files(context, &file.path, file.is_mod_rs, &file.facts);
     let mut reading = Reading {
         budget: MAX_INCLUDED_FILES,
         unread: Vec::new(),
     };
-    let files = facts
+    let files = file
+        .facts
         .code_includes
-        .into_iter()
-        .map(|include| include_file(path, include))
+        .iter()
+        .map(|include| include_file(&file.path, include.clone()))
         .chain(declared)
         .collect();
-    refs.extend(included_code(
-        context,
-        &mut vec![path.to_owned()],
-        files,
-        &mut reading,
-    ));
+    let refs = included_code(context, &mut vec![file.path.clone()], files, &mut reading);
+    ExtraCode {
+        refs,
+        unread: reading.unread,
+        reads: reading.budget < MAX_INCLUDED_FILES,
+    }
+}
+
+/// The references of one file, with `extra`, the references of its extra
+/// files, and the references of the documentation files that it includes.
+fn file_refs(
+    context: &CrateContext<'_>,
+    path: &str,
+    facts: FileFacts,
+    extra: Vec<RawRef>,
+) -> Vec<RawRef> {
+    let mut refs = facts.refs;
+    refs.extend(extra);
     refs.extend(file_docs(
         context,
         path,
         &facts.doc_includes,
         facts.doc_link_includes,
     ));
-    (refs, reading)
+    refs
 }
 
 fn import_of(
@@ -1349,7 +1388,7 @@ fn read_code(
     }
     *budget -= 1;
     (context.files)(path, context.edition)
-        .map(|file| file.facts)
+        .map(|file| Arc::unwrap_or_clone(file.facts))
         .map_err(format_failure)
 }
 

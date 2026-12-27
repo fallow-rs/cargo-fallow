@@ -713,8 +713,11 @@ impl ResolvedRun<'_> {
         let share_graph = self.runs(CheckName::Boundaries) && shares_graph(&self.workspace);
         let consumers =
             self.runs(CheckName::Visibility) && has_consumers(&self.workspace, &self.visibility);
-        let release_first = !consumers || (share_graph && !self.runs(CheckName::Deps));
-        let release_consumer = !share_graph || self.runs(CheckName::Deps);
+        // `deps` and `test-integrity` build the workspace graph before the
+        // consumer graph. The boundary rules alone build it after.
+        let workspace_first = self.runs(CheckName::Deps) || self.test_integrity_active();
+        let release_first = !consumers || (share_graph && !workspace_first);
+        let release_consumer = !share_graph || workspace_first;
         Session::new(
             &self.workspace,
             &self.visibility,

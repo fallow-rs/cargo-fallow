@@ -79,16 +79,7 @@ impl<'r> Session<'r> {
         self.graph.get_or_init(|| {
             let _phase = self.progress.phase(GRAPH_PHASE);
             let root = self.workspace.root.as_std_path();
-            graph::build_from(
-                self.workspace,
-                &self.production(),
-                &|path, edition| graph_file(root, self.files, path, edition),
-                &|| {
-                    if self.release_first {
-                        release_facts(self.files);
-                    }
-                },
-            )
+            self.build(self.workspace, root, self.release_first)
         })
     }
 
@@ -119,20 +110,27 @@ impl<'r> Session<'r> {
         self.files.warm(&consumer_roots, |visit, data| {
             crate::runner::warm_modules(root, visit, data)
         });
-        let module_graph = graph::build_from(
-            &extended.workspace,
-            &self.production(),
-            &|path, edition| graph_file(root, self.files, path, edition),
-            &|| {
-                if self.release_consumer {
-                    release_facts(self.files);
-                }
-            },
-        );
+        let module_graph = self.build(&extended.workspace, root, self.release_consumer);
         Ok(VisibilityGraph {
             graph: Cow::Owned(module_graph),
             consumers: extended.manifests,
         })
+    }
+
+    /// Builds the module graph of `workspace`. With `release`, the source set
+    /// drops its facts before the assembly, so the graph takes them without a
+    /// copy.
+    fn build(&self, workspace: &Workspace, root: &Path, release: bool) -> Graph {
+        graph::build_from(
+            workspace,
+            &self.production(),
+            &|path, edition| graph_file(root, self.files, path, edition),
+            &|| {
+                if release {
+                    release_facts(self.files);
+                }
+            },
+        )
     }
 
     /// The production binaries of the graphs. Only the visibility check reads
@@ -170,7 +168,7 @@ fn graph_file(
                 .map(Arc::clone);
             if let Some(facts) = cached {
                 return Ok(GraphFile {
-                    facts: (*facts).clone(),
+                    facts,
                     generated: data.generated,
                 });
             }
@@ -184,7 +182,7 @@ fn graph_file(
                 .map_err(|err| Failure::Read(err.to_string()))?;
             let facts = graph::extract::extract(&source, edition).map_err(Failure::Parse)?;
             Ok(GraphFile {
-                facts,
+                facts: Arc::new(facts),
                 generated: data.generated,
             })
         }

@@ -584,6 +584,7 @@ fn chain_segments(
         segments.push((*name).to_owned());
         next = after + 3;
     }
+    segments.shrink_to_fit();
     (segments, next, resume.unwrap_or(next))
 }
 

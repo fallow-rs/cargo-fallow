@@ -1343,6 +1343,7 @@ impl<'a> Walker<'a> {
             && let Some(self_ty) = self.impl_self()
         {
             segments.splice(0..1, self_ty);
+            segments.shrink_to_fit();
         }
         (segments, global)
     }
@@ -1919,7 +1920,9 @@ fn vis_of(node: &SyntaxNode) -> Vis {
 /// The segments of a path, as text, and whether it starts with `::`. A
 /// qualified segment such as `<T as Trait>` ends the path before it.
 pub fn path_segments(path: &ast::Path) -> (Vec<String>, bool) {
-    let mut segments = Vec::new();
+    // Most paths have one segment. The graph keeps the list, so it has no
+    // spare capacity.
+    let mut segments = Vec::with_capacity(1);
     let global = path
         .first_segment()
         .is_some_and(|segment| segment.coloncolon_token().is_some());
@@ -1940,6 +1943,7 @@ pub fn path_segments(path: &ast::Path) -> (Vec<String>, bool) {
                 .map_or_else(|| text.clone(), str::to_owned),
         );
     }
+    segments.shrink_to_fit();
     (segments, global)
 }
 

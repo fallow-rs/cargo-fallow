@@ -7,10 +7,11 @@ use std::path::Path;
 use rustc_hash::FxHashSet;
 
 use crate::graph::expansion::expansions;
-use crate::graph::extract::{Origin, RefKind};
+use crate::graph::extract::Origin;
 use crate::graph::includes::include_macros;
+use crate::graph::refs::{RefPath, RefView};
 use crate::graph::resolve::{Resolver, visible_crates};
-use crate::graph::{CrateId, CrateKind, Graph, ModuleId, Ref};
+use crate::graph::{CrateId, CrateKind, Graph, ModuleId};
 use crate::modules::list_rust_files;
 
 /// The part of a package that uses a name. The labels are the names in the
@@ -248,7 +249,7 @@ pub fn sites(graph: &Graph, package: &str, names: &[String], include: bool) -> V
             });
         }
     }
-    for reference in &graph.refs {
+    for reference in graph.refs() {
         let krate = &graph.crates[reference.krate];
         if krate.package != package {
             continue;
@@ -279,7 +280,7 @@ pub fn sites(graph: &Graph, package: &str, names: &[String], include: bool) -> V
 fn macro_site(
     graph: &Graph,
     macros: &BTreeMap<&str, BTreeSet<(&str, CrateId)>>,
-    reference: &Ref,
+    reference: RefView<'_>,
     names: &[String],
 ) -> Option<String> {
     let written = macros.get(called_macro(reference)?)?;
@@ -291,7 +292,7 @@ fn macro_site(
 }
 
 /// The usage context of a reference, or `None` when no rule counts it.
-fn ref_context(graph: &Graph, kind: CrateKind, reference: &Ref) -> Option<Context> {
+fn ref_context(graph: &Graph, kind: CrateKind, reference: RefView<'_>) -> Option<Context> {
     let test = reference.test_only || is_test_module(graph, reference.module);
     context_of(kind, test, reference.origin == Origin::Doc)
 }
@@ -299,21 +300,21 @@ fn ref_context(graph: &Graph, kind: CrateKind, reference: &Ref) -> Option<Contex
 /// The wanted crate name of a reference and the way the reference names it.
 /// Each macro call whose name is in `includes` is a site too.
 fn ref_site(
-    reference: &Ref,
+    reference: RefView<'_>,
     includes: &FxHashSet<&str>,
     wanted: &impl Fn(&str) -> Option<String>,
 ) -> Option<(String, &'static str)> {
     if reference.origin == Origin::Pattern {
         return None;
     }
-    match &reference.kind {
-        RefKind::Path { segments, .. } | RefKind::RecordField { segments, .. } => {
-            let name = segments.first().and_then(|first| wanted(first))?;
-            Some((name, via_of(reference.origin)))
-        }
-        RefKind::Macro(name) if includes.contains(name.as_str()) => Some((name.clone(), "include")),
-        _ => None,
+    if let Some(path) = reference.written_path() {
+        let name = path.first().and_then(wanted)?;
+        return Some((name, via_of(reference.origin)));
     }
+    let name = reference.macro_name()?;
+    includes
+        .contains(name)
+        .then(|| (name.to_owned(), "include"))
 }
 
 /// The name of the way that a path of `origin` names a crate.
@@ -331,45 +332,39 @@ const fn via_of(origin: Origin) -> &'static str {
 fn add_ref(
     usage: &mut BTreeMap<String, PackageUsage>,
     package: &str,
-    reference: &Ref,
+    reference: RefView<'_>,
     context: Context,
     includes: &FxHashSet<&str>,
 ) {
     if reference.origin == Origin::Pattern {
         return;
     }
-    match &reference.kind {
-        RefKind::Path { segments, .. } | RefKind::RecordField { segments, .. } => {
-            if let Some(first) = segments.first() {
-                add(usage, package, first, context);
-                if reference.invocation {
-                    add_invoked(usage, package, first, invoked_context(reference, context));
-                }
-            }
+    if let Some(first) = reference.written_path().and_then(RefPath::first) {
+        add(usage, package, first, context);
+        if reference.invocation {
+            add_invoked(usage, package, first, invoked_context(reference, context));
         }
-        RefKind::Macro(name) if includes.contains(name.as_str()) => {
-            usage
-                .entry(package.to_owned())
-                .or_default()
-                .included
-                .insert(context);
-        }
-        RefKind::Macro(_)
-        | RefKind::Attribute(_)
-        | RefKind::Method(_)
-        | RefKind::Field(_)
-        | RefKind::Member(_) => {}
+    }
+    if reference
+        .macro_name()
+        .is_some_and(|name| includes.contains(name))
+    {
+        usage
+            .entry(package.to_owned())
+            .or_default()
+            .included
+            .insert(context);
     }
 }
 
 /// The one name of an attribute, or of a macro call in the place of an item,
 /// that an import can bring into scope from another crate.
-fn single_invocation(reference: &Ref) -> Option<&str> {
-    match &reference.kind {
-        RefKind::Attribute(name) => Some(name),
-        RefKind::Macro(name) if reference.invocation && name != "include" => Some(name),
-        _ => None,
-    }
+fn single_invocation(reference: RefView<'_>) -> Option<&str> {
+    reference.attribute_name().or_else(|| {
+        reference
+            .macro_name()
+            .filter(|name| reference.invocation && *name != "include")
+    })
 }
 
 /// Adds the crates outside the workspace whose attribute or item macro a
@@ -377,7 +372,7 @@ fn single_invocation(reference: &Ref) -> Option<&str> {
 fn add_single_invocations(graph: &Graph, usage: &mut BTreeMap<String, PackageUsage>) {
     let loaded = macro_use_crates(graph);
     let mut resolver: Option<Resolver<'_>> = None;
-    for reference in &graph.refs {
+    for reference in graph.refs() {
         let Some(name) = single_invocation(reference) else {
             continue;
         };
@@ -435,7 +430,7 @@ pub fn collect(graph: &Graph, root: &Path) -> BTreeMap<String, PackageUsage> {
         }
     }
     let includes = include_macros(graph);
-    for reference in &graph.refs {
+    for reference in graph.refs() {
         let krate = &graph.crates[reference.krate];
         if let Some(context) = ref_context(graph, krate.kind, reference) {
             add_ref(&mut usage, &krate.package, reference, context, &includes);
@@ -477,14 +472,14 @@ fn add_outputs(graph: &Graph, usage: &mut BTreeMap<String, PackageUsage>) {
 /// proc-macro crate do not run the macro in a caller, so their tokens do not count.
 fn output_names(graph: &Graph) -> BTreeMap<CrateId, BTreeSet<String>> {
     let mut written: BTreeMap<CrateId, BTreeSet<String>> = BTreeMap::new();
-    for reference in &graph.refs {
+    for reference in graph.refs() {
         if reference.output
             && !reference.test_only
             && !is_test_module(graph, reference.module)
-            && let RefKind::Path { segments, .. } = &reference.kind
+            && let Some(path) = reference.path()
         {
             let names = written.entry(reference.krate).or_default();
-            names.extend(segments.first().cloned());
+            names.extend(path.first().map(str::to_owned));
         }
     }
     written
@@ -497,15 +492,15 @@ fn output_names(graph: &Graph) -> BTreeMap<CrateId, BTreeSet<String>> {
 fn macro_names(graph: &Graph) -> BTreeMap<&str, BTreeSet<(&str, CrateId)>> {
     let mut names: BTreeMap<&str, BTreeSet<(&str, CrateId)>> = BTreeMap::new();
     let mut calls = BTreeSet::new();
-    for reference in &graph.refs {
-        if let RefKind::Path { segments, .. } = &reference.kind
-            && let (Some(first), Some(last)) = (segments.first(), segments.last())
+    for reference in graph.refs() {
+        if let Some(path) = reference.path()
+            && let (Some(first), Some(last)) = (path.first(), path.last())
             && let Some(owner) = reference.owner.map(|owner| &graph.items[owner])
             && owner.flags.macro_export
         {
             let written = names.entry(owner.name.as_str()).or_default();
-            written.insert((first.as_str(), owner.krate));
-            calls.insert((owner.name.as_str(), last.as_str()));
+            written.insert((first, owner.krate));
+            calls.insert((owner.name.as_str(), last));
         }
     }
     calls.retain(|(_, called)| names.contains_key(called));
@@ -522,14 +517,14 @@ fn macro_names(graph: &Graph) -> BTreeMap<&str, BTreeSet<(&str, CrateId)>> {
 
 /// The name of the macro that a reference can call. In the tokens of another
 /// macro and in documentation code, the graph has a path in place of a call.
-fn called_macro(reference: &Ref) -> Option<&str> {
-    match (&reference.kind, reference.origin) {
-        (RefKind::Macro(name), _) => Some(name),
-        (RefKind::Path { segments, .. }, Origin::Macro | Origin::PublicMacro | Origin::Doc) => {
-            segments.last().map(String::as_str)
-        }
-        _ => None,
-    }
+fn called_macro(reference: RefView<'_>) -> Option<&str> {
+    let in_tokens = matches!(
+        reference.origin,
+        Origin::Macro | Origin::PublicMacro | Origin::Doc
+    );
+    reference
+        .macro_name()
+        .or_else(|| reference.path().filter(|_| in_tokens)?.last())
 }
 
 /// Adds the names of [`macro_names`] to each package that calls the macro, in the
@@ -538,7 +533,7 @@ fn called_macro(reference: &Ref) -> Option<&str> {
 fn add_macro_names(graph: &Graph, usage: &mut BTreeMap<String, PackageUsage>) {
     let macros = macro_names(graph);
     let mut calls = BTreeSet::new();
-    for reference in &graph.refs {
+    for reference in graph.refs() {
         let krate = &graph.crates[reference.krate];
         if let Some(name) = called_macro(reference)
             && macros.contains_key(name)
@@ -590,8 +585,8 @@ fn add(usage: &mut BTreeMap<String, PackageUsage>, package: &str, name: &str, co
 /// The context of a macro call. Code under a condition such as
 /// `all(test, feature = "x")` exists only in a test build, also when the
 /// usage of names counts it as the code of the library.
-fn invoked_context(reference: &Ref, context: Context) -> Context {
-    if context.is_production() && reference.cfg.iter().any(|cfg| requires_test(cfg)) {
+fn invoked_context(reference: RefView<'_>, context: Context) -> Context {
+    if context.is_production() && reference.cfg().iter().any(|cfg| requires_test(cfg)) {
         Context::UnitTest
     } else {
         context
@@ -748,49 +743,27 @@ mod tests {
 
     #[test]
     fn pattern_ref_does_not_credit_a_crate_name() {
-        let make_ref = |origin| Ref {
-            krate: 0,
-            module: 0,
-            owner: None,
-            kind: RefKind::Path {
-                segments: vec!["ext".to_owned()],
-                global: false,
-            },
-            origin,
-            test_only: false,
-            under_cfg: false,
-            file: 0,
-            line: 1,
-            cfg: crate::graph::shared_list::SharedList::default(),
-            output: false,
-            invocation: false,
-            included: false,
-        };
         let wanted = |name: &str| (name == "ext").then(|| name.to_owned());
-        let pattern = make_ref(Origin::Pattern);
-        assert_eq!(ref_site(&pattern, &FxHashSet::default(), &wanted), None);
+        let pattern = Graph::with_path_ref("ext", Origin::Pattern);
+        let pattern = pattern.reference(0);
+        assert_eq!(ref_site(pattern, &FxHashSet::default(), &wanted), None);
         let mut usage = BTreeMap::new();
         add_ref(
             &mut usage,
             "app",
-            &pattern,
+            pattern,
             Context::Lib,
             &FxHashSet::default(),
         );
         assert!(usage.is_empty());
 
-        let body = make_ref(Origin::Body);
+        let body = Graph::with_path_ref("ext", Origin::Body);
+        let body = body.reference(0);
         assert_eq!(
-            ref_site(&body, &FxHashSet::default(), &wanted),
+            ref_site(body, &FxHashSet::default(), &wanted),
             Some(("ext".to_owned(), "path"))
         );
-        add_ref(
-            &mut usage,
-            "app",
-            &body,
-            Context::Lib,
-            &FxHashSet::default(),
-        );
+        add_ref(&mut usage, "app", body, Context::Lib, &FxHashSet::default());
         assert!(usage["app"].contexts("ext").contains(&Context::Lib));
     }
 }

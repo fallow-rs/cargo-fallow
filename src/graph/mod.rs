@@ -18,6 +18,7 @@ pub mod extract;
 pub mod gaps;
 pub mod includes;
 mod item_attrs;
+pub mod refs;
 pub mod resolve;
 pub mod shared_list;
 pub mod tokens;
@@ -38,6 +39,7 @@ use crate::graph::extract::{
     RawRef, RefKind, UNKNOWN_CFG, Vis, doc_refs_of_markdown,
 };
 use crate::graph::gaps::{Gap, GapKind, add_include_gaps};
+use crate::graph::refs::Ref;
 use crate::graph::shared_list::SharedList;
 use crate::macro_modules::{DefinedModules, folder_files};
 use crate::modules::{
@@ -278,44 +280,6 @@ pub struct Import {
     pub scope: ImportScope,
 }
 
-/// One reference.
-#[derive(Debug, Clone)]
-pub struct Ref {
-    /// The crate of the code.
-    pub krate: CrateId,
-    /// The module of the code.
-    pub module: ModuleId,
-    /// The item that holds the code.
-    pub owner: Option<ItemId>,
-    /// The reference.
-    pub kind: RefKind,
-    /// Where the reference is.
-    pub origin: Origin,
-    /// True in test code.
-    pub test_only: bool,
-    /// True when a `cfg` that can be off in a build with all features and
-    /// tests is on the code or on a module declaration of its file.
-    pub under_cfg: bool,
-    /// The file of the code. For the code of an included or macro-declared
-    /// file, the file of the call.
-    pub file: FileId,
-    /// The one-based line of the code, or zero when the place is not known.
-    pub line: u32,
-    /// The `cfg` conditions on each enclosing node of the code in its file.
-    pub cfg: SharedList,
-    /// True for a name in the tokens of an output macro such as `quote!`,
-    /// but not for a `#name` variable.
-    pub output: bool,
-    /// True for the path of an attribute, for example `#[krate::name]`, and
-    /// of a macro call in the place of an item, for example `krate::name!(..);`
-    /// in a module.
-    pub invocation: bool,
-    /// True for the code of a file that the graph reads only for its
-    /// references: an `include!` file or a module file that a macro or a block
-    /// declares. The graph does not have the imports of these files.
-    pub included: bool,
-}
-
 /// The workspace module graph.
 #[derive(Debug, Clone, Default)]
 pub struct Graph {
@@ -327,8 +291,9 @@ pub struct Graph {
     pub items: Vec<Item>,
     /// The imports.
     pub imports: Vec<Import>,
-    /// The references.
-    pub refs: Vec<Ref>,
+    /// The references. Code outside the graph reads them through
+    /// [`Graph::refs`] and [`Graph::reference`].
+    refs: Vec<Ref>,
     /// The files of the items, the imports and the references, relative to the
     /// workspace root. A file in more than one crate has one entry for each
     /// crate, so compare the paths and not the ids.

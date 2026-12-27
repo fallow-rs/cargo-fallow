@@ -21,7 +21,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::console::warn;
 use crate::error::CliError;
-use crate::graph::extract::{Binding, ItemKind, Origin, RefKind, Vis};
+use crate::graph::extract::{Binding, ItemKind, Origin, Vis};
+use crate::graph::refs::RefView;
 use crate::graph::resolve::{PathResolution, Resolver};
 use crate::graph::{self, Graph, ImportScope, ItemId, ModuleId};
 use crate::structure::boundaries::{Finding, Kind, Names, Origin as FindingOrigin, fill, invalid};
@@ -166,7 +167,7 @@ impl Context<'_> {
             denied_names: &denied_names,
             settled: &settled,
         };
-        for reference in &self.graph.refs {
+        for reference in self.graph.refs() {
             if !checked[reference.krate] || outside_code(reference.origin) {
                 continue;
             }
@@ -234,20 +235,17 @@ impl Context<'_> {
     /// Decides what one path, method call or field access gives for a rule.
     fn reference_verdict<'p>(
         &self,
-        reference: &graph::Ref,
+        reference: RefView<'_>,
         scope: &RuleScope<'p>,
     ) -> RefVerdict<'p> {
-        let (segments, global) = match &reference.kind {
-            RefKind::Path { segments, global }
-            | RefKind::RecordField {
-                segments, global, ..
-            } => (segments, *global),
-            RefKind::Method(name) | RefKind::Field(name) | RefKind::Member(name) => {
-                return RefVerdict::unresolved(scope.denied_names.contains(name.as_str()));
-            }
-            RefKind::Macro(_) | RefKind::Attribute(_) => return RefVerdict::Skip,
+        let Some(path) = reference.written_path() else {
+            let member = reference.member_name();
+            return RefVerdict::unresolved(
+                member.is_some_and(|name| scope.denied_names.contains(name)),
+            );
         };
-        let Some(first) = segments.first() else {
+        let global = path.is_global();
+        let Some(first) = path.first() else {
             return RefVerdict::Skip;
         };
         if !global
@@ -261,9 +259,9 @@ impl Context<'_> {
         {
             return RefVerdict::Skip;
         }
-        let mut resolved =
-            self.resolver
-                .resolve(reference.krate, reference.module, segments, global);
+        let mut resolved = self
+            .resolver
+            .resolve_ref_path(reference.krate, reference.module, path);
         if reference.origin == Origin::Pattern {
             if !resolved.exact || resolved.guessed {
                 return RefVerdict::Skip;
@@ -277,7 +275,7 @@ impl Context<'_> {
             }
         }
         if !resolved.exact {
-            let last = segments.last().map_or_default(String::as_str);
+            let last = path.last().unwrap_or_default();
             return RefVerdict::unresolved(scope.denied_names.contains(last));
         }
         // A guessed first name that resolves is outside the workspace.

@@ -1,9 +1,9 @@
 //! The gaps of the graph: code that the compiler reads and that the graph does
 //! not have. A rule holds each finding that such code can make wrong.
 
-use super::extract::RefKind;
 use super::includes::include_macros;
-use super::{CrateId, Graph, ModuleId, Ref};
+use super::refs::RefView;
+use super::{CrateId, Graph, ModuleId};
 use crate::modules::SkippedFile;
 
 /// The kind of a gap.
@@ -61,7 +61,7 @@ impl Gap {
     }
 
     /// The gap of the file that `call` adds. `name` is the name of the macro.
-    fn included(graph: &Graph, call: &Ref, name: &str) -> Self {
+    fn included(graph: &Graph, call: RefView<'_>, name: &str) -> Self {
         let (kind, file) = if name == "include" {
             (
                 GapKind::OpaqueInclude,
@@ -87,11 +87,9 @@ impl Gap {
 /// Adds the gap of each macro call that adds a file which is not in the graph.
 pub fn add_include_gaps(graph: &mut Graph) {
     let macros = include_macros(graph);
-    let calls = graph.refs.iter().filter_map(|call| match &call.kind {
-        RefKind::Macro(name) if macros.contains(name.as_str()) => {
-            Some(Gap::included(graph, call, name))
-        }
-        _ => None,
+    let calls = graph.refs().filter_map(|call| {
+        let name = call.macro_name().filter(|name| macros.contains(name))?;
+        Some(Gap::included(graph, call, name))
     });
     let gaps: Vec<Gap> = calls.collect();
     graph.gaps.extend(gaps);

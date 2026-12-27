@@ -11,10 +11,11 @@ use std::collections::VecDeque;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::graph::credits::Credits;
-use crate::graph::extract::{Binding, ItemKind, Origin, RefKind};
+use crate::graph::extract::{Binding, ItemKind, Origin};
 use crate::graph::includes::include_macros;
+use crate::graph::refs::{RefForm, RefPath, RefView};
 use crate::graph::resolve::{Resolver, Source};
-use crate::graph::{CrateId, CrateKind, Graph, ItemId, Ref};
+use crate::graph::{CrateId, CrateKind, Graph, ItemId};
 use crate::test_integrity::analyze::{FileTests, FnFact};
 
 /// The macros of the standard library that a call in a test can name. Their
@@ -143,9 +144,8 @@ impl HiddenCode {
             .collect();
         let shadowed = shadowed_macros(graph);
         let users = graph
-            .refs
-            .iter()
-            .filter(|reference| can_name_hidden_code(reference, &shadowed))
+            .refs()
+            .filter(|reference| can_name_hidden_code(*reference, &shadowed))
             .filter_map(|reference| reference.owner)
             .collect();
         Self { open, users }
@@ -161,22 +161,18 @@ impl HiddenCode {
 /// renamed import. Thus each such name counts.
 fn incomplete_crates(graph: &Graph) -> FxHashSet<CrateId> {
     let includes = include_macros(graph);
-    let names_include = |path: &[String]| {
-        path.last()
-            .is_some_and(|name| includes.contains(name.as_str()))
-    };
+    let names_include = |last: Option<&str>| last.is_some_and(|name| includes.contains(name));
     let gaps = graph.gaps.iter().map(|gap| gap.krate);
     let imports = graph
         .imports
         .iter()
-        .filter(|import| names_include(&import.path))
+        .filter(|import| names_include(import.path.last().map(String::as_str)))
         .map(|import| import.krate);
     let nested = graph
-        .refs
-        .iter()
+        .refs()
         .filter(|reference| {
             matches!(reference.origin, Origin::Macro | Origin::PublicMacro)
-                && matches!(&reference.kind, RefKind::Path { segments, .. } if names_include(segments))
+                && names_include(reference.path().and_then(RefPath::last))
                 // The definition of a macro adds no code. Each call does.
                 && reference
                     .owner
@@ -212,20 +208,23 @@ fn shadowed_macros(graph: &Graph) -> FxHashSet<&str> {
 
 /// True when code that the graph does not have can define the target of
 /// `reference`. An item with an `include!` file in its body also uses the code
-/// of that file. A method call in macro tokens is a [`RefKind::Member`]. A test
+/// of that file. A method call in macro tokens is a [`RefForm::Member`]. A test
 /// does not run its documentation.
-fn can_name_hidden_code(reference: &Ref, shadowed: &FxHashSet<&str>) -> bool {
+fn can_name_hidden_code(reference: RefView<'_>, shadowed: &FxHashSet<&str>) -> bool {
     if matches!(reference.origin, Origin::Doc | Origin::DocLink) {
         return false;
     }
     reference.included
-        || match &reference.kind {
-            RefKind::Path { segments, .. } => segments.first().is_none_or(|first| first != "std"),
-            RefKind::Method(_) | RefKind::Member(_) => true,
-            RefKind::Macro(name) => {
-                !STD_MACROS.contains(&name.as_str()) || shadowed.contains(name.as_str())
-            }
-            RefKind::Field(_) | RefKind::RecordField { .. } | RefKind::Attribute(_) => false,
+        || match reference.form() {
+            RefForm::Path => reference
+                .path()
+                .and_then(RefPath::first)
+                .is_none_or(|first| first != "std"),
+            RefForm::Method | RefForm::Member => true,
+            RefForm::Macro => reference
+                .macro_name()
+                .is_some_and(|name| !STD_MACROS.contains(&name) || shadowed.contains(name)),
+            RefForm::Field | RefForm::RecordField | RefForm::Attribute => false,
         }
 }
 
@@ -356,8 +355,8 @@ fn build_adjacency(graph: &Graph, credits: &Credits) -> Adjacency {
         if let Some(owner) = site.credit.owner {
             let can_reach_prod = match site.credit.source {
                 Source::Ref(ref_idx) => !matches!(
-                    graph.refs[ref_idx].kind,
-                    RefKind::Method(_) | RefKind::Field(_)
+                    graph.reference(ref_idx).form(),
+                    RefForm::Method | RefForm::Field
                 ),
                 Source::Import(_) => true,
             };

@@ -20,7 +20,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::{Finding, Kind, invalid, package_of};
 use crate::attrs::split_list;
 use crate::error::CliError;
-use crate::graph::extract::{Binding, Origin, RefKind, UNKNOWN_CFG};
+use crate::graph::extract::{Binding, Origin, UNKNOWN_CFG};
 use crate::graph::resolve::{Class, Resolver, Source};
 use crate::graph::{CrateId, Graph, ItemId, ModuleId};
 use crate::structure::config::CfgRule;
@@ -261,11 +261,14 @@ fn credit_groups(graph: &Graph, resolver: &Resolver<'_>) -> Groups {
     let imports: Vec<usize> = (0..graph.imports.len())
         .filter(|&index| place(graph, 0, index).is_some())
         .collect();
-    let refs: Vec<usize> = (0..graph.refs.len())
-        .filter(|&index| {
-            matches!(graph.refs[index].origin, Origin::Body | Origin::Signature)
-                && place(graph, 1, index).is_some()
+    let refs: Vec<usize> = graph
+        .refs()
+        .enumerate()
+        .filter(|(index, reference)| {
+            matches!(reference.origin, Origin::Body | Origin::Signature)
+                && place(graph, 1, *index).is_some()
         })
+        .map(|(index, _)| index)
         .collect();
     let credits = resolver.credits_for(&imports, &refs);
     let mut groups = Groups::new();
@@ -298,17 +301,15 @@ fn credit_groups(graph: &Graph, resolver: &Resolver<'_>) -> Groups {
 fn place(graph: &Graph, source: u8, index: usize) -> Option<(ModuleId, &[String], &String, u32)> {
     let (module, own, file, line) = if source == 0 {
         let import = &graph.imports[index];
-        anchored(&import.path, import.global).then_some(())?;
-        (import.module, &import.cfg, import.file, import.line)
+        anchored(import.path.first().map(String::as_str), import.global).then_some(())?;
+        (import.module, &*import.cfg, import.file, import.line)
     } else {
-        let reference = &graph.refs[index];
-        let RefKind::Path { segments, global } = &reference.kind else {
-            return None;
-        };
-        anchored(segments, *global).then_some(())?;
+        let reference = graph.reference(index);
+        let written = reference.path()?;
+        anchored(written.first(), written.is_global()).then_some(())?;
         (
             reference.module,
-            &reference.cfg,
+            reference.cfg(),
             reference.file,
             reference.line,
         )
@@ -317,14 +318,11 @@ fn place(graph: &Graph, source: u8, index: usize) -> Option<(ModuleId, &[String]
     Some((module, own, path, line))
 }
 
-/// True for a path that starts at a module: `crate`, `self`, `super` or `::`.
-/// A local item or a binding cannot shadow such a path, and the graph does not
-/// see local items and bindings.
-fn anchored(segments: &[String], global: bool) -> bool {
-    global
-        || segments
-            .first()
-            .is_some_and(|first| matches!(first.as_str(), "crate" | "self" | "super"))
+/// True when the path with the first segment `first` starts at a module:
+/// `crate`, `self`, `super` or `::`. A local item or a binding cannot shadow
+/// such a path, and the graph does not see local items and bindings.
+fn anchored(first: Option<&str>, global: bool) -> bool {
+    global || matches!(first, Some("crate" | "self" | "super"))
 }
 
 /// What a glob import can give.

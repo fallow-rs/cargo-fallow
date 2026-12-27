@@ -8,7 +8,8 @@ use serde::Serialize;
 use super::{Finding, Options, Surface, analyze_with_context, skip_generated};
 use crate::console::printable;
 use crate::error::{CliError, ErrorCode};
-use crate::graph::extract::{Binding, ItemKind, Origin, RefKind};
+use crate::graph::extract::{Binding, ItemKind, Origin};
+use crate::graph::refs::RefForm;
 use crate::graph::resolve::{Class, Credit, Source};
 use crate::graph::{CrateKind, Graph, ItemId, crate_name};
 
@@ -259,7 +260,7 @@ fn module_is_test(graph: &Graph, credit: &Credit) -> bool {
 fn place(graph: &Graph, source: Source) -> (String, Option<u32>) {
     let (file, line) = match source {
         Source::Import(index) => (graph.imports[index].file, graph.imports[index].line),
-        Source::Ref(index) => (graph.refs[index].file, graph.refs[index].line),
+        Source::Ref(index) => (graph.reference(index).file, graph.reference(index).line),
     };
     let path = usize::try_from(file)
         .ok()
@@ -279,26 +280,26 @@ fn credit_label(graph: &Graph, credit: &Credit) -> &'static str {
                 "import"
             };
         }
-        Source::Ref(index) => &graph.refs[index],
+        Source::Ref(index) => graph.reference(index),
     };
     match reference.origin {
         Origin::Doc => return "doc-code",
         Origin::DocLink => return "doc-link",
         Origin::Attr => return "attribute",
-        Origin::Macro | Origin::PublicMacro if !matches!(reference.kind, RefKind::Macro(_)) => {
+        Origin::Macro | Origin::PublicMacro if reference.form() != RefForm::Macro => {
             return "macro-tokens";
         }
         _ => {}
     }
-    match &reference.kind {
-        RefKind::Path { .. } if credit.class == Class::Exact => "path",
-        RefKind::Path { .. } => "name-match",
-        RefKind::Method(_) => "method-name",
-        RefKind::Field(_) => "field-name",
-        RefKind::Member(_) => "member-name",
-        RefKind::RecordField { .. } => "record-field",
-        RefKind::Macro(_) => "macro-call",
-        RefKind::Attribute(_) => "attribute",
+    match reference.form() {
+        RefForm::Path if credit.class == Class::Exact => "path",
+        RefForm::Path => "name-match",
+        RefForm::Method => "method-name",
+        RefForm::Field => "field-name",
+        RefForm::Member => "member-name",
+        RefForm::RecordField => "record-field",
+        RefForm::Macro => "macro-call",
+        RefForm::Attribute => "attribute",
     }
 }
 

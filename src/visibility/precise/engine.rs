@@ -10,7 +10,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use ra_ap_hir::{Crate, Semantics};
+use ra_ap_hir::{Crate, Module, Semantics, Symbol};
 use ra_ap_ide_db::RootDatabase;
 use ra_ap_ide_db::base_db::{
     CrateOrigin, EditionedFileId, ProcMacroLoadingError, SourceDatabase, all_crates,
@@ -35,9 +35,63 @@ const LOAD_THREADS: usize = 2;
 /// The files of the search.
 struct Files {
     /// The workspace files up to the size limit.
-    scope: SearchScope,
+    small: Vec<SearchFile>,
     /// The text of each workspace file over the size limit.
     large: Vec<String>,
+}
+
+struct SearchFile {
+    id: EditionedFileId,
+    package: Option<Symbol>,
+    /// A shared file can contain uses from outside the home module.
+    sole_module: Option<Module>,
+}
+
+fn package(db: &RootDatabase, krate: Crate) -> Option<Symbol> {
+    match &krate.base().data(db).origin {
+        CrateOrigin::Local { name, .. } => name.clone(),
+        _ => None,
+    }
+}
+
+impl Files {
+    fn scope(&self, include: impl Fn(&SearchFile) -> bool) -> SearchScope {
+        let ids: Vec<_> = self
+            .small
+            .iter()
+            .filter(|file| include(file))
+            .map(|file| file.id)
+            .collect();
+        SearchScope::files(&ids)
+    }
+
+    /// Search other packages first. A single use there can require `pub`.
+    fn search<'db>(
+        &self,
+        sema: &Semantics<'db, RootDatabase>,
+        definition: &Definition<'db>,
+        home: Crate,
+        restricted: bool,
+        mut keep: impl FnMut(EditionedFileId, &FileReference) -> Option<KeepReason>,
+    ) -> Result<(), KeepReason> {
+        let mut search = |scope: SearchScope| {
+            let mut reason = None;
+            let mut sink = |file, reference: FileReference| {
+                reason = keep(file, &reference);
+                reason.is_some()
+            };
+            // The unscoped search for short names can ignore the stop signal.
+            definition.usages(sema).in_scope(&scope).search(&mut sink);
+            reason.map_or(Ok(()), Err)
+        };
+        if restricted {
+            let module = definition.module(sema.db);
+            return search(self.scope(|file| module.is_none() || file.sole_module != module));
+        }
+        let home_package = package(sema.db, home);
+        search(self.scope(|file| file.package != home_package))?;
+        search(self.scope(|file| file.package == home_package))
+    }
 }
 
 /// Loads the workspace and decides each candidate. Each decision goes to the
@@ -195,7 +249,7 @@ fn files(
     vfs: &Vfs,
     request: &Request,
 ) -> Files {
-    let mut small: Vec<EditionedFileId> = Vec::new();
+    let mut small = Vec::new();
     let mut large = Vec::new();
     for (file_id, path) in vfs.iter() {
         let Some(path) = path.as_path() else {
@@ -212,13 +266,16 @@ fn files(
         if text.len() as u64 > request.file_limit_bytes {
             large.push(text.to_string());
         } else {
-            small.push(sema.attach_first_edition(file_id));
+            let mut modules = sema.file_to_module_defs(file_id);
+            let module = modules.next();
+            small.push(SearchFile {
+                id: sema.attach_first_edition(file_id),
+                package: module.and_then(|m| package(db, m.krate(db))),
+                sole_module: module.filter(|_| modules.next().is_none()),
+            });
         }
     }
-    Files {
-        scope: SearchScope::files(&small),
-        large,
-    }
+    Files { small, large }
 }
 
 /// The decision for one candidate.
@@ -239,7 +296,7 @@ fn decide<'db>(
         return Decision::Unresolved;
     };
     let restricted = candidate.kind == "unnecessary-restricted-visibility";
-    let same_crate = match scan_usages(sema, db, &definition, home, &files.scope, restricted) {
+    let same_crate = match scan_usages(sema, db, &definition, home, files, restricted) {
         Ok(same_crate) => same_crate,
         Err(reason) => return Decision::Keep { reason },
     };
@@ -270,28 +327,21 @@ fn scan_usages<'db>(
     db: &'db RootDatabase,
     definition: &Definition<'db>,
     home: Crate,
-    scope: &SearchScope,
+    files: &Files,
     restricted: bool,
 ) -> Result<bool, KeepReason> {
     let home_module = definition.module(db);
     let mut same_crate = false;
-    for (file, references) in definition.usages(sema).in_scope(scope).all() {
-        if references.is_empty() {
-            continue;
-        }
-        let mut crates = sema
+    files.search(sema, definition, home, restricted, |file, reference| {
+        if sema
             .file_to_module_defs(file.file_id(db))
-            .map(|module| module.krate(db));
-        if crates.any(|krate| krate != home) {
-            return Err(KeepReason::OtherCrate);
+            .any(|module| module.krate(db) != home)
+        {
+            return Some(KeepReason::OtherCrate);
         }
         same_crate = true;
-        for reference in &references {
-            if let Some(reason) = reference_keep(sema, db, reference, restricted, home_module) {
-                return Err(reason);
-            }
-        }
-    }
+        reference_keep(sema, db, reference, restricted, home_module)
+    })?;
     Ok(same_crate)
 }
 
@@ -301,7 +351,7 @@ fn reference_keep(
     db: &RootDatabase,
     reference: &FileReference,
     restricted: bool,
-    home_module: Option<ra_ap_hir::Module>,
+    home_module: Option<Module>,
 ) -> Option<KeepReason> {
     let node = reference.name.syntax().parent()?;
     if !restricted {
@@ -323,7 +373,7 @@ fn contains_word(text: &str, name: &str) -> bool {
 }
 
 /// True when `module` is `home` or a module below it.
-fn within(db: &RootDatabase, module: ra_ap_hir::Module, home: ra_ap_hir::Module) -> bool {
+fn within(db: &RootDatabase, module: Module, home: Module) -> bool {
     let mut current = Some(module);
     while let Some(next) = current {
         if next == home {
@@ -434,6 +484,141 @@ fn offset_of(text: &str, line: u32, column: u32) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn with_workspace(
+        sources: &[(&str, &str)],
+        check: impl FnOnce(&RootDatabase, &Vfs, &Request) -> TestResult,
+    ) -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        for (path, text) in sources {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().ok_or("missing source folder")?)?;
+            std::fs::write(path, text)?;
+        }
+        let load = LoadCargoConfig {
+            load_out_dirs_from_check: false,
+            with_proc_macro_server: ProcMacroServerChoice::None,
+            prefill_caches: false,
+            num_worker_threads: LOAD_THREADS,
+            proc_macro_processes: 1,
+        };
+        let (db, vfs, _) =
+            ra_ap_load_cargo::load_workspace_at(&root, &CargoConfig::default(), &load, &|_| {})?;
+        let request = Request {
+            manifest: root.join("Cargo.toml"),
+            target_dir: root.join("target"),
+            root,
+            file_limit_bytes: u64::MAX,
+            deadline_ms: 0,
+            candidates: Vec::new(),
+        };
+        ra_ap_hir::attach_db(&db, || check(&db, &vfs, &request))
+    }
+
+    #[test]
+    fn public_search_stops_at_the_first_external_call() -> TestResult {
+        with_workspace(
+            &[
+                (
+                    "Cargo.toml",
+                    "[workspace]\nmembers = ['lib', 'app']\nresolver = '2'\n",
+                ),
+                (
+                    "lib/Cargo.toml",
+                    "[package]\nname = 'items'\nversion = '0.1.0'\nedition = '2024'\n",
+                ),
+                (
+                    "lib/src/lib.rs",
+                    "pub struct A;\nimpl A { pub fn new() {} }\nfn local() { A::new(); }",
+                ),
+                (
+                    "app/Cargo.toml",
+                    "[package]\nname = 'app'\nversion = '0.1.0'\nedition = '2024'\n[dependencies]\nitems = { path = '../lib' }\n",
+                ),
+                (
+                    "app/src/main.rs",
+                    "fn main() { items::A::new(); items::A::new(); }",
+                ),
+            ],
+            |db, vfs, request| {
+                let sema = Semantics::new(db);
+                let files = files(&sema, db, vfs, request);
+                let path = request.root.join("lib/src/lib.rs");
+                let def = definition_at(&sema, db, vfs, &path, 2, 17).ok_or("missing A::new")?;
+                let home = def.krate(db).ok_or("missing crate")?;
+                let app = abs_path(&request.root.join("app/src/main.rs")).ok_or("invalid path")?;
+                let (app, _) = vfs.file_id(&VfsPath::from(app)).ok_or("missing app")?;
+                let mut calls = Vec::new();
+                let result = files.search(&sema, &def, home, false, |file, _| {
+                    calls.push(file.file_id(db));
+                    None
+                });
+                assert_eq!(result, Ok(()));
+                assert_eq!(calls, [app, app, home.root_file(db)]);
+
+                let mut visits = Vec::new();
+                let result = files.search(&sema, &def, home, false, |file, _| {
+                    visits.push(file.file_id(db));
+                    Some(KeepReason::OtherCrate)
+                });
+                assert_eq!(result, Err(KeepReason::OtherCrate));
+                assert_eq!(visits, [app]);
+                Ok(())
+            },
+        )
+    }
+
+    #[test]
+    fn restricted_search_skips_only_the_unambiguous_home_file() -> TestResult {
+        let source = "pub(crate) fn pick() {}\nfn local() { pick(); }";
+        with_workspace(
+            &[
+                (
+                    "Cargo.toml",
+                    "[package]\nname = 'items'\nversion = '0.1.0'\nedition = '2024'\n",
+                ),
+                (
+                    "src/lib.rs",
+                    "mod single;\n#[path = \"shared.rs\"] mod left;\n\
+                    #[path = \"shared.rs\"] mod right;\nmod inner { pub(crate) fn pick() {} }\n\
+                    fn caller() { single::pick(); inner::pick(); }",
+                ),
+                ("src/single.rs", source),
+                ("src/shared.rs", source),
+            ],
+            |db, vfs, request| {
+                let sema = Semantics::new(db);
+                let files = files(&sema, db, vfs, request);
+                let calls = |path: &str, line, column| -> Result<_, &'static str> {
+                    let path = request.root.join(path);
+                    let def =
+                        definition_at(&sema, db, vfs, &path, line, column).ok_or("missing pick")?;
+                    let home = def.krate(db).ok_or("missing crate")?;
+                    let mut visits = Vec::new();
+                    let result = files.search(&sema, &def, home, true, |file, _| {
+                        visits.push(file.file_id(db));
+                        None
+                    });
+                    assert_eq!(result, Ok(()));
+                    Ok(visits)
+                };
+                let file = |path: &str| {
+                    let path = abs_path(&request.root.join(path))?;
+                    vfs.file_id(&VfsPath::from(path)).map(|(id, _)| id)
+                };
+                let root = file("src/lib.rs").ok_or("missing root")?;
+                let shared = file("src/shared.rs").ok_or("missing shared file")?;
+                assert_eq!(sema.file_to_module_defs(shared).count(), 2);
+                assert_eq!(calls("src/shared.rs", 1, 15)?, [shared]);
+                assert_eq!(calls("src/lib.rs", 4, 27)?, [root]);
+                assert_eq!(calls("src/single.rs", 1, 15)?, [root]);
+                Ok(())
+            },
+        )
+    }
 
     #[test]
     fn a_word_match_needs_a_boundary_on_each_side() {

@@ -371,8 +371,12 @@ fn check_manifest_baseline(
             return;
         }
     };
-    if !resolved.is_file() {
-        warnings.push(simple_warning(
+    match resolved
+        .metadata()
+        .and_then(|meta| crate::fsio::check_regular_file(&meta))
+    {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => warnings.push(simple_warning(
             "missing-baseline",
             path.replace('\\', "/"),
             None,
@@ -380,7 +384,14 @@ fn check_manifest_baseline(
             format!(
                 "Run `cargo fallow check --save-baseline {path}` or `cargo fallow init --write`."
             ),
-        ));
+        )),
+        Err(err) => warnings.push(simple_warning(
+            "invalid-config",
+            path.replace('\\', "/"),
+            None,
+            format!("cannot use the configured baseline `{path}`: {err}"),
+            "Set `baseline` to a regular file inside the workspace.".to_owned(),
+        )),
     }
 }
 

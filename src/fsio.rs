@@ -21,15 +21,7 @@ pub fn read_bounded(path: &Path, limit: u64) -> io::Result<String> {
     }
     let file = options.open(path).map_err(|err| open_error(path, err))?;
     let meta = file.metadata()?;
-    if meta.is_dir() {
-        return Err(directory_error());
-    }
-    if !meta.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "path is not a regular file. Save the input to a file first.",
-        ));
-    }
+    check_regular_file(&meta)?;
     let too_large = || {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -53,17 +45,30 @@ pub fn read_bounded(path: &Path, limit: u64) -> io::Result<String> {
     })
 }
 
-fn directory_error() -> io::Error {
-    io::Error::new(io::ErrorKind::IsADirectory, "path is a directory")
+/// Checks the file type for the reader and the configuration check in `doctor`.
+pub fn check_regular_file(meta: &fs::Metadata) -> io::Result<()> {
+    if meta.is_file() {
+        Ok(())
+    } else if meta.is_dir() {
+        Err(io::Error::new(
+            io::ErrorKind::IsADirectory,
+            "path is a directory",
+        ))
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path is not a regular file. Save the input to a file first.",
+        ))
+    }
 }
 
 fn open_error(path: &Path, err: io::Error) -> io::Error {
-    // Windows can refuse to open a directory before the handle check.
-    if err.kind() == io::ErrorKind::PermissionDenied && path.is_dir() {
-        directory_error()
-    } else {
-        err
-    }
+    // Unix can refuse to open a socket, and Windows can refuse a directory.
+    // Only a failed open uses the path to explain the error. No read follows.
+    path.metadata()
+        .ok()
+        .and_then(|meta| check_regular_file(&meta).err())
+        .unwrap_or(err)
 }
 
 /// The mode of a file of the tool after the write.
@@ -178,11 +183,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn read_bounded_checks_the_type_size_and_encoding() {
+    fn read_bounded_refuses_a_directory() {
         let dir = tempfile::tempdir().expect("create a temporary directory");
         let dir_err = read_bounded(dir.path(), 64).expect_err("directory is refused");
+        assert_eq!(dir_err.kind(), io::ErrorKind::IsADirectory);
         assert_eq!(dir_err.to_string(), "path is a directory");
+    }
 
+    #[test]
+    fn read_bounded_accepts_the_limit_and_refuses_one_byte_more() {
+        let dir = tempfile::tempdir().expect("create a temporary directory");
         let large = dir.path().join("large.json");
         fs::write(&large, [b' '; 64]).expect("write at the limit");
         assert_eq!(
@@ -191,11 +201,16 @@ mod tests {
         );
         fs::write(&large, [b' '; 65]).expect("write large file");
         let size_err = read_bounded(&large, 64).expect_err("oversized file is refused");
+        assert_eq!(size_err.kind(), io::ErrorKind::InvalidData);
         assert!(
             size_err.to_string().contains("larger than 64 bytes"),
             "{size_err}"
         );
+    }
 
+    #[test]
+    fn read_bounded_refuses_invalid_utf8_and_missing_files() {
+        let dir = tempfile::tempdir().expect("create a temporary directory");
         let bad_utf8 = dir.path().join("bad.json");
         fs::write(&bad_utf8, [0xff, 0xfe]).expect("write invalid utf8");
         let utf8_err = read_bounded(&bad_utf8, 64).expect_err("invalid utf8 is refused");
@@ -203,7 +218,8 @@ mod tests {
         assert!(utf8_err.to_string().contains("UTF-8"), "{utf8_err}");
 
         let missing = dir.path().join("missing.json");
-        assert!(read_bounded(&missing, 64).is_err());
+        let err = read_bounded(&missing, 64).expect_err("missing file");
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
 
     #[test]

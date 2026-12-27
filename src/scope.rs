@@ -119,19 +119,11 @@ impl Packages {
 /// The key of the baseline file in `[workspace.metadata.fallow]`.
 const BASELINE_KEY: &str = "baseline";
 
-/// The baseline file of the run and the text that names it in the output:
-/// `--baseline`, else the `baseline` key of `[workspace.metadata.fallow]`,
-/// relative to the workspace root. A run with `--save-baseline` reads no
-/// baseline from the configuration.
-fn baseline_path(
-    workspace: &Workspace,
-    args: &ScopeArgs,
-) -> Result<Option<(PathBuf, String)>, CliError> {
+/// Loads the explicit baseline or the baseline from the workspace root.
+/// A run with `--save-baseline` ignores the configuration key.
+fn load_baseline(workspace: &Workspace, args: &ScopeArgs) -> Result<Option<Loaded>, CliError> {
     if args.baseline.is_some() || args.save_baseline.is_some() {
-        return Ok(args
-            .baseline
-            .as_ref()
-            .map(|path| (path.clone(), path.display().to_string())));
+        return args.baseline.as_deref().map(Loaded::read).transpose();
     }
     let Some(value) = workspace
         .metadata
@@ -148,16 +140,7 @@ fn baseline_path(
         .with_help("Set `baseline = \"fallow-baseline.json\"`, a path from the workspace root."));
     };
     let full = resolve_baseline_key(workspace.root.as_std_path(), path)?;
-    if !full.is_file() {
-        return Err(CliError::new(
-            crate::error::ErrorCode::InvalidConfig,
-            format!("the baseline `{path}` of `[workspace.metadata.fallow]` does not exist"),
-        )
-        .with_help(format!(
-            "Run `cargo fallow check --save-baseline {path}`, or remove the `baseline` key."
-        )));
-    }
-    Ok(Some((full, path.to_owned())))
+    Loaded::read_as(&full, Some(path)).map(Some)
 }
 
 /// Resolves each existing component of the manifest path inside the workspace.
@@ -257,12 +240,12 @@ impl Scope {
                 Some(Packages::new(workspace, &args.packages)?)
             },
             baseline: {
-                let path = if baselines {
-                    baseline_path(workspace, args)?
+                let loaded = if baselines {
+                    load_baseline(workspace, args)?
                 } else {
                     None
                 };
-                if args.fail_on_stale_baseline && path.is_none() {
+                if args.fail_on_stale_baseline && loaded.is_none() {
                     return Err(CliError::new(
                         crate::error::ErrorCode::InvalidArgument,
                         "`--fail-on-stale-baseline` needs a baseline",
@@ -271,8 +254,7 @@ impl Scope {
                         "Add `--baseline <PATH>`, or set `baseline` in `[workspace.metadata.fallow]`.",
                     ));
                 }
-                path.map(|(file, display)| Loaded::read_as(&file, display))
-                    .transpose()?
+                loaded
             },
             recorder: args.save_baseline.clone().map(Recorder::new),
             fail_on_stale: args.fail_on_stale_baseline,

@@ -11,6 +11,7 @@
 //! functions (see [`Loaded::absorbs_edited_clones`]).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -233,16 +234,29 @@ pub struct Loaded {
 impl Loaded {
     /// Reads a baseline file. The report names it with `path`.
     pub fn read(path: &Path) -> Result<Self, CliError> {
-        Self::read_as(path, path.display().to_string())
+        Self::read_as(path, None)
     }
 
-    /// Reads the baseline file at `path`. The report and the errors name it
-    /// `display`. A missing file, a file that is not JSON, or a file of
-    /// another shape is an error.
-    pub fn read_as(path: &Path, display: String) -> Result<Self, CliError> {
+    /// Reads the file at `path`. For a configured baseline, the report and
+    /// errors use the path from the manifest.
+    pub fn read_as(path: &Path, configured: Option<&str>) -> Result<Self, CliError> {
+        let display = configured.map_or_else(|| path.display().to_string(), str::to_owned);
         let text = crate::fsio::read_bounded(path, MAX_BASELINE_BYTES).map_err(|err| {
+            let code = match (configured, err.kind()) {
+                (Some(key), ErrorKind::NotFound) => {
+                    return CliError::new(
+                        ErrorCode::InvalidConfig,
+                        format!("the baseline `{key}` of `[workspace.metadata.fallow]` does not exist"),
+                    )
+                    .with_help(format!(
+                        "Run `cargo fallow check --save-baseline {key}`, or remove the `baseline` key."
+                    ));
+                }
+                (Some(_), ErrorKind::IsADirectory | ErrorKind::InvalidInput) => ErrorCode::InvalidConfig,
+                _ => ErrorCode::InvalidArgument,
+            };
             CliError::new(
-                ErrorCode::InvalidArgument,
+                code,
                 format!("cannot read the baseline `{display}`: {err}"),
             )
             .with_help("Give the path of a file that `--save-baseline` wrote.")

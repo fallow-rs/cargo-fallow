@@ -20,21 +20,25 @@ fn workspace() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("create a workspace");
     fs::write(
         dir.path().join("Cargo.toml"),
-        "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\npath = \"lib.rs\"\n",
+        "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
     )
     .expect("write the manifest");
-    fs::write(dir.path().join("lib.rs"), "").expect("write the library");
+    fs::create_dir(dir.path().join("src")).expect("create the source folder");
+    fs::write(dir.path().join("src/lib.rs"), "").expect("write the library");
     dir
 }
 
+fn command(root: &Path) -> Command {
+    let mut command = Command::cargo_bin("cargo-fallow").expect("find the binary");
+    command.current_dir(root).timeout(Duration::from_secs(10));
+    command
+}
+
 fn assert_refused(root: &Path, args: &[&str], path: &Path, reason: &str) {
-    let output = Command::cargo_bin("cargo-fallow")
-        .expect("find the binary")
-        .current_dir(root)
+    let output = command(root)
         .args(args)
         .arg(path)
         .args(["--format", "json"])
-        .timeout(Duration::from_secs(10))
         .output()
         .expect("run the command");
     assert_eq!(output.status.code(), Some(2), "{args:?} {output:?}");
@@ -81,5 +85,79 @@ fn a_fifo_stops_each_loader_at_once() {
     );
     for &(args, _) in INPUTS {
         assert_refused(dir.path(), args, &path, "not a regular file");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_device_is_refused() {
+    let dir = workspace();
+    let root = dir.path();
+    let device = Path::new("/dev/zero");
+    assert_refused(
+        root,
+        &["check", "--trend-from"],
+        device,
+        "not a regular file",
+    );
+
+    let snapshots = root.join(".fallow/snapshots");
+    fs::create_dir_all(&snapshots).expect("create the snapshot folder");
+    std::os::unix::fs::symlink(device, snapshots.join("2026-01-01T00-00-00Z.json"))
+        .expect("link the device");
+    let result = command(root)
+        .args(["check", "--trend", "--format", "json"])
+        .assert()
+        .success();
+    let warning = String::from_utf8_lossy(&result.get_output().stderr);
+    assert!(warning.contains("not a regular file"), "{warning}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_saved_baseline_or_a_link_overrides_a_configured_socket() {
+    let dir = workspace();
+    let root = dir.path();
+    fs::write(root.join("src/unused.rs"), "").expect("write an unused file");
+    let files = |extra: &[&str]| {
+        command(root)
+            .args(["files", "--format", "json", "--fail-on-issues"])
+            .args(extra)
+            .assert()
+    };
+    files(&[]).code(1);
+    let socket = root.join("socket");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind the socket");
+    assert_refused(
+        root,
+        &["files", "--baseline"],
+        &socket,
+        "not a regular file",
+    );
+
+    let manifest = root.join("Cargo.toml");
+    let package = fs::read_to_string(&manifest).expect("read the manifest");
+    fs::write(
+        manifest,
+        format!("{package}\n[workspace.metadata.fallow]\nbaseline = \"socket\"\n"),
+    )
+    .expect("set the baseline");
+    let invalid = files(&[]).code(2);
+    let error: Value = serde_json::from_slice(&invalid.get_output().stdout).expect("JSON error");
+    assert_eq!(error["code"], "CARGO_FALLOW_INVALID_CONFIG");
+    assert!(
+        error["message"]
+            .as_str()
+            .is_some_and(|text| text.contains("not a regular file")),
+        "{error}"
+    );
+
+    files(&["--save-baseline", "base.json"]).success();
+    std::os::unix::fs::symlink("base.json", root.join("link.json")).expect("link the baseline");
+    for path in ["base.json", "link.json"] {
+        let result = files(&["--baseline", path]).success();
+        let report: Value =
+            serde_json::from_slice(&result.get_output().stdout).expect("JSON report");
+        assert_eq!(report["baseline"]["matched"], 1, "{report}");
     }
 }

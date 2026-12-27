@@ -80,8 +80,10 @@ entries, the same as `size`.
 
 ## Input files
 
-Use regular UTF-8 files for these inputs. Save the output of a pipe to a
-file first. The command exits 2 if a file exceeds its limit.
+Use regular UTF-8 files for these inputs. A symbolic link can point to a
+regular file. For a [configured baseline](adoption.md#baselines), the target
+must stay inside the workspace. The command exits 2 for a directory, a pipe,
+a socket, a device or a file that exceeds its limit.
 
 | Input | Maximum size |
 | --- | ---: |

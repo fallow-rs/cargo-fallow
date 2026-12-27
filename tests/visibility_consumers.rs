@@ -350,3 +350,22 @@ fn an_included_module_file_is_parsed_one_time_for_two_graphs() {
         assert_eq!(work["parses"], 4, "{flags:?} {work:#}");
     }
 }
+
+#[test]
+fn the_work_counters_show_the_size_of_the_module_graph() {
+    let dir = workspace("fuzz", "");
+    write(
+        dir.path(),
+        "app/src/main.rs",
+        "use core_lib::used;\nfn main() {\n    used();\n}\n",
+    );
+    let (code, report) = check_with_work(&dir, &["--only", "visibility"]);
+    assert_eq!(code, 0, "{report:#}");
+    let work = &report["_meta"]["work"];
+    assert_eq!(work["graph_builds"], 1, "{work:#}");
+    // `used` calls `fuzzed` and `helper`, and each `main` has one call.
+    assert_eq!(work["refs"], 4, "{work:#}");
+    // Three functions in `core`, one in `app` and two in `fuzz`.
+    assert_eq!(work["items"], 6, "{work:#}");
+    assert_eq!(work["imports"], 1, "{work:#}");
+}

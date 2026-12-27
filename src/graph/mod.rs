@@ -531,6 +531,9 @@ fn build_inner(
         .gaps
         .sort_by(|a, b| (a.krate, &a.path, a.line).cmp(&(b.krate, &b.path, b.line)));
     graph.gaps.dedup();
+    crate::work::add(crate::work::Work::Refs, graph.refs.len());
+    crate::work::add(crate::work::Work::Items, graph.items.len());
+    crate::work::add(crate::work::Work::Imports, graph.imports.len());
     graph
 }
 

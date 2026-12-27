@@ -62,6 +62,9 @@ pub fn apply<'a>(
             "files_read": counts.files_read,
             "parses": crate::parse::parse_count(),
             "graph_builds": counts.graph_builds,
+            "refs": counts.refs,
+            "items": counts.items,
+            "imports": counts.imports,
             "cargo_spawns": counts.cargo_spawns,
             "git_spawns": counts.git_spawns,
         });

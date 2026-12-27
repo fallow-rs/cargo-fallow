@@ -1357,7 +1357,7 @@ impl Engine<'_> {
             label,
             picked,
         };
-        let first = self.one_pass(run, 1, false)?;
+        let first = self.one_pass(run, Attempt::First)?;
         let mut done = Done {
             elapsed: start.elapsed(),
             tests_run: first.tests_run,
@@ -1369,7 +1369,7 @@ impl Engine<'_> {
             done.elapsed = start.elapsed();
         }
         if self.retry_wanted(setup, picked, limit, &done) {
-            self.retry_pass(run, state, &mut done)?;
+            self.retry_pass(run, state, &first, &mut done)?;
             done.elapsed = start.elapsed();
         }
         if picked.empty && done.verdict.status == Status::Survived {
@@ -1400,15 +1400,10 @@ impl Engine<'_> {
         &self,
         run: MutantRun<'_>,
         state: RunState<'_>,
+        first: &Pass,
         done: &mut Done,
     ) -> io::Result<()> {
-        // Host load often lasts into the retry, so a timeout waits twice as long.
-        let factor = if done.verdict.status == Status::Timeout {
-            2
-        } else {
-            1
-        };
-        let retry = self.one_pass(run, factor, false)?;
+        let retry = self.one_pass(run, Attempt::Retry(first))?;
         let mut second = Done {
             tests_run: retry.tests_run,
             doctests_run: retry.doctests_run,
@@ -1467,7 +1462,7 @@ impl Engine<'_> {
                 return Ok(());
             }
         }
-        let again = self.one_pass(run, 1, true)?;
+        let again = self.one_pass(run, Attempt::ConfirmKill)?;
         done.tests_run += again.tests_run;
         done.doctests_run += again.doctests_run;
         done.verdict = match again.verdict.status {
@@ -1512,9 +1507,9 @@ impl Engine<'_> {
         }
     }
 
-    fn one_pass(&self, run: MutantRun<'_>, factor: u32, one_at_a_time: bool) -> io::Result<Pass> {
+    fn one_pass(&self, run: MutantRun<'_>, attempt: Attempt<'_>) -> io::Result<Pass> {
         let MutantRun { setup, picked, .. } = run;
-        let mut spec = if one_at_a_time {
+        let mut spec = if matches!(attempt, Attempt::ConfirmKill) {
             self.second_look_spec(run, picked.only.clone())
         } else {
             RunSpec {
@@ -1527,11 +1522,19 @@ impl Engine<'_> {
                 ..self.second_look_spec(run, picked.only.clone())
             }
         };
+        // A timeout gets twice the limit. A survivor needs only the nextest retry
+        // when all doctests passed.
+        let (factor, doctests) = match attempt {
+            Attempt::Retry(first) if first.verdict.status == Status::Timeout => (2, setup.doctests),
+            Attempt::Retry(first) if first.doctests_passed => (1, false),
+            _ => (1, setup.doctests),
+        };
         spec.limit = self.nextest_limit(setup, picked) * factor;
         let mut pass = Pass {
             verdict: Verdict::new(Status::Survived),
             tests_run: 0,
             doctests_run: 0,
+            doctests_passed: false,
             failed: Vec::new(),
         };
         if !picked.empty {
@@ -1546,12 +1549,14 @@ impl Engine<'_> {
                 return Ok(pass);
             }
         }
-        if !setup.doctests {
+        if !doctests {
             return Ok(pass);
         }
         spec.limit = setup.doc_limit * factor;
         let (exit, suite) = run_doctests(setup.tree, &spec)?;
         pass.doctests_run = u64::from(suite.pass + suite.fail);
+        pass.doctests_passed =
+            suite.status == SuiteStatus::Completed && suite.pass > 0 && suite.fail == 0;
         if let Some(verdict) = classify("cargo test --doc", &exit, &suite, &setup.doc_known) {
             pass.verdict = verdict;
         }
@@ -1683,11 +1688,20 @@ struct MutantRun<'a> {
     picked: &'a Picked,
 }
 
+#[derive(Clone, Copy)]
+enum Attempt<'a> {
+    First,
+    Retry(&'a Pass),
+    ConfirmKill,
+}
+
 /// The result of one run of one mutant.
 struct Pass {
     verdict: Verdict,
     tests_run: u64,
     doctests_run: u64,
+    /// A known failure can leave a survivor, but the doctests still need a retry.
+    doctests_passed: bool,
     /// The full name of each killer: a nextest test that failed, did not fail
     /// before, and did not reach its time limit.
     failed: Vec<String>,

@@ -6535,7 +6535,7 @@
         {
           "type": "string",
           "const": "survived",
-          "description": "Each test passed with the mutant, also in the retry."
+          "description": "The tests did not detect the mutant."
         },
         {
           "type": "string",

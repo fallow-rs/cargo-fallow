@@ -286,6 +286,11 @@ finds it (from the compiler error, or by bisection) and moves it to the rebuild
 tier. In the rebuild tier, a mutant that does not compile gets the status
 `compile_error`.
 
+The removal loop allows 15 full builds. If no error points to a mutant, the
+loop compiles prefixes of the candidate list to find the cause. These builds
+count only toward the total limit of 64 builds per loop. The report includes
+both types of build in `schema.round_log`.
+
 `--tier schema` keeps only the type-safe operators. `--tier rebuild` runs only the
 other operators, as rebuilds. `--no-schema` runs each mutant as a rebuild.
 

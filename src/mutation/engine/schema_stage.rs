@@ -7,7 +7,7 @@ use std::path::Path;
 use super::{BUILD_LIMIT, Engine, SchemaStage, summarize};
 use crate::mutation::id::id_text;
 use crate::mutation::removal::{
-    Build, LoopResult, Removal, RoundRecord, render_all, run_loop, site_mutants,
+    LoopResult, Removal, RoundRecord, render_all, run_loop, site_mutants,
 };
 use crate::mutation::report::{RemovedMutant, SchemaInfo, SchemaStatus};
 use crate::mutation::schema::Mode;
@@ -214,18 +214,11 @@ impl Engine<'_> {
     ) -> io::Result<(LoopResult, usize)> {
         let mut round = 0_u32;
         let mut size = 0;
-        let mut failed = None;
         let result = run_loop(self.files, start, |rendered| {
             round += 1;
-            let compiled = writer.write(rendered).and_then(|bytes| {
-                size = bytes;
-                self.compile_within(tree, &format!("{label}-{round:02}"), BUILD_LIMIT, &[])
-            });
-            compiled.unwrap_or_else(|err| {
-                failed = Some(err);
-                Build::default()
-            })
-        });
-        failed.map_or(Ok((result, size)), Err)
+            size = writer.write(rendered)?;
+            self.compile_within(tree, &format!("{label}-{round:02}"), BUILD_LIMIT, &[])
+        })?;
+        Ok((result, size))
     }
 }

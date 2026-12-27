@@ -23,7 +23,6 @@ use ra_ap_syntax::{AstNode, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, Wa
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::attrs::{attr_body, split_list, start_after_comments};
-use crate::parse::{Edition, with_parsed};
 use crate::structure::source::{LineIndex, is_space_or_comment};
 
 /// The facts of one named item.
@@ -45,22 +44,19 @@ pub struct Facts {
     pub hidden_lines: FxHashSet<u32>,
 }
 
-/// Reads the facts of `text`. A file that does not parse gives no facts.
-pub fn facts(text: &str, edition: Edition) -> Facts {
-    with_parsed(text, edition, |file, normalized| {
-        let index = LineIndex::new(normalized);
-        let mut found = Facts::default();
-        let mut preorder = file.syntax().preorder();
-        while let Some(event) = preorder.next() {
-            if let WalkEvent::Enter(node) = event
-                && visit_node(&node, &index, &mut found)
-            {
-                preorder.skip_subtree();
-            }
+/// Reads the facts of a parsed file. `text` is the text of the syntax tree.
+pub fn facts_of(file: &ast::SourceFile, text: &str) -> Facts {
+    let index = LineIndex::new(text);
+    let mut found = Facts::default();
+    let mut preorder = file.syntax().preorder();
+    while let Some(event) = preorder.next() {
+        if let WalkEvent::Enter(node) = event
+            && visit_node(&node, &index, &mut found)
+        {
+            preorder.skip_subtree();
         }
-        found
-    })
-    .unwrap_or_default()
+    }
+    found
 }
 
 /// Records the facts of `node` and returns `true` when its subtree can hold no
@@ -353,9 +349,14 @@ fn emit_token(buf: &mut String, pending_comma: &mut bool, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parse::{Edition, with_parsed};
+
+    fn facts(text: &str) -> Facts {
+        with_parsed(text, Edition::Edition2024, facts_of).unwrap_or_default()
+    }
 
     fn one(text: &str, name: &str) -> Fact {
-        facts(text, Edition::Edition2024)
+        facts(text)
             .items
             .into_iter()
             .find(|((_, found), _)| found == name)
@@ -406,12 +407,12 @@ mod tests {
         let text = "#[doc(hidden)]\npub fn secret() {}\npub fn open() {}\n#[doc(hidden)]\npub use a::B;\n#[doc(hidden)]\nimpl S {\n    pub fn m() {}\n}\n";
         assert!(one(text, "secret").hidden);
         assert!(!one(text, "open").hidden);
-        let lines = facts(text, Edition::Edition2024).hidden_lines;
+        let lines = facts(text).hidden_lines;
         assert!(lines.contains(&5) && lines.contains(&7) && !lines.contains(&3));
         // The comment at the end of a line is in the node of the next item.
         for hidden in ["pub use a::C;", "impl C {}"] {
             let text = format!("pub use a::B; // stable\n#[doc(hidden)]\n{hidden}\n");
-            let lines = facts(&text, Edition::Edition2024).hidden_lines;
+            let lines = facts(&text).hidden_lines;
             assert!(!lines.contains(&1) && lines.contains(&2), "{text}");
         }
     }

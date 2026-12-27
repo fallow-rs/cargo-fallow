@@ -7,3 +7,5 @@
 
 - `cargo fallow api` now parses only the selected libraries and the
   libraries that they depend on.
+- `cargo fallow api` parses each file one time for the module graph and the
+  item headers. Before, it parsed a file with a public item two times.

@@ -430,7 +430,7 @@ pub struct CodeInclude {
 
 /// Reads the facts of one file.
 pub fn extract(source: &str, edition: Edition) -> Result<FileFacts, ParseOutcome> {
-    extract_and(source, edition, |_| ()).map(|(facts, ())| facts)
+    extract_and(source, edition, |_, _| ()).map(|(facts, ())| facts)
 }
 
 /// Reads the facts of one parsed syntax tree.
@@ -442,16 +442,16 @@ pub fn facts_of(file: &ast::SourceFile, text: &str, edition: Edition) -> FileFac
     walker.facts
 }
 
-/// The facts of a file, and the result of `also` on the same syntax tree. A
-/// second reader of the file then needs no second parse.
+/// The facts of a file, and the result of `also` on the same syntax tree and
+/// its text. A second reader of the file then needs no second parse.
 pub fn extract_and<T: Send>(
     source: &str,
     edition: Edition,
-    also: impl FnOnce(&ast::SourceFile) -> T + Send,
+    also: impl FnOnce(&ast::SourceFile, &str) -> T + Send,
 ) -> Result<(FileFacts, T), ParseOutcome> {
     with_parsed(source, edition, |file, text| {
         let facts = facts_of(file, text, edition);
-        let other = also(file);
+        let other = also(file, text);
         (facts, other)
     })
 }

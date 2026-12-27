@@ -1402,6 +1402,54 @@ fn a_doctest_still_decides_a_mutant_with_no_test_coverage() {
 }
 
 #[test]
+fn a_file_filter_keeps_the_package_map_for_inspect() {
+    let source = tempfile::tempdir().expect("create a temporary directory");
+    let lib = r"
+pub mod other;
+pub fn local(x: u8) -> bool { x == 1 }
+#[test]
+fn check_local() { assert!(local(1)); }
+#[test]
+fn check_other() { assert!(other::check(1)); }
+";
+    let other = "pub fn check(x: u8) -> bool { x == 1 }\n";
+    write_crate(
+        source.path(),
+        &[("src/lib.rs", lib), ("src/other.rs", other)],
+    );
+    let (full, _, _) = run_in(source.path(), &["--tier", "schema"], None);
+    let id = full["mutants"]
+        .as_array()
+        .expect("mutants")
+        .iter()
+        .find(|row| row["file"] == "src/other.rs" && row["replacement"] == "!=")
+        .and_then(|row| row["id"].as_str())
+        .expect("the mutant outside the filter");
+    let cache = source.path().join("target/fallow-mutation/fixture");
+    let saved = source.path().join("target/full");
+    fs::rename(&cache, &saved).expect("save the full map");
+
+    let (narrow, _, _) = run_in(
+        source.path(),
+        &["--tier", "schema", "--file", "src/lib.rs"],
+        None,
+    );
+    assert_eq!(narrow["selection"]["map"], "built", "{narrow}");
+    let (inspect, _, _) = run_in(source.path(), &["--inspect", id], None);
+    assert_eq!(inspect["coverage"]["map"], "cached", "{inspect}");
+    assert_eq!(inspect["coverage"]["state"], "covered", "{inspect}");
+    let map = fs::read_dir(&saved)
+        .expect("the full cache")
+        .map(|entry| entry.expect("a cache entry").file_name())
+        .find(|name| name.to_string_lossy().starts_with("coverage-"))
+        .expect("the full map");
+    assert_eq!(
+        fs::read(cache.join(&map)).expect("the narrow map"),
+        fs::read(saved.join(map)).expect("the full map")
+    );
+}
+
+#[test]
 fn a_second_run_reads_the_map_until_a_source_changes() {
     let source = tempfile::tempdir().expect("create a temporary directory");
     write_crate(source.path(), &[("src/lib.rs", TWO_FUNCTIONS)]);

@@ -607,10 +607,10 @@ another test. In a run of selected tests, the command cannot use the result of
 such a test, so that result does not set the status of a mutant.
 `selection.tests_fail_alone` and the human report name these tests.
 
-With `--file` or `--in-diff`, the map keeps line data only for the selected files,
-and the command does not write that map to the cache. The command still runs each
-test one time to build the map, because no other data shows which test executes a
-line.
+`--file` and `--in-diff` limit the mutants. When the command builds a coverage
+map, it keeps line data for the whole package. It saves the complete map in
+the cache unless you pass `--no-cache`. A later run or `--inspect` can reuse
+the map, even for files outside the filter.
 
 The command adds the coverage flag only to the crates of the selected package.
 The other crates compile without coverage counters, and the map has no data on

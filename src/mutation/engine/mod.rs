@@ -665,15 +665,8 @@ impl Engine<'_> {
             ))
         })?;
         let tests = ordered_tests(&clean.nextest, &BTreeSet::new());
-        // A run on a part of the package needs line data only for that part. Such a
-        // map stays out of the cache.
-        let narrowed = self.is_narrowed();
-        let files: BTreeSet<String> = self
-            .files
-            .iter()
-            .map(|file| file.path.clone())
-            .filter(|path| !narrowed || self.in_narrow_scope(path))
-            .collect();
+        // The cache key covers the package, even when a filter limits the mutants.
+        let files = self.files.iter().map(|file| file.path.clone()).collect();
         let built = build_map(&MapInput {
             tree,
             meta: &meta,
@@ -687,7 +680,6 @@ impl Engine<'_> {
             console::warn("no test wrote usable coverage data, so each mutant runs each test");
         }
         if built.complete
-            && !narrowed
             && let Some(cached) = cached
         {
             cached.cache.write_map(cached.key, &built.map);

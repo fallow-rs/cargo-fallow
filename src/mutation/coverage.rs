@@ -429,7 +429,8 @@ pub fn build_map(input: &MapInput<'_>) -> io::Result<Built> {
     let kills = input.tree.guard.kills();
     let flight = Mutex::new(Flight::default());
     let mut results = parallel_runs(input, &objects, &flight);
-    results.sort_by_key(|(index, _)| *index);
+    // Test names give stable map indexes even when baseline times change.
+    results.sort_unstable_by_key(|(index, _)| &input.tests[*index].0);
     let suspects = std::mem::take(
         &mut flight
             .lock()

@@ -100,26 +100,6 @@ fn mutant_limit(timeout: Option<Duration>, baseline_ms: u64) -> Duration {
         .unwrap_or_else(|| (Duration::from_millis(baseline_ms) * TIMEOUT_FACTOR).max(MIN_TIMEOUT))
 }
 
-fn baseline_run(tree: TestTree<'_>, meta: &BuildMeta, label: &str) -> io::Result<TestRun> {
-    baseline_with(
-        tree,
-        meta,
-        &RunSpec {
-            label: label.to_owned(),
-            limit: BASELINE_LIMIT,
-            ..RunSpec::new(1)
-        },
-    )
-}
-
-fn baseline_with(tree: TestTree<'_>, meta: &BuildMeta, spec: &RunSpec) -> io::Result<TestRun> {
-    let (exit, nextest) = run_nextest(tree, meta, spec)?;
-    stop_on_kill(&exit)?;
-    let (exit, doc) = run_doctests(tree, spec)?;
-    stop_on_kill(&exit)?;
-    Ok(TestRun { nextest, doc })
-}
-
 /// The compile command. It runs in the package folder, because `-p name` is
 /// ambiguous when a dependency has the same name. `select` holds the flags for the
 /// cases where that folder does not select the right packages.
@@ -332,7 +312,7 @@ impl Engine<'_> {
             .map_err(|err| baseline_failure("run the schema baseline", &err))?;
         baseline.timeout_ms.rebuild_nextest = millis(self.limit_for(clean.nextest.elapsed_ms));
         baseline.timeout_ms.rebuild_doc = millis(self.limit_for(clean.doc.elapsed_ms));
-        let doctests = self.options.doctests && clean.doc.status == SuiteStatus::Completed;
+        let doctests = clean.doc.status == SuiteStatus::Completed;
         let clean_setup = self
             .clean_setup(clean_tree, clean_meta, &clean, &fail_alone, rebuild_limit)
             .map_err(|err| failure("write the test order", &err))?;
@@ -485,6 +465,41 @@ impl Engine<'_> {
         Ok(workspace)
     }
 
+    fn baseline_run(
+        &self,
+        tree: TestTree<'_>,
+        meta: &BuildMeta,
+        label: &str,
+    ) -> io::Result<TestRun> {
+        self.baseline_with(
+            tree,
+            meta,
+            &RunSpec {
+                label: label.to_owned(),
+                limit: BASELINE_LIMIT,
+                ..RunSpec::new(1)
+            },
+        )
+    }
+
+    fn baseline_with(
+        &self,
+        tree: TestTree<'_>,
+        meta: &BuildMeta,
+        spec: &RunSpec,
+    ) -> io::Result<TestRun> {
+        let (exit, nextest) = run_nextest(tree, meta, spec)?;
+        stop_on_kill(&exit)?;
+        let doc = if self.options.doctests {
+            let (exit, doc) = run_doctests(tree, spec)?;
+            stop_on_kill(&exit)?;
+            doc
+        } else {
+            Suite::new(SuiteStatus::DidNotRun)
+        };
+        Ok(TestRun { nextest, doc })
+    }
+
     fn clean_stage(&self, tree: TestTree<'_>) -> Result<(BuildMeta, TestRun), CliError> {
         self.target_state
             .prepare()
@@ -505,7 +520,8 @@ impl Engine<'_> {
             })?;
         self.target_state.set_kind(BuildKind::Clean);
         self.progress("running the clean baseline");
-        let clean = baseline_run(tree, &meta, "clean")
+        let clean = self
+            .baseline_run(tree, &meta, "clean")
             .map_err(|err| baseline_failure("run the baseline", &err))?;
         self.check_baseline(&clean)?;
         Ok((meta, clean))
@@ -545,9 +561,7 @@ impl Engine<'_> {
             nextest_limit: self.limit_for(clean.nextest.elapsed_ms),
             nextest_baseline_ms: clean.nextest.elapsed_ms,
             doc_limit: self.limit_for(clean.doc.elapsed_ms),
-            doctests: self.options.doctests
-                && clean.doc.status == SuiteStatus::Completed
-                && clean.doc.pass > 0,
+            doctests: clean.doc.status == SuiteStatus::Completed && clean.doc.pass > 0,
             doctest_names: crate::mutation::kill_matrix::passing_doctests(&clean.doc),
         })
     }
@@ -890,13 +904,13 @@ impl Engine<'_> {
         let meta = prepare(tree, "schema")?.map_err(|failure| {
             io::Error::other(format!("the schema does not build: {}", detail(&failure)))
         })?;
-        let run = baseline_run(tree, &meta, "schema")?;
+        let run = self.baseline_run(tree, &meta, "schema")?;
         if run.nextest.status != SuiteStatus::Completed && !self.options.no_run {
             return Err(io::Error::other(
                 "the baseline test run of the schema build did not complete",
             ));
         }
-        let comparison = compare(clean, &run);
+        let comparison = compare(clean, &run, self.options.doctests);
         baseline.regressions = comparison.regressions;
         baseline.tests_pass_with_schema = comparison.tests_pass_with_schema;
         baseline.timeout_ms.schema_nextest = millis(self.limit_for(run.nextest.elapsed_ms));
@@ -940,9 +954,7 @@ impl Engine<'_> {
             nextest_limit: self.limit_for(run.nextest.elapsed_ms),
             nextest_baseline_ms: run.nextest.elapsed_ms,
             doc_limit: self.limit_for(run.doc.elapsed_ms),
-            doctests: self.options.doctests
-                && run.doc.status == SuiteStatus::Completed
-                && run.doc.pass > 0,
+            doctests: run.doc.status == SuiteStatus::Completed && run.doc.pass > 0,
             doctest_names: crate::mutation::kill_matrix::passing_doctests(&run.doc),
         })
     }

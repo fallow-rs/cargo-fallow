@@ -368,7 +368,7 @@ struct MutantsArgs {
         "test_workspace", "files", "exclude", "locked", "offline", "frozen",
     ])]
     from_report: Option<PathBuf>,
-    /// Do not run the doctests for a survivor.
+    /// Skip doctests in the baselines and for each mutant.
     #[arg(long)]
     no_doctests: bool,
     /// Run the schema operators through rebuilds, with no schema build. This is

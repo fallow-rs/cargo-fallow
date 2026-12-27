@@ -884,6 +884,42 @@ fn doctests_can_stay_out() {
 }
 
 #[test]
+fn a_doctest_only_package_has_no_passing_test_with_no_doctests() {
+    let lib = r"
+/// ```
+/// assert!(fixture::f(1));
+/// ```
+pub fn f(x: u8) -> bool { x == 1 }
+";
+    let files = [("src/lib.rs", lib)];
+    let enabled = run(&files, &["--tier", "schema"]);
+    assert_eq!(enabled.find("!=")["status"], "killed", "{}", enabled.report);
+
+    let skipped = run(&files, &["--tier", "schema", "--no-doctests"]);
+    assert_eq!(
+        skipped.report["gaps"]["doctests"], false,
+        "{}",
+        skipped.report
+    );
+    let baseline = &skipped.report["baseline"];
+    for tree in ["clean", "schema"] {
+        let doc = &baseline[tree]["doc"];
+        assert_eq!(doc["status"], "did_not_run", "{baseline}");
+        assert_eq!(doc["pass"], 0, "{baseline}");
+        assert_eq!(doc["elapsed_ms"], 0, "{baseline}");
+    }
+    assert_eq!(baseline["tests_pass_with_schema"], true, "{baseline}");
+    let mutant = skipped.find("!=");
+    assert_eq!(mutant["status"], "no_coverage", "{mutant}");
+    assert_eq!(
+        mutant["reason"], "the package has no test that passes",
+        "{mutant}"
+    );
+    assert_eq!(mutant["tests_run"], 0, "{mutant}");
+    assert_eq!(mutant["doctests_run"], 0, "{mutant}");
+}
+
+#[test]
 fn no_run_compiles_and_reports_pending_mutants() {
     let run = run(&[("src/lib.rs", CHECK)], &["--no-run"]);
     let report = &run.report;

@@ -646,8 +646,10 @@ not apply to doctests, with these results:
   doctests, so the command cannot know if a doctest executed the mutant. For
   that reason, the status is not `survived`. Without selection,
   the same mutant gets `survived`.
-- `--no-doctests` skips the doctests, and the `gaps` part of the report records
-  this.
+- `--no-doctests` skips doctests for each baseline and each mutant. The report
+  sets `gaps.doctests` to `false`. Each baseline reports `doc.status` as
+  `did_not_run` with zero counts and zero elapsed time. Only nextest results
+  count toward the baseline comparison.
 
 ### Cache and journal
 

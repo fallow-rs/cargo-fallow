@@ -6683,7 +6683,7 @@
         {
           "type": "string",
           "const": "did_not_run",
-          "description": "The runner or the build failed before the tests ended."
+          "description": "The command skipped the suite, or the runner or build failed before the tests ended."
         }
       ],
       "description": "How a test suite ended."

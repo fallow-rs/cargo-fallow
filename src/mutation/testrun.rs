@@ -38,7 +38,7 @@ pub enum SuiteStatus {
     Completed,
     /// The suite passed the time limit.
     TimedOut,
-    /// The runner or the build failed before the tests ended.
+    /// The command skipped the suite, or the runner or build failed before the tests ended.
     DidNotRun,
 }
 
@@ -74,7 +74,7 @@ pub struct Suite {
 }
 
 impl Suite {
-    fn new(status: SuiteStatus) -> Self {
+    pub(super) fn new(status: SuiteStatus) -> Self {
         Self {
             status,
             pass: 0,
@@ -888,12 +888,15 @@ pub fn failures(run: &TestRun) -> BTreeSet<String> {
 }
 
 /// Compares the two runs.
-pub fn compare(clean: &TestRun, schema: &TestRun) -> Comparison {
+pub fn compare(clean: &TestRun, schema: &TestRun, doctests: bool) -> Comparison {
     let mut regressions = lost_passes(&clean.nextest, &schema.nextest);
-    regressions.extend(lost_passes(&clean.doc, &schema.doc));
-    let completed = [&clean.nextest, &clean.doc, &schema.nextest, &schema.doc]
-        .iter()
-        .all(|suite| suite.status == SuiteStatus::Completed);
+    if doctests {
+        regressions.extend(lost_passes(&clean.doc, &schema.doc));
+    }
+    let completed = [clean, schema].iter().all(|run| {
+        run.nextest.status == SuiteStatus::Completed
+            && (!doctests || run.doc.status == SuiteStatus::Completed)
+    });
     Comparison {
         tests_pass_with_schema: completed && regressions.is_empty(),
         regressions,
@@ -1261,14 +1264,14 @@ mod tests {
     fn lost_pass_is_a_regression() {
         let clean = run(suite(&[("a", Outcome::Pass), ("b", Outcome::Pass)]));
         let schema = run(suite(&[("a", Outcome::Pass), ("b", Outcome::Fail)]));
-        let result = compare(&clean, &schema);
+        let result = compare(&clean, &schema, true);
         assert_eq!(result.regressions, ["b"]);
         assert!(!result.tests_pass_with_schema);
     }
 
     #[test]
     fn missing_test_is_a_regression() {
-        let result = compare(&run(suite(&[("a", Outcome::Pass)])), &run(suite(&[])));
+        let result = compare(&run(suite(&[("a", Outcome::Pass)])), &run(suite(&[])), true);
         assert_eq!(result.regressions, ["a"]);
     }
 
@@ -1276,14 +1279,14 @@ mod tests {
     fn same_failure_in_both_runs_is_no_regression() {
         let clean = run(suite(&[("a", Outcome::Fail)]));
         let schema = run(suite(&[("a", Outcome::Fail)]));
-        assert!(compare(&clean, &schema).tests_pass_with_schema);
+        assert!(compare(&clean, &schema, true).tests_pass_with_schema);
     }
 
     #[test]
     fn suite_that_did_not_complete_fails_the_comparison() {
         let clean = run(Suite::new(SuiteStatus::Completed));
         let schema = run(Suite::new(SuiteStatus::TimedOut));
-        let result = compare(&clean, &schema);
+        let result = compare(&clean, &schema, true);
         assert!(result.regressions.is_empty());
         assert!(!result.tests_pass_with_schema);
     }

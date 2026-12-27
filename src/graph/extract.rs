@@ -13,6 +13,7 @@ use crate::attrs::{
 };
 use crate::graph::ImportScope;
 use crate::graph::item_attrs::{UnknownAttrs, allows_dead, is_builtin_attribute, read_attribute};
+use crate::graph::shared_list::SharedList;
 use crate::graph::tokens::{
     OUTPUT_MACROS, TokenPath, paths_in_code, paths_in_tree, rust_code_blocks_at,
 };
@@ -170,7 +171,7 @@ pub struct RawItem {
     /// The written visibility.
     pub vis: Vis,
     /// The inline modules around the item, outermost first.
-    pub inline: Vec<String>,
+    pub inline: SharedList,
     /// The index of the enclosing item: the struct of a field, the enum of a
     /// variant, the `impl` or `trait` block of a method.
     pub parent: Option<usize>,
@@ -196,7 +197,7 @@ pub struct RawItem {
     pub under_cfg: bool,
     /// The `cfg` conditions on the item and on each enclosing node of the
     /// file. See [`cfg_conditions`].
-    pub cfg: Vec<String>,
+    pub cfg: SharedList,
     /// The root facts.
     pub flags: ItemFlags,
 }
@@ -216,7 +217,7 @@ pub enum Binding {
 #[derive(Debug, Clone)]
 pub struct RawUse {
     /// The inline modules around the import.
-    pub inline: Vec<String>,
+    pub inline: SharedList,
     /// The visibility of the `use` item.
     pub vis: Vis,
     /// The path segments. Keywords stay as text: `crate`, `self`, `super`.
@@ -232,7 +233,7 @@ pub struct RawUse {
     pub line: u32,
     /// The `cfg` conditions on the `use` item and on each enclosing node of
     /// the file.
-    pub cfg: Vec<String>,
+    pub cfg: SharedList,
     /// True for `#[macro_use] extern crate`, which brings the macros of the
     /// crate into scope by one name.
     pub macro_use: bool,
@@ -330,7 +331,7 @@ fn on_item(path: &ast::Path) -> bool {
 #[derive(Debug, Clone)]
 pub struct RawRef {
     /// The inline modules around the reference.
-    pub inline: Vec<String>,
+    pub inline: SharedList,
     /// The index of the item that holds the reference.
     pub owner: Option<usize>,
     /// The reference.
@@ -348,7 +349,7 @@ pub struct RawRef {
     /// the place is not known, for a code block of an included Markdown file.
     pub line: u32,
     /// The `cfg` conditions on each enclosing node of the file.
-    pub cfg: Vec<String>,
+    pub cfg: SharedList,
     /// True for a name in the tokens of an output macro such as `quote!`,
     /// but not for a `#name` variable.
     pub output: bool,
@@ -483,14 +484,14 @@ fn doc_ref(path: TokenPath, line: u32) -> Vec<RawRef> {
     token_ref_kinds(path, false)
         .into_iter()
         .map(|kind| RawRef {
-            inline: Vec::new(),
+            inline: SharedList::default(),
             owner: None,
             kind,
             origin: Origin::Doc,
             test_only: true,
             under_cfg: false,
             line,
-            cfg: Vec::new(),
+            cfg: SharedList::default(),
             output: false,
             invocation: false,
             included: false,
@@ -570,7 +571,8 @@ fn token_ref_kinds(path: TokenPath, output: bool) -> Vec<RefKind> {
 
 #[derive(Debug, Clone)]
 enum Frame {
-    Module(String),
+    /// An inline module, with the module list outside it.
+    Module(SharedList),
     Owner(usize),
     Impl(Option<Vec<String>>),
     Body,
@@ -578,8 +580,8 @@ enum Frame {
     Cfg,
     /// A `cfg` that can be off in a build with all features and tests.
     CfgUnsure,
-    /// The `cfg` conditions of a node.
-    Conditions(Vec<String>),
+    /// A node with `cfg` conditions, with the condition list outside it.
+    Conditions(SharedList),
     LocalItems,
 }
 
@@ -589,6 +591,10 @@ struct Walker<'a> {
     text: &'a str,
     edition: Edition,
     frames: Vec<(SyntaxNode, Frame)>,
+    /// The inline modules around the node, outermost first.
+    inline: SharedList,
+    /// The `cfg` conditions of each enclosing node, outermost first.
+    conditions: SharedList,
     /// The start offset of the node that the walk is in.
     cursor: usize,
 }
@@ -603,6 +609,8 @@ impl<'a> Walker<'a> {
             text,
             edition,
             frames: Vec::new(),
+            inline: SharedList::default(),
+            conditions: SharedList::default(),
             cursor: 0,
         }
     }
@@ -612,8 +620,12 @@ impl<'a> Walker<'a> {
             match event {
                 WalkEvent::Enter(node) => self.enter(&node),
                 WalkEvent::Leave(node) => {
-                    while self.frames.last().is_some_and(|(owner, _)| *owner == node) {
-                        self.frames.pop();
+                    while let Some((_, frame)) = self.frames.pop_if(|(owner, _)| *owner == node) {
+                        match frame {
+                            Frame::Module(outer) => self.inline = outer,
+                            Frame::Conditions(outer) => self.conditions = outer,
+                            _ => {}
+                        }
                     }
                 }
             }
@@ -650,7 +662,9 @@ impl<'a> Walker<'a> {
         }
         let conditions = cfg_conditions(owner);
         if !conditions.is_empty() {
-            self.push(node, Frame::Conditions(conditions));
+            let inside = self.conditions.extended(&conditions);
+            let outer = std::mem::replace(&mut self.conditions, inside);
+            self.push(node, Frame::Conditions(outer));
         }
         self.attr_refs(owner);
     }
@@ -697,15 +711,15 @@ impl<'a> Walker<'a> {
             return;
         }
         let scopes = self.doc_scopes(node);
-        let site = |inline: &[String], line: u32, kind: RefKind| RawRef {
-            inline: inline.to_vec(),
+        let site = |inline: &SharedList, line: u32, kind: RefKind| RawRef {
+            inline: inline.clone(),
             owner,
             kind,
             origin: Origin::DocLink,
             test_only: self.test_only(),
             under_cfg: self.cfg_off(),
             line,
-            cfg: self.conditions(),
+            cfg: self.conditions.clone(),
             output: false,
             invocation: false,
             included: false,
@@ -747,19 +761,15 @@ impl<'a> Walker<'a> {
     /// The inline module paths that the doc links of the node resolve from.
     /// The syntax cannot show if the documentation of a module resolves from
     /// the module or from its parent, so each scope gets the links.
-    fn doc_scopes(&self, node: &SyntaxNode) -> Vec<Vec<String>> {
-        let here = self.inline();
+    fn doc_scopes(&self, node: &SyntaxNode) -> Vec<SharedList> {
         let Some(name) = ast::Module::cast(node.clone()).and_then(|module| module.name()) else {
-            return vec![here];
+            return vec![self.inline.clone()];
         };
-        let mut base = here;
-        if self.frames.last().is_some_and(|(frame_node, frame)| {
-            frame_node == node && matches!(frame, Frame::Module(_))
-        }) {
-            base.pop();
-        }
-        let mut inside = base.clone();
-        inside.push(plain_name(&name));
+        let base = match self.frames.last() {
+            Some((frame_node, Frame::Module(outer))) if frame_node == node => outer.clone(),
+            _ => self.inline.clone(),
+        };
+        let inside = base.extended(&[plain_name(&name)]);
         vec![base, inside]
     }
 
@@ -816,16 +826,6 @@ impl<'a> Walker<'a> {
             .is_some_and(|item| item.body().is_some_and(|body| body.syntax() == node))
     }
 
-    fn inline(&self) -> Vec<String> {
-        self.frames
-            .iter()
-            .filter_map(|(_, frame)| match frame {
-                Frame::Module(name) => Some(name.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
     fn test_only(&self) -> bool {
         self.frames
             .iter()
@@ -837,18 +837,6 @@ impl<'a> Walker<'a> {
         self.frames
             .iter()
             .any(|(_, frame)| matches!(frame, Frame::CfgUnsure))
-    }
-
-    /// The `cfg` conditions of each enclosing node, outermost first.
-    fn conditions(&self) -> Vec<String> {
-        self.frames
-            .iter()
-            .filter_map(|(_, frame)| match frame {
-                Frame::Conditions(list) => Some(list.iter().cloned()),
-                _ => None,
-            })
-            .flatten()
-            .collect()
     }
 
     fn under_cfg(&self) -> bool {
@@ -953,7 +941,7 @@ impl<'a> Walker<'a> {
             name,
             kind,
             vis,
-            inline: self.inline(),
+            inline: self.inline.clone(),
             parent,
             impl_self: None,
             impl_trait: None,
@@ -966,7 +954,7 @@ impl<'a> Walker<'a> {
                 .is_some_and(|tree| tree.use_tree_list().is_some()),
             test_only: self.test_only(),
             under_cfg: self.under_cfg(),
-            cfg: self.conditions(),
+            cfg: self.conditions.clone(),
             flags,
         });
         index
@@ -1079,7 +1067,9 @@ impl<'a> Walker<'a> {
         }
         self.add_item(node, name.clone(), ItemKind::Module, vis_of(node));
         if module.item_list().is_some() {
-            self.push(node, Frame::Module(name));
+            let inside = self.inline.extended(&[name]);
+            let outer = std::mem::replace(&mut self.inline, inside);
+            self.push(node, Frame::Module(outer));
             return;
         }
         let decl = self.declaration(name);
@@ -1090,7 +1080,7 @@ impl<'a> Walker<'a> {
     fn declaration(&self, name: String) -> ModuleDecl {
         ModuleDecl {
             name,
-            inline_path: self.inline(),
+            inline_path: self.inline.to_vec(),
             inline_folder: None,
             path_attr: None,
             under_cfg: self.under_cfg(),
@@ -1184,14 +1174,14 @@ impl<'a> Walker<'a> {
                 _ => None,
             };
             self.facts.uses.push(RawUse {
-                inline: self.inline(),
+                inline: self.inline.clone(),
                 vis: vis.clone(),
                 path,
                 global,
                 binding,
                 item: item_index,
                 line: self.line_at(self.cursor),
-                cfg: self.conditions(),
+                cfg: self.conditions.clone(),
                 macro_use: false,
                 scope: if local {
                     ImportScope::Block
@@ -1226,14 +1216,14 @@ impl<'a> Walker<'a> {
             None => Binding::Name(name),
         };
         self.facts.uses.push(RawUse {
-            inline: self.inline(),
+            inline: self.inline.clone(),
             vis: vis_of(node),
             path,
             global,
             binding,
             item: None,
             line: self.line_at(self.cursor),
-            cfg: self.conditions(),
+            cfg: self.conditions.clone(),
             macro_use: item.attrs().any(|attr| loads_macros(&attr_body(&attr))),
             scope: if self.in_local_scope() {
                 ImportScope::Block
@@ -1249,14 +1239,14 @@ impl<'a> Walker<'a> {
             other => other,
         };
         self.facts.refs.push(RawRef {
-            inline: self.inline(),
+            inline: self.inline.clone(),
             owner: self.owner(),
             kind,
             origin,
             test_only: self.test_only(),
             under_cfg: self.cfg_off(),
             line: self.line_at(self.cursor),
-            cfg: self.conditions(),
+            cfg: self.conditions.clone(),
             output: false,
             invocation: false,
             included: false,
@@ -1498,7 +1488,7 @@ impl<'a> Walker<'a> {
 
     /// Adds the modules that a macro call in the place of an item declares.
     fn call_modules(&mut self, call: &ast::MacroCall) {
-        let inline = self.inline();
+        let inline = self.inline.clone();
         for folder in folders(call, &inline) {
             let source = format!("{} mod files;", automod_visibility(call));
             let at = call
@@ -1516,7 +1506,8 @@ impl<'a> Walker<'a> {
         }
         if let Some(modules) = token_modules(call) {
             // The macro can add a `cfg` that the syntax does not show.
-            let items = self.macro_items(&modules.source, &modules.names, &[UNKNOWN_CFG]);
+            let items =
+                self.macro_items(&modules.source, &modules.names, &[UNKNOWN_CFG.to_owned()]);
             self.facts.items.extend(items);
             let mut decls = token_declarations(call, &inline, self.edition);
             for decl in &mut decls {
@@ -1534,16 +1525,15 @@ impl<'a> Walker<'a> {
         };
         let facts = extract(&source, self.edition).unwrap_or_default();
         // The macro can add a `cfg` that the syntax does not show.
-        let mut conditions = self.conditions();
-        conditions.push(UNKNOWN_CFG.to_owned());
+        let conditions = self.conditions.extended(&[UNKNOWN_CFG.to_owned()]);
         let uses: Vec<RawUse> = facts
             .uses
             .into_iter()
             .map(|import| RawUse {
-                inline: [self.inline(), import.inline].concat(),
+                inline: self.inline.joined(&import.inline),
                 item: None,
                 line: self.line_at(self.cursor),
-                cfg: [conditions.clone(), import.cfg].concat(),
+                cfg: conditions.joined(&import.cfg),
                 scope: ImportScope::Macro,
                 ..import
             })
@@ -1554,23 +1544,22 @@ impl<'a> Walker<'a> {
     /// The items of the modules in `source`, in the context of the macro call
     /// that the walk is in. `names` holds the offset of the name of each module
     /// in this file, and `cfg` the conditions that the macro can add.
-    fn macro_items(&self, source: &str, names: &[TextSize], cfg: &[&str]) -> Vec<RawItem> {
+    fn macro_items(&self, source: &str, names: &[TextSize], cfg: &[String]) -> Vec<RawItem> {
         let Ok(facts) = extract(source, self.edition) else {
             return Vec::new();
         };
-        let mut conditions = self.conditions();
-        conditions.extend(cfg.iter().map(|&condition| condition.to_owned()));
+        let conditions = self.conditions.extended(cfg);
         let items = facts.items.into_iter().zip(names).map(|(item, &name)| {
             let (line, column) = self.line_col(usize::from(name));
             RawItem {
-                inline: [self.inline(), item.inline].concat(),
+                inline: self.inline.joined(&item.inline),
                 line,
                 column,
                 end_line: line,
                 vis_span: None,
                 test_only: self.test_only() || item.test_only,
                 under_cfg: !cfg.is_empty() || self.under_cfg() || item.under_cfg,
-                cfg: [conditions.clone(), item.cfg].concat(),
+                cfg: conditions.joined(&item.cfg),
                 flags: ItemFlags {
                     in_macro: true,
                     ..item.flags

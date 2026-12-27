@@ -761,7 +761,7 @@ mod tests {
             under_cfg: false,
             file: 0,
             line: 1,
-            cfg: Vec::new(),
+            cfg: crate::graph::shared_list::SharedList::default(),
             output: false,
             invocation: false,
             included: false,

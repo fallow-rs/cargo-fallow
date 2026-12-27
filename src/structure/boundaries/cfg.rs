@@ -203,7 +203,7 @@ fn sites(graph: &Graph, resolver: &Resolver<'_>) -> Vec<Site> {
         let Some((module, own, path, line)) = place(graph, source, index) else {
             continue;
         };
-        let mut conditions = own.clone();
+        let mut conditions = own.to_vec();
         conditions.extend_from_slice(module_conditions(
             graph,
             module,
@@ -213,7 +213,7 @@ fn sites(graph: &Graph, resolver: &Resolver<'_>) -> Vec<Site> {
         let targets = items
             .iter()
             .map(|&item| {
-                let mut list = graph.items[item].cfg.clone();
+                let mut list = graph.items[item].cfg.to_vec();
                 let around = graph.items[item].module;
                 list.extend_from_slice(module_conditions(
                     graph,
@@ -295,11 +295,7 @@ fn credit_groups(graph: &Graph, resolver: &Resolver<'_>) -> Groups {
 /// The module, the conditions, the file and the line of an anchored import
 /// (`source` 0) or path (`source` 1). A `use` in a block can name a local
 /// item, which the graph does not see, so an import must be anchored too.
-fn place(
-    graph: &Graph,
-    source: u8,
-    index: usize,
-) -> Option<(ModuleId, &Vec<String>, &String, u32)> {
+fn place(graph: &Graph, source: u8, index: usize) -> Option<(ModuleId, &[String], &String, u32)> {
     let (module, own, file, line) = if source == 0 {
         let import = &graph.imports[index];
         anchored(&import.path, import.global).then_some(())?;
@@ -510,7 +506,7 @@ fn module_conditions<'m>(
         let conditions = if shared.contains(&module) {
             vec![UNKNOWN_CFG.to_owned()]
         } else if let Some(item) = graph.modules[module].item {
-            let mut list = graph.items[item].cfg.clone();
+            let mut list = graph.items[item].cfg.to_vec();
             list.extend_from_slice(module_conditions(
                 graph,
                 graph.items[item].module,

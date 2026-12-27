@@ -19,6 +19,7 @@ pub mod gaps;
 pub mod includes;
 mod item_attrs;
 pub mod resolve;
+pub mod shared_list;
 pub mod tokens;
 mod use_tree;
 
@@ -36,6 +37,7 @@ use crate::graph::extract::{
     RawRef, RefKind, UNKNOWN_CFG, Vis, doc_refs_of_markdown,
 };
 use crate::graph::gaps::{Gap, GapKind, add_include_gaps};
+use crate::graph::shared_list::SharedList;
 use crate::macro_modules::{DefinedModules, folder_files};
 use crate::modules::{
     FolderLists, ModuleDecl, SkippedFile, TargetRoot, Visit, child_dir, normalize, resolve_module,
@@ -223,7 +225,7 @@ pub struct Item {
     pub under_cfg: bool,
     /// The `cfg` conditions on the item and on each enclosing node of its
     /// file. The conditions of the module declarations are on the `mod` items.
-    pub cfg: Vec<String>,
+    pub cfg: SharedList,
     /// The root facts.
     pub flags: ItemFlags,
 }
@@ -268,7 +270,7 @@ pub struct Import {
     pub line: u32,
     /// The `cfg` conditions on the `use` item and on each enclosing node of
     /// its file.
-    pub cfg: Vec<String>,
+    pub cfg: SharedList,
     /// True for `#[macro_use] extern crate`.
     pub macro_use: bool,
     /// Where the name is in scope.
@@ -299,7 +301,7 @@ pub struct Ref {
     /// The one-based line of the code, or zero when the place is not known.
     pub line: u32,
     /// The `cfg` conditions on each enclosing node of the code in its file.
-    pub cfg: Vec<String>,
+    pub cfg: SharedList,
     /// True for a name in the tokens of an output macro such as `quote!`,
     /// but not for a `#name` variable.
     pub output: bool,
@@ -1168,10 +1170,10 @@ fn declared_files(
         .chain(facts.block_modules.iter().cloned())
         .filter_map(|(decl, mut place)| {
             if decl.cfg_off && !place.cfg.iter().any(|cond| cond == UNKNOWN_CFG) {
-                place.cfg.push(UNKNOWN_CFG.to_owned());
+                place.cfg = place.cfg.extended(&[UNKNOWN_CFG.to_owned()]);
             }
             let site = RawRef {
-                inline: decl.module_path(),
+                inline: decl.module_path().into(),
                 test_only: place.test_only || decl.test_only,
                 under_cfg: place.under_cfg || decl.cfg_off,
                 ..place
@@ -1217,7 +1219,7 @@ fn macro_declarations(defined: &DefinedModules, facts: &FileFacts) -> Vec<(Modul
                 continue;
             }
             let mut place = (*place).clone();
-            place.cfg.push(UNKNOWN_CFG.to_owned());
+            place.cfg = place.cfg.extended(&[UNKNOWN_CFG.to_owned()]);
             found.push((decl.clone(), place));
         }
     }
@@ -1249,7 +1251,7 @@ fn declarations_at(defined: &DefinedModules, place: &RawRef) -> Vec<ModuleDecl> 
     };
     if !place.inline.is_empty() {
         for decl in &mut decls {
-            let mut path = place.inline.clone();
+            let mut path = place.inline.to_vec();
             path.extend(std::mem::take(&mut decl.inline_path));
             decl.inline_path = path;
         }
@@ -1261,19 +1263,15 @@ fn declarations_at(defined: &DefinedModules, place: &RawRef) -> Vec<ModuleDecl> 
 /// The code is part of the module of the call, so the reference gets the
 /// inline modules, the owner and the test state of the call.
 fn at_site(site: &RawRef, raw: RawRef) -> RawRef {
-    let mut inline = site.inline.clone();
-    inline.extend(raw.inline);
-    let mut cfg = site.cfg.clone();
-    cfg.extend(raw.cfg);
     RawRef {
-        inline,
+        inline: site.inline.joined(&raw.inline),
         owner: site.owner,
         kind: raw.kind,
         origin: raw.origin,
         test_only: raw.test_only || site.test_only,
         under_cfg: site.under_cfg,
         line: site.line,
-        cfg,
+        cfg: site.cfg.joined(&raw.cfg),
         output: false,
         invocation: false,
         included: true,
@@ -1375,16 +1373,16 @@ fn nested_files(
         let mut items = facts.items.iter().filter(|item| {
             item.kind == ItemKind::Module
                 && item.name == decl.name
-                && item.inline == decl.inline_path
+                && *item.inline == decl.inline_path
         });
         // Two declarations of one module have different conditions, and the
         // declaration does not show which conditions are its own.
         let cfg = match (items.next(), items.next()) {
             (Some(item), None) => item.cfg.clone(),
-            _ => vec![UNKNOWN_CFG.to_owned()],
+            _ => vec![UNKNOWN_CFG.to_owned()].into(),
         };
         let raw = RawRef {
-            inline: decl.module_path(),
+            inline: decl.module_path().into(),
             test_only: decl.test_only,
             cfg,
             ..site.clone()

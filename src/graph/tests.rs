@@ -53,7 +53,7 @@ fn items_have_kind_visibility_parent_and_position() {
             ("f".to_owned(), ItemKind::Function, Vis::Public, None, 9),
         ]
     );
-    assert_eq!(found.items[9].inline, ["m"]);
+    assert_eq!(*found.items[9].inline, ["m"]);
 }
 
 #[test]

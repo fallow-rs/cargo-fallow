@@ -90,6 +90,8 @@ fn run(files: &[(&str, &str)], flags: &[&str]) -> Run {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .env("MBX_DISABLE", "1")
+        // A fixture must write profiles only in the work folder of this run.
+        .env_remove("LLVM_PROFILE_FILE")
         // An outer nextest run names its own profile, and a fixture has no such profile.
         .env_remove("NEXTEST_PROFILE")
         // The cache of a fixture goes to the target folder. A shared folder of the
@@ -1324,6 +1326,44 @@ fn a_test_that_writes_no_profile_runs_for_each_mutant() {
         "{}",
         run.report
     );
+}
+
+#[test]
+fn a_failed_profile_merge_keeps_the_test_and_removes_its_profiles() {
+    let lib = r#"
+pub fn check(a: u8) -> bool {
+    a == 1
+}
+
+#[test]
+fn broken_profile() {
+    assert!(check(1));
+    if let Some(path) = std::env::var_os("LLVM_PROFILE_FILE") {
+        let bad = std::path::Path::new(&path).with_file_name("bad.profraw");
+        std::fs::write(bad, b"invalid profile").unwrap();
+    }
+}
+
+#[test]
+fn valid_profile() {
+    assert_eq!(1 + 1, 2);
+}
+"#;
+    let run = run(&[("src/lib.rs", lib)], &["--tier", "schema", "--no-retry"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.report["selection"]["tests_mapped"], 1, "{}", run.report);
+    assert_eq!(
+        run.report["selection"]["tests_unmapped"],
+        serde_json::json!(["fixture::fixture$broken_profile"]),
+        "{}",
+        run.report
+    );
+    assert_eq!(run.find("!=")["status"], "killed", "{}", run.report);
+    let logs = fs::read_dir(run.work.path().join("run/logs")).expect("read the logs");
+    for entry in logs {
+        let path = entry.expect("read the log entry").path();
+        assert!(!path.is_dir(), "profile folder remains: {}", path.display());
+    }
 }
 
 #[test]

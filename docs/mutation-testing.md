@@ -28,7 +28,7 @@ cargo fallow mutants --package my-crate --list --format json
 | `--format human\|json\|sarif\|codeclimate\|compact\|markdown\|github-annotations\|github-summary` | The output format. The default is `human`. `--inspect` supports only `human` and `json`. |
 | `--quiet` | Hide the progress lines on stderr. |
 | `--locked`, `--offline`, `--frozen` | Give the flag to each cargo call: the `cargo metadata` call that reads the workspace, and each build, test run and `cargo metadata` call in the copies. A new lock file of a copy gets only `--offline`. With `--offline` or `--frozen`, each such call also sets `CARGO_NET_OFFLINE=true`, so a test that starts cargo does not use the network. |
-| `--jobs <N>` | The number of test processes that run at the same time. |
+| `--jobs <N>` | Set the limit for each group of parallel jobs. The command can run up to `N` tests and `N` profile conversions at once. |
 | `--max-mutants <N>` | Run at most this many mutants. The other mutants keep the status `pending`. |
 | `--timeout <SECONDS>` | The time limit of each mutant run. |
 | `--memory-limit <MIB>` | Kill a test process when its memory footprint is more than this value. The default is 4096. |
@@ -586,8 +586,13 @@ The command builds the coverage map in three steps:
    To install them, run `rustup component add llvm-tools`.
 2. Each test that passes in the baseline runs alone through nextest, with its own
    profile folder.
-3. The command converts the profiles of each test to line ranges immediately, and
-   then deletes the profiles.
+3. Separate workers convert the profiles to line ranges while other tests run.
+   Each worker deletes the profile folder after conversion.
+
+The command uses one conversion worker per core, up to 8. An explicit
+`--jobs N` sets both the test limit and the conversion limit to `N`.
+The queue holds up to two profile folders per conversion worker.
+When the queue is full, test workers wait for space.
 
 When coverage data is missing, the command adds tests to the selection. A test
 runs for each mutant when it wrote no usable data, or when its name is not plain

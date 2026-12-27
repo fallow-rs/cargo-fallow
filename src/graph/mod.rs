@@ -848,14 +848,18 @@ fn add_file(
     graph.files += 1;
     let file_id = FileId::try_from(graph.paths.len()).unwrap_or(FileId::MAX);
     graph.paths.push(file.path.clone());
-    let base = file.module_path.clone();
+    let mut modules = FileModules {
+        by_path,
+        base: file.module_path.clone(),
+        last: None,
+    };
     if file.facts.allow_dead {
-        let module = module_id(graph, by_path, &base);
+        let module = module_id(graph, modules.by_path, &modules.base);
         graph.modules[module].allow_dead = true;
     }
-    let ids = add_items(graph, by_path, context.krate, &file);
-    for path in item_macro_paths(&base, &file.facts) {
-        let module = module_id(graph, by_path, &path);
+    let ids = add_items(graph, &mut modules, context.krate, &file);
+    for path in item_macro_paths(&modules.base, &file.facts) {
+        let module = module_id(graph, modules.by_path, &path);
         graph.macro_modules.insert(module);
     }
     let ParsedFile {
@@ -869,7 +873,7 @@ fn add_file(
     // Another target or the cache of the caller can still hold the facts.
     let mut facts = Arc::unwrap_or_clone(facts);
     for raw in std::mem::take(&mut facts.uses) {
-        let module = inline_module(graph, by_path, &base, &raw.inline);
+        let module = modules.inline(graph, &raw.inline);
         graph
             .imports
             .push(import_of(raw, context.krate, module, &ids, file_id));
@@ -887,7 +891,7 @@ fn add_file(
         if raw.origin == Origin::Doc && !context.doctest {
             continue;
         }
-        let module = inline_module(graph, by_path, &base, &raw.inline);
+        let module = modules.inline(graph, &raw.inline);
         graph.refs.push(Ref {
             krate: context.krate,
             module,
@@ -910,20 +914,20 @@ fn add_file(
 /// order of the file facts.
 fn add_items(
     graph: &mut Graph,
-    by_path: &mut BTreeMap<Vec<String>, ModuleId>,
+    modules: &mut FileModules<'_>,
     krate: CrateId,
     file: &ParsedFile,
 ) -> Vec<ItemId> {
     let mut ids = Vec::with_capacity(file.facts.items.len());
     for raw in &file.facts.items {
-        let module = inline_module(graph, by_path, &file.module_path, &raw.inline);
+        let module = modules.inline(graph, &raw.inline);
         let id = graph.items.len();
         ids.push(id);
         let child_module = (raw.kind == ItemKind::Module).then(|| {
             let mut child = file.module_path.clone();
             child.extend(raw.inline.iter().cloned());
             child.push(raw.name.clone());
-            let child_id = module_id(graph, by_path, &child);
+            let child_id = module_id(graph, modules.by_path, &child);
             // A test build can declare the module a second time, with a mock
             // file. The module is then not test code.
             let mock = raw.test_only
@@ -963,16 +967,32 @@ fn add_items(
     ids
 }
 
-/// The module of an inline module path under the module path of a file.
-fn inline_module(
-    graph: &mut Graph,
-    by_path: &mut BTreeMap<Vec<String>, ModuleId>,
-    base: &[String],
-    inline: &[String],
-) -> ModuleId {
-    let mut path = base.to_vec();
-    path.extend(inline.iter().cloned());
-    module_id(graph, by_path, &path)
+/// The module lookup of one file.
+struct FileModules<'a> {
+    by_path: &'a mut BTreeMap<Vec<String>, ModuleId>,
+    /// The module path of the file.
+    base: Vec<String>,
+    /// The last inline module path and its module. Most items, imports and
+    /// references have the same inline modules as the one before them.
+    last: Option<(SharedList, ModuleId)>,
+}
+
+impl FileModules<'_> {
+    /// The module of an inline module path under the module path of the file.
+    /// The first use of a path makes the module, so the order of the calls
+    /// sets the module ids.
+    fn inline(&mut self, graph: &mut Graph, inline: &SharedList) -> ModuleId {
+        if let Some((last, module)) = &self.last
+            && last == inline
+        {
+            return *module;
+        }
+        let mut path = self.base.clone();
+        path.extend(inline.iter().cloned());
+        let module = module_id(graph, self.by_path, &path);
+        self.last = Some((inline.clone(), module));
+        module
+    }
 }
 
 /// The module paths of the macro calls and the `include!` calls at the level

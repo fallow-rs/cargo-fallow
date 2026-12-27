@@ -319,6 +319,24 @@
       ],
       "description": "One API change."
     },
+    "ApiSkippedPackage": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string",
+          "description": "The package name."
+        },
+        "reason": {
+          "type": "string",
+          "description": "The file that cannot be read or parsed, and why."
+        }
+      },
+      "required": [
+        "package",
+        "reason"
+      ],
+      "description": "A library whose items the run did not compare."
+    },
     "ApiSummary": {
       "type": "object",
       "properties": {
@@ -353,6 +371,13 @@
           "format": "uint",
           "minimum": 0,
           "description": "The `changed` findings."
+        },
+        "skipped_packages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ApiSkippedPackage"
+          },
+          "description": "The libraries whose items the run did not compare. The `crate-added`,\n`crate-removed` and `feature-removed` findings of these libraries stay."
         }
       },
       "required": [
@@ -361,7 +386,8 @@
         "crates",
         "added",
         "removed",
-        "changed"
+        "changed",
+        "skipped_packages"
       ],
       "description": "The summary of an `api` run."
     },

@@ -546,3 +546,135 @@ fn the_flags_and_exclude_crates_select_the_libraries() {
     ]);
     assert_eq!(code, 2);
 }
+
+/// A function whose sum is too deep for the parser.
+fn unparseable() -> String {
+    format!("pub fn deep() -> u32 {{ 1{} }}\n", " + 1".repeat(20_000))
+}
+
+/// The packages of `summary.skipped_packages`.
+fn skipped(report: &Value) -> Vec<&str> {
+    report["summary"]["skipped_packages"]
+        .as_array()
+        .expect("a list of skipped packages")
+        .iter()
+        .filter_map(|entry| entry["package"].as_str())
+        .collect()
+}
+
+/// The command cannot see the items of a file that does not parse, so it does
+/// not compare the library of that file. The other libraries keep their
+/// findings, also a library that uses the skipped one only in its tests.
+#[test]
+fn an_unread_file_at_head_gives_no_removal() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let repo = Repo { dir };
+    let root = repo.root();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"demo\", \"other\"]\nresolver = \"3\"\n",
+    )
+    .expect("write the root manifest");
+    package(root, "demo", "0.1.0", "", "", "pub mod deep;\n");
+    let dev = "[dev-dependencies]\ndemo = { path = \"../demo\" }\n";
+    package(root, "other", "0.1.0", "", dev, "pub fn dropped() {}\n");
+    let deep = root.join("demo/src/deep.rs");
+    fs::write(&deep, "pub fn gone() {}\n").expect("write deep.rs");
+    repo.git(&["init", "-q"]);
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "-m", "base"]);
+    repo.git(&["checkout", "-q", "-b", "feature"]);
+    fs::write(&deep, format!("pub fn gone() {{}}\n{}", unparseable())).expect("write deep.rs");
+    fs::write(root.join("other/src/lib.rs"), "").expect("write lib.rs");
+    repo.git(&["commit", "-q", "-am", "head"]);
+
+    let demo = ["api", "--base", "main", "-p", "demo", "--fail-on-issues"];
+    let (code, report) = repo.json(&demo);
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(changes(&report), [], "{report:#}");
+    assert_eq!(skipped(&report), ["demo"], "{report:#}");
+    let reason = report["summary"]["skipped_packages"][0]["reason"]
+        .as_str()
+        .expect("a reason");
+    assert!(reason.contains("demo/src/deep.rs"), "{reason}");
+    let (_, human) = repo.run(&demo);
+    assert!(human.contains("skipped package demo: "), "{human}");
+    assert!(!human.contains("No API change"), "{human}");
+
+    let (code, report) = repo.json(&["api", "--base", "main", "-p", "other", "--fail-on-issues"]);
+    assert_eq!(code, 1, "{report:#}");
+    assert_eq!(
+        changes(&report),
+        [entry("other", "removed", "other::dropped")],
+        "{report:#}"
+    );
+    assert!(skipped(&report).is_empty(), "{report:#}");
+
+    // Only the base of this branch has the file that does not parse. The
+    // command cannot know that `gone` is not a new item.
+    repo.git(&["checkout", "-q", "-b", "repaired"]);
+    fs::write(&deep, "pub fn gone() {}\n").expect("write deep.rs");
+    repo.git(&["commit", "-q", "-am", "repair"]);
+    let (_, report) = repo.json(&["api", "--base", "feature"]);
+    assert_eq!(changes(&report), [], "{report:#}");
+    assert_eq!(skipped(&report), ["demo"], "{report:#}");
+    let reason = report["summary"]["skipped_packages"][0]["reason"].as_str();
+    assert!(
+        reason.is_some_and(|text| text.starts_with("at the merge base, ")),
+        "{report:#}"
+    );
+}
+
+/// A library re-exports the items of its dependencies, so an unread file of a
+/// dependency skips the library too. The findings of the manifests stay.
+#[test]
+fn an_unread_file_of_a_dependency_keeps_the_manifest_findings() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let repo = Repo { dir };
+    let root = repo.root();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"demo\", \"middle\", \"core\", \"legacy\"]\nresolver = \"3\"\n",
+    )
+    .expect("write the root manifest");
+    let private = "publish = false\n";
+    let write_demo = |features: &str| {
+        let table = format!("[dependencies]\nmiddle = {{ path = \"../middle\" }}\n{features}");
+        package(root, "demo", "0.1.0", "", &table, "pub use middle::*;\n");
+    };
+    write_demo("[features]\nfast = []\n");
+    package(
+        root,
+        "middle",
+        "0.1.0",
+        private,
+        "[dependencies]\ncore-items = { path = \"../core\", package = \"core\" }\n",
+        "pub use core_items::*;\n",
+    );
+    package(root, "core", "0.1.0", private, "", "pub fn gone() {}\n");
+    package(root, "legacy", "0.1.0", "", "", "pub fn old() {}\n");
+    repo.git(&["init", "-q"]);
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "-m", "base"]);
+    repo.git(&["checkout", "-q", "-b", "feature"]);
+    write_demo("");
+    package(root, "legacy", "0.1.0", private, "", "pub fn old() {}\n");
+    fs::write(
+        root.join("core/src/lib.rs"),
+        format!("pub fn gone() {{}}\n{}", unparseable()),
+    )
+    .expect("write lib.rs");
+    repo.git(&["commit", "-q", "-am", "head"]);
+
+    let (code, report) = repo.json(&["api", "--base", "main", "--fail-on-issues"]);
+    assert_eq!(code, 1, "{report:#}");
+    assert_eq!(
+        changes(&report),
+        [
+            entry("demo", "feature-removed", "fast"),
+            entry("legacy", "crate-removed", "legacy"),
+        ],
+        "{report:#}"
+    );
+    assert_eq!(skipped(&report), ["demo"], "{report:#}");
+}

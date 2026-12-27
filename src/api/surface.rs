@@ -23,12 +23,14 @@ use xxhash_rust::xxh3::xxh3_128;
 use crate::api::headers::{self, Fact, Facts};
 use crate::graph::extract::{Binding, ItemKind, Vis, extract};
 use crate::graph::resolve::Resolver;
-use crate::graph::{self, CrateId, CrateKind, Graph, GraphFile, ImportScope, ItemId, ModuleId};
+use crate::graph::{
+    self, CrateId, CrateKind, Extern, Graph, GraphFile, ImportScope, ItemId, ModuleId,
+};
 use crate::macro_modules::folder_files;
 use crate::modules::TargetRoot;
 use crate::parse::Edition;
 use crate::source_set::{MAX_WORKERS, SourceSet, has_generated_marker, is_generated};
-use crate::workspace::{Workspace, parse_edition};
+use crate::workspace::{Member, Workspace, parse_edition};
 
 /// The deepest module chain of a walk. A deeper chain is a cycle of
 /// re-exports.
@@ -68,6 +70,10 @@ pub struct Surface {
     pub crates: BTreeMap<String, CrateApi>,
     /// The version of each package, also an unpublished one.
     pub versions: BTreeMap<String, String>,
+    /// The published libraries whose `entries` can miss items, by package
+    /// name, with the reason: a file of the library or of a library that it
+    /// uses cannot be read or parsed.
+    pub unread: BTreeMap<String, String>,
 }
 
 /// The libraries that `api` reads.
@@ -190,7 +196,14 @@ pub fn surface(workspace: &Workspace, selection: &Selection, cache: &Cache) -> S
         Ok(loaded) => Ok(loaded.file.clone()),
         Err(failure) => Err(failure.clone()),
     });
-    let reachable = reachable_crates(&module_graph, selection);
+    let selected: Vec<CrateId> = module_graph
+        .crates
+        .iter()
+        .enumerate()
+        .filter(|(_, krate)| selection.reads(krate))
+        .map(|(id, _)| id)
+        .collect();
+    let reachable = reachable_crates(&module_graph, &selected, |_| true);
     let resolver = Resolver::new(&module_graph);
     let walker = Walker::new(
         workspace,
@@ -206,10 +219,8 @@ pub fn surface(workspace: &Workspace, selection: &Selection, cache: &Cache) -> S
             .versions
             .insert(member.name.clone(), member.version.clone());
     }
-    for (id, krate) in module_graph.crates.iter().enumerate() {
-        if !selection.reads(krate) {
-            continue;
-        }
+    for id in selected {
+        let krate = &module_graph.crates[id];
         let Some(member) = workspace
             .members
             .iter()
@@ -217,41 +228,62 @@ pub fn surface(workspace: &Workspace, selection: &Selection, cache: &Cache) -> S
         else {
             continue;
         };
-        let root_file = member
-            .targets
-            .iter()
-            .find(|target| {
-                target
-                    .kind
-                    .iter()
-                    .any(|kind| kind == "lib" || kind == "proc-macro")
-            })
-            .map_or_default(|target| target.src_path.clone());
-        let mut api = CrateApi {
-            manifest: member.manifest_path.clone(),
-            root_file,
-            features: member.features.iter().cloned().collect(),
-            entries: BTreeMap::new(),
-        };
+        let mut api = manifest_api(member);
         walker.crate_api(id, &mut api.entries);
+        if let Some(reason) = unread_reason(&module_graph, id) {
+            found.unread.insert(krate.package.clone(), reason);
+        }
         found.crates.insert(krate.package.clone(), api);
     }
     found
 }
 
-/// The library crates that `selection` reads plus every workspace library they
-/// depend on transitively.
-fn reachable_crates(graph: &Graph, selection: &Selection) -> FxHashSet<CrateId> {
-    let mut visited = FxHashSet::default();
-    let mut stack = Vec::new();
-    for (id, krate) in graph.crates.iter().enumerate() {
-        if selection.reads(krate) && visited.insert(id) {
-            stack.push(id);
-        }
+/// The API of a library with the facts of its manifest and no items.
+fn manifest_api(member: &Member) -> CrateApi {
+    let root_file = member
+        .targets
+        .iter()
+        .find(|target| {
+            target
+                .kind
+                .iter()
+                .any(|kind| kind == "lib" || kind == "proc-macro")
+        })
+        .map_or_default(|target| target.src_path.clone());
+    CrateApi {
+        manifest: member.manifest_path.clone(),
+        root_file,
+        features: member.features.iter().cloned().collect(),
+        entries: BTreeMap::new(),
     }
+}
+
+/// The first file that the graph cannot read or parse, with the reason. The
+/// files of `krate` go before the files of the libraries that it uses. A
+/// dev-dependency adds nothing to the public API, so its files do not count.
+fn unread_reason(graph: &Graph, krate: CrateId) -> Option<String> {
+    let mut files = graph.unread_files().peekable();
+    files.peek()?;
+    let reachable = reachable_crates(graph, &[krate], |link| !link.dev);
+    files
+        .filter(|file| reachable.contains(&file.krate))
+        .min_by_key(|file| file.krate != krate)
+        .map(|file| format!("`{}` is not in the graph: {}", file.path, file.reason))
+}
+
+/// The crates of `start` plus every workspace library they depend on
+/// transitively, through the dependencies that `follows` accepts.
+fn reachable_crates(
+    graph: &Graph,
+    start: &[CrateId],
+    follows: impl Fn(&Extern) -> bool,
+) -> FxHashSet<CrateId> {
+    let mut visited: FxHashSet<CrateId> = start.iter().copied().collect();
+    let mut stack = start.to_vec();
     while let Some(id) = stack.pop() {
         for ext in &graph.crates[id].externs {
             if let Some(target) = ext.target
+                && follows(ext)
                 && visited.insert(target)
             {
                 stack.push(target);

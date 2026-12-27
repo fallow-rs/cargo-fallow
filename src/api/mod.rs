@@ -18,6 +18,10 @@
 //!   breaking part of its version did not change: the major version from
 //!   1.0, else the minor version.
 //!
+//! A library with a file that cannot be read or parsed, in the library or in a
+//! library that it uses, gives only the findings of the manifests. The
+//! summary names it in `skipped_packages`.
+//!
 //! The command does not judge a type change behind a re-export, a trait
 //! implementation, an auto trait, the meaning of a bound or
 //! `#[non_exhaustive]`.
@@ -138,6 +142,12 @@ impl Change {
         matches!(self, Self::Added | Self::CrateAdded)
     }
 
+    /// True when the finding comes from the items of the source files, and not
+    /// from a manifest.
+    const fn is_from_source(self) -> bool {
+        matches!(self, Self::Added | Self::Removed | Self::Changed)
+    }
+
     const fn rule(self) -> &'static str {
         if self.is_removal() {
             REMOVAL_RULE
@@ -183,6 +193,16 @@ pub struct Finding {
     pub actions: Vec<Action>,
 }
 
+/// A library whose items the run did not compare.
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[schemars(rename = "ApiSkippedPackage")]
+pub struct SkippedPackage {
+    /// The package name.
+    pub package: String,
+    /// The file that cannot be read or parsed, and why.
+    pub reason: String,
+}
+
 /// The summary of an `api` run.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[schemars(rename = "ApiSummary")]
@@ -199,6 +219,9 @@ pub struct Summary {
     pub removed: usize,
     /// The `changed` findings.
     pub changed: usize,
+    /// The libraries whose items the run did not compare. The `crate-added`,
+    /// `crate-removed` and `feature-removed` findings of these libraries stay.
+    pub skipped_packages: Vec<SkippedPackage>,
 }
 
 /// Runs `api` and gives its report, with the scope for the policy pass.
@@ -239,9 +262,13 @@ pub fn run(args: &ApiArgs) -> Result<(Scope, Checked<Report<Summary, Finding>>),
         .map(|(name, _)| *name)
         .collect();
     let rules = scope.rules();
+    let mut skipped = unread_libraries(&before, &after);
+    skipped.retain(|name, _| kept.contains(name));
     let mut findings = compare(&before, &after);
-    findings
-        .retain(|finding| kept.contains(&finding.krate) && !rules.is_off(&[finding.change.rule()]));
+    findings.retain(|finding| {
+        let judged = !(finding.change.is_from_source() && skipped.contains_key(&finding.krate));
+        judged && kept.contains(&finding.krate) && !rules.is_off(&[finding.change.rule()])
+    });
     let summary = Summary {
         base: args.base.clone(),
         merge_base,
@@ -252,10 +279,26 @@ pub fn run(args: &ApiArgs) -> Result<(Scope, Checked<Report<Summary, Finding>>),
             .iter()
             .filter(|f| f.change == Change::Changed)
             .count(),
+        skipped_packages: skipped
+            .into_iter()
+            .map(|(package, reason)| SkippedPackage { package, reason })
+            .collect(),
     };
     let enforced = scope.enforces(args.fail_on_issues);
     let checked = section(summary, findings, enforced, &scope);
     Ok((scope, checked))
+}
+
+/// The libraries that have an unread file in one of the trees, with the reason.
+/// The reason of HEAD goes before the reason of the merge base.
+fn unread_libraries(before: &Surface, after: &Surface) -> BTreeMap<String, String> {
+    let mut unread: BTreeMap<String, String> = before
+        .unread
+        .iter()
+        .map(|(name, reason)| (name.clone(), format!("at the merge base, {reason}")))
+        .collect();
+    unread.extend(after.unread.clone());
+    unread
 }
 
 /// Stops a run with a flag that judges one tree: `--baseline`,
@@ -288,7 +331,15 @@ fn section(
         .gate_outcomes
         .insert(Gate::ApiRemovals, count_gate(counted, enforced));
     let findings = shared_findings(&report);
-    let facts = Facts::new(report.kind, report.total_issues);
+    let facts = Facts {
+        skipped_packages: report
+            .summary
+            .skipped_packages
+            .iter()
+            .map(|entry| entry.package.clone())
+            .collect(),
+        ..Facts::new(report.kind, report.total_issues)
+    };
     let gates = report.gate_outcomes.clone();
     Checked {
         report,
@@ -582,7 +633,7 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
         summary.removed,
         summary.changed,
     );
-    if report.findings.is_empty() {
+    if report.findings.is_empty() && summary.skipped_packages.is_empty() {
         text.push_str("No API change\n");
     }
     let mut by_crate: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
@@ -608,6 +659,14 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
                 finding.line
             );
         }
+    }
+    for skipped in &summary.skipped_packages {
+        let _ = writeln!(
+            text,
+            "  skipped package {}: {}",
+            printable(&skipped.package),
+            printable(&skipped.reason)
+        );
     }
     text
 }
@@ -652,6 +711,7 @@ mod tests {
         Surface {
             crates: BTreeMap::from([("c".to_owned(), api)]),
             versions: BTreeMap::from([("c".to_owned(), "1.0.0".to_owned())]),
+            ..Surface::default()
         }
     }
 

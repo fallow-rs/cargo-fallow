@@ -76,6 +76,20 @@ A member below a key that is a type alias at HEAD gives no `removed`
 finding. The members of the alias target can still exist, and the command
 does not follow the alias.
 
+## Files that the command cannot read
+
+The command cannot compare a library when it cannot read or parse one of the
+source files. The items of that file then look removed or added. The file can
+be in the library or in a workspace library that it uses, at the merge base or
+at HEAD. A file of a dev-dependency does not count, because it adds nothing to
+the public API.
+
+The command skips the `added`, `removed` and `changed` findings of such a
+library, and the gate does not count them. The `crate-added`, `crate-removed`
+and `feature-removed` findings stay, because they come from the manifests.
+`summary.skipped_packages` names each skipped library and gives the reason. The
+human output has one line for each skipped library.
+
 ## The gate
 
 The `api-removals` gate counts each `removed`, `crate-removed` and
@@ -90,7 +104,8 @@ finding does not count.
 
 Each finding has `crate`, `path`, `item_kind`, `change`, `before`, `after`,
 `file`, `line`, `version_base`, `version_head`, `breaking` and `actions`. The
-summary has `base`, `merge_base`, `crates`, `added`, `removed` and `changed`.
+summary has `base`, `merge_base`, `crates`, `added`, `removed`, `changed` and
+`skipped_packages`.
 
 - `before` and `after` are the headers, or `null`. More than one header, for
   example one for each `cfg` variant, are joined with ` | `.

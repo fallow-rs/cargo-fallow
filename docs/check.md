@@ -17,9 +17,8 @@ You can also run the binary directly: `cargo-fallow check`.
 The command runs these static checks: `parse`, `deps`, `files`, `visibility`
 (fast mode), `boundaries`, `size`, `complexity` and `dupes`. It reads
 `cargo metadata` and builds the module graph one time for all of them. For
-the structure checks, it parses each source file one time. The result of a
-check is the same as the result of its own command, and the check has its own
-gate.
+the structure checks, it parses each source file one time. Each check has
+its own gate.
 
 The checks run in parallel threads. Each phase writes a start line to stderr,
 and a second line with its time when it ends, for example
@@ -59,6 +58,15 @@ use the network. The command [restores `Cargo.lock`](dependencies.md) after
 the check. If you mount `Cargo.lock` as a separate file, use `--locked`.
 For a run without network access, use `--offline`. For a run that does not
 resolve the dependencies, use `--skip deps`.
+
+When `deps` runs, all checks use the package IDs that Cargo selects.
+Without `deps`, the graph uses the same rules as `api`, `visibility`,
+`boundaries`, `tests` and `mutants` use on their own.
+The package name must match. A path must lead to the member folder.
+Without a path, the version requirement must permit the member version.
+A Git dependency without a version can also use a prerelease.
+These rules keep possible local patches. They can also include a member
+when Cargo would select a compatible registry package.
 
 Each check uses the same configuration as its command, in
 `[workspace.metadata.fallow.<check>]`. `check` has no flag that changes a

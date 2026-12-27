@@ -581,7 +581,6 @@ fn member_names(workspace: &Workspace) -> std::collections::BTreeSet<&str> {
 }
 
 fn package_infos(workspace: &Workspace) -> Vec<PackageInfo> {
-    let names = member_names(workspace);
     workspace
         .members
         .iter()
@@ -604,10 +603,7 @@ fn package_infos(workspace: &Workspace) -> Vec<PackageInfo> {
                     .first()
                     .map_or(Edition::CURRENT, |target| parse_edition(&target.edition)),
             };
-            for link in &member.links {
-                if !names.contains(link.package.as_str()) {
-                    continue;
-                }
+            for link in member.links.iter().filter(|link| link.workspace) {
                 if link.kind == LinkKind::Build {
                     info.build_deps.insert(link.package.clone());
                 }

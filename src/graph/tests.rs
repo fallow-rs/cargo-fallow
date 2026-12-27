@@ -1,6 +1,56 @@
 use super::extract::{Binding, ItemKind, Origin, RefKind, Vis, extract};
 use crate::parse::Edition;
 
+#[test]
+fn only_the_local_alias_targets_the_workspace_library() -> std::io::Result<()> {
+    use std::fs;
+
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let manifest = root.join("Cargo.toml");
+    fs::write(
+        &manifest,
+        "[workspace]\nmembers = [\"app\", \"local\"]\nresolver = \"3\"\n\
+         [patch.crates-io]\nshared = { path = \"outside\" }\n",
+    )?;
+    for (folder, package, version, table) in [
+        ("local", "shared", "1.0.0", "[lib]\nname = \"local_lib\"\n"),
+        ("outside", "shared", "1.1.0", ""),
+        (
+            "app",
+            "app",
+            "0.1.0",
+            "[dependencies]\nshared = \"1\"\nmy-lib = { package = \"shared\", path = \"../local\" }\n",
+        ),
+    ] {
+        let path = root.join(folder);
+        fs::create_dir_all(path.join("src"))?;
+        fs::write(path.join("src/lib.rs"), "")?;
+        fs::write(
+            path.join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"{package}\"\nversion = \"{version}\"\nedition = \"2024\"\n{table}"
+            ),
+        )?;
+    }
+
+    let (workspace, _) = crate::workspace::load_resolved(Some(&manifest), &["--offline".into()])
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let graph = super::build(&workspace, &super::Production::default());
+    let edges: Vec<_> = graph.crates[0]
+        .externs
+        .iter()
+        .map(|ext| {
+            (
+                ext.name.as_str(),
+                ext.target.map(|id| graph.crates[id].name.as_str()),
+            )
+        })
+        .collect();
+    assert_eq!(edges, [("my_lib", Some("local_lib")), ("shared", None)]);
+    Ok(())
+}
+
 fn facts(source: &str) -> super::extract::FileFacts {
     let Ok(facts) = extract(source, Edition::Edition2021) else {
         panic!("the source parses");

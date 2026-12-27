@@ -191,7 +191,6 @@ mod tests {
             version: "0.1.0".to_owned(),
             manifest_path: manifest_path.to_owned(),
             targets: Vec::new(),
-            dependencies: Vec::new(),
             links: Vec::new(),
             features: Vec::new(),
             published: false,

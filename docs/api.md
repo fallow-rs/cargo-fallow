@@ -40,6 +40,10 @@ from the merge base. It runs `cargo metadata --no-deps` on that copy.
 It builds a module graph for each version. The command leaves the index,
 refs and work tree unchanged.
 
+The command uses the [same dependency rules as `check --skip deps`](check.md).
+It compares the package name and the path or version requirement.
+A compatible version can refer to a local `[patch]` or a registry package.
+
 The key of an item is each path that another crate can write:
 
 - the path through `pub` modules;

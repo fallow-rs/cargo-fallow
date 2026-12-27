@@ -872,7 +872,10 @@ fn dependents_of(workspace: &Workspace, member: &Member) -> Vec<String> {
     while let Some(name) = frontier.pop() {
         for other in &workspace.members {
             if other.name != member.name
-                && other.dependencies.iter().any(|dep| dep == name)
+                && other
+                    .links
+                    .iter()
+                    .any(|link| link.workspace && link.package == name)
                 && found.insert(&other.name)
             {
                 frontier.push(&other.name);

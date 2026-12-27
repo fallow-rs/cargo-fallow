@@ -738,6 +738,55 @@ fn an_unread_file_of_a_dependency_keeps_the_manifest_findings() {
     assert_eq!(skipped(&report), ["demo"], "{report:#}");
 }
 
+#[test]
+fn an_unread_member_only_skips_its_dependents() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let repo = Repo { dir };
+    let root = repo.root();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"app\", \"direct\", \"patched\", \"itoa\"]\nresolver = \"3\"\n\
+         [patch.crates-io]\nitoa = { path = \"itoa\" }\n",
+    )
+    .expect("write the root manifest");
+    package(
+        root,
+        "itoa",
+        "0.1.0",
+        "publish = false\n",
+        "",
+        "pub fn local() {}\n",
+    );
+    for (name, dependency) in [
+        ("app", "itoa = \"1.0\""),
+        (
+            "direct",
+            "local = { package = \"itoa\", path = \"../itoa\" }",
+        ),
+        (
+            "patched",
+            "local = { package = \"itoa\", version = \"=0.1.0\" }",
+        ),
+    ] {
+        let table = format!("[dependencies]\n{dependency}\n");
+        package(root, name, "0.1.0", "", &table, "pub fn removed() {}\n");
+    }
+    repo.git(&["init", "-q"]);
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-q", "-m", "base"]);
+    fs::write(root.join("itoa/src/lib.rs"), too_deep()).expect("write itoa");
+    fs::write(root.join("app/src/lib.rs"), "").expect("write app");
+
+    let (code, report) = repo.json(&["api", "--base", "HEAD", "--offline"]);
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(skipped(&report), ["direct", "patched"], "{report:#}");
+    assert_eq!(
+        changes(&report),
+        [entry("app", "removed", "app::removed")],
+        "{report:#}"
+    );
+}
+
 /// `api` reads only the selected libraries and the libraries that they depend
 /// on. No selected library can call the exported macro of `macros` here, so the
 /// `mod` declaration in that macro adds no file and no path.

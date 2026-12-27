@@ -630,11 +630,6 @@ struct Edge {
 }
 
 fn edges(workspace: &Workspace) -> Vec<Edge> {
-    let members: BTreeSet<&str> = workspace
-        .members
-        .iter()
-        .map(|member| member.name.as_str())
-        .collect();
     let mut found: Vec<Edge> = workspace
         .members
         .iter()
@@ -642,7 +637,7 @@ fn edges(workspace: &Workspace) -> Vec<Edge> {
             member
                 .links
                 .iter()
-                .filter(|link| members.contains(link.package.as_str()))
+                .filter(|link| link.workspace)
                 .map(|link| Edge {
                     from: member.name.clone(),
                     to: link.package.clone(),

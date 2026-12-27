@@ -33,8 +33,6 @@ const MANUAL_INHERITED: &str = "A member entry that `fix` keeps inherits it.";
 const PACKAGE_IGNORE_TABLE: &str = "package.metadata.fallow.deps";
 /// The table of the cargo-fallow ignore list in the workspace root.
 const WORKSPACE_IGNORE_TABLE: &str = "workspace.metadata.fallow.deps";
-/// The target kinds that give a crate name to other crates.
-const LIB_KINDS: [&str; 6] = ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"];
 
 /// The result of the rules.
 #[derive(Debug, Clone, Default)]
@@ -709,9 +707,14 @@ fn pins_shared_version(
 
 /// The name of a dependency in the code: the rename, the library name of the
 /// resolved package, or the package name with `_` for `-`.
-fn code_name(dependency: &cargo_metadata::Dependency, resolved: &[&Package]) -> String {
+pub(super) fn code_name(dependency: &cargo_metadata::Dependency, resolved: &[&Package]) -> String {
     dependency.rename.as_deref().map_or_else(
-        || lib_name(resolved).unwrap_or_else(|| crate_name(&dependency.name)),
+        || {
+            resolved
+                .iter()
+                .find_map(|package| workspace::lib_name(package))
+                .unwrap_or_else(|| crate_name(&dependency.name))
+        },
         crate_name,
     )
 }
@@ -752,7 +755,7 @@ fn external_macro_crates<'a>(
     let members: BTreeSet<&PackageId> = metadata.workspace_members.iter().collect();
     let mut crates = Vec::new();
     for dependency in &package.dependencies {
-        let Some(resolved) = resolved_packages(metadata, package, &dependency.name) else {
+        let Some(resolved) = workspace::resolved_packages(metadata, package, dependency) else {
             continue;
         };
         if resolved.iter().any(|found| members.contains(&found.id)) {
@@ -847,7 +850,8 @@ fn judge_entries<'a>(
         if compile_tests && entry.section == Section::Dev {
             continue;
         }
-        let Some(resolved) = resolved_packages(metadata, package, &entry.dependency.name) else {
+        let Some(resolved) = workspace::resolved_packages(metadata, package, entry.dependency)
+        else {
             continue;
         };
         let links = resolved.iter().any(|dep| dep.links.is_some());
@@ -1014,44 +1018,6 @@ fn rule_of(
         }
         Section::Workspace => None,
     }
-}
-
-/// The resolved packages of a declared dependency, or `None` when the
-/// resolve does not have it, for example a package with no library.
-pub(super) fn resolved_packages<'a>(
-    metadata: &'a Metadata,
-    package: &Package,
-    name: &str,
-) -> Option<Vec<&'a Package>> {
-    let node = metadata
-        .resolve
-        .as_ref()?
-        .nodes
-        .iter()
-        .find(|node| node.id == package.id)?;
-    let ids: BTreeSet<&PackageId> = node.deps.iter().map(|dep| &dep.pkg).collect();
-    let found: Vec<&Package> = metadata
-        .packages
-        .iter()
-        .filter(|candidate| ids.contains(&candidate.id) && candidate.name.as_str() == name)
-        .collect();
-    (!found.is_empty()).then_some(found)
-}
-
-/// The crate name of the library of a resolved package.
-pub(super) fn lib_name(resolved: &[&Package]) -> Option<String> {
-    resolved.iter().find_map(|package| {
-        package
-            .targets
-            .iter()
-            .find(|target| {
-                target
-                    .kind
-                    .iter()
-                    .any(|kind| LIB_KINDS.contains(&kind.to_string().as_str()))
-            })
-            .map(|target| crate_name(&target.name))
-    })
 }
 
 /// True when a feature of the package sets a feature of the dependency, as

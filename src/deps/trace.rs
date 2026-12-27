@@ -259,15 +259,8 @@ fn declaration_of(
     };
     let platform = dependency.target.as_ref().map(ToString::to_string);
     // The check judges only a dependency that the resolve has.
-    let code_name =
-        analyze::resolved_packages(inputs.metadata, package, &dependency.name).map(|resolved| {
-            match &dependency.rename {
-                Some(rename) => crate_name(rename),
-                None => {
-                    analyze::lib_name(&resolved).unwrap_or_else(|| crate_name(&dependency.name))
-                }
-            }
-        });
+    let code_name = workspace::resolved_packages(inputs.metadata, package, dependency)
+        .map(|resolved| analyze::code_name(dependency, &resolved));
     let mut declaration = Declaration {
         manifest_path: manifest_path.to_owned(),
         line: line_of(entries, section, platform.as_deref(), key),

@@ -100,7 +100,7 @@ impl FeatureRule {
         if !has_eligible {
             return Self::default();
         }
-        let enabled = EnabledFeatures::from_metadata(&packages);
+        let enabled = EnabledFeatures::from_metadata(workspace, &packages);
         let candidates: BTreeMap<String, Vec<String>> = packages
             .iter()
             .map(|package| {
@@ -741,20 +741,6 @@ fn variable_of(feature: &str) -> String {
     feature.to_ascii_uppercase().replace('-', "_")
 }
 
-fn is_library(target: &cargo_metadata::Target) -> bool {
-    target.kind.iter().any(|kind| {
-        matches!(
-            kind,
-            TargetKind::Lib
-                | TargetKind::RLib
-                | TargetKind::DyLib
-                | TargetKind::CDyLib
-                | TargetKind::StaticLib
-                | TargetKind::ProcMacro
-        )
-    })
-}
-
 /// True when `exclude-crates` names the library of the package.
 /// The libraries that the visibility table makes an external API.
 struct Excluded {
@@ -769,7 +755,7 @@ struct Excluded {
 fn is_excluded(package: &Package, excluded: &Excluded) -> bool {
     package.targets.iter().any(|target| {
         let name = crate::graph::crate_name(&target.name);
-        is_library(target)
+        crate::workspace::is_library(target)
             && (excluded.exclude.contains(&name)
                 || excluded.public.iter().any(|pattern| {
                     crate::visibility::name_matches(pattern, &name)
@@ -795,21 +781,30 @@ struct EnabledFeatures<'a> {
 
 impl<'a> EnabledFeatures<'a> {
     /// Builds the index in one pass over workspace members and their dependencies.
-    fn from_metadata(packages: &[&'a Package]) -> Self {
+    fn from_metadata(workspace: &crate::workspace::Workspace, packages: &[&'a Package]) -> Self {
         let mut index = Self {
             own: FxHashMap::default(),
             by_name: FxHashMap::default(),
         };
-        for member in packages {
-            index.add_member(member);
+        for package in packages {
+            if let Some(member) = workspace
+                .members
+                .iter()
+                .find(|member| member.name == package.name.as_str())
+            {
+                index.add_member(package, &member.links);
+            }
         }
         index
     }
 
     /// Indexes features enabled by `member` through dependency entries and feature values.
-    fn add_member(&mut self, member: &'a Package) {
+    fn add_member(&mut self, member: &'a Package, links: &[crate::workspace::Link]) {
         let mut key_to_names: FxHashMap<&'a str, Vec<&'a str>> = FxHashMap::default();
-        for dependency in &member.dependencies {
+        for (dependency, link) in member.dependencies.iter().zip(links) {
+            if !link.workspace {
+                continue;
+            }
             if !dependency.features.is_empty() {
                 self.by_name
                     .entry(dependency.name.as_str())

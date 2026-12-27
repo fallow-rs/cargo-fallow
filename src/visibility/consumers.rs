@@ -9,9 +9,11 @@
 
 use std::path::{Path, PathBuf};
 
+use cargo_metadata::Package;
+
 use crate::error::{CliError, ErrorCode};
 use crate::visibility::config::VisibilityOptions;
-use crate::workspace::{self, Member, Workspace};
+use crate::workspace::{self, Workspace};
 
 /// The consumer manifest without a `consumers` key.
 const FUZZ: &str = "fuzz/Cargo.toml";
@@ -36,19 +38,23 @@ pub fn extend(
         || (vec![FUZZ.to_owned()], false),
         |names| (names.clone(), true),
     );
-    let mut extended = workspace.clone();
+    let mut packages = Vec::new();
     let mut manifests = Vec::new();
     for name in names {
         let manifest = workspace.root.join(&name).into_std_path_buf();
         let Some(members) = load(workspace, &name, &manifest, explicit, options)? else {
             continue;
         };
-        add(&mut extended, members, &name);
+        add(workspace, &mut packages, members, &name);
         manifests.push(manifest);
     }
     if manifests.is_empty() {
         return Ok(None);
     }
+    let mut extended = workspace.clone();
+    extended
+        .members
+        .extend(workspace::consumer_members(workspace, &packages));
     extended.members.sort_by(|a, b| {
         a.name
             .cmp(&b.name)
@@ -69,7 +75,7 @@ fn load(
     manifest: &Path,
     explicit: bool,
     options: &VisibilityOptions,
-) -> Result<Option<Vec<Member>>, CliError> {
+) -> Result<Option<Vec<Package>>, CliError> {
     let member = workspace
         .members
         .iter()
@@ -79,7 +85,7 @@ fn load(
         return Ok(None);
     }
     let members = if manifest.is_file() {
-        workspace::consumer_members(&workspace.root, manifest, &options.cargo_flags)
+        workspace::consumer_packages(manifest, &options.cargo_flags)
     } else {
         Err(CliError::new(
             ErrorCode::InvalidConfig,
@@ -101,12 +107,13 @@ fn load(
 
 /// Adds the consumer members. A package with the name of a package that the
 /// workspace already has gets a warning and stays out.
-fn add(extended: &mut Workspace, members: Vec<Member>, name: &str) {
+fn add(workspace: &Workspace, packages: &mut Vec<Package>, members: Vec<Package>, name: &str) {
     for member in members {
-        if extended
+        if workspace
             .members
             .iter()
-            .any(|known| known.name == member.name)
+            .any(|known| known.name == member.name.as_str())
+            || packages.iter().any(|known| known.name == member.name)
         {
             crate::console::warn(&format!(
                 "the consumer package `{}` of `{name}` has the name of another package, so its \
@@ -115,7 +122,7 @@ fn add(extended: &mut Workspace, members: Vec<Member>, name: &str) {
             ));
             continue;
         }
-        extended.members.push(member);
+        packages.push(member);
     }
 }
 

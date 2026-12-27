@@ -159,7 +159,7 @@ pub fn library_closure<'w>(trees: [&'w Workspace; 2], selection: &Selection) -> 
             let links = versions.iter().flat_map(|member| &member.links);
             stack.extend(
                 links
-                    .filter(|link| link.kind != LinkKind::Build)
+                    .filter(|link| link.workspace && link.kind != LinkKind::Build)
                     .map(|link| link.package.as_str()),
             );
         }

@@ -61,6 +61,10 @@ prevent network access, use `--offline` or `--frozen`. Each command that
 analyzes the workspace accepts the three flags, but only `deps`, `check`, `fix`
 and `init` resolve the dependencies.
 
+The graph uses the package ID that Cargo selects for each dependency.
+A registry package and a workspace member can have the same name and version.
+In that case, only the dependency on the workspace member links to its library.
+
 If Cargo creates a lock file, the command removes it. If Cargo changes
 `Cargo.lock`, the command restores the original bytes. For a regular file,
 the command first tries a rename. Only a permission error makes the command

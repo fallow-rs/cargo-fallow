@@ -6,7 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use cargo_metadata::camino::{Utf8Path, Utf8PathBuf};
-use cargo_metadata::{DependencyKind, MetadataCommand, Package, Target as CargoTarget};
+use cargo_metadata::semver::Version;
+use cargo_metadata::{
+    Dependency, DependencyKind, Metadata, MetadataCommand, Package, Target as CargoTarget,
+    TargetKind,
+};
 use clap::Args;
 use serde::Serialize;
 use serde_json::Value;
@@ -69,11 +73,8 @@ pub struct Member {
     pub manifest_path: String,
     /// The targets, sorted by kind and then by name.
     pub targets: Vec<Target>,
-    /// The names of the direct dependencies. They are not part of the report.
-    #[serde(skip)]
-    pub dependencies: Vec<String>,
-    /// The direct dependencies with their kind and name in code. They are not
-    /// part of the report.
+    /// The direct dependencies in Cargo's declaration order, one link per entry.
+    /// They are not part of the report.
     #[serde(skip)]
     pub links: Vec<Link>,
     /// The names of the features of the package. They are not part of the report.
@@ -106,6 +107,8 @@ pub enum LinkKind {
 pub struct Link {
     /// The package name of the dependency.
     pub package: String,
+    /// True when this declaration points to a workspace member.
+    pub workspace: bool,
     /// The `package = "..."` rename: the key in `Cargo.toml`, when it differs
     /// from the package name.
     pub rename: Option<String>,
@@ -281,11 +284,7 @@ pub fn loaded_root() -> Option<&'static Path> {
 fn model(metadata: &cargo_metadata::Metadata) -> Workspace {
     let root = metadata.workspace_root.clone();
     LOADED_ROOT.get_or_init(|| root.clone().into_std_path_buf());
-    let mut members: Vec<Member> = metadata
-        .workspace_packages()
-        .into_iter()
-        .map(|package| member(&root, package))
-        .collect();
+    let mut members = members(&metadata.workspace_packages(), Origin::Workspace(metadata));
     members.sort_by(|a, b| {
         a.name
             .cmp(&b.name)
@@ -346,7 +345,155 @@ fn first_cargo_error(stderr: &str) -> Option<String> {
     ))
 }
 
-fn member(root: &Utf8Path, package: &Package) -> Member {
+/// A consumer can depend on the main workspace or on another consumer.
+#[derive(Clone, Copy)]
+enum Origin<'a> {
+    Workspace(&'a Metadata),
+    Consumers(&'a Workspace),
+}
+
+fn members(packages: &[&Package], origin: Origin<'_>) -> Vec<Member> {
+    let root = match origin {
+        Origin::Workspace(metadata) => &metadata.workspace_root,
+        Origin::Consumers(workspace) => &workspace.root,
+    };
+    packages
+        .iter()
+        .map(|package| {
+            let links = package
+                .dependencies
+                .iter()
+                .map(|dependency| {
+                    let local = targets_member(origin, packages, package, dependency);
+                    link_of(dependency, local)
+                })
+                .collect();
+            member(root, package, links, matches!(origin, Origin::Consumers(_)))
+        })
+        .collect()
+}
+
+/// Cargo can select a registry package even when the member has the same version.
+/// Without a resolve, a compatible requirement can refer to a local `[patch]`.
+fn targets_member(
+    origin: Origin<'_>,
+    packages: &[&Package],
+    package: &Package,
+    dependency: &Dependency,
+) -> bool {
+    let Some(other) = packages
+        .iter()
+        .find(|other| other.name.as_str() == dependency.name)
+    else {
+        return matches!(origin, Origin::Consumers(workspace) if targets_parent(workspace, dependency));
+    };
+    if let Origin::Workspace(metadata) = origin
+        && let Some(resolved) = resolved_packages(metadata, package, dependency)
+    {
+        return resolved.iter().any(|target| target.id == other.id);
+    }
+    match &dependency.path {
+        Some(path) => matches_folder(path, &other.manifest_path),
+        None => matches_version(dependency, &other.version),
+    }
+}
+
+/// A consumer can depend on a member outside its own workspace.
+fn targets_parent(workspace: &Workspace, dependency: &Dependency) -> bool {
+    workspace.members.iter().any(|other| {
+        other.name == dependency.name
+            && match &dependency.path {
+                Some(path) => matches_folder(path, &workspace.root.join(&other.manifest_path)),
+                None => Version::parse(&other.version)
+                    .is_ok_and(|version| matches_version(dependency, &version)),
+            }
+    })
+}
+
+/// A consumer can use a symlink to the member folder.
+fn matches_folder(path: &Utf8Path, manifest: &Utf8Path) -> bool {
+    let Some(folder) = manifest.parent() else {
+        return false;
+    };
+    path == folder
+        || matches!((path.canonicalize(), folder.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Cargo reports `*` for a Git dependency without a version. Unlike a registry
+/// wildcard, that declaration can select a prerelease through `[patch]`.
+fn matches_version(dependency: &Dependency, version: &Version) -> bool {
+    dependency.req.matches(version)
+        || (dependency.req.comparators.is_empty()
+            && dependency
+                .source
+                .as_ref()
+                .is_some_and(|source| source.repr.starts_with("git+")))
+}
+
+/// The crate name of a target name.
+pub fn crate_name(target: &str) -> String {
+    target.replace('-', "_")
+}
+
+/// True for a target that gives a crate name to other crates.
+pub fn is_library(target: &cargo_metadata::Target) -> bool {
+    target.kind.iter().any(|kind| {
+        matches!(
+            kind,
+            TargetKind::Lib
+                | TargetKind::RLib
+                | TargetKind::DyLib
+                | TargetKind::CDyLib
+                | TargetKind::StaticLib
+                | TargetKind::ProcMacro
+        )
+    })
+}
+
+/// The library name in Rust code, before a dependency rename.
+pub fn lib_name(package: &Package) -> Option<String> {
+    package
+        .targets
+        .iter()
+        .find(|target| is_library(target))
+        .map(|target| crate_name(&target.name))
+}
+
+/// Cargo groups the edges by library name or alias, then by kind and platform.
+/// A package can use different versions of the same dependency under different names.
+pub fn resolved_packages<'a>(
+    metadata: &'a Metadata,
+    package: &Package,
+    dependency: &Dependency,
+) -> Option<Vec<&'a Package>> {
+    let node = metadata
+        .resolve
+        .as_ref()?
+        .nodes
+        .iter()
+        .find(|node| node.id == package.id)?;
+    let found: Vec<_> = metadata
+        .packages
+        .iter()
+        .filter(|target| target.name.as_str() == dependency.name)
+        .filter(|target| {
+            let name = dependency
+                .rename
+                .as_deref()
+                .map_or_else(|| lib_name(target), |rename| Some(crate_name(rename)));
+            node.deps.iter().any(|edge| {
+                edge.pkg == target.id
+                    && Some(&edge.name) == name.as_ref()
+                    && edge.dep_kinds.iter().any(|kind| {
+                        kind.kind == dependency.kind && kind.target == dependency.target
+                    })
+            })
+        })
+        .collect();
+    (!found.is_empty()).then_some(found)
+}
+
+fn member(root: &Utf8Path, package: &Package, links: Vec<Link>, consumer: bool) -> Member {
     let mut targets: Vec<Target> = package
         .targets
         .iter()
@@ -358,35 +505,25 @@ fn member(root: &Utf8Path, package: &Package) -> Member {
         version: package.version.to_string(),
         manifest_path: relative_path(root, &package.manifest_path),
         targets,
-        dependencies: package
-            .dependencies
-            .iter()
-            .map(|dependency| dependency.name.clone())
-            .collect(),
-        links: package.dependencies.iter().map(link_of).collect(),
+        links,
         features: package.features.keys().cloned().collect(),
         published: is_published(package),
-        consumer: false,
+        consumer,
     }
 }
 
-/// The members of a consumer workspace, with paths relative to `root`. A
-/// consumer workspace is a separate workspace, for example `fuzz/`, whose
-/// code uses the items of the workspace at `root`.
-pub fn consumer_members(
-    root: &Utf8Path,
+/// Cargo only lists the workspace packages with `--no-deps`.
+pub fn consumer_packages(
     manifest: &Path,
     cargo_flags: &[String],
-) -> Result<Vec<Member>, CliError> {
-    let metadata = metadata(Some(manifest), false, cargo_flags)?;
-    Ok(metadata
-        .workspace_packages()
-        .into_iter()
-        .map(|package| Member {
-            consumer: true,
-            ..member(root, package)
-        })
-        .collect())
+) -> Result<Vec<Package>, CliError> {
+    Ok(metadata(Some(manifest), false, cargo_flags)?.packages)
+}
+
+/// Resolve the links after all consumer packages have joined the graph.
+pub fn consumer_members(workspace: &Workspace, packages: &[Package]) -> Vec<Member> {
+    let packages: Vec<_> = packages.iter().collect();
+    members(&packages, Origin::Consumers(workspace))
 }
 
 /// True for a package that a registry can publish: `publish` is not `false`
@@ -398,9 +535,10 @@ pub fn is_published(package: &Package) -> bool {
         .is_none_or(|registries| !registries.is_empty())
 }
 
-fn link_of(dependency: &cargo_metadata::Dependency) -> Link {
+fn link_of(dependency: &Dependency, workspace: bool) -> Link {
     Link {
         package: dependency.name.clone(),
+        workspace,
         rename: dependency.rename.clone(),
         kind: match dependency.kind {
             DependencyKind::Development => LinkKind::Dev,
@@ -732,6 +870,41 @@ mod tests {
 
     fn io_error(err: CliError) -> io::Error {
         io::Error::other(err.message)
+    }
+
+    #[test]
+    fn a_git_patch_without_a_version_can_select_a_prerelease() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let manifest = dir.path().join("Cargo.toml");
+        fs::write(
+            &manifest,
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             [workspace]\nmembers = [\"shared\"]\n\
+             [dependencies]\nshared = \"*\"\n\
+             preview = { package = \"shared\", git = \"https://example.com/shared\" }\n\
+             [patch.\"https://example.com/shared\"]\nshared = { path = \"shared\" }\n",
+        )?;
+        fs::create_dir_all(dir.path().join("shared/src"))?;
+        fs::create_dir(dir.path().join("src"))?;
+        fs::write(dir.path().join("src/lib.rs"), "")?;
+        fs::write(dir.path().join("shared/src/lib.rs"), "")?;
+        fs::write(
+            dir.path().join("shared/Cargo.toml"),
+            "[package]\nname = \"shared\"\nversion = \"0.2.0-dev\"\nedition = \"2024\"\n",
+        )?;
+        let workspace = load(Some(&manifest), &["--offline".into()]).map_err(io_error)?;
+        let links = &workspace.members[0].links;
+        assert!(
+            links
+                .iter()
+                .any(|link| link.rename.is_some() && link.workspace)
+        );
+        assert!(
+            links
+                .iter()
+                .any(|link| link.rename.is_none() && !link.workspace)
+        );
+        Ok(())
     }
 
     fn changed_lock(path: &Path) -> io::Result<LockGuard> {

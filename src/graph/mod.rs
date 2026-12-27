@@ -47,6 +47,7 @@ use crate::modules::{
 };
 use crate::parse::Edition;
 use crate::source_set::Failure;
+pub use crate::workspace::crate_name;
 use crate::workspace::parse_edition;
 use crate::workspace::{Link, LinkKind, Member, Target, Workspace};
 
@@ -669,16 +670,12 @@ fn declare_folders(
 fn normal_link(member: &Member, link: &Link) -> bool {
     member.links.iter().any(|other| {
         other.kind == LinkKind::Normal
+            && other.workspace == link.workspace
             && other.package == link.package
             && other.rename == link.rename
             && other.platform == link.platform
             && other.optional == link.optional
     })
-}
-
-/// The crate name of a target name.
-pub fn crate_name(target: &str) -> String {
-    target.replace('-', "_")
 }
 
 fn externs_of(
@@ -715,7 +712,10 @@ fn externs_of(
         _ => link_kind != LinkKind::Build,
     };
     for link in member.links.iter().filter(|link| wanted(link.kind)) {
-        let target = libs.get(link.package.as_str()).copied();
+        let target = libs
+            .get(link.package.as_str())
+            .copied()
+            .filter(|_| link.workspace);
         let lib_name = target
             .and_then(|_| {
                 workspace

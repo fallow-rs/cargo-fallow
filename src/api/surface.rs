@@ -23,14 +23,12 @@ use xxhash_rust::xxh3::xxh3_128;
 use crate::api::headers::{self, Fact, Facts};
 use crate::graph::extract::{Binding, ItemKind, Vis, extract};
 use crate::graph::resolve::Resolver;
-use crate::graph::{
-    self, CrateId, CrateKind, Extern, Graph, GraphFile, ImportScope, ItemId, ModuleId,
-};
+use crate::graph::{self, CrateId, CrateKind, Graph, GraphFile, ImportScope, ItemId, ModuleId};
 use crate::macro_modules::folder_files;
 use crate::modules::TargetRoot;
 use crate::parse::Edition;
 use crate::source_set::{MAX_WORKERS, SourceSet, has_generated_marker, is_generated};
-use crate::workspace::{Member, Workspace, parse_edition};
+use crate::workspace::{LinkKind, Member, Target, Workspace, parse_edition};
 
 /// The deepest module chain of a walk. A deeper chain is a cycle of
 /// re-exports.
@@ -115,13 +113,55 @@ impl Selection {
         }
     }
 
-    /// True when `api` reads the library: a library that `visibility` treats
-    /// as an external API. Without `public-crates`, these are the libraries
-    /// that a registry can publish and the excluded libraries.
-    fn reads(&self, krate: &graph::Crate) -> bool {
-        krate.kind.is_library()
-            && crate::visibility::is_api(krate, &self.exclude, self.public.as_deref())
+    /// True when `api` reads the library of the member: a library that
+    /// `visibility` treats as an external API. Without `public-crates`, these
+    /// are the libraries that a registry can publish and the excluded libraries.
+    fn reads(&self, member: &Member) -> bool {
+        library(member).is_some_and(|target| {
+            crate::visibility::is_api_library(
+                &graph::crate_name(&target.name),
+                &member.name,
+                member.published,
+                &self.exclude,
+                self.public.as_deref(),
+            )
+        })
     }
+}
+
+/// The library or proc-macro target of a member.
+fn library(member: &Member) -> Option<&Target> {
+    member
+        .targets
+        .iter()
+        .find(|target| CrateKind::of(target).is_library())
+}
+
+/// The names of the packages in `selected` and of each member that their
+/// libraries depend on, also through other members. A build-dependency does
+/// not count, because no path of a library can name it.
+fn library_closure<'w>(
+    workspace: &'w Workspace,
+    selected: &FxHashSet<&'w str>,
+) -> FxHashSet<&'w str> {
+    let members: FxHashMap<&str, &Member> = workspace
+        .members
+        .iter()
+        .map(|member| (member.name.as_str(), member))
+        .collect();
+    let mut closure = selected.clone();
+    let mut stack: Vec<&str> = selected.iter().copied().collect();
+    while let Some(member) = stack.pop().and_then(|name| members.get(name)) {
+        for link in &member.links {
+            if link.kind != LinkKind::Build
+                && let Some(found) = members.get(link.package.as_str())
+                && closure.insert(&found.name)
+            {
+                stack.push(&found.name);
+            }
+        }
+    }
+    closure
 }
 
 /// A content-addressed key for one parsed file: edition, byte length and
@@ -148,6 +188,13 @@ struct LoadedFile {
 /// Reads the API of each published library of `workspace`.
 pub fn surface(workspace: &Workspace, selection: &Selection, cache: &Cache) -> Surface {
     let root = workspace.root.as_std_path();
+    let selected: FxHashSet<&str> = workspace
+        .members
+        .iter()
+        .filter(|member| selection.reads(member))
+        .map(|member| member.name.as_str())
+        .collect();
+    let closure = library_closure(workspace, &selected);
     let graph_cache = Arc::clone(&cache.graph_files);
     let source_set: SourceSet<LoadedFile> = SourceSet::new(
         root,
@@ -177,6 +224,7 @@ pub fn surface(workspace: &Workspace, selection: &Selection, cache: &Cache) -> S
     let library_roots: Vec<TargetRoot> = workspace
         .members
         .iter()
+        .filter(|member| closure.contains(member.name.as_str()))
         .flat_map(|member| member.targets.iter())
         .filter(|target| CrateKind::of(target).is_library())
         .map(|target| TargetRoot {
@@ -192,38 +240,26 @@ pub fn surface(workspace: &Workspace, selection: &Selection, cache: &Cache) -> S
         }
         modules
     });
-    let module_graph = graph::build_libraries_from(workspace, &|path, edition| match source_set
-        .get(path, edition)
-        .as_ref()
-    {
-        Ok(loaded) => Ok(loaded.file.clone()),
-        Err(failure) => Err(failure.clone()),
-    });
-    let selected: Vec<CrateId> = module_graph
-        .crates
-        .iter()
-        .enumerate()
-        .filter(|(_, krate)| selection.reads(krate))
-        .map(|(id, _)| id)
-        .collect();
-    let reachable = reachable_crates(&module_graph, &selected, |_| true);
-    let resolver = Resolver::new(&module_graph);
-    let walker = Walker::new(
+    let module_graph = graph::build_libraries_from(
         workspace,
-        &module_graph,
-        &resolver,
-        &reachable,
-        &source_set,
-        cache,
+        &|member| closure.contains(member.name.as_str()),
+        &|path, edition| match source_set.get(path, edition).as_ref() {
+            Ok(loaded) => Ok(loaded.file.clone()),
+            Err(failure) => Err(failure.clone()),
+        },
     );
+    let resolver = Resolver::new(&module_graph);
+    let walker = Walker::new(workspace, &module_graph, &resolver, &source_set, cache);
     let mut found = Surface::default();
     for member in &workspace.members {
         found
             .versions
             .insert(member.name.clone(), member.version.clone());
     }
-    for id in selected {
-        let krate = &module_graph.crates[id];
+    for (id, krate) in module_graph.crates.iter().enumerate() {
+        if !selected.contains(krate.package.as_str()) {
+            continue;
+        }
         let Some(member) = workspace
             .members
             .iter()
@@ -267,26 +303,22 @@ fn manifest_api(member: &Member) -> CrateApi {
 fn unread_reason(graph: &Graph, krate: CrateId) -> Option<String> {
     let mut files = graph.unread_files().peekable();
     files.peek()?;
-    let reachable = reachable_crates(graph, &[krate], |link| !link.dev);
+    let reachable = normal_closure(graph, krate);
     files
         .filter(|file| reachable.contains(&file.krate))
         .min_by_key(|file| file.krate != krate)
         .map(|file| format!("`{}` is not in the graph: {}", file.path, file.reason))
 }
 
-/// The crates of `start` plus every workspace library they depend on
-/// transitively, through the dependencies that `follows` accepts.
-fn reachable_crates(
-    graph: &Graph,
-    start: &[CrateId],
-    follows: impl Fn(&Extern) -> bool,
-) -> FxHashSet<CrateId> {
-    let mut visited: FxHashSet<CrateId> = start.iter().copied().collect();
-    let mut stack = start.to_vec();
+/// The crate `start` and each workspace library that it depends on, also
+/// through other libraries. A dev-dependency does not count.
+fn normal_closure(graph: &Graph, start: CrateId) -> FxHashSet<CrateId> {
+    let mut visited = FxHashSet::from_iter([start]);
+    let mut stack = vec![start];
     while let Some(id) = stack.pop() {
         for ext in &graph.crates[id].externs {
             if let Some(target) = ext.target
-                && follows(ext)
+                && !ext.dev
                 && visited.insert(target)
             {
                 stack.push(target);
@@ -318,7 +350,6 @@ impl<'g> Walker<'g> {
         workspace: &Workspace,
         graph: &'g Graph,
         resolver: &'g Resolver<'g>,
-        reachable: &FxHashSet<CrateId>,
         source_set: &SourceSet<LoadedFile>,
         cache: &Cache,
     ) -> Self {
@@ -353,7 +384,7 @@ impl<'g> Walker<'g> {
             children,
             impls,
             macro_exports,
-            facts: read_facts(workspace, graph, reachable, source_set, cache),
+            facts: read_facts(workspace, graph, source_set, cache),
         }
     }
 
@@ -517,18 +548,17 @@ struct Walk<'a> {
     stack: Vec<ModuleId>,
 }
 
-/// Parses each file with a public item in a reachable library crate, reusing
+/// Parses each file with a public item, reusing
 /// cached header facts for unchanged files across base and head.
 fn read_facts(
     workspace: &Workspace,
     graph: &Graph,
-    reachable: &FxHashSet<CrateId>,
     source_set: &SourceSet<LoadedFile>,
     cache: &Cache,
 ) -> FxHashMap<String, Arc<Facts>> {
     let mut files: BTreeMap<&str, Edition> = BTreeMap::new();
     for item in &graph.items {
-        if item.vis == Vis::Public && reachable.contains(&item.krate) {
+        if item.vis == Vis::Public {
             files
                 .entry(graph.item_file(item))
                 .or_insert(graph.crates[item.krate].edition);

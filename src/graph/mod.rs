@@ -430,13 +430,19 @@ pub fn build_from(
     files: &Files<'_>,
     parsed: &dyn Fn(),
 ) -> Graph {
-    build_inner(workspace, production, files, parsed, false)
+    build_inner(workspace, production, files, parsed, None)
 }
 
-/// Builds the graph of only the library and proc-macro targets of a workspace
-/// using `files` to load each source file.
-pub fn build_libraries_from(workspace: &Workspace, files: &Files<'_>) -> Graph {
-    build_inner(workspace, &Production::default(), files, &|| {}, true)
+/// Builds the graph of only the library and proc-macro targets of the members
+/// that `keep` accepts, using `files` to load each source file. `keep` must
+/// accept each member that a library of an accepted member depends on: a
+/// dependency that is not in the graph resolves as an external crate.
+pub fn build_libraries_from(
+    workspace: &Workspace,
+    keep: &dyn Fn(&Member) -> bool,
+    files: &Files<'_>,
+) -> Graph {
+    build_inner(workspace, &Production::default(), files, &|| {}, Some(keep))
 }
 
 fn build_inner(
@@ -444,7 +450,7 @@ fn build_inner(
     production: &Production,
     files: &Files<'_>,
     on_parsed: &dyn Fn(),
-    libraries_only: bool,
+    libraries_of: Option<&dyn Fn(&Member) -> bool>,
 ) -> Graph {
     crate::work::count(crate::work::Work::GraphBuilds);
     let root = workspace.root.as_std_path();
@@ -452,7 +458,9 @@ fn build_inner(
         .members
         .iter()
         .flat_map(|member| member.targets.iter().map(move |target| (member, target)))
-        .filter(|(_, target)| !libraries_only || CrateKind::of(target).is_library())
+        .filter(|(member, target)| {
+            libraries_of.is_none_or(|keep| CrateKind::of(target).is_library() && keep(member))
+        })
         .collect();
     let mut parsed = parse_all(root, &targets, files);
     let defined = collect_defined(&parsed);

@@ -159,20 +159,35 @@ impl Analysis {
 }
 
 /// True when the exported items of the crate are an external API: an
-/// excluded crate, a library that `public` names, or without `public` a
-/// library that a registry can publish.
+/// excluded crate, or a library that [`is_api_library`] accepts.
 pub fn is_api(krate: &crate::graph::Crate, exclude: &[String], public: Option<&[String]>) -> bool {
-    if exclude.contains(&krate.name) {
-        return true;
-    }
-    if !krate.kind.is_library() {
-        return false;
-    }
-    public.map_or(krate.published, |names| {
-        names
-            .iter()
-            .any(|name| name_matches(name, &krate.name) || name_matches(name, &krate.package))
-    })
+    exclude.contains(&krate.name)
+        || (krate.kind.is_library()
+            && is_api_library(
+                &krate.name,
+                &krate.package,
+                krate.published,
+                exclude,
+                public,
+            ))
+}
+
+/// True when the exported items of a library are an external API: an
+/// excluded library, a library that `public` names, or without `public` a
+/// library that a registry can publish.
+pub fn is_api_library(
+    name: &str,
+    package: &str,
+    published: bool,
+    exclude: &[String],
+    public: Option<&[String]>,
+) -> bool {
+    exclude.iter().any(|excluded| excluded == name)
+        || public.map_or(published, |patterns| {
+            patterns
+                .iter()
+                .any(|pattern| name_matches(pattern, name) || name_matches(pattern, package))
+        })
 }
 
 /// True when `name` matches `pattern`. A `*` in the pattern matches any text.

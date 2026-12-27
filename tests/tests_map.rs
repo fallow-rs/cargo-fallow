@@ -46,15 +46,7 @@ fn git(root: &Path, args: &[&str]) {
     assert!(output.status.success(), "{output:?}");
 }
 
-/// The map build must not replace a flag source or the compiler wrapper of the
-/// user. The fixture builds only with the flag of its Cargo config file.
-#[test]
-fn the_map_build_keeps_the_flags_and_the_wrapper_of_the_user() {
-    let dir = tempfile::tempdir().expect("create a temporary directory");
-    let root = dir.path();
-    write(root, "Cargo.toml", MANIFEST);
-    write(root, "src/lib.rs", LIB);
-    write(root, ".cargo/config.toml", CONFIG);
+fn build_map(root: &Path, expected_tests: usize, unmapped: usize) -> (Value, String) {
     write(root, ".gitignore", "target/\nmap.json\n");
     git(root, &["init", "-q"]);
     git(root, &["add", "."]);
@@ -64,7 +56,7 @@ fn the_map_build_keeps_the_flags_and_the_wrapper_of_the_user() {
     let calls = tools.path().join("calls");
     let wrapper = tools.path().join("wrap.sh");
     let script = format!(
-        "#!/bin/sh\necho call >> '{}'\nexec \"$@\"\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec \"$@\"\n",
         calls.display()
     );
     fs::write(&wrapper, script).expect("write the wrapper");
@@ -95,10 +87,23 @@ fn the_map_build_keeps_the_flags_and_the_wrapper_of_the_user() {
         "stdout: {stdout}\nstderr: {stderr}"
     );
     let report: Value = serde_json::from_str(&stdout).expect("a JSON report");
-    assert_eq!(report["tests"], 1, "{report}");
-    assert_eq!(report["unmapped"], 0, "{report}");
+    assert_eq!(report["tests"], expected_tests, "{report}");
+    assert_eq!(report["unmapped"], unmapped, "{report}");
     let text = fs::read_to_string(root.join("map.json")).expect("read the map");
     let map: Value = serde_json::from_str(&text).expect("a map");
+    let calls = fs::read_to_string(calls).expect("the wrapper of the user ran");
+    (map, calls)
+}
+
+/// The fixture builds only with the flag of its Cargo config file.
+#[test]
+fn the_map_build_keeps_the_flags_and_the_wrapper_of_the_user() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let root = dir.path();
+    write(root, "Cargo.toml", MANIFEST);
+    write(root, "src/lib.rs", LIB);
+    write(root, ".cargo/config.toml", CONFIG);
+    let (map, calls) = build_map(root, 1, 0);
     assert_eq!(map["feature_flags"], json!(["--no-default-features"]));
     // Line 3 is the body of `answer`. The only test runs it.
     let file = &map["files"]["src/lib.rs"];
@@ -113,8 +118,93 @@ fn the_map_build_keeps_the_flags_and_the_wrapper_of_the_user() {
         .and_then(|functions| functions.iter().position(holds_line_3))
         .expect("a function that holds line 3");
     assert_eq!(file["tests"][index], json!([0]), "{map}");
-    assert!(
-        calls.is_file(),
-        "the wrapper of the user did not start the compiler"
+    assert!(calls.contains("--crate-name fixture "));
+}
+
+fn write_crate(dir: &Path, name: &str, config: &str, source: &str) {
+    let manifest = format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{config}\n"
     );
+    write(dir, "Cargo.toml", &manifest);
+    write(dir, "src/lib.rs", source);
+}
+
+#[test]
+fn the_map_covers_crates_by_path_and_a_closure_in_an_external_generic() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let root = &dir.path().join("project");
+    write_crate(
+        root,
+        "app",
+        r#"[workspace]
+members = ["macros", "consumer"]
+exclude = ["excluded"]
+
+[dependencies]
+outside = { path = "../project-other" }
+excluded = { path = "excluded" }"#,
+        "#[test]\nfn callback() {\n    let value = outside::call(|| excluded::answer(42u8));\n    assert_eq!(value, 42);\n}\n",
+    );
+    write_crate(
+        &dir.path().join("project-other"),
+        "outside",
+        "",
+        "pub fn call<F: FnOnce() -> u8>(f: F) -> u8 { f() }\n",
+    );
+    write_crate(
+        &root.join("excluded"),
+        "excluded",
+        "",
+        "pub fn answer<T: Into<u8>>(n: T) -> u8 { n.into() }\n",
+    );
+    write_crate(
+        &root.join("macros"),
+        "macros",
+        "[lib]\nproc-macro = true",
+        "fn answer() -> u8 { 42 }\n#[test]\nfn unit() { assert_eq!(answer(), 42); }\n",
+    );
+    // The outside dependency compiles a second copy of the local generic.
+    write_crate(
+        &dir.path().join("bridge"),
+        "bridge",
+        "[dependencies]\nexcluded = { path = \"../project/excluded\" }",
+        "pub fn indirect() -> u8 { excluded::answer(true) }\n",
+    );
+    write_crate(
+        &root.join("consumer"),
+        "consumer",
+        "[dependencies]\nbridge = { path = \"../../bridge\" }",
+        "#[test]\nfn via_bridge() { assert_eq!(bridge::indirect(), 1); }\n",
+    );
+
+    let (map, calls) = build_map(root, 2, 1);
+    assert_eq!(
+        map["unmapped"],
+        json!([{"binary_id": "consumer", "name": "via_bridge"}])
+    );
+    let outside = calls
+        .lines()
+        .find(|call| call.contains("--crate-name outside "))
+        .expect("the compiler built the outside dependency");
+    assert!(!outside.contains("instrument-coverage"), "{outside}");
+    for (path, line, test) in [
+        ("src/lib.rs", 3, "callback"),
+        ("excluded/src/lib.rs", 1, "callback"),
+        ("macros/src/lib.rs", 1, "unit"),
+    ] {
+        let file = &map["files"][path];
+        let index = file["functions"]
+            .as_array()
+            .and_then(|ranges| {
+                ranges
+                    .iter()
+                    .position(|range| *range == json!([line, line]))
+            })
+            .unwrap_or_else(|| panic!("missing function at {path}:{line} in {map}"));
+        let id = map["tests"]
+            .as_array()
+            .and_then(|tests| tests.iter().position(|entry| entry["name"] == test))
+            .expect("a mapped test");
+        assert_eq!(file["tests"][index], json!([id]), "{map}");
+    }
 }

@@ -14,8 +14,8 @@
 //!
 //! The wrapper has two modes. The `mutants` mode adds the lint cap and optional
 //! extra flags for a primary package, and it takes the place of `rustdoc`. The
-//! map mode of `tests map` adds only the coverage flag to each crate, and it
-//! keeps any compiler wrapper of the user.
+//! map mode of `tests map` adds the coverage flag to local host crates and keeps
+//! the compiler wrapper of the user.
 
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
@@ -42,6 +42,8 @@ const NEXT_WRAPPER: &str = "CARGO_FALLOW_TESTS_NEXT_WRAPPER";
 /// (for example a guest target built from a build script) do not get the
 /// coverage flag.
 const HOST_TARGET: &str = "CARGO_FALLOW_TESTS_HOST";
+/// The canonical workspace root of a map build.
+const MAP_ROOT: &str = "CARGO_FALLOW_TESTS_ROOT";
 /// The arguments that start the binary as the target runner of a map build.
 /// cargo and nextest give one environment to the wrapper and to the runner, so
 /// the wrapper must know the runner call.
@@ -49,14 +51,13 @@ pub const MAP_RUNNER_CALL: [&str; 2] = ["tests", "profile-runner"];
 
 /// The variables that make the binary the compiler wrapper of a map build.
 ///
-/// The wrapper adds only the coverage flag, to each host crate. `next` is the
-/// wrapper of the user, or an empty text. It still starts the compiler, so the
-/// map build is the build of the user with one more flag.
-pub fn coverage_vars(this: &str, next: &str, host: &str) -> [(String, String); 3] {
+/// `next` is the wrapper of the user, or an empty string.
+pub fn coverage_vars(this: &str, next: &str, host: &str, root: &str) -> [(String, String); 4] {
     [
         ("RUSTC_WRAPPER".to_owned(), this.to_owned()),
         (NEXT_WRAPPER.to_owned(), next.to_owned()),
         (HOST_TARGET.to_owned(), host.to_owned()),
+        (MAP_ROOT.to_owned(), root.to_owned()),
     ]
 }
 
@@ -143,25 +144,41 @@ pub fn run_if_wrapper(args: &[OsString]) -> Option<ExitCode> {
 /// macro or build script that starts cargo does not call this binary as a
 /// wrapper without its mode variable.
 fn coverage_command(args: &[OsString], next: &OsStr, host: Option<&OsStr>) -> Option<Command> {
-    let (program, flags) = coverage_call(args, next, host)?;
+    let (program, flags) = coverage_call(args, next, host, in_map_root())?;
     let mut command = new_command(program);
     command
         .args(flags)
         .env("RUSTC_WRAPPER", next)
         .env_remove(NEXT_WRAPPER)
-        .env_remove(HOST_TARGET);
+        .env_remove(HOST_TARGET)
+        .env_remove(MAP_ROOT);
     Some(command)
+}
+
+/// A local dependency can have source files in the map even if the workspace
+/// excludes the crate.
+fn in_map_root() -> bool {
+    let (Some(root), Some(dir)) = (
+        std::env::var_os(MAP_ROOT),
+        std::env::var_os("CARGO_MANIFEST_DIR"),
+    ) else {
+        return false;
+    };
+    PathBuf::from(dir)
+        .canonicalize()
+        .is_ok_and(|path| path.starts_with(root))
 }
 
 /// The program and the arguments of a compiler call of a map build: the wrapper
 /// of the user when one exists, the arguments of cargo, then the coverage flag
-/// for host builds. The flag goes last: a workspace wrapper of the user can
+/// for local host builds. The flag goes last: a workspace wrapper of the user can
 /// stand before the compiler path. The result is `None` for the runner call, a
 /// `fallow` CLI call, flag-only calls, and no arguments.
 fn coverage_call(
     args: &[OsString],
     next: &OsStr,
     host: Option<&OsStr>,
+    in_root: bool,
 ) -> Option<(PathBuf, Vec<OsString>)> {
     let rest = args.get(1..).unwrap_or_default();
     let runner: Vec<OsString> = MAP_RUNNER_CALL.iter().map(OsString::from).collect();
@@ -172,7 +189,7 @@ fn coverage_call(
     {
         return None;
     }
-    let add_coverage = !host.is_some_and(|host| for_other_target(rest, host));
+    let add_coverage = in_root && !host.is_some_and(|host| for_other_target(rest, host));
     let next = (!next.is_empty()).then(|| next.to_owned());
     let extra = add_coverage
         .then(|| words(INSTRUMENT))
@@ -331,14 +348,14 @@ mod tests {
         let flags = os(&["--crate-name", "a", "-C", "instrument-coverage"]);
         let host = Some(OsStr::new("aarch64-apple-darwin"));
         assert_eq!(
-            coverage_call(&args, OsStr::new(""), host),
+            coverage_call(&args, OsStr::new(""), host, true),
             Some((PathBuf::from("/bin/rustc"), flags.clone()))
         );
         // The wrapper of the user starts the compiler.
         let mut through = os(&["/bin/rustc"]);
         through.extend(flags);
         assert_eq!(
-            coverage_call(&args, OsStr::new("/bin/cache"), host),
+            coverage_call(&args, OsStr::new("/bin/cache"), host, true),
             Some((PathBuf::from("/bin/cache"), through))
         );
     }
@@ -353,14 +370,14 @@ mod tests {
             "/t/a-1",
             "--list",
         ]);
-        assert_eq!(coverage_call(&runner, OsStr::new(""), host), None);
+        assert_eq!(coverage_call(&runner, OsStr::new(""), host, true), None);
         let cli = os(&["cargo-fallow", "fallow", "deps", "--help"]);
-        assert_eq!(coverage_call(&cli, OsStr::new(""), host), None);
+        assert_eq!(coverage_call(&cli, OsStr::new(""), host, true), None);
         let flag = os(&["cargo-fallow", "--version"]);
-        assert_eq!(coverage_call(&flag, OsStr::new(""), host), None);
+        assert_eq!(coverage_call(&flag, OsStr::new(""), host, true), None);
         // Control: the version call of cargo is a compiler call.
         let version = os(&["cargo-fallow", "/bin/rustc", "-vV"]);
-        assert!(coverage_call(&version, OsStr::new(""), host).is_some());
+        assert!(coverage_call(&version, OsStr::new(""), host, true).is_some());
     }
 
     #[test]
@@ -374,7 +391,7 @@ mod tests {
             "src/lib.rs",
         ]);
         assert_eq!(
-            coverage_call(&guest, OsStr::new(""), host),
+            coverage_call(&guest, OsStr::new(""), host, true),
             Some((
                 PathBuf::from("/bin/rustc"),
                 os(&["--target", "wasm32-unknown-unknown", "src/lib.rs"]),
@@ -387,7 +404,7 @@ mod tests {
             "src/lib.rs",
         ]);
         assert_eq!(
-            coverage_call(&guest_eq, OsStr::new(""), host),
+            coverage_call(&guest_eq, OsStr::new(""), host, true),
             Some((
                 PathBuf::from("/bin/rustc"),
                 os(&["--target=wasm32-unknown-unknown", "src/lib.rs"]),
@@ -402,7 +419,7 @@ mod tests {
             "src/lib.rs",
         ]);
         assert_eq!(
-            coverage_call(&same, OsStr::new(""), host),
+            coverage_call(&same, OsStr::new(""), host, true),
             Some((
                 PathBuf::from("/bin/rustc"),
                 os(&[
@@ -427,5 +444,6 @@ mod tests {
         assert!(envs.contains(&(OsStr::new("RUSTC_WRAPPER"), Some(OsStr::new("/bin/cache")))));
         assert!(envs.contains(&(OsStr::new(NEXT_WRAPPER), None)));
         assert!(envs.contains(&(OsStr::new(HOST_TARGET), None)));
+        assert!(envs.contains(&(OsStr::new(MAP_ROOT), None)));
     }
 }

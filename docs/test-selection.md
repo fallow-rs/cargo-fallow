@@ -31,10 +31,15 @@ cargo fallow tests map --out test-map.json
 cargo fallow tests map --features my-feature
 ```
 
-The command builds the workspace with `-C instrument-coverage` in its own target
-folder, `target/fallow/tests/<workspace key>/target`. Then it runs one
-`cargo nextest run --workspace`. A target runner gives each test process its own
-profile folder, so one parallel run gives the data of each test. A spawned
+The command builds the workspace in `target/fallow/tests/<workspace key>/target-local`.
+It adds `-C instrument-coverage` to host crates whose manifest folder resolves
+to the workspace root or a folder below it. This includes excluded crates,
+vendored dependencies and local patches under the root. Dependencies outside
+the root get no coverage flag from the command.
+
+The command then runs `cargo nextest run --workspace` once.
+A target runner gives each test process its own profile folder, so one
+parallel run gives the data of each test. A spawned
 binary of the workspace writes its profile to the same folder, so the map also
 sees the code that an integration test runs in a child process.
 
@@ -63,13 +68,20 @@ environment or from `target.<host>.runner` in a Cargo config file still starts
 each test binary. A `target.'cfg(...)'.runner` table stops the build, because the
 command cannot tell whether it applies.
 
-These tests stay in the map with no data, and each selection runs them:
+Each selection runs a test if the map has no data for it. The command keeps
+these tests in the map without data.
 
-- a test that fails;
-- a test that nextest lists but that has no record, for example a test that
-  nextest stops at its time limit;
-- a test with no profile, or with a profile that does not convert;
-- a test that ran a function of a binary whose export failed.
+- A test that fails
+- A test that nextest lists but that has no record, for example after a timeout
+- A test with no profile, or with a profile that does not convert
+- A test that ran a function of a binary whose export failed
+- A test of a workspace member outside the root
+- A test of a package that depends on an outside crate that uses a local crate
+
+An outside crate can compile a local generic or inline function without
+coverage counters. The last rule also applies to indirect dependencies.
+If any test can start a workspace binary with this gap, each selection runs
+all tests.
 
 A child process that a test starts with an empty environment does not see
 `LLVM_PROFILE_FILE`. It writes its profile as `default*.profraw` in its working

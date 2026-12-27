@@ -60,7 +60,8 @@ impl Dirs {
             .join("tests")
             .join(format!("{key:016x}"));
         Self {
-            target: maps.join("target"),
+            // Cargo does not track the wrapper's choice of crates for coverage.
+            target: maps.join("target-local"),
             profiles: maps.join("profiles"),
             maps,
         }
@@ -122,7 +123,10 @@ pub fn build(input: &BuildInput<'_>) -> Result<Built, CliError> {
     remove_folder(&dirs.profiles)?;
     fs::create_dir_all(&dirs.profiles)
         .map_err(|err| io_failed("create the profile folder", &err))?;
-    let env = Env::new(input, &tools, &host)?;
+    let root = fs::canonicalize(input.root)
+        .map_err(|err| io_failed("resolve the workspace root", &err))?;
+    let env = Env::new(input, &tools, &host, &root)?;
+    let incomplete = incomplete_packages(input, &env, &root, &host)?;
     let before = default_profiles(input.package_dirs);
     run_tests(input, &env)?;
     let lost: Vec<PathBuf> = default_profiles(input.package_dirs)
@@ -133,8 +137,13 @@ pub fn build(input: &BuildInput<'_>) -> Result<Built, CliError> {
         // A failed removal only leaves a file that the run wrote.
         let _ = fs::remove_file(profile);
     }
-    let suites = list(input, &env)?;
-    let functions = export(input.root, &tools, dirs, &suites)?;
+    let suites = list(input, &env, &incomplete)?;
+    let functions =
+        if !suites.incomplete.is_empty() && suites.incomplete.len() == suites.tests.len() {
+            Functions::default()
+        } else {
+            export(input.root, &tools, dirs, &suites)?
+        };
     let records = read_records(&dirs.profiles);
     let mut map = join(input.commit, rustc, &suites, &functions, records);
     map.feature_flags = input.feature_flags.to_vec();
@@ -213,7 +222,12 @@ struct Env {
 }
 
 impl Env {
-    fn new(input: &BuildInput<'_>, tools: &Tools, host: &str) -> Result<Self, CliError> {
+    fn new(
+        input: &BuildInput<'_>,
+        tools: &Tools,
+        host: &str,
+        root: &Path,
+    ) -> Result<Self, CliError> {
         let exe = std::env::current_exe()
             .map_err(|err| io_failed("find the path of cargo-fallow", &err))?;
         let exe = exe.to_string_lossy().into_owned();
@@ -249,6 +263,7 @@ impl Env {
             &exe,
             &configured_wrapper(input.root),
             host,
+            &path_text(root),
         ));
         let restore: BTreeMap<&str, Option<String>> = vars
             .iter()
@@ -455,11 +470,74 @@ fn tail(log: &Path) -> String {
     lines[lines.len().saturating_sub(20)..].join("\n")
 }
 
+/// An outside crate can compile a local generic or inline function without
+/// counters. No profile can tell which tests ran that copy. Keep the tests of
+/// each dependent package unmapped, also for an indirect dependency.
+fn incomplete_packages(
+    input: &BuildInput<'_>,
+    env: &Env,
+    root: &Path,
+    host: &str,
+) -> Result<FxHashSet<String>, CliError> {
+    let output = env
+        .cargo(input.root)
+        .args(["metadata", "--format-version=1", "--filter-platform", host])
+        .args(input.cargo_flags)
+        .args(input.feature_flags)
+        .output()
+        .map_err(|err| io_failed("run cargo metadata", &err))?;
+    if !output.status.success() {
+        return Err(failed(format!(
+            "cargo metadata failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    let metadata: cargo_metadata::Metadata = serde_json::from_slice(&output.stdout)
+        .map_err(|err| failed(format!("cannot read cargo metadata: {err}")))?;
+    let resolve = metadata
+        .resolve
+        .ok_or_else(|| failed("cargo metadata gave no dependencies".to_owned()))?;
+    let local: FxHashSet<_> = metadata
+        .packages
+        .iter()
+        .filter(|pkg| {
+            pkg.manifest_path
+                .parent()
+                .is_some_and(|dir| canonical(dir.as_std_path()).starts_with(root))
+        })
+        .map(|pkg| &pkg.id)
+        .collect();
+    let mut incomplete: FxHashSet<_> = metadata
+        .workspace_members
+        .iter()
+        .filter(|id| !local.contains(*id))
+        .collect();
+    loop {
+        let before = incomplete.len();
+        for node in &resolve.nodes {
+            let outside = !local.contains(&node.id);
+            if node
+                .deps
+                .iter()
+                .any(|dep| incomplete.contains(&dep.pkg) || (outside && local.contains(&dep.pkg)))
+            {
+                incomplete.insert(&node.id);
+            }
+        }
+        if incomplete.len() == before {
+            break;
+        }
+    }
+    Ok(incomplete.into_iter().map(ToString::to_string).collect())
+}
+
 /// The binaries of the instrumented build.
 #[derive(Debug, Default)]
 struct Suites {
     /// The binary id and package of each test binary, by its path.
     tests: BTreeMap<PathBuf, (String, String)>,
+    /// Test binaries that can run local code without counters.
+    incomplete: FxHashSet<String>,
     /// The other binaries, for example a binary that an integration test starts.
     other: BTreeSet<PathBuf>,
     /// Each test that the run had to run. A test with no record still goes to
@@ -490,6 +568,8 @@ struct ListBinary {
 
 #[derive(Deserialize)]
 struct ListSuite {
+    #[serde(rename = "package-id")]
+    package_id: String,
     #[serde(rename = "binary-id")]
     binary_id: String,
     #[serde(rename = "binary-path")]
@@ -513,7 +593,11 @@ struct FilterMatch {
     status: String,
 }
 
-fn list(input: &BuildInput<'_>, env: &Env) -> Result<Suites, CliError> {
+fn list(
+    input: &BuildInput<'_>,
+    env: &Env,
+    incomplete: &FxHashSet<String>,
+) -> Result<Suites, CliError> {
     let log = input.dirs.maps.join("nextest-list.json");
     let mut command = env.cargo(input.root);
     command
@@ -535,8 +619,17 @@ fn list(input: &BuildInput<'_>, env: &Env) -> Result<Suites, CliError> {
     let text = fs::read_to_string(&log).map_err(|err| io_failed("read the test list", &err))?;
     let parsed: ListJson = serde_json::from_str(&text)
         .map_err(|err| failed(format!("cannot read the test list of nextest: {err}")))?;
+    // Any test can start a non-test binary of the workspace.
+    let incomplete_child = parsed
+        .meta
+        .non_test_binaries
+        .keys()
+        .any(|id| incomplete.contains(id));
     let mut suites = Suites::default();
     for suite in parsed.suites.into_values() {
+        if incomplete_child || incomplete.contains(&suite.package_id) {
+            suites.incomplete.insert(suite.binary_id.clone());
+        }
         for (name, case) in &suite.testcases {
             let matches = case
                 .filter_match
@@ -854,7 +947,7 @@ fn add_record(
         .all(|hash| functions.known.contains(hash));
     let index = u32::try_from(map.tests.len())
         .ok()
-        .filter(|_| record.usable && complete);
+        .filter(|_| record.usable && complete && !suites.incomplete.contains(binary_id));
     let Some(index) = index else {
         map.unmapped.push(test);
         return;

@@ -548,7 +548,7 @@ fn the_flags_and_exclude_crates_select_the_libraries() {
 }
 
 /// A function whose sum is too deep for the parser.
-fn unparseable() -> String {
+fn too_deep() -> String {
     format!("pub fn deep() -> u32 {{ 1{} }}\n", " + 1".repeat(20_000))
 }
 
@@ -584,7 +584,7 @@ fn an_unread_file_at_head_gives_no_removal() {
     repo.git(&["add", "-A"]);
     repo.git(&["commit", "-q", "-m", "base"]);
     repo.git(&["checkout", "-q", "-b", "feature"]);
-    fs::write(&deep, format!("pub fn gone() {{}}\n{}", unparseable())).expect("write deep.rs");
+    fs::write(&deep, format!("pub fn gone() {{}}\n{}", too_deep())).expect("write deep.rs");
     fs::write(root.join("other/src/lib.rs"), "").expect("write lib.rs");
     repo.git(&["commit", "-q", "-am", "head"]);
 
@@ -661,7 +661,7 @@ fn an_unread_file_of_a_dependency_keeps_the_manifest_findings() {
     package(root, "legacy", "0.1.0", private, "", "pub fn old() {}\n");
     fs::write(
         root.join("core/src/lib.rs"),
-        format!("pub fn gone() {{}}\n{}", unparseable()),
+        format!("pub fn gone() {{}}\n{}", too_deep()),
     )
     .expect("write lib.rs");
     repo.git(&["commit", "-q", "-am", "head"]);

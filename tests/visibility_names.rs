@@ -692,6 +692,86 @@ fn a_struct_base_in_tokens_uses_each_field() {
     );
 }
 
+/// A struct update through a type alias needs each field. A pattern with `..`
+/// and a link in the alias documentation do not need the other fields.
+#[test]
+fn a_struct_base_through_a_type_alias_uses_each_field() {
+    let main = "mod a {\n    #[derive(Default)]\n    \
+                pub(crate) struct Config { pub(crate) size: u8, pub(crate) idle: u8 }\n    \
+                /// See also [`Point`].\n    pub(crate) type Made = Config;\n    \
+                pub(crate) fn sum(c: &Config) -> u8 { c.size + c.idle }\n    \
+                pub(crate) struct Point { pub(crate) x: u8, pub(crate) y: u8 }\n    \
+                pub(crate) fn point() -> Point { Point { x: 1, y: 2 } }\n}\n\
+                fn main() {\n    let c: a::Config = a::Made { size: 1, ..Default::default() };\n    \
+                assert_eq!(a::sum(&c), 1);\n    \
+                if let a::Point { x: 1, .. } = a::point() {}\n}\n";
+    let dir = workspace(&[("app/src/main.rs", main)]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&["unnecessary-restricted-visibility a::Point::y"])
+    );
+    assert!(undecided.contains("unnecessary-restricted-visibility a::Config::idle"));
+}
+
+/// Each alias refers to the `Config` in its own module. A struct in another
+/// build can have the same name as the alias.
+#[test]
+fn struct_bases_follow_alias_chains_and_generic_types() {
+    let main = "mod a {\n    #[derive(Default)]\n    \
+                pub(crate) struct Config { pub(crate) idle: u8 }\n    \
+                #[cfg(unix)]\n    pub(crate) type Outer = Inner;\n    type Inner = Config;\n    \
+                #[cfg(not(unix))]\n    #[derive(Default)]\n    \
+                pub(crate) struct Outer { pub(crate) other: u8 }\n}\n\
+                mod b {\n    #[derive(Default)]\n    pub(crate) struct Extra;\n    \
+                #[derive(Default)]\n    pub(crate) struct Config<T> { pub(crate) value: T }\n    \
+                pub(crate) type Made = Config<Extra>;\n}\n\
+                fn main() {\n    let _ = a::Outer { ..Default::default() };\n    \
+                let _: a::Config = Default::default();\n    \
+                let _: b::Config<b::Extra> = b::Made { ..Default::default() };\n}\n";
+    let dir = workspace(&[("app/src/main.rs", main)]);
+    let (_, undecided) = findings(&dir, &[]);
+    assert_eq!(
+        undecided,
+        set(&[
+            "unnecessary-restricted-visibility a::Config::idle",
+            "unnecessary-restricted-visibility b::Config::value",
+        ])
+    );
+}
+
+#[test]
+fn an_alias_cycle_ends() {
+    let main = "type A = B;\ntype B = A;\nfn update(x: A) -> A { A { ..x } }\nfn main() {}\n";
+    let dir = workspace(&[("app/src/main.rs", main)]);
+    assert_eq!(findings(&dir, &[]), (set(&[]), set(&[])));
+}
+
+/// The macro supplies the import of `Config`. Only the alias in the root
+/// module has a struct update.
+#[test]
+fn an_alias_can_use_a_type_that_a_macro_imports() {
+    let main = "mod a {\n    #[derive(Default)]\n    \
+                pub(crate) struct Config { pub(crate) idle: u8 }\n}\n\
+                mod b {\n    pub(crate) struct Other { pub(crate) lazy: u8 }\n    \
+                pub(crate) type Made = Other;\n    \
+                pub(crate) fn make() -> Made { Other { lazy: 1 } }\n}\n\
+                macro_rules! bring { () => { use a::Config; }; }\nbring!();\n\
+                type Made = Config;\n\
+                fn main() {\n    let _: a::Config = Made { ..Default::default() };\n    \
+                let _: b::Other = b::make();\n}\n";
+    let dir = workspace(&[("app/src/main.rs", main)]);
+    let (found, undecided) = findings(&dir, &[]);
+    assert_eq!(
+        found,
+        set(&["unnecessary-restricted-visibility b::Other::lazy"])
+    );
+    assert_eq!(
+        undecided,
+        set(&["unnecessary-restricted-visibility a::Config::idle"])
+    );
+}
+
 /// A doc example is code outside the crate, so a struct base in it needs each field to
 /// be `pub`. `Point` is the control.
 #[test]

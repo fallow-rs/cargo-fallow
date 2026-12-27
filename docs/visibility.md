@@ -114,8 +114,11 @@ expansion:
   type of the receiver is unknown,
 - each field of a struct that the code makes from a base, as in
   `Config { size: 1, ..base }`, because the base needs each field to be visible.
-  This covers plain code, macro tokens, proc-macro output and documentation code
-  blocks when the expression names the struct,
+  The command follows type aliases that a module declares. For example, with
+  `type Made = Config;`, the update `Made { ..base }` uses each field of `Config`.
+  This covers plain code, macro tokens, proc-macro output and documentation
+  code blocks. The command cannot identify the struct when a macro variable
+  supplies its name, as in `$name { ..base }`,
 - each item with a name in macro tokens, in an attribute or in a
   documentation code block. A string in macro tokens or an attribute can be a
   format string, so its captured names count as uses too. This covers `{name}`
@@ -167,6 +170,9 @@ The command ignores `cfg` conditions. It reads the code of each branch. When a
 name means one item in one build and another item in another build, each of the
 two counts as used. A `use` in the tokens of a macro call, such as `cfg_if!`,
 is an import.
+
+The command cannot follow a struct update through a local type alias, an
+associated type or an alias that a macro defines.
 
 ### Proc-macro output
 

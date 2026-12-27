@@ -416,16 +416,17 @@ mod tests {
     fn untar_keeps_the_stream_order_of_names_that_can_be_one_file() -> Result<(), String> {
         let dir = tempfile::tempdir().map_err(|err| err.to_string())?;
         let mut tar = Vec::new();
-        for (first, last) in [
-            ("S.rs", "s.rs"),
+        let pairs = [
+            ("A.rs", "a.rs"),
             ("S.rs", "\u{17f}.rs"),
             ("e\u{301}.rs", "\u{e9}.rs"),
-        ] {
+        ];
+        for (first, last) in pairs {
             tar.extend(entry(first, &vec![b'/'; 1 << 20], b'0'));
             tar.extend(entry(last, b"last", b'0'));
         }
         untar(&mut tar.as_slice(), dir.path()).map_err(|err| format!("{err:?}"))?;
-        for last in ["s.rs", "\u{17f}.rs", "\u{e9}.rs"] {
+        for (_, last) in pairs {
             let text = fs::read(dir.path().join(last)).map_err(|err| err.to_string())?;
             assert_eq!(text, b"last", "{last}");
         }

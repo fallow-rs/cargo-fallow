@@ -133,59 +133,72 @@ impl<T: Send + Sync> SourceSet<T> {
         roots: &[TargetRoot],
         modules: impl Fn(&Visit, &T) -> Vec<ModuleDecl> + Sync,
     ) {
-        if roots.is_empty() {
-            return;
-        }
-        let workers = thread::available_parallelism()
-            .map_or(1, usize::from)
-            .clamp(1, MAX_WORKERS);
-        let queue: Vec<Visit> = roots
-            .iter()
-            .map(|root| Visit {
-                path: root.path.clone(),
-                edition: root.edition,
-                is_root: true,
-                is_mod_rs: true,
-                under_cfg: false,
-                cfg_off: false,
-                module_path: Vec::new(),
-                test_only: root.test_only,
-            })
-            .collect();
-        let state = Mutex::new(WarmState {
-            queue,
-            seen: BTreeSet::new(),
-            active: 0,
-        });
-        let ready = Condvar::new();
-        thread::scope(|scope| {
-            for _ in 0..workers {
-                scope.spawn(|| self.warm_worker(&state, &ready, &modules));
-            }
+        warm_with(&self.root, roots, &|visit| {
+            let entry = self.get(&visit.path, visit.edition);
+            entry
+                .as_ref()
+                .as_ref()
+                .map_or_else(|_| Vec::new(), |data| modules(visit, data))
         });
     }
+}
 
-    fn warm_worker(
-        &self,
-        state: &Mutex<WarmState>,
-        ready: &Condvar,
-        modules: &(impl Fn(&Visit, &T) -> Vec<ModuleDecl> + Sync),
-    ) {
-        while let Some(visit) = next_visit(state, ready) {
-            let mut active = ActiveGuard {
-                state,
-                ready,
-                pending: Vec::new(),
-            };
-            let entry = self.get(&visit.path, visit.edition);
-            if let Ok(data) = entry.as_ref() {
-                let decls = modules(&visit, data);
-                // The walk reports errors. The cache needs only the files it can load.
-                active.pending = children(&self.root, &visit, &decls)
-                    .filter_map(Result::ok)
-                    .collect();
-            }
+/// Non-generic body of [`SourceSet::warm`], so the binary compiles the thread
+/// pool and module walk one time.
+fn warm_with(
+    root: &Path,
+    roots: &[TargetRoot],
+    modules: &(dyn Fn(&Visit) -> Vec<ModuleDecl> + Sync),
+) {
+    if roots.is_empty() {
+        return;
+    }
+    let workers = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .clamp(1, MAX_WORKERS);
+    let queue: Vec<Visit> = roots
+        .iter()
+        .map(|root| Visit {
+            path: root.path.clone(),
+            edition: root.edition,
+            is_root: true,
+            is_mod_rs: true,
+            under_cfg: false,
+            cfg_off: false,
+            module_path: Vec::new(),
+            test_only: root.test_only,
+        })
+        .collect();
+    let state = Mutex::new(WarmState {
+        queue,
+        seen: BTreeSet::new(),
+        active: 0,
+    });
+    let ready = Condvar::new();
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| warm_worker(root, &state, &ready, modules));
         }
+    });
+}
+
+fn warm_worker(
+    root: &Path,
+    state: &Mutex<WarmState>,
+    ready: &Condvar,
+    modules: &(dyn Fn(&Visit) -> Vec<ModuleDecl> + Sync),
+) {
+    while let Some(visit) = next_visit(state, ready) {
+        let mut active = ActiveGuard {
+            state,
+            ready,
+            pending: Vec::new(),
+        };
+        let decls = modules(&visit);
+        // The walk reports errors. The cache needs only the files it can load.
+        active.pending = children(root, &visit, &decls)
+            .filter_map(Result::ok)
+            .collect();
     }
 }
 

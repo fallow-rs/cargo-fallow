@@ -245,9 +245,10 @@ pub fn run(args: &ApiArgs) -> Result<(Scope, Checked<Report<Summary, Finding>>),
         selection.add_base(&base);
     }
     progress.step("Reading the API of the published libraries");
+    let closure = surface::library_closure([&base, &head], &selection);
     let cache = surface::Cache::default();
-    let before = surface::surface(&base, &selection, &cache);
-    let after = surface::surface(&head, &selection, &cache);
+    let before = surface::surface(&base, &selection, &closure, &cache);
+    let after = surface::surface(&head, &selection, &closure, &cache);
     // `-p` keeps the findings of the packages that it names: a finding
     // belongs to its package, also when the item comes from another crate.
     let manifests: BTreeMap<&String, &String> = before

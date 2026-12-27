@@ -1,7 +1,8 @@
 ### Fixed
 
-- `cargo fallow api` no longer skips a library when a macro in an unrelated
-  library declares a module file that does not parse.
+- `cargo fallow api` no longer skips a library when a macro declares a module
+  file that does not parse, and only a library that the command does not read
+  has that macro.
 
 ### Performance
 

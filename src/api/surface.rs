@@ -134,28 +134,34 @@ fn library(member: &Member) -> Option<&Target> {
         .find(|target| CrateKind::of(target).is_library())
 }
 
-/// The names of the packages in `selected` and of each member that their
-/// libraries depend on, also through other members. A build-dependency does
-/// not count, because no path of a library can name it.
-fn library_closure<'w>(
-    workspace: &'w Workspace,
-    selected: &FxHashSet<&'w str>,
-) -> FxHashSet<&'w str> {
-    let members: FxHashMap<&str, &Member> = workspace
-        .members
-        .iter()
-        .map(|member| (member.name.as_str(), member))
+/// The names of the packages that `selection` reads in one of `trees`, and of
+/// each member that their libraries depend on, also through other members. A
+/// build-dependency does not count, because no path of a library can name it.
+///
+/// Both trees need the same packages. A library that only one graph has can
+/// change the resolution of a path, and that is no API change.
+pub fn library_closure<'w>(trees: [&'w Workspace; 2], selection: &Selection) -> FxHashSet<&'w str> {
+    let mut members: FxHashMap<&str, Vec<&Member>> = FxHashMap::default();
+    for member in trees.iter().flat_map(|tree| &tree.members) {
+        members.entry(&member.name).or_default().push(member);
+    }
+    let mut stack: Vec<&str> = members
+        .values()
+        .flatten()
+        .filter(|member| selection.reads(member))
+        .map(|member| member.name.as_str())
         .collect();
-    let mut closure = selected.clone();
-    let mut stack: Vec<&str> = selected.iter().copied().collect();
-    while let Some(member) = stack.pop().and_then(|name| members.get(name)) {
-        for link in &member.links {
-            if link.kind != LinkKind::Build
-                && let Some(found) = members.get(link.package.as_str())
-                && closure.insert(&found.name)
-            {
-                stack.push(&found.name);
-            }
+    let mut closure: FxHashSet<&str> = FxHashSet::default();
+    while let Some(name) = stack.pop() {
+        if let Some(versions) = members.get(name)
+            && closure.insert(name)
+        {
+            let links = versions.iter().flat_map(|member| &member.links);
+            stack.extend(
+                links
+                    .filter(|link| link.kind != LinkKind::Build)
+                    .map(|link| link.package.as_str()),
+            );
         }
     }
     closure
@@ -194,8 +200,14 @@ fn load_file(edition: Edition, source: &str) -> Result<LoadedFile, ParseOutcome>
     })
 }
 
-/// Reads the API of each published library of `workspace`.
-pub fn surface(workspace: &Workspace, selection: &Selection, cache: &Cache) -> Surface {
+/// Reads the API of each library of `workspace` that `selection` reads.
+/// `closure` is the [`library_closure`] of both trees.
+pub fn surface(
+    workspace: &Workspace,
+    selection: &Selection,
+    closure: &FxHashSet<&str>,
+    cache: &Cache,
+) -> Surface {
     let root = workspace.root.as_std_path();
     let selected: FxHashSet<&str> = workspace
         .members
@@ -203,7 +215,6 @@ pub fn surface(workspace: &Workspace, selection: &Selection, cache: &Cache) -> S
         .filter(|member| selection.reads(member))
         .map(|member| member.name.as_str())
         .collect();
-    let closure = library_closure(workspace, &selected);
     let files = Arc::clone(&cache.files);
     let source_set: SourceSet<LoadedFile> = SourceSet::new(
         root,

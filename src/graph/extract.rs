@@ -765,12 +765,16 @@ impl<'a> Walker<'a> {
         let Some(name) = ast::Module::cast(node.clone()).and_then(|module| module.name()) else {
             return vec![self.inline.clone()];
         };
-        let base = match self.frames.last() {
-            Some((frame_node, Frame::Module(outer))) if frame_node == node => outer.clone(),
-            _ => self.inline.clone(),
-        };
-        let inside = base.extended(&[plain_name(&name)]);
-        vec![base, inside]
+        let here = self.inline.clone();
+        match self.frames.last() {
+            Some((frame_node, Frame::Module(outer))) if frame_node == node => {
+                vec![outer.clone(), here]
+            }
+            _ => {
+                let inside = here.extended(&[plain_name(&name)]);
+                vec![here, inside]
+            }
+        }
     }
 
     /// The path of `Self` in the doc links of the node: the self type of the

@@ -77,7 +77,7 @@ mod tests {
             assert!(list.0.is_none());
             assert_eq!(list, empty);
         }
-        assert_eq!(size_of::<SharedList>(), 16);
+        assert_eq!(size_of::<SharedList>(), 2 * size_of::<usize>());
     }
 
     #[test]
@@ -106,10 +106,11 @@ mod tests {
     fn the_walk_shares_the_lists_and_restores_them_after_a_node() {
         let source = "#[cfg(unix)]\nmod m {\n    fn a() { x::one(); x::two(); }\n    \
                       #[cfg(test)]\n    mod n { fn b() { x::three(); } }\n    \
+                      #[cfg(miri)]\n    fn g() { x::guarded(); }\n    \
                       fn c() { x::four(); }\n}\nfn d() { x::five(); }\n";
         let facts = extract(source, Edition::Edition2021).unwrap_or_default();
-        let [one, two, three, four, five] = facts.refs.as_slice() else {
-            panic!("five references, not {:?}", facts.refs);
+        let [one, two, three, guarded, four, five] = facts.refs.as_slice() else {
+            panic!("six references, not {:?}", facts.refs);
         };
         assert_eq!(
             (&*one.inline, &*one.cfg),
@@ -121,6 +122,8 @@ mod tests {
         }
         assert_eq!(*three.inline, ["m", "n"]);
         assert_eq!(*three.cfg, ["unix", "test"]);
+        assert!(same_memory(&guarded.inline, &one.inline));
+        assert_eq!(*guarded.cfg, ["unix", "miri"]);
         assert_eq!(five.inline, SharedList::default());
         assert_eq!(five.cfg, SharedList::default());
     }

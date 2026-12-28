@@ -76,9 +76,10 @@ impl Fixture {
     }
 }
 
-/// Runs git in `dir` with a fixed test identity.
-fn git_in(dir: &Path, args: &[&str]) {
-    let status = StdCommand::new("git")
+/// A git command in `dir` with a fixed test identity.
+fn git_command(dir: &Path) -> StdCommand {
+    let mut command = StdCommand::new("git");
+    command
         .current_dir(dir)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -92,10 +93,13 @@ fn git_in(dir: &Path, args: &[&str]) {
             "commit.gpgsign=false",
             "-c",
             "init.defaultBranch=main",
-        ])
-        .args(args)
-        .output()
-        .expect("run git");
+        ]);
+    command
+}
+
+/// Runs git in `dir` with a fixed test identity.
+fn git_in(dir: &Path, args: &[&str]) {
+    let status = git_command(dir).args(args).output().expect("run git");
     assert!(status.status.success(), "git {args:?} failed: {status:?}");
 }
 
@@ -571,12 +575,17 @@ fn size_ignores_git_variables_that_point_to_another_repository() {
     let fixture = committed();
     fixture.write("crates/app/src/big.rs", &"// x\n".repeat(41));
     fixture.git(&["add", "--all"]);
+    let other = committed();
+    let other_index = other.root().join(".git/index");
     let run = fixture.run_with_env(
         &["size", "--staged", "--fail-on-growth", "--format", "json"],
         &[
             ("GIT_DIR", "/nonexistent/.git"),
             ("GIT_WORK_TREE", "/nonexistent"),
-            ("GIT_INDEX_FILE", "/nonexistent/index"),
+            (
+                "GIT_INDEX_FILE",
+                other_index.to_str().expect("a UTF-8 path"),
+            ),
             ("GIT_OBJECT_DIRECTORY", "/nonexistent/objects"),
             ("GIT_CEILING_DIRECTORIES", "/"),
         ],
@@ -584,6 +593,128 @@ fn size_ignores_git_variables_that_point_to_another_repository() {
     assert_eq!(run.code, 1, "{}", run.stdout);
     let report: Value = serde_json::from_str(&run.stdout).expect("the output is JSON");
     assert_eq!(strings(&report, "kind"), ["new-large-file"], "{report:#}");
+}
+
+/// `git commit -a` and `git commit <path>` give the hook a temporary index. The
+/// default index then does not hold the change of the commit.
+#[cfg(unix)]
+#[test]
+fn size_staged_in_a_hook_reads_the_index_of_the_commit() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = committed();
+    let report_path = fixture.root().join(".git/size-report.json");
+    let hook = fixture.root().join(".git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().expect("a parent folder")).expect("create the hooks folder");
+    fs::write(
+        &hook,
+        "#!/bin/sh\nexec \"$FALLOW_BIN\" fallow size --staged --fail-on-growth --format json --quiet > \"$FALLOW_REPORT\"\n",
+    )
+    .expect("write the hook");
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("make the hook run");
+
+    let core = fs::read_to_string(fixture.root().join("crates/core/src/lib.rs")).expect("read");
+    fixture.write(
+        "crates/core/src/lib.rs",
+        &format!("{core}\npub fn more() {{}}\n"),
+    );
+    // The default index holds only this file. `git commit <path>` leaves it out.
+    fixture.write("crates/app/src/big.rs", &"// x\n".repeat(41));
+    fixture.git(&["add", "crates/app/src/big.rs"]);
+
+    for (args, expected) in [
+        (
+            &["commit", "-m", "test", "crates/core/src/lib.rs"][..],
+            &["crates/core/src/lib.rs"][..],
+        ),
+        (
+            &["commit", "-a", "-m", "test"],
+            &["crates/app/src/big.rs", "crates/core/src/lib.rs"],
+        ),
+    ] {
+        let output = git_command(fixture.root())
+            .args(["-c", "core.hooksPath=.git/hooks"])
+            .env("FALLOW_BIN", assert_cmd::cargo::cargo_bin("cargo-fallow"))
+            .env("FALLOW_REPORT", &report_path)
+            .args(args)
+            .output()
+            .expect("run git");
+        assert!(!output.status.success(), "{args:?}: the hook must fail");
+        let report = fs::read_to_string(&report_path).expect("read the report");
+        let report: Value = serde_json::from_str(&report).expect("the output is JSON");
+        assert_eq!(strings(&report, "path"), expected, "{args:?}: {report:#}");
+    }
+}
+
+/// The gate must read a custom index of this repository, also from a linked
+/// worktree, and leave out each index of another repository.
+#[test]
+fn size_staged_reads_only_an_index_of_its_repository() {
+    let fixture = committed();
+    let git_dir = fixture.root().join(".git");
+    let notes = fixture.root().join("notes");
+    fs::create_dir(&notes).expect("create a folder");
+    fs::write(notes.join("HEAD"), "not a git folder").expect("write a file");
+    fs::copy(git_dir.join("index"), git_dir.join("custom")).expect("copy the index");
+    fs::copy(git_dir.join("index"), notes.join("custom")).expect("copy the index");
+    fs::create_dir(git_dir.join("indexes")).expect("create a folder");
+    fs::copy(git_dir.join("index"), git_dir.join("indexes/other")).expect("copy the index");
+
+    let linked = Fixture {
+        dir: tempfile::tempdir().expect("create a temporary directory"),
+    };
+    let linked_path = linked.root().to_str().expect("a UTF-8 path");
+    fixture.git(&["worktree", "add", "--quiet", "--detach", linked_path]);
+    let other = committed();
+    let growth = "// x\n".repeat(41);
+    for work in [&fixture, &linked, &other] {
+        work.write("crates/app/src/big.rs", &growth);
+        work.git(&["add", "crates/app/src/big.rs"]);
+    }
+
+    // Each index file is a copy without the growth. A run that reads it passes.
+    for (work, index, code) in [
+        (&fixture, git_dir.join("custom"), 0),
+        (&fixture, notes.join("custom"), 0),
+        (&linked, git_dir.join("custom"), 0),
+        (&other, git_dir.join("custom"), 1),
+        (&other, git_dir.join("indexes/other"), 1),
+    ] {
+        let run = work.run_with_env(
+            &["size", "--staged", "--fail-on-growth", "--format", "json"],
+            &[("GIT_INDEX_FILE", index.to_str().expect("a UTF-8 path"))],
+        );
+        assert_eq!(run.code, code, "{}: {}", index.display(), run.stdout);
+    }
+}
+
+/// Git reads an index file that does not exist as an empty index, so the gate
+/// would pass.
+#[test]
+fn size_staged_fails_when_the_index_file_does_not_exist() {
+    let fixture = committed();
+    fs::remove_file(fixture.root().join(".git/index")).expect("remove the index");
+    for index in ["missing-index", ".git/index"] {
+        let run = fixture.run_with_env(
+            &["size", "--staged", "--fail-on-growth", "--format", "json"],
+            &[("GIT_INDEX_FILE", index)],
+        );
+        assert_eq!(run.code, 2, "{index}: {}", run.stdout);
+        assert!(run.stdout.contains("GIT_INDEX_FILE"), "{}", run.stdout);
+    }
+}
+
+#[test]
+fn a_run_without_staged_ignores_the_index_file_variable() {
+    let fixture = committed();
+    fixture.write("broken-index", "this is not an index");
+    for args in [
+        &["size", "--base", "main"][..],
+        &["size", "--changed-since", "main"],
+    ] {
+        let run = fixture.run_with_env(args, &[("GIT_INDEX_FILE", "broken-index")]);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stdout);
+    }
 }
 
 #[test]

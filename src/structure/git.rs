@@ -3,9 +3,9 @@
 //! The git runner is in [`crate::diff`]. Each command runs `git` in the
 //! workspace root and only reads.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::diff::{BatchBlob, cat_file_blobs, git, is_shallow, run_git};
+use crate::diff::{BatchBlob, cat_file_blobs, git, git_on_index, is_shallow, run_git_on_index};
 use crate::error::{CliError, ErrorCode};
 
 /// One changed file.
@@ -31,6 +31,8 @@ pub struct Changes {
     /// The changed paths that are not UTF-8 text, with the bytes that are not
     /// valid replaced. The growth rule cannot check them.
     pub skipped: Vec<String>,
+    /// The index file of the `new_spec` blobs, or `None` for the default index.
+    pub index: Option<PathBuf>,
 }
 
 /// The arguments of the diff: added, changed and renamed files, with renames.
@@ -81,6 +83,7 @@ pub fn since_base(root: &Path, base: &str) -> Result<Changes, CliError> {
     Ok(Changes {
         label: format!("merge base {short}"),
         skipped,
+        index: None,
         files: listed
             .into_iter()
             .map(|(path, old_path)| Change {
@@ -94,17 +97,18 @@ pub fn since_base(root: &Path, base: &str) -> Result<Changes, CliError> {
 }
 
 /// The staged files, compared with HEAD. During a merge, the old versions are
-/// also in MERGE_HEAD.
+/// also in MERGE_HEAD. In a hook, the index is the one that the commit writes.
 pub fn staged(root: &Path) -> Result<Changes, CliError> {
+    let index = commit_index(root)?;
     let has_head = has_commit(root, "HEAD");
     let (listed, skipped) = if has_head {
         let mut args = DIFF_ARGS.to_vec();
         args.extend(["--relative", "--cached", "HEAD"]);
-        let output =
-            git(root, &args).map_err(|detail| cannot_read("the staged changes", &detail))?;
+        let output = git_on_index(root, index.as_deref(), &args)
+            .map_err(|detail| cannot_read("the staged changes", &detail))?;
         parse_name_status(&output)
     } else {
-        let output = git(root, &["ls-files", "-z", "--cached"])
+        let output = git_on_index(root, index.as_deref(), &["ls-files", "-z", "--cached"])
             .map_err(|detail| cannot_read("the staged changes", &detail))?;
         let mut listed = Vec::new();
         let mut skipped = Vec::new();
@@ -122,6 +126,7 @@ pub fn staged(root: &Path) -> Result<Changes, CliError> {
     let merging = has_head && has_commit(root, "MERGE_HEAD");
     Ok(Changes {
         skipped,
+        index,
         label: if merging {
             "HEAD or MERGE_HEAD"
         } else {
@@ -150,33 +155,118 @@ pub fn staged(root: &Path) -> Result<Changes, CliError> {
     })
 }
 
+/// The index file of `GIT_INDEX_FILE`, or `None` to read the default index of
+/// the repository of `root`. `git commit -a` and `git commit <path>` give a hook
+/// such a temporary index.
+///
+/// The index of another repository does not count: a hook of a superproject can
+/// check a submodule. An index file that does not exist is an error, because
+/// git reads it as an empty index, and the growth gate then passes.
+fn commit_index(root: &Path) -> Result<Option<PathBuf>, CliError> {
+    let Some(value) = std::env::var_os("GIT_INDEX_FILE").filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let value = PathBuf::from(value);
+    let git_dir = canonical(&rev_parse_path(root, "--absolute-git-dir")?)?;
+    // Git gives the default index of the repository of the hook in this form.
+    let index = if value == Path::new(".git/index") {
+        git_dir.join("index")
+    } else if value.is_absolute() {
+        value
+    } else {
+        // Git resolves a relative value from the top of the work tree.
+        rev_parse_path(root, "--show-toplevel")?.join(value)
+    };
+    let folder = index.parent().and_then(|parent| parent.canonicalize().ok());
+    if let Some(folder) = folder
+        && is_in_another_repository(root, &folder, &git_dir)?
+    {
+        return Ok(None);
+    }
+    if !index.is_file() {
+        return Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "cannot read the staged changes: `GIT_INDEX_FILE` names `{}`, which is not a file",
+                index.display()
+            ),
+        )
+        .with_help("Remove `GIT_INDEX_FILE` from the environment to read the default index."));
+    }
+    Ok(Some(index))
+}
+
+/// True when the nearest git folder at or above `folder` belongs to another
+/// repository than `git_dir`. The worktrees of one repository share the common
+/// folder, so they count as one repository.
+fn is_in_another_repository(root: &Path, folder: &Path, git_dir: &Path) -> Result<bool, CliError> {
+    for candidate in folder.ancestors() {
+        // A folder with a `HEAD` file is not always a git folder, so git decides.
+        if candidate.join("HEAD").is_file()
+            && let Some(path) = candidate.to_str()
+            && git(root, &["rev-parse", "--resolve-git-dir", path]).is_ok()
+        {
+            return Ok(common_dir(candidate)? != common_dir(git_dir)?);
+        }
+    }
+    Ok(false)
+}
+
+/// The folder that the worktrees of a repository share. The git folder of a
+/// linked worktree names it in the file `commondir`.
+fn common_dir(git_dir: &Path) -> Result<PathBuf, CliError> {
+    match std::fs::read_to_string(git_dir.join("commondir")) {
+        Ok(path) => canonical(&git_dir.join(path.trim_end_matches(['\r', '\n']))),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => canonical(git_dir),
+        Err(err) => Err(cannot_read("the git folder", &err.to_string())),
+    }
+}
+
+fn canonical(path: &Path) -> Result<PathBuf, CliError> {
+    path.canonicalize()
+        .map_err(|err| cannot_read(&format!("`{}`", path.display()), &err.to_string()))
+}
+
+/// The path that `git rev-parse <flag>` prints.
+fn rev_parse_path(root: &Path, flag: &str) -> Result<PathBuf, CliError> {
+    let output = git(root, &["rev-parse", flag])
+        .map_err(|detail| cannot_read("the staged changes", &detail))?;
+    let path = text(output, "the staged changes")?;
+    Ok(PathBuf::from(path.strip_suffix('\n').unwrap_or(&path)))
+}
+
 /// Reads the text of each blob in `specs` using one `git cat-file --batch`
 /// process. A spec that contains a line break falls back to [`blob`]. A spec
 /// reported as missing is verified through [`blob`] so a corrupt or missing
 /// object fails instead of looking absent. Non-blob objects return `None`.
-/// Invalid UTF-8 bytes become replacement characters.
-pub fn blobs(root: &Path, specs: &[&str]) -> Result<Vec<Option<String>>, CliError> {
+/// Invalid UTF-8 bytes become replacement characters. A `:<path>` spec reads
+/// the index file `index`, or the default index.
+pub fn blobs(
+    root: &Path,
+    index: Option<&Path>,
+    specs: &[&str],
+) -> Result<Vec<Option<String>>, CliError> {
     if specs.is_empty() {
         return Ok(Vec::new());
     }
     let mut batch_indices = Vec::with_capacity(specs.len());
     let mut batch_specs = Vec::with_capacity(specs.len());
     let mut results: Vec<Option<String>> = vec![None; specs.len()];
-    for (index, &spec) in specs.iter().enumerate() {
+    for (position, &spec) in specs.iter().enumerate() {
         if spec.bytes().any(|byte| matches!(byte, b'\n' | b'\r')) {
-            results[index] = blob(root, spec)?;
+            results[position] = blob(root, index, spec)?;
         } else {
-            batch_indices.push(index);
+            batch_indices.push(position);
             batch_specs.push(spec);
         }
     }
-    let batch = cat_file_blobs(root, &batch_specs)
+    let batch = cat_file_blobs(root, index, &batch_specs)
         .map_err(|detail| cannot_read("the changed blobs", &detail))?;
-    for ((index, spec), entry) in batch_indices.into_iter().zip(batch_specs).zip(batch) {
-        results[index] = match entry {
+    for ((position, spec), entry) in batch_indices.into_iter().zip(batch_specs).zip(batch) {
+        results[position] = match entry {
             BatchBlob::Blob(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
             BatchBlob::NonBlob => None,
-            BatchBlob::Missing => blob(root, spec)?,
+            BatchBlob::Missing => blob(root, index, spec)?,
         };
     }
     Ok(results)
@@ -185,9 +275,15 @@ pub fn blobs(root: &Path, specs: &[&str]) -> Result<Vec<Option<String>>, CliErro
 /// The text of a blob, or `None` when the blob does not exist: the file is
 /// new, or the old version did not have it. A byte that is not valid UTF-8
 /// becomes a replacement character, so the line count stays the same. A git
-/// failure is an error.
-fn blob(root: &Path, spec: &str) -> Result<Option<String>, CliError> {
-    let Some(object) = object_id(root, spec)? else {
+/// failure is an error, and so is an index entry that git listed and cannot find.
+fn blob(root: &Path, index: Option<&Path>, spec: &str) -> Result<Option<String>, CliError> {
+    let Some(object) = object_id(root, index, spec)? else {
+        if spec.starts_with(':') {
+            return Err(cannot_read(
+                &format!("`{spec}`"),
+                "the index changed during the run",
+            ));
+        }
         return Ok(None);
     };
     let bytes = git(root, &["cat-file", "blob", object.as_str()])
@@ -196,9 +292,10 @@ fn blob(root: &Path, spec: &str) -> Result<Option<String>, CliError> {
 }
 
 /// The object id of `spec`, or `None` when git reports no such object.
-fn object_id(root: &Path, spec: &str) -> Result<Option<String>, CliError> {
-    let output = run_git(
+fn object_id(root: &Path, index: Option<&Path>, spec: &str) -> Result<Option<String>, CliError> {
+    let output = run_git_on_index(
         root,
+        index,
         &["rev-parse", "--verify", "--quiet", "--end-of-options", spec],
     )
     .map_err(|detail| cannot_read(&format!("`{spec}`"), &detail))?;
@@ -227,7 +324,7 @@ fn verify_base(root: &Path, base: &str) -> Result<String, CliError> {
         .with_help("Give a branch, a tag or a commit, for example `--base origin/main`."));
     }
     let spec = format!("{base}^{{commit}}");
-    match object_id(root, &spec)? {
+    match object_id(root, None, &spec)? {
         Some(commit) => Ok(commit),
         None => Err(CliError::new(
             ErrorCode::InvalidArgument,

@@ -16,7 +16,9 @@ use crate::error::{CliError, ErrorCode};
 use crate::workspace::Workspace;
 
 /// The variables that move git to another repository, index or object store.
-/// A hook or a parent process can set them, so each command removes them.
+/// A hook or a parent process can set them, so each command removes them. Only
+/// the reads of `size --staged` get an index back, through [`run_git_on_index`]
+/// and [`cat_file_blobs`].
 pub const SCRUBBED_VARIABLES: [&str; 13] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -35,6 +37,15 @@ pub const SCRUBBED_VARIABLES: [&str; 13] = [
 
 /// The name of the manifest file of a package.
 const MANIFEST: &str = "Cargo.toml";
+
+/// [`git_command`] on the index file `index`, or on the default index.
+fn git_command_on_index(root: &Path, index: Option<&Path>) -> Command {
+    let mut command = git_command(root);
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
+    command
+}
 
 /// Builds a `git` command in `root` with a clean environment: no variable of
 /// [`SCRUBBED_VARIABLES`], and no optional locks, so a read does not write
@@ -57,7 +68,16 @@ fn git_command(root: &Path) -> Command {
 /// [`SCRUBBED_VARIABLES`], and no optional locks, so a read does not write
 /// the index. The error is the spawn error.
 pub fn run_git(root: &Path, args: &[&str]) -> Result<Output, String> {
-    git_command(root)
+    run_git_on_index(root, None, args)
+}
+
+/// [`run_git`] on the index file `index`, or on the default index.
+pub fn run_git_on_index(
+    root: &Path,
+    index: Option<&Path>,
+    args: &[&str],
+) -> Result<Output, String> {
+    git_command_on_index(root, index)
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -78,8 +98,13 @@ pub enum BatchBlob {
 /// Reads blobs for `specs` in one `git cat-file --batch` process.
 ///
 /// Each spec must be a single line without `\n` or `\r`. Returns one
-/// [`BatchBlob`] per spec in the same order.
-pub fn cat_file_blobs(root: &Path, specs: &[&str]) -> Result<Vec<BatchBlob>, String> {
+/// [`BatchBlob`] per spec in the same order. A `:<path>` spec reads the index
+/// file `index`, or the default index.
+pub fn cat_file_blobs(
+    root: &Path,
+    index: Option<&Path>,
+    specs: &[&str],
+) -> Result<Vec<BatchBlob>, String> {
     if specs.is_empty() {
         return Ok(Vec::new());
     }
@@ -89,7 +114,7 @@ pub fn cat_file_blobs(root: &Path, specs: &[&str]) -> Result<Vec<BatchBlob>, Str
     {
         return Err("git cat-file spec contains a line break".to_owned());
     }
-    let mut child = git_command(root)
+    let mut child = git_command_on_index(root, index)
         .args(["cat-file", "--batch"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -253,7 +278,12 @@ fn read_trailing_lf(reader: &mut impl BufRead) -> Result<(), String> {
 
 /// Runs git in `root`. The error is the stderr text or the spawn error.
 pub fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let output = run_git(root, args)?;
+    git_on_index(root, None, args)
+}
+
+/// [`git`] on the index file `index`, or on the default index.
+pub fn git_on_index(root: &Path, index: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, String> {
+    let output = run_git_on_index(root, index, args)?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).into_owned());
     }
@@ -691,8 +721,8 @@ mod tests {
         let mut bad_sep = io::Cursor::new(b"0123456789abcdef0123456789abcdef01234567 blob 1\naX");
         assert!(read_batch_blobs(&mut bad_sep, &["HEAD:./a.rs"]).is_err());
 
-        assert!(cat_file_blobs(Path::new("."), &["HEAD:./a\nb.rs"]).is_err());
-        assert!(cat_file_blobs(Path::new("."), &["HEAD:./a\rb.rs"]).is_err());
-        assert_eq!(cat_file_blobs(Path::new("."), &[]), Ok(Vec::new()));
+        assert!(cat_file_blobs(Path::new("."), None, &["HEAD:./a\nb.rs"]).is_err());
+        assert!(cat_file_blobs(Path::new("."), None, &["HEAD:./a\rb.rs"]).is_err());
+        assert_eq!(cat_file_blobs(Path::new("."), None, &[]), Ok(Vec::new()));
     }
 }

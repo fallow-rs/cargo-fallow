@@ -304,7 +304,7 @@ fn growth(
         .iter()
         .map(|change| change.new_spec.as_str())
         .collect();
-    let new_blobs = git::blobs(root, &new_specs)?;
+    let new_blobs = git::blobs(root, changes.index.as_deref(), &new_specs)?;
 
     let mut candidates: Vec<(&Change, u32)> = Vec::new();
     for (&change, text) in checked.iter().zip(new_blobs) {
@@ -322,7 +322,7 @@ fn growth(
         .iter()
         .flat_map(|(change, _)| change.old_specs.iter().map(String::as_str))
         .collect();
-    let mut old_blobs = git::blobs(root, &old_specs)?.into_iter();
+    let mut old_blobs = git::blobs(root, None, &old_specs)?.into_iter();
 
     let mut findings: Vec<Finding> = Vec::new();
     for (change, lines) in candidates {

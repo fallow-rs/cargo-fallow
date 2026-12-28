@@ -312,7 +312,8 @@ fallow, applied to `.rs` files. A file over the limit must not grow, and a new
 file must not be over the limit. The rule does not check test files, files in
 test and snapshot folders, or files with a generator header or an
 `@generated` comment. `--base <REF>` compares HEAD with the merge base.
-`--staged` compares the index with HEAD.
+`--staged` compares the index with HEAD. In a pre-commit hook, it reads the
+index of the commit, also for `git commit -a` and `git commit <path>`.
 
 `size`, `complexity` and `dupes` skip a generated file. A comment that only
 mentions `@generated` does not make a file generated. See
@@ -472,6 +473,9 @@ bound on the time and the memory of a run:
 
 For the growth rule, `size` runs git with a clean environment. The command
 removes `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the other variables
-that point git to another repository. `--base` must name a commit, and a value
+that point git to another repository. Only `--staged` reads the index file that
+`GIT_INDEX_FILE` names, because git gives the index of the commit to a hook in
+that variable. `--staged` ignores the index of another repository. When that
+file does not exist, `size` stops with exit code 2. `--base` must name a commit, and a value
 that starts with `-` is an error. A changed path that is not UTF-8 text goes
 in `skipped_files`.

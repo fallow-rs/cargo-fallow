@@ -21,6 +21,25 @@ pub struct Change {
     pub old_specs: Vec<String>,
 }
 
+/// The place of the new version of each changed file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NewVersion {
+    /// The commit in HEAD.
+    Head,
+    /// The index file at this path, or the default index with `None`.
+    Index(Option<PathBuf>),
+}
+
+impl NewVersion {
+    /// The index file of the `new_spec` blobs, or `None` for the default index.
+    pub fn index_file(&self) -> Option<&Path> {
+        match self {
+            Self::Head => None,
+            Self::Index(file) => file.as_deref(),
+        }
+    }
+}
+
 /// The changes to compare and the name of the old version.
 #[derive(Debug, Clone)]
 pub struct Changes {
@@ -31,8 +50,8 @@ pub struct Changes {
     /// The changed paths that are not UTF-8 text, with the bytes that are not
     /// valid replaced. The growth rule cannot check them.
     pub skipped: Vec<String>,
-    /// The index file of the `new_spec` blobs, or `None` for the default index.
-    pub index: Option<PathBuf>,
+    /// The place of the `new_spec` blobs.
+    pub new_version: NewVersion,
 }
 
 /// The arguments of the diff: added, changed and renamed files, with renames.
@@ -83,7 +102,7 @@ pub fn since_base(root: &Path, base: &str) -> Result<Changes, CliError> {
     Ok(Changes {
         label: format!("merge base {short}"),
         skipped,
-        index: None,
+        new_version: NewVersion::Head,
         files: listed
             .into_iter()
             .map(|(path, old_path)| Change {
@@ -126,7 +145,7 @@ pub fn staged(root: &Path) -> Result<Changes, CliError> {
     let merging = has_head && has_commit(root, "MERGE_HEAD");
     Ok(Changes {
         skipped,
-        index,
+        new_version: NewVersion::Index(index),
         label: if merging {
             "HEAD or MERGE_HEAD"
         } else {

@@ -28,7 +28,7 @@ use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
 use crate::source_set::{has_generated_marker, is_generated};
 use crate::structure::config;
-use crate::structure::git::{self, Change, Changes};
+use crate::structure::git::{self, Change, Changes, NewVersion};
 use crate::structure::report::{Action, Report, plural, shared_actions};
 use crate::structure::source::{Loaded, Skipped, count_lines};
 use crate::workspace::Workspace;
@@ -205,11 +205,10 @@ pub fn section(inputs: &Inputs<'_>) -> Result<Checked<Report<Summary, Finding>>,
             .cmp(&a.line_count)
             .then_with(|| (&a.path, a.line).cmp(&(&b.path, b.line)))
     });
-    let (mut findings, checked) = match changes {
-        Some(changes) => growth(root, changes, settings)?,
+    let (findings, checked) = match changes {
+        Some(changes) => growth(root, changes, settings, scope)?,
         None => (Vec::new(), 0),
     };
-    findings.retain(|finding| scope.keeps(&finding.path));
     let mut skipped_files = loaded.skipped_files();
     skipped_files.extend(
         changes
@@ -286,13 +285,14 @@ fn shared_findings(report: &Report<Summary, Finding>) -> Vec<shared::Finding> {
         .collect()
 }
 
-/// The growth findings and the number of checked changes. The rule reads old
-/// blobs only for files over the limit, because a partial clone fetches each
-/// missing blob over the network.
+/// The growth findings in the scope and the number of checked changes. The rule
+/// reads old blobs only for files over the limit, because a partial clone
+/// fetches each missing blob over the network.
 fn growth(
     root: &std::path::Path,
     changes: &Changes,
     settings: &config::Size,
+    scope: &Scope,
 ) -> Result<(Vec<Finding>, usize), CliError> {
     let checked: Vec<&Change> = changes
         .files
@@ -304,7 +304,7 @@ fn growth(
         .iter()
         .map(|change| change.new_spec.as_str())
         .collect();
-    let new_blobs = git::blobs(root, changes.index.as_deref(), &new_specs)?;
+    let new_blobs = git::blobs(root, changes.new_version.index_file(), &new_specs)?;
 
     let mut candidates: Vec<(&Change, u32)> = Vec::new();
     for (&change, text) in checked.iter().zip(new_blobs) {
@@ -343,6 +343,12 @@ fn growth(
             settings.max_file_lines,
         ));
     }
+    // `--changed-since` reads the working tree. A staged file can differ from
+    // HEAD when its working file does not, so each staged file is in the scope.
+    findings.retain(|finding| match &changes.new_version {
+        NewVersion::Head => scope.keeps(&finding.path),
+        NewVersion::Index(_) => scope.keeps_package_of(&finding.path),
+    });
     findings.sort_by(|a, b| a.path.cmp(&b.path));
     Ok((findings, checked.len()))
 }

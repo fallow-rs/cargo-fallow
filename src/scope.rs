@@ -425,10 +425,15 @@ impl Scope {
         self.changed
             .as_ref()
             .is_none_or(|changed| changed.keeps(path))
-            && self
-                .packages
-                .as_ref()
-                .is_none_or(|packages| packages.keeps(path))
+            && self.keeps_package_of(path)
+    }
+
+    /// True when `--package` keeps a finding at `path`. This does not apply
+    /// `--changed-since`.
+    pub fn keeps_package_of(&self, path: &str) -> bool {
+        self.packages
+            .as_ref()
+            .is_none_or(|packages| packages.keeps(path))
     }
 
     /// True when the scope keeps a finding with one of these places: one

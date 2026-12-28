@@ -688,6 +688,86 @@ fn size_staged_reads_only_an_index_of_its_repository() {
     }
 }
 
+/// `--changed-since` reads the working tree. A staged file that is equal to the
+/// ref in the working tree must not leave the growth gate. The findings of the
+/// working tree keep their scope.
+#[test]
+fn size_staged_growth_stays_in_the_scope_of_changed_since() {
+    let fixture = committed();
+    fixture.write("crates/app/src/old.rs", &"// x\n".repeat(41));
+    fixture.git(&["add", "--all"]);
+    fixture.git(&["commit", "--quiet", "-m", "large file"]);
+    let default_index = fixture.root().join(".git/index");
+    let clean_index = fixture.root().join(".git/clean");
+    let commit_index = fixture.root().join(".git/commit");
+    fs::copy(&default_index, &clean_index).expect("copy the index");
+
+    let core = fs::read_to_string(fixture.root().join("crates/core/src/lib.rs")).expect("read");
+    fixture.write(
+        "crates/core/src/lib.rs",
+        &format!("{core}\npub fn more() {{}}\n"),
+    );
+    fixture.git(&["mv", "crates/app/src/old.rs", "crates/app/src/new.rs"]);
+    fixture.write("crates/app/src/new.rs", &"// x\n".repeat(42));
+    fixture.git(&["add", "--all"]);
+    fixture.git(&["restore", "--source", "HEAD", "--worktree", "."]);
+    assert!(!fixture.root().join("crates/app/src/new.rs").exists());
+
+    let growth = |command: &[&str], index: Option<&Path>, code: i32| -> Value {
+        let args = [
+            command,
+            &["--staged", "--changed-since", "HEAD", "--format", "json"],
+        ]
+        .concat();
+        let index = index.map(|index| index.to_str().expect("a UTF-8 path"));
+        let env: Vec<(&str, &str)> = index
+            .map(|index| ("GIT_INDEX_FILE", index))
+            .into_iter()
+            .collect();
+        let run = fixture.run_with_env(&args, &env);
+        assert_eq!(run.code, code, "{args:?} {index:?}: {}", run.stdout);
+        serde_json::from_str(&run.stdout).expect("the output is JSON")
+    };
+    let size = ["size", "--fail-on-growth"];
+    let check = ["check", "--only", "size", "--fail-on-issues"];
+    let grown = ["crates/app/src/new.rs", "crates/core/src/lib.rs"];
+
+    let report = growth(&size, None, 1);
+    assert_eq!(strings(&report, "path"), grown, "{report:#}");
+    assert_eq!(report["findings"][0]["old_path"], "crates/app/src/old.rs");
+    // The working file is over the limit and did not change.
+    assert_eq!(
+        report["summary"]["large_files"],
+        serde_json::json!([]),
+        "{report:#}"
+    );
+    growth(&check, None, 1);
+    growth(&[&size[..], &["--package", "core"]].concat(), None, 1);
+    let report = growth(&[&size[..], &["--package", "app"]].concat(), None, 1);
+    assert_eq!(strings(&report, "path"), grown[..1], "{report:#}");
+
+    // The index of a commit has the growth, and the default index does not.
+    fs::rename(&default_index, &commit_index).expect("move the index");
+    fs::rename(&clean_index, &default_index).expect("move the index");
+    growth(&size, None, 0);
+    growth(&check, None, 0);
+    let report = growth(&size, Some(&commit_index), 1);
+    assert_eq!(strings(&report, "path"), grown, "{report:#}");
+    growth(&check, Some(&commit_index), 1);
+
+    // A change of the working tree only gives no growth finding, and the other
+    // size results still report it.
+    fixture.write(
+        "crates/core/src/lib.rs",
+        &format!("{core}\npub fn more() {{}}\n"),
+    );
+    let report = growth(&size, None, 0);
+    assert_eq!(
+        report["summary"]["large_files"][0]["path"], "crates/core/src/lib.rs",
+        "{report:#}"
+    );
+}
+
 /// Git reads an index file that does not exist as an empty index, so the gate
 /// would pass.
 #[test]

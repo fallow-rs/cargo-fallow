@@ -18,6 +18,8 @@ cargo fallow check --changed-since origin/main --fail-on-issues
 - The base is the fork point of `REF` and `HEAD`. `mutants --in-diff` uses the
   same rule. Committed, staged, unstaged and untracked changes all count.
 - The report has a finding only when the file of the finding changed.
+- `size --staged` and `check --staged` report the growth of each staged file,
+  even when its working file is equal to the base.
 - A finding in a `Cargo.toml`, for example a `deps` finding, stays in the
   report when a file of its package changed. A file of the package is the
   manifest, or a file in the package folder that is not in a nested member.

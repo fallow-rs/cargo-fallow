@@ -311,9 +311,12 @@ fn growth(
         let Some(text) = text else {
             continue;
         };
-        let lines = count_lines(&text);
-        if lines <= settings.max_file_lines || is_generated(&text) || has_generated_marker(&text) {
+        let Some(lines) = lines_over_limit(&text, settings.max_file_lines) else {
             continue;
+        };
+        // The comments must come from the version that the rule measures.
+        if let NewVersion::Index(_) = changes.new_version {
+            scope.read_suppressions_from("size", &change.path, &text);
         }
         candidates.push((change, lines));
     }
@@ -343,14 +346,41 @@ fn growth(
             settings.max_file_lines,
         ));
     }
-    // `--changed-since` reads the working tree. A staged file can differ from
-    // HEAD when its working file does not, so each staged file is in the scope.
-    findings.retain(|finding| match &changes.new_version {
-        NewVersion::Head => scope.keeps(&finding.path),
-        NewVersion::Index(_) => scope.keeps_package_of(&finding.path),
-    });
+    retain_in_scope(&mut findings, root, &changes.new_version, scope)?;
     findings.sort_by(|a, b| a.path.cmp(&b.path));
     Ok((findings, checked.len()))
+}
+
+/// The line count of a file over `limit`, or `None` for a file in the limit and
+/// for a generated file.
+fn lines_over_limit(text: &str, limit: u32) -> Option<u32> {
+    let lines = count_lines(text);
+    (lines > limit && !is_generated(text) && !has_generated_marker(text)).then_some(lines)
+}
+
+/// Keeps the growth findings in the scope.
+///
+/// `--changed-since` reads the working tree, and the growth rule does not. A
+/// working file can be equal to the ref when its version in HEAD or in the index
+/// is not. So the files that HEAD changed and each staged file are in the scope.
+fn retain_in_scope(
+    findings: &mut Vec<Finding>,
+    root: &std::path::Path,
+    new_version: &NewVersion,
+    scope: &Scope,
+) -> Result<(), CliError> {
+    match new_version {
+        NewVersion::Head if findings.is_empty() => {}
+        NewVersion::Head => {
+            let committed = scope.committed_files(root)?;
+            findings.retain(|finding| {
+                scope.keeps(&finding.path)
+                    || (committed.contains(&finding.path) && scope.keeps_package_of(&finding.path))
+            });
+        }
+        NewVersion::Index(_) => findings.retain(|finding| scope.keeps_package_of(&finding.path)),
+    }
+    Ok(())
 }
 
 fn finding(change: &Change, lines: u32, previous: Option<u32>, label: &str, limit: u32) -> Finding {

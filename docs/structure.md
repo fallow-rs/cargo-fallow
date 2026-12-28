@@ -315,10 +315,19 @@ test and snapshot folders, or files with a generator header or an
 `--staged` compares the index with HEAD. In a pre-commit hook, it reads the
 index of the commit, also for `git commit -a` and `git commit <path>`.
 
-`--changed-since` finds the changed files in the working tree. With `--staged`,
-the growth rule reports each staged file that grew, even when its working file
-is equal to the ref. The `changed_files` list and the other results of
-`size` and `check` keep the scope of the working tree.
+`--changed-since` finds the changed files in the working tree. The growth rule
+can also report a file whose working file is equal to the ref:
+
+- With `--base`, it also reports the growth of each file that HEAD changed
+  since the fork point of the `--changed-since` ref.
+- With `--staged`, it reports each staged file that grew.
+
+The `changed_files` list and the other results of `size` and `check` keep the
+scope of the working tree.
+
+With `--staged`, the growth rule reads the suppression comments from the index,
+the version that it measures. With `--base`, it reads them from the working
+tree.
 
 `size`, `complexity` and `dupes` skip a generated file. A comment that only
 mentions `@generated` does not make a file generated. See

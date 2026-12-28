@@ -232,6 +232,10 @@ pub struct Registry {
 #[derive(Debug, Default)]
 struct State {
     files: BTreeMap<String, Arc<Markers>>,
+    /// The markers of a file version that is not in the working tree, as
+    /// `(check, path)`. They replace the markers of the working file for the
+    /// findings of that check.
+    versions: BTreeMap<(String, String), Arc<Markers>>,
     /// The markers that hid a finding, as `(path, line, check)`.
     used: BTreeSet<(String, u32, String)>,
     /// The number of hidden findings of each check.
@@ -274,7 +278,13 @@ impl Registry {
         path: &str,
         lines: Option<&std::ops::RangeInclusive<u32>>,
     ) -> bool {
-        let markers = self.markers(path);
+        let version = self
+            .lock()
+            .versions
+            .get(&(check.to_owned(), path.to_owned()))
+            .cloned();
+        let in_working_tree = version.is_none();
+        let markers = version.unwrap_or_else(|| self.markers(path));
         let rule = normalize(rule);
         let hit = markers.markers.iter().find(|marker| {
             let kind = marker.kinds.is_empty()
@@ -299,9 +309,22 @@ impl Registry {
             return false;
         };
         let mut state = self.lock();
-        state.used.insert((path.to_owned(), hit, check.to_owned()));
+        // The stale check reads the working file, where this line can hold
+        // another marker.
+        if in_working_tree {
+            state.used.insert((path.to_owned(), hit, check.to_owned()));
+        }
         *state.hidden.entry(check.to_owned()).or_default() += 1;
         true
+    }
+
+    /// Reads the markers for the findings of `check` in the Rust file `path`
+    /// from `text`, not from the working file.
+    pub fn read_from(&self, check: &str, path: &str, text: &str) {
+        let markers = Arc::new(Markers::of_rust(text));
+        self.lock()
+            .versions
+            .insert((check.to_owned(), path.to_owned()), markers);
     }
 
     /// The number of findings of `check` that a marker hid.

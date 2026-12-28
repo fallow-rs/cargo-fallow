@@ -291,6 +291,12 @@ impl Scope {
         self.suppressions.hides(check, rule, path, lines)
     }
 
+    /// Reads the suppression comments for the findings of `check` in `path`
+    /// from `text`, a version of the file that is not in the working tree.
+    pub fn read_suppressions_from(&self, check: &str, path: &str, text: &str) {
+        self.suppressions.read_from(check, path, text);
+    }
+
     /// True when a suppression comment hides a finding in the shared shape.
     pub fn hides_finding(&self, finding: &Finding) -> bool {
         let lines = finding
@@ -434,6 +440,15 @@ impl Scope {
         self.packages
             .as_ref()
             .is_none_or(|packages| packages.keeps(path))
+    }
+
+    /// The files that `HEAD` changed since the fork point of `--changed-since`,
+    /// or no file without the flag.
+    pub fn committed_files(&self, root: &Path) -> Result<BTreeSet<String>, CliError> {
+        self.changed.as_ref().map_or_else(
+            || Ok(BTreeSet::new()),
+            |changed| changed.committed(root, CHANGED_SINCE_FLAG),
+        )
     }
 
     /// True when the scope keeps a finding with one of these places: one

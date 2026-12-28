@@ -768,6 +768,104 @@ fn size_staged_growth_stays_in_the_scope_of_changed_since() {
     );
 }
 
+/// `--base` measures HEAD, and `--changed-since` reads the working tree. A
+/// commit that grew a file must not leave the growth gate when the working file
+/// is equal to the ref. The two flags can name different refs.
+#[test]
+fn size_base_growth_stays_in_the_scope_of_changed_since() {
+    let fixture = committed();
+    let core_path = "crates/core/src/lib.rs";
+    let core = fs::read_to_string(fixture.root().join(core_path)).expect("read");
+    fixture.git(&["branch", "first"]);
+    fixture.write("crates/app/src/big.rs", &"// x\n".repeat(41));
+    fixture.git(&["add", "--all"]);
+    fixture.git(&["commit", "--quiet", "-m", "grow app"]);
+    fixture.git(&["branch", "second"]);
+    fixture.write(core_path, &format!("{core}\npub fn more() {{}}\n"));
+    fixture.git(&["commit", "--quiet", "--all", "-m", "grow core"]);
+    // The working file of the core package loses the growth of the last commit.
+    fixture.git(&["restore", "--source", "second", "--worktree", "."]);
+
+    let app = "crates/app/src/big.rs";
+    let size = ["size", "--fail-on-growth"];
+    let check = ["check", "--only", "size", "--fail-on-issues"];
+    for (base, since, package, expected) in [
+        ("second", "second", None, &[core_path][..]),
+        ("first", "second", None, &[core_path]),
+        ("second", "first", None, &[core_path]),
+        ("first", "first", None, &[app, core_path]),
+        ("first", "second", Some("core"), &[core_path]),
+        ("first", "second", Some("app"), &[]),
+        ("first", "HEAD", Some("app"), &[]),
+    ] {
+        let mut flags = vec!["--base", base, "--changed-since", since];
+        flags.extend(package.into_iter().flat_map(|name| ["--package", name]));
+        let code = i32::from(!expected.is_empty());
+        let (size_code, report) = fixture.json(&[&size[..], &flags].concat());
+        assert_eq!(size_code, code, "{flags:?}: {report:#}");
+        assert_eq!(strings(&report, "path"), expected, "{flags:?}: {report:#}");
+        let (check_code, report) = fixture.json(&[&check[..], &flags].concat());
+        assert_eq!(check_code, code, "{flags:?}: {report:#}");
+    }
+
+    // The other results keep the scope of the working tree.
+    let (_, report) = fixture.json(&["size", "--base", "second", "--changed-since", "second"]);
+    assert_eq!(
+        report["changed_since"]["changed_files"],
+        serde_json::json!([]),
+        "{report:#}"
+    );
+    assert_eq!(
+        report["summary"]["large_files"],
+        serde_json::json!([]),
+        "{report:#}"
+    );
+}
+
+/// The growth rule of `--staged` measures the index. A suppression comment that
+/// is only in the working file must not hide the growth, and a comment that is
+/// only in the index must hide it.
+#[test]
+fn size_staged_reads_the_suppression_comment_from_the_index() {
+    let fixture = committed();
+    let path = "crates/app/src/big.rs";
+    let plain = "// x\n".repeat(41);
+    let marked = format!("// fallow-ignore-file size\n{plain}");
+    let default_index = fixture.root().join(".git/index");
+    let clean_index = fixture.root().join(".git/clean");
+    let commit_index = fixture.root().join(".git/commit");
+    fs::copy(&default_index, &clean_index).expect("copy the index");
+
+    for (staged, working, code) in [(&plain, &marked, 1), (&marked, &plain, 0)] {
+        fixture.write(path, staged);
+        fixture.git(&["add", path]);
+        fs::copy(&default_index, &commit_index).expect("copy the index");
+        fixture.write(path, working);
+        let commit = commit_index.to_str().expect("a UTF-8 path");
+        for env in [&[][..], &[("GIT_INDEX_FILE", commit)]] {
+            if !env.is_empty() {
+                // Only the index of the commit has the staged file.
+                fs::copy(&clean_index, &default_index).expect("copy the index");
+            }
+            for command in [
+                &["size", "--fail-on-growth"][..],
+                &["check", "--only", "size", "--fail-on-issues"],
+            ] {
+                let args = [command, &["--staged", "--format", "json"]].concat();
+                let run = fixture.run_with_env(&args, env);
+                assert_eq!(run.code, code, "{args:?} {env:?}: {}", run.stdout);
+                let report: Value = serde_json::from_str(&run.stdout).expect("the output is JSON");
+                let section = if command[0] == "check" {
+                    &report["sections"]["size"]
+                } else {
+                    &report
+                };
+                assert_eq!(section["suppressed"], 1 - code, "{args:?}: {report:#}");
+            }
+        }
+    }
+}
+
 /// Git reads an index file that does not exist as an empty index, so the gate
 /// would pass.
 #[test]

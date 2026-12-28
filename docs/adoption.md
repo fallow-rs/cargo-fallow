@@ -19,7 +19,8 @@ cargo fallow check --changed-since origin/main --fail-on-issues
   same rule. Committed, staged, unstaged and untracked changes all count.
 - The report has a finding only when the file of the finding changed.
 - `size --staged` and `check --staged` report the growth of each staged file,
-  even when its working file is equal to the base.
+  even when its working file is equal to the base. With `--base`, `size` and
+  `check` do the same for each file that `HEAD` changed since the fork point.
 - A finding in a `Cargo.toml`, for example a `deps` finding, stays in the
   report when a file of its package changed. A file of the package is the
   manifest, or a file in the package folder that is not in a nested member.
@@ -274,6 +275,8 @@ comments:
 | `size` | `size`, `grown-file` or `new-large-file` | A file comment in the file |
 | `complexity` | `complexity` or `complexity-crap` | Above the function |
 | `dupes` | `dupes` or `code-duplication` | Above the copy |
+
+With `--staged`, the `size` comment must be in the staged version of the file.
 
 A rule name can use `-` or `_`. Each command, and each section of `check`,
 has a `suppressed` field with the number of hidden findings.

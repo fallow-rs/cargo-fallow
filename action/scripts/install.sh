@@ -83,6 +83,16 @@ sha256_of() {
   fi
 }
 
+# Unpack the zip file `$2` in the folder `$1`. Git Bash on a Windows runner can
+# have no `unzip`. The `tar.exe` of Windows also reads zip files.
+unpack_zip() {
+  if command -v unzip > /dev/null 2>&1; then
+    (cd "$1" && unzip -q -o "$2")
+  else
+    (cd "$1" && "${SYSTEMROOT:-C:\\Windows}/System32/tar.exe" -xf "$2")
+  fi
+}
+
 # Download, check and unpack one release archive. The names are those of
 # .github/workflows/release.yml. Returns 1 when the release has no binary for
 # this runner, so `auto` can try the next method. A bad or missing signature,
@@ -135,7 +145,7 @@ install_release() {
   fi
   mkdir -p "$BIN_DIR" || fail "Could not make ${BIN_DIR}."
   case "$asset" in
-    *.zip) unzip -q -o "${work}/${asset}" -d "$work" ;;
+    *.zip) unpack_zip "$work" "$asset" ;;
     *) tar -xzf "${work}/${asset}" -C "$work" ;;
   esac || fail "Could not unpack ${asset}."
   binary="$(find "$work" -type f \( -name cargo-fallow -o -name cargo-fallow.exe \) | head -n 1)"

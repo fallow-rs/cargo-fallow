@@ -7,4 +7,4 @@
 ### Fixed
 
 - The GitHub Action installs the release binary on Windows runners. Before, the
-  checksum check failed there, because the path of the archive has backslashes.
+  checksum check and the unpack step failed there.

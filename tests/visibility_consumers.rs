@@ -173,9 +173,14 @@ fn fix_checks_the_consumer_workspace_too() {
     let report: Value = serde_json::from_str(&stdout).expect("stdout is JSON");
     assert_eq!(report["total_fixed"], 1, "{report:#}");
     let calls = fs::read_to_string(&log).expect("read the log");
-    let consumer = calls
+    let paths = if cfg!(windows) {
+        calls.replace('\\', "/")
+    } else {
+        calls.clone()
+    };
+    let consumer = paths
         .lines()
-        .filter(|line| line.replace('\\', "/").contains("fuzz/Cargo.toml"))
+        .filter(|line| line.contains("fuzz/Cargo.toml"))
         .count();
     assert_eq!(consumer, 2, "a check before and after the edits: {calls}");
 }
@@ -223,10 +228,11 @@ fn a_use_inside_fuzz_target_counts() {
 /// cargo.
 fn fake_cargo(dir: &TempDir, consumer: &str, own: &str) -> String {
     let real = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let separator = if cfg!(windows) { r"[/\\]" } else { "/" };
     let script = sh_program(
         &dir.path().join("fake-cargo"),
         &format!(
-            "#!/bin/sh\nif [ \"$1\" = check ] || [ \"$2\" = check ]; then\n  case \"$*\" in\n    *fuzz[/\\\\]Cargo.toml*) {consumer} ;;\n    *) {own} ;;\n  esac\nfi\nexec '{real}' \"$@\"\n"
+            "#!/bin/sh\nif [ \"$1\" = check ] || [ \"$2\" = check ]; then\n  case \"$*\" in\n    *fuzz{separator}Cargo.toml*) {consumer} ;;\n    *) {own} ;;\n  esac\nfi\nexec '{real}' \"$@\"\n"
         ),
     );
     script.to_str().expect("the path is UTF-8").to_owned()

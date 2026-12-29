@@ -781,12 +781,13 @@ fn parse_doctests(stdout: &str) -> Suite {
             result if result.starts_with("ignored") => Outcome::Ignored,
             _ => continue,
         };
-        let mut name = strip_line_number(name);
-        if cfg!(windows)
-            && let Some((file, item)) = name.split_once(" - ")
-        {
-            name = format!("{} - {item}", file.replace('\\', "/"));
-        }
+        // The line number goes last: the name of a crate doctest is `src/lib.rs - (line 1)`.
+        let name = match name.split_once(" - ") {
+            Some((file, item)) if cfg!(windows) => {
+                strip_line_number(&format!("{} - {item}", file.replace('\\', "/")))
+            }
+            _ => strip_line_number(name),
+        };
         suite.record(&name, outcome);
     }
     suite
@@ -1132,14 +1133,21 @@ mod tests {
 
     #[test]
     fn doctest_lines_are_counted_and_names_lose_the_line() {
-        let stdout = "\nrunning 4 tests\n\
+        let stdout = "\nrunning 5 tests\n\
+                      test src/lib.rs - (line 1) ... ok\n\
                       test src/lib.rs - f (line 2) ... ok\n\
                       test src/lib.rs - f (line 9) ... ok\n\
                       test src/lib.rs - g (line 12) - compile fail ... FAILED\n\
                       test src/lib.rs - h (line 14) ... ignored, reason\n\
-                      test result: FAILED. 2 passed; 1 failed\n";
-        let parsed = parse_doctests(stdout);
-        assert_eq!((parsed.pass, parsed.fail, parsed.ignored), (2, 1, 1));
+                      test result: FAILED. 3 passed; 1 failed\n";
+        let stdout = if cfg!(windows) {
+            stdout.replace("src/lib.rs", r"src\lib.rs")
+        } else {
+            stdout.to_owned()
+        };
+        let parsed = parse_doctests(&stdout);
+        assert_eq!((parsed.pass, parsed.fail, parsed.ignored), (3, 1, 1));
+        assert_eq!(parsed.passes.get("src/lib.rs -"), Some(&1));
         assert_eq!(parsed.passes.get("src/lib.rs - f"), Some(&2));
         assert_eq!(parsed.passes.get("src/lib.rs - g - compile fail"), Some(&0));
     }

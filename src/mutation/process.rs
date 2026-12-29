@@ -600,16 +600,22 @@ mod tests {
         let Ok(dir) = tempfile::tempdir() else {
             panic!("a temporary directory");
         };
-        let script = "cmd.exe /d /c ping -n 4 127.0.0.1 ^& echo x^>alive";
-        let mut command = shell("", script);
-        command.current_dir(dir.path());
-        let (out, err) = (dir.path().join("out"), dir.path().join("err"));
-        let limit = Duration::from_millis(500);
-        let guard = Guard::disabled();
-        let exit = run_to_files(command, &out, &err, limit, &guard, Scope::Build);
+        let alive = dir.path().join("alive");
+        let run = |limit| {
+            let script = "cmd.exe /d /c ping -n 4 127.0.0.1 ^& echo x^>alive";
+            let mut command = shell("", script);
+            command.current_dir(dir.path());
+            let (out, err) = (dir.path().join("out"), dir.path().join("err"));
+            run_to_files(command, &out, &err, limit, &Guard::disabled(), Scope::Build)
+        };
+        // With enough time, the descendant writes the file.
+        let exit = run(Duration::from_secs(60));
+        assert!(matches!(exit, Ok(Exit::Code(Some(0)))), "{exit:?}");
+        assert!(std::fs::remove_file(&alive).is_ok(), "no descendant ran");
+        let exit = run(Duration::from_millis(500));
         assert!(matches!(exit, Ok(Exit::TimedOut)), "{exit:?}");
         thread::sleep(GONE_LIMIT);
-        assert!(!dir.path().join("alive").exists(), "a descendant still ran");
+        assert!(!alive.exists(), "a descendant still ran");
     }
 
     /// A test process of nextest has its own process group, so a signal to the

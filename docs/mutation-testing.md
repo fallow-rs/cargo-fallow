@@ -759,6 +759,11 @@ The `gaps` part of the report counts the code that a run does not test:
   `workspace_tests` has the counts.
 - A `.cargo/config.toml` above the workspace root also applies to the copy. But a
   relative path in that file then starts at the work folder.
+- On Windows, the schema switch reads an environment variable. A test or a child
+  process with an empty environment runs the original code, so the mutant can
+  survive. The read allocates memory, so a test that counts allocations can fail,
+  and a schema mutant in a global allocator can stop the test process. For such
+  code, run with `--no-schema`.
 - A test that closes each inherited file descriptor disables the schema switch. A
   system with no `/dev/fd` has the same effect. A mutant can then survive. To
   check such a result, run with `--no-schema`.

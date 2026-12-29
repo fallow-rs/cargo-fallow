@@ -151,5 +151,12 @@
       },
       "suppressed": 0
     }
+  },
+  "render": {
+    "context": [
+      "Health (rust): no score. The run did not include deps, visibility, boundaries, duplication."
+    ],
+    "rules": [],
+    "successful": true
   }
 }

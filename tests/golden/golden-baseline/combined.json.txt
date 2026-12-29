@@ -97,7 +97,9 @@
           "auto_fixable": false,
           "description": "Remove the item when no code needs it."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "minor"
     },
     {
       "id": "bb808c20d986882d",
@@ -116,7 +118,9 @@
           "auto_fixable": false,
           "description": "Remove the suppression comment"
         }
-      ]
+      ],
+      "category": "clarity",
+      "impact": "minor"
     }
   ],
   "gate_outcomes": {
@@ -418,7 +422,12 @@
           "threshold": 0.0
         }
       },
-      "suppressed": 0
+      "suppressed": 0,
+      "render": {
+        "rules": [],
+        "successful": true,
+        "findings": []
+      }
     },
     "size": {
       "protocol_version": 1,
@@ -541,7 +550,41 @@
           "threshold": 0.0
         }
       },
-      "suppressed": 0
+      "suppressed": 0,
+      "render": {
+        "rules": [],
+        "successful": true,
+        "findings": []
+      }
     }
+  },
+  "render": {
+    "context": [
+      "Baseline: `fallow-baseline.json`, 15 findings left out, 1 stale",
+      "Health (rust): no score. A run with `--baseline` sees only part of the findings."
+    ],
+    "rules": [
+      [
+        "dead-public",
+        "A `pub` item that no code reaches."
+      ],
+      [
+        "stale-suppression",
+        "A suppression comment hides no finding."
+      ]
+    ],
+    "notifications": [
+      {
+        "level": "error",
+        "text": "The `visibility-findings` gate failed (enforced).",
+        "id": "visibility-findings"
+      },
+      {
+        "level": "error",
+        "text": "The `stale-baseline` gate failed (enforced).",
+        "id": "stale-baseline"
+      }
+    ],
+    "successful": true
   }
 }

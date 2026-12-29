@@ -77,6 +77,10 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
     Do not run `dead-code`, `architecture`, `health` and `duplication` in
     sequence.
 
+12. Use `--json-file saved.json` for later views. Use `--sarif-file results.sarif`
+    to save the log in the same run. Use `--lean` for a short view without
+    actions. Only the full JSON file supports `report --from`.
+
 ## Task cheat sheet
 
 | Task | Command |
@@ -85,6 +89,9 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 | Judge a branch or a PR | `cargo fallow audit --base main --format json --quiet` |
 | Get a review brief | `cargo fallow audit --base main --brief --format json --quiet` |
 | Get the decisions of a change | `cargo fallow audit --base main --decisions --format json --quiet` |
+| Prepare a GitHub review | `cargo fallow report --from saved.json --format review-github --pretty -o review.json` |
+| Prepare a GitLab note with mutation results | `cargo fallow report --from saved.json --mutation-report mutants.json --format pr-comment-gitlab -o note.md` |
+| Explore module dependencies and hotspots | `cargo fallow viz --output-file map.html` |
 | Gate only the changed files | `cargo fallow --changed-since main --format json --quiet` |
 | Check the workspace (report only) | `cargo fallow --report-only --format json --quiet` |
 | Check only the changed files (report only) | `cargo fallow --changed-since main --report-only --format json --quiet` |

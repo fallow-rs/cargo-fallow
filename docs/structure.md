@@ -3,7 +3,8 @@
 The `architecture`, `health` and `duplication` commands check the structure of
 the workspace. They share these global flags:
 
-- `--manifest-path`, `-f`/`--format human|json|sarif|codeclimate|compact|markdown|github-annotations|github-summary` and `-q`/`--quiet`,
+- [Output formats and files](output.md#save-and-reuse-a-report),
+- `--manifest-path`, `-f`/`--format <FORMAT>` and `-q`/`--quiet`,
 - [`--changed-since <REF>`](adoption.md#changed-files) (alias `--base <REF>`) and [`--package`](adoption.md#packages),
 - the [baseline](adoption.md#baselines) flags (`--baseline`, `--save-baseline`, `--no-baseline`, `--fail-on-stale-baseline`),
 - `--report-only`, `--no-findings-gate`, `--fail-on-findings` and `--ci`,

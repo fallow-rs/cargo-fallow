@@ -185,7 +185,7 @@ mod tests {
         assert_eq!(super::join("a".to_owned(), "b"), "ab");
         assert_eq!(super::kind(1), 10);
         assert_eq!(super::kind(2), 20);
-        assert_eq!(super::twice(2), 4);
+        assert_eq!(super::twice(3), 6);
     }
 }
 "#;
@@ -371,11 +371,14 @@ fn rebuild_mutants_run_in_their_own_tier() {
         "{report}"
     );
     let arithmetic = run.with_operator("arithmetic-operator");
-    assert_eq!(arithmetic.len(), 2, "{report}");
-    assert_eq!(arithmetic[0]["status"], "killed", "{report}");
-    assert_eq!(arithmetic[1]["status"], "compile_error", "{report}");
+    let statuses: Vec<&Value> = arithmetic.iter().map(|m| &m["status"]).collect();
+    assert_eq!(
+        statuses,
+        ["killed", "killed", "compile_error", "compile_error"],
+        "{report}"
+    );
     assert!(
-        arithmetic[1]["reason"]
+        arithmetic[2]["reason"]
             .as_str()
             .is_some_and(|reason| reason.contains("cannot subtract")),
         "{report}"

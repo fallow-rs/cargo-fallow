@@ -303,7 +303,12 @@
           "threshold": 0.0
         }
       },
-      "suppressed": 0
+      "suppressed": 0,
+      "render": {
+        "rules": [],
+        "successful": true,
+        "findings": []
+      }
     },
     "size": {
       "protocol_version": 1,
@@ -408,7 +413,19 @@
           "threshold": 0.0
         }
       },
-      "suppressed": 0
+      "suppressed": 0,
+      "render": {
+        "rules": [],
+        "successful": true,
+        "findings": []
+      }
     }
+  },
+  "render": {
+    "context": [
+      "Health (rust): 100.0 (A), formula version 2"
+    ],
+    "rules": [],
+    "successful": true
   }
 }

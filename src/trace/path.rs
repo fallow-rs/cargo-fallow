@@ -342,3 +342,13 @@ pub fn find(workspace: &Workspace, from: &str, to: &str) -> Result<PathTrace, Cl
         reason,
     })
 }
+
+/// Modules and their direct import targets in the same graph as a path trace.
+pub fn dependencies(workspace: &Workspace) -> Vec<serde_json::Value> {
+    let graph = graph::build(workspace, &graph::Production::default());
+    let nodes = Nodes::new(&graph, View::Modules);
+    imports(&graph, &nodes).into_iter().enumerate().map(|(id, targets)| {
+        let paths: Vec<_> = nodes.files[id].iter().map(|&file| &graph.paths[file as usize]).collect();
+        serde_json::json!({"name": nodes.labels[id], "paths": paths, "imports": targets.keys().collect::<Vec<_>>()})
+    }).collect()
+}

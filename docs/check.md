@@ -33,7 +33,7 @@ as separate commands.
 | Flag | Meaning |
 | --- | --- |
 | `--manifest-path <PATH>` | The `Cargo.toml` of the workspace. The default is the manifest that Cargo finds from the current directory. |
-| `-f, --format human\|json\|sarif\|codeclimate\|compact\|markdown\|github-annotations\|github-summary\|badge` | The output format. The default is `human`. `badge` is an SVG badge with the health grade (see [Output formats](output.md#output-formats)). |
+| `-f, --format <FORMAT>` | See [Output formats and files](output.md#save-and-reuse-a-report). The default is `human`. `badge` is an SVG badge with the health grade (see [Output formats](output.md#output-formats)). |
 | `-q, --quiet` | Hide the progress lines on stderr. |
 | `--only-analyses <ANALYSIS>,...` | Run only these analyses: `dead-code`, `duplication`, `health`, `architecture`, `test-integrity`. |
 | `--skip-analyses <ANALYSIS>,...` | Do not run these analyses. |

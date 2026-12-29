@@ -40,5 +40,13 @@
     "path": "fallow-baseline.json",
     "matched": 4,
     "stale": []
+  },
+  "render": {
+    "context": [
+      "Baseline: `fallow-baseline.json`, 4 findings left out, 0 stale"
+    ],
+    "rules": [],
+    "successful": true,
+    "findings": []
   }
 }

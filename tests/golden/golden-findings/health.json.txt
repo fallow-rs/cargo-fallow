@@ -101,7 +101,9 @@
           "auto_fixable": false,
           "description": "Move the new code to a new module, or remove lines from the file in the same change"
         }
-      ]
+      ],
+      "category": "complexity",
+      "impact": "minor"
     },
     {
       "id": "86c93bef8fad876d",
@@ -125,7 +127,9 @@
           "auto_fixable": false,
           "description": "Suppress with an inline comment"
         }
-      ]
+      ],
+      "category": "complexity",
+      "impact": "minor"
     }
   ],
   "gate_outcomes": {
@@ -266,5 +270,33 @@
       },
       "suppressed": 1
     }
+  },
+  "render": {
+    "context": [
+      "Health (rust): no score. The run did not include deps, visibility, boundaries, duplication."
+    ],
+    "rules": [
+      [
+        "new-large-file",
+        "A new file is over the line limit."
+      ],
+      [
+        "complexity",
+        "A function is over the cyclomatic or the cognitive complexity limit."
+      ]
+    ],
+    "notifications": [
+      {
+        "level": "error",
+        "text": "The `file-growth` gate failed (enforced).",
+        "id": "file-growth"
+      },
+      {
+        "level": "error",
+        "text": "The `health-findings` gate failed (enforced).",
+        "id": "health-findings"
+      }
+    ],
+    "successful": true
   }
 }

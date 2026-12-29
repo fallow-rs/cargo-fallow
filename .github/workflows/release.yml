@@ -422,7 +422,7 @@ jobs:
             exit 0
           fi
           printf '%s\n' "$out"
-          if ! printf '%s' "$out" | grep -qiE 'cargo-fallow.* already exists on crates\.io index|version .* is already uploaded'; then
+          if ! grep -qiE 'cargo-fallow.* already exists on crates\.io index|version .* is already uploaded' <<< "$out"; then
             exit 1
           fi
           # A run again after a partial failure finds the version published. The

@@ -8,8 +8,11 @@ pub mod github;
 pub mod human;
 pub mod markdown;
 pub mod mutants;
+pub mod output;
 pub mod part;
+pub mod review;
 pub mod sarif;
+pub mod saved;
 pub mod single;
 pub mod visibility;
 

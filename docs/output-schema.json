@@ -8,6 +8,9 @@
       "$ref": "#/$defs/document-combined"
     },
     {
+      "$ref": "#/$defs/document-lean"
+    },
+    {
       "$ref": "#/$defs/document-dead-code"
     },
     {
@@ -732,6 +735,14 @@
           },
           "description": "The next steps."
         },
+        "category": {
+          "$ref": "#/$defs/Category",
+          "description": "The CodeClimate category."
+        },
+        "impact": {
+          "$ref": "#/$defs/Impact",
+          "description": "The CodeClimate severity."
+        },
         "introduced": {
           "type": [
             "boolean",
@@ -747,7 +758,9 @@
         "severity",
         "message",
         "location",
-        "actions"
+        "actions",
+        "category",
+        "impact"
       ],
       "description": "A finding with its place in the change."
     },
@@ -1393,6 +1406,31 @@
         "source_files"
       ],
       "description": "The summary of a boundaries run."
+    },
+    "Category": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "bug-risk",
+          "description": "Code or a dependency that can hide a defect."
+        },
+        {
+          "type": "string",
+          "const": "clarity",
+          "description": "Code that is harder to read than necessary."
+        },
+        {
+          "type": "string",
+          "const": "complexity",
+          "description": "A large or complex unit."
+        },
+        {
+          "type": "string",
+          "const": "duplication",
+          "description": "Copied code."
+        }
+      ],
+      "description": "The CodeClimate category of a finding."
     },
     "ChangedFiles": {
       "type": "object",
@@ -3497,6 +3535,14 @@
             "$ref": "#/$defs/Action"
           },
           "description": "The next steps."
+        },
+        "category": {
+          "$ref": "#/$defs/Category",
+          "description": "The CodeClimate category."
+        },
+        "impact": {
+          "$ref": "#/$defs/Impact",
+          "description": "The CodeClimate severity."
         }
       },
       "required": [
@@ -3506,7 +3552,9 @@
         "severity",
         "message",
         "location",
-        "actions"
+        "actions",
+        "category",
+        "impact"
       ],
       "description": "One finding of one check. The field order is the wire order."
     },
@@ -5087,6 +5135,26 @@
       ],
       "description": "The settings and the counts of the hotspot ranking."
     },
+    "Impact": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "minor",
+          "description": "`minor`."
+        },
+        {
+          "type": "string",
+          "const": "major",
+          "description": "`major`."
+        },
+        {
+          "type": "string",
+          "const": "critical",
+          "description": "`critical`."
+        }
+      ],
+      "description": "The CodeClimate severity of a finding."
+    },
     "ImpactClosure": {
       "type": "object",
       "properties": {
@@ -5585,6 +5653,51 @@
         "line_count"
       ],
       "description": "A function over the function line limit."
+    },
+    "LeanFinding": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "A stable id: 16 hex digits of a hash of the check, the rule and the\nidentity of the finding. A run on the same code gives the same id."
+        },
+        "check": {
+          "type": "string",
+          "description": "The check that found it, for example `deps`."
+        },
+        "rule": {
+          "type": "string",
+          "description": "The rule, for example `unused-dependency`."
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity",
+          "description": "The severity of the rule."
+        },
+        "message": {
+          "type": "string",
+          "description": "What is wrong."
+        },
+        "location": {
+          "$ref": "#/$defs/Location",
+          "description": "The main place."
+        },
+        "related_locations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Location"
+          },
+          "description": "The other places of the same finding, for example the other copies of\na clone."
+        }
+      },
+      "required": [
+        "id",
+        "check",
+        "rule",
+        "severity",
+        "message",
+        "location"
+      ],
+      "description": "One finding of one check. The field order is the wire order."
     },
     "Location": {
       "type": "object",
@@ -6796,6 +6909,59 @@
       ],
       "description": "One mutant that the removal loop removed."
     },
+    "RenderData": {
+      "type": "object",
+      "properties": {
+        "prefix": {
+          "type": "string"
+        },
+        "context": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "notifications": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SarifNotification"
+          }
+        },
+        "successful": {
+          "type": "boolean"
+        },
+        "findings": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Finding"
+          }
+        }
+      },
+      "required": [
+        "rules",
+        "successful"
+      ],
+      "description": "Details that the native check reports omit. The combined report already\nhas its own array of shared findings."
+    },
     "ReportHeader": {
       "description": "The header of each report, the same as in fallow.",
       "type": "object",
@@ -7857,6 +8023,29 @@
         }
       ],
       "description": "The rule of a finding."
+    },
+    "SarifNotification": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "string",
+          "description": "The SARIF notification level (`\"error\"` or `\"warning\"`)."
+        },
+        "text": {
+          "type": "string",
+          "description": "The notification message text."
+        },
+        "id": {
+          "type": "string",
+          "description": "The descriptor id."
+        }
+      },
+      "required": [
+        "level",
+        "text",
+        "id"
+      ],
+      "description": "One SARIF tool execution notification."
     },
     "SchemaInfo": {
       "type": "object",
@@ -9802,6 +9991,9 @@
                   "type": "string"
                 }
               }
+            },
+            "render": {
+              "$ref": "#/$defs/RenderData"
             }
           }
         },
@@ -9834,6 +10026,9 @@
                   "type": "string"
                 }
               }
+            },
+            "render": {
+              "$ref": "#/$defs/RenderData"
             },
             "suppressed": {
               "description": "The number of findings that a suppression comment hid.",
@@ -9965,6 +10160,9 @@
                   "type": "string"
                 }
               }
+            },
+            "render": {
+              "$ref": "#/$defs/RenderData"
             }
           }
         },
@@ -10061,6 +10259,9 @@
                   "type": "string"
                 }
               }
+            },
+            "render": {
+              "$ref": "#/$defs/RenderData"
             }
           }
         },
@@ -10231,6 +10432,9 @@
                   "type": "string"
                 }
               }
+            },
+            "render": {
+              "$ref": "#/$defs/RenderData"
             },
             "suppressed": {
               "description": "The number of findings that a suppression comment hid.",
@@ -10475,6 +10679,9 @@
                   "type": "string"
                 }
               }
+            },
+            "render": {
+              "$ref": "#/$defs/RenderData"
             }
           }
         },
@@ -10548,6 +10755,82 @@
         }
       ]
     },
+    "document-lean": {
+      "allOf": [
+        {
+          "description": "The compact JSON profile of an analysis report.",
+          "type": "object",
+          "required": [
+            "profile",
+            "kind",
+            "language",
+            "version",
+            "total_issues",
+            "findings",
+            "gate_outcomes"
+          ],
+          "properties": {
+            "profile": {
+              "const": "lean"
+            },
+            "kind": {
+              "enum": [
+                "combined",
+                "dead-code",
+                "health",
+                "architecture",
+                "duplication",
+                "api",
+                "mutation"
+              ]
+            },
+            "language": {
+              "const": "rust"
+            },
+            "version": {
+              "type": "string"
+            },
+            "total_issues": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/LeanFinding"
+              }
+            },
+            "gate_outcomes": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/GateOutcome"
+              },
+              "propertyNames": {
+                "enum": [
+                  "api-removals",
+                  "audit-verdict",
+                  "boundary-violations",
+                  "duplication-findings",
+                  "duplication-threshold",
+                  "error-severity-findings",
+                  "file-growth",
+                  "health-findings",
+                  "parse-error",
+                  "stale-baseline",
+                  "surviving-mutants",
+                  "test-integrity-findings",
+                  "unused-files",
+                  "visibility-findings"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
     "document-mutation": {
       "allOf": [
         {
@@ -10572,6 +10855,9 @@
                   "type": "string"
                 }
               }
+            },
+            "render": {
+              "$ref": "#/$defs/RenderData"
             }
           }
         },

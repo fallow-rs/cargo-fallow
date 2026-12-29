@@ -70,6 +70,7 @@ use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
 use crate::cli::Parsed;
 use crate::error::CliError;
 use crate::format::Format;
+use crate::render::output::Output;
 use crate::runner::CheckName;
 use crate::runner::session::Session;
 use crate::runner::spec::{CloneSearch, GatePolicy, RuleFilter, RunSpec, Staleness};
@@ -86,13 +87,31 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
 
 fn run_cli(args: Vec<OsString>) -> ExitCode {
     let args = cli::strip_cargo_subcommand(args);
-    let parsed = cli::parse(&args);
+    let (parsed, output) = cli::parse_with_output(&args);
     if let Some(code) = refuse_badge(&parsed) {
         return ExitCode::from(code);
     }
     let code = match parsed {
-        Parsed::Run(options) => check::run(&options),
-        Parsed::DeadCodePrecise(options) => exit_code(dead_code_precise(&options), options.format),
+        Parsed::Report {
+            from,
+            mutation_report,
+            format,
+        } => exit_code(
+            render::saved::run(&from, mutation_report.as_deref(), format, &output),
+            format,
+        ),
+        Parsed::Viz {
+            manifest_path,
+            cargo_flags,
+            quiet,
+        } => exit_code(
+            check::viz::run(manifest_path.as_deref(), &cargo_flags, quiet, &output),
+            Format::Human,
+        ),
+        Parsed::Run(options) => check::run(&options, &output),
+        Parsed::DeadCodePrecise(options) => {
+            exit_code(dead_code_precise(&options, &output), options.format)
+        }
         Parsed::DeadCodeTrace { options, target } => {
             exit_code(visibility_trace(&options, &target), options.format)
         }
@@ -112,7 +131,9 @@ fn run_cli(args: Vec<OsString>) -> ExitCode {
             ),
             format,
         ),
-        Parsed::Architecture { spec, format } => exit_code(run_single(&spec, format), format),
+        Parsed::Architecture { spec, format } => {
+            exit_code(run_single(&spec, format, &output), format)
+        }
         Parsed::Duplication {
             manifest_path,
             format,
@@ -136,12 +157,13 @@ fn run_cli(args: Vec<OsString>) -> ExitCode {
                 fail_on_parse_error,
                 clones,
                 trace.as_deref(),
+                &output,
             ),
             format,
         ),
-        Parsed::Api(options) => exit_code(run_api(&options), options.format),
-        Parsed::Mutation(options) => run_mutation(&options),
-        Parsed::Audit(options) => exit_code(audit::run(&options), options.format),
+        Parsed::Api(options) => exit_code(run_api(&options, &output), options.format),
+        Parsed::Mutation(options) => run_mutation(&options, &output),
+        Parsed::Audit(options) => exit_code(audit::run(&options, &output), options.format),
         other => run_utility(other),
     };
     ExitCode::from(code)
@@ -172,7 +194,9 @@ fn run_utility(parsed: Parsed) -> u8 {
             EXIT_OK
         }
         Parsed::Exit(code) => code,
-        Parsed::Run(_)
+        Parsed::Report { .. }
+        | Parsed::Viz { .. }
+        | Parsed::Run(_)
         | Parsed::DeadCodePrecise(_)
         | Parsed::DeadCodeTrace { .. }
         | Parsed::DependencyTrace { .. }
@@ -250,8 +274,8 @@ fn run_tests(action: &affected::Action) -> Result<u8, CliError> {
 }
 
 /// Runs a command with one check and writes its report.
-fn run_single(spec: &RunSpec, format: Format) -> Result<u8, CliError> {
-    render::single::write(&runner::run(spec)?.single()?, format)
+fn run_single(spec: &RunSpec, format: Format, output: &Output) -> Result<u8, CliError> {
+    render::single::write(&runner::run(spec)?.single()?, format, output)
 }
 
 #[expect(
@@ -269,6 +293,7 @@ fn run_duplication(
     fail_on_parse_error: bool,
     clones: CloneSearch,
     trace: Option<&str>,
+    output: &Output,
 ) -> Result<u8, CliError> {
     let checks = if fail_on_parse_error {
         vec![CheckName::Parse, CheckName::Duplication]
@@ -291,20 +316,20 @@ fn run_duplication(
     if let Some(fingerprint) = trace {
         return duplication_trace(&spec, format, fingerprint);
     }
-    run_single(&spec, format)
+    run_single(&spec, format, output)
 }
 
-fn run_api(options: &api::ApiOptions) -> Result<u8, CliError> {
+fn run_api(options: &api::ApiOptions, output: &Output) -> Result<u8, CliError> {
     let (scope, checked) = api::run(options)?;
-    render::single::write(&part::Single::new(&scope, checked)?, options.format)
+    render::single::write(&part::Single::new(&scope, checked)?, options.format, output)
 }
 
 /// Runs `dead-code --precise`: runs non-visibility dead-code checks if selected
 /// alongside rust-analyzer precise visibility resolution.
-fn dead_code_precise(options: &check::Options) -> Result<u8, CliError> {
+fn dead_code_precise(options: &check::Options, output: &Output) -> Result<u8, CliError> {
     let spec = options.spec()?;
     let Some(limits) = options.visibility.precise else {
-        return Ok(check::run(options));
+        return Ok(check::run(options, output));
     };
     let progress = console::Progress::new(options.quiet);
     let run = runner::resolve(&spec, progress)?;
@@ -367,7 +392,7 @@ fn dead_code_precise(options: &check::Options) -> Result<u8, CliError> {
     }
     let combined = check::report::CheckReport::new("dead-code", run.workspace, parts, None)?
         .with_policy(run_policy);
-    combined.write(options.format)
+    combined.write(options.format, output)
 }
 
 /// Runs `dead-code --trace` and writes the trace.
@@ -455,16 +480,16 @@ fn duplication_trace(spec: &RunSpec, format: Format, fingerprint: &str) -> Resul
 }
 
 /// Runs the `mutation` command and returns the process exit code.
-fn run_mutation(options: &mutation::run::Options) -> u8 {
+fn run_mutation(options: &mutation::run::Options, output: &Output) -> u8 {
     let result = match (&options.from_report, &options.inspect) {
         (Some(path), _) => replay_report(options, path),
         (None, Some(id)) => inspect_report(options, id),
-        (None, None) => mutation_report(options),
+        (None, None) => mutation_report(options, output),
     };
     exit_code(result, options.format)
 }
 
-fn mutation_report(options: &mutation::run::Options) -> Result<u8, CliError> {
+fn mutation_report(options: &mutation::run::Options, output: &Output) -> Result<u8, CliError> {
     let report = mutation::run::run(options)?;
     if report.gate_has_no_verdict() {
         return Err(CliError::new(
@@ -475,7 +500,7 @@ fn mutation_report(options: &mutation::run::Options) -> Result<u8, CliError> {
         .with_help("Run the command again with more free memory. The journal keeps the results."));
     }
     let single = crate::part::Single::plain(render::mutants::checked(report));
-    render::single::write(&single, options.format)
+    render::single::write(&single, options.format, output)
 }
 
 /// Gives the kill matrix of a saved report the proposal of `--keep`, and prints
@@ -517,20 +542,7 @@ fn inspect_report(options: &mutation::run::Options, id: &str) -> Result<u8, CliE
 
 /// Refuses each format but the human one and JSON for the `flag` of `mutation`.
 fn human_or_json(format: Format, flag: &str) -> Result<(), CliError> {
-    if matches!(
-        format,
-        Format::Sarif
-            | Format::Codeclimate
-            | Format::Compact
-            | Format::Markdown
-            | Format::GithubAnnotations
-            | Format::GithubSummary
-            | Format::Badge
-            | Format::PrCommentGithub
-            | Format::PrCommentGitlab
-            | Format::ReviewGithub
-            | Format::ReviewGitlab
-    ) {
+    if !matches!(format, Format::Human | Format::Json) {
         return Err(CliError::new(
             error::ErrorCode::InvalidArgument,
             format!(

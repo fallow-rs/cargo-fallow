@@ -1232,7 +1232,8 @@ fn test_workspace_removes_a_schema_mutant_that_breaks_only_the_workspace() {
     let schema = &run.report["schema"];
     assert_eq!(schema["removed"][0]["id"], row("-")["id"], "{schema}");
     let count = |field: &str| schema[field].as_u64().expect("a count");
-    assert_eq!(count("kept") + 1, count("candidates"), "{schema}");
+    // `String` has neither `-` nor `*`.
+    assert_eq!(count("kept") + 2, count("candidates"), "{schema}");
     assert_eq!(count("kept_compile_checked"), count("kept"), "{schema}");
 }
 

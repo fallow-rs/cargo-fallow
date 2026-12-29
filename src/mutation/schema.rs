@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::ops::Range;
 
-use crate::mutation::sites::{Mutant, Shape, Site};
+use crate::mutation::sites::{Group, Mutant, Shape, Site};
 
 /// A byte range of the generated text that belongs to one site.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -437,11 +437,15 @@ impl Writer<'_> {
 pub fn mutated_text(original: &str, site: &Site, mutant: &Mutant) -> String {
     let text = mutant.text.as_deref().unwrap_or_default();
     match site.shape {
-        Shape::Splice { start, end } => format!(
-            "{}{text}{}",
-            &original[site.range.start..start],
-            &original[end..site.range.end]
-        ),
+        Shape::Splice { start, end } => {
+            let left = &original[site.range.start..start];
+            let right = &original[end..site.range.end];
+            match mutant.group {
+                Some(Group::Operands) => Group::Operands.render(left, text, right),
+                // The switch already puts parentheses around each arm.
+                _ => format!("{left}{text}{right}"),
+            }
+        }
         Shape::Block => text.to_owned(),
         // The writer of an arm writes no mutated text.
         Shape::ArmGuard { .. } => String::new(),
@@ -519,7 +523,7 @@ mod tests {
     fn an_arithmetic_operator_becomes_a_switch_of_its_expression() {
         let (text, _) = render_rewrites("fn f(a: u8) -> u8 { a + 1 }");
         assert!(
-            text.contains("_ => ({ (match ID { M2 => (a - 1), _ => (a + 1) }) })"),
+            text.contains("_ => ({ (match ID { M2 => (a - 1), M3 => (a * 1), _ => (a + 1) }) })"),
             "{text}"
         );
     }

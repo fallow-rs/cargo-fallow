@@ -8,5 +8,5 @@
 - `cargo fallow audit --brief` prints a review brief with the size, the review
   order, the affected files, the API and dependency changes, and the decisions.
   `--decisions` prints only the decisions.
-- `cargo fallow audit` has the formats `pr-comment-github`,
-  `pr-comment-gitlab`, `review-github` and `review-gitlab`.
+- `cargo fallow audit` has the comment and review formats. Its review has a
+  comment only on a line that the change adds.

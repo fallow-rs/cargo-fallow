@@ -66,8 +66,8 @@ subcommands. [Output](mutation-testing.md#output) describes the output of
   has the shape and the colors of the fallow badge for JavaScript.
 
 - `pr-comment-github`, `pr-comment-gitlab`, `review-github` and
-  `review-gitlab`: a pull request comment or a review. Only
-  [`audit`](audit.md#output) has these formats, and another command exits 2.
+  `review-gitlab`: a pull request comment or a review. See
+  [Comments and reviews](#comments-and-reviews).
 
 ```bash
 cargo fallow --format github-annotations --quiet
@@ -78,8 +78,96 @@ cargo fallow --format github-summary --quiet >> "$GITHUB_STEP_SUMMARY"
 cargo fallow --format badge --quiet > fallow-badge.svg
 ```
 
-Each run writes one format. A `mutation` run takes minutes, so choose its
-format before you start it.
+## Save and reuse a report
+
+Bare `cargo fallow`, `dead-code`, `health`, `architecture`, `duplication`,
+`api`, `audit`, `mutation` and `report` accept these output options. `audit`
+does not accept `--lean`, and its `--brief` and `--decisions` do not accept
+`--sarif-file`.
+
+| Option | Effect |
+| --- | --- |
+| `--json-file <PATH>` | Write the full JSON report as an additional file. |
+| `--sarif-file <PATH>` | Write the SARIF log as an additional file. |
+| `-o <PATH>`, `--output-file <PATH>` | Write the primary output to a file instead of stdout. Errors keep their usual destination. |
+| `--pretty` | Indent JSON. Full reports already have indentation. |
+| `--lean` | With `--format json`, write compact JSON with `profile: "lean"`. Add `--pretty` for indentation. |
+
+Use separate file names in existing folders. Relative file names start at
+the current directory. Each analysis writes the files even if a gate fails.
+The progress lines stay on stderr. Trace and inspection modes and
+`mutation --from-report` do not accept these options.
+
+```bash
+status=0
+cargo fallow --format json --lean --json-file saved.json --sarif-file results.sarif || status=$?
+if [ "$status" -gt 1 ]; then exit "$status"; fi
+cargo fallow report --from saved.json --format markdown -o summary.md
+cargo fallow report --from saved.json --format sarif
+cargo fallow report --from saved.json --format github-summary >> "$GITHUB_STEP_SUMMARY"
+exit "$status"
+```
+
+`report --from` reads a full JSON analysis report with the `render` field.
+It needs no manifest, source files, Git history or Cargo process.
+It accepts all analysis formats except `badge`. The default `human` view
+lists the findings, scope, score and gates. A successful render exits 0.
+The summary preserves the exit code of the analysis.
+An invalid report or a file error gives exit code 2.
+Each input must be a regular UTF-8 file of at most 128 MiB.
+
+An `audit` report has no `render` field, so `report --from` does not read it.
+The `render` field stores rule descriptions, notifications, scope notes and
+the repository path prefix. A single check also stores its shared findings
+there. The `category` and `impact` fields preserve the CodeClimate values.
+The lean profile keeps the gates and shared findings. It omits sections,
+actions, CodeClimate fields and render data. It keeps at most ten rows in
+each of `hotspots` and `file_scores`. Use the full file for `report --from`.
+
+### Comments and reviews
+
+- `pr-comment-github` and `pr-comment-gitlab` write Markdown with the marker
+  `<!-- fallow-id: fallow-results -->` for updates to an existing comment.
+- `review-github` and `review-gitlab` write a JSON review
+  (`meta.schema` is `fallow-review-envelope/v3`). It has a summary, inline
+  comments and stable fingerprints. Findings on the same line share a comment.
+  The review includes up to 50 locations. GitHub uses `event: "COMMENT"`
+  and the right side of the diff. GitLab uses text positions.
+  The caller supplies the GitLab commit IDs and selects lines in the diff.
+
+[`audit`](audit.md#output) writes these formats with its verdict and the base
+commit. Its marker is `<!-- fallow-id: cargo-fallow-audit -->`, and its review
+has comments only on the lines that the change adds.
+
+These formats do not post comments. Use `--mutation-report` on `report` to
+add the mutation score, counts and gate to a comment, review or
+`github-summary`. The static report supplies the issue count and locations.
+
+```bash
+status=0
+cargo fallow mutation --json-file mutants.json || status=$?
+if [ "$status" -gt 1 ]; then exit "$status"; fi
+cargo fallow report --from saved.json --mutation-report mutants.json --format pr-comment-github
+cargo fallow report --from saved.json --format review-gitlab --pretty -o review.json
+exit "$status"
+```
+
+## Workspace map
+
+```bash
+cargo fallow viz -o map.html
+```
+
+Open the file in a browser. Filter by module name or file path.
+Select a module to see its imports and the modules that import it.
+Select a neighbor to follow that dependency. The map uses the resolved
+imports of [trace](trace.md) and the [hotspot scores](check.md#file-scores-and-hotspots)
+of the last 12 months. A dot marks a module without a ranked file.
+The map works without Git history, but then has no scores.
+The HTML file includes the data, style and script. Without `-o`, the
+command writes HTML to stdout.
+
+## CI formats
 
 The annotations have the same text as the output of the jq filter in the
 GitHub Action, so a workflow without the action gets the same annotations.
@@ -89,8 +177,8 @@ into quotes. When the run has an error,
 `github-annotations` writes an `::error` command, and `github-summary` writes
 a short summary.
 
-Each static check, `check`, `audit`, `api` and `mutants` have the `compact`, `markdown`,
-`github-annotations` and `github-summary` formats. The other commands do not
+Each analysis supports `compact`, `markdown`, `github-annotations`,
+`github-summary` and the comment and review formats. The other commands do not
 have them. `inspect`, `guard`, `trace`, `--trace`, `mutation --inspect` and
 `mutation --from-report` have only
 `human` and `json`, and exit 2 with another format. A `mutants --list` run has
@@ -167,6 +255,7 @@ formats, it writes the error to stderr.
   - [`audit`](audit.md) uses `audit`. `audit --brief` uses `audit-brief`,
     `audit --decisions` uses `decision-surface`, and the review formats use
     `review-envelope`.
+  - `document-lean` describes compact JSON with `--lean`.
   - [File and symbol lookups](lookup.md) use `inspect` and `guard`.
   - [Traces](trace.md) use `path-trace`, `visibility-trace`, `deps-trace` and
     `duplication-trace`.

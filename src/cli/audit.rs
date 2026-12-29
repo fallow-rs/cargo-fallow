@@ -2,7 +2,7 @@
 
 use clap::Args;
 
-use super::{CliError, Command, ErrorCode, Parsed, ResolvedGlobal, parse_analyses};
+use super::{CliError, ErrorCode, Parsed, ResolvedGlobal, parse_analyses};
 use crate::audit::{Gate, Options, View, brief};
 use crate::format::Format;
 use crate::runner::AnalysisKind;
@@ -49,17 +49,6 @@ pub(super) struct AuditArgs {
 
 fn invalid(message: impl Into<String>, help: &str) -> CliError {
     CliError::new(ErrorCode::InvalidArgument, message.into()).with_help(help)
-}
-
-/// Refuses a pull request format for each command but `audit`.
-pub(super) fn check_format(format: Format, command: Option<&Command>) -> Result<(), CliError> {
-    if format.is_review() && !matches!(command, Some(Command::Audit(_))) {
-        return Err(invalid(
-            "only `cargo fallow audit` gives a pull request comment or a review",
-            "Run `cargo fallow audit` with this format, or use `--format markdown`.",
-        ));
-    }
-    Ok(())
 }
 
 /// The analyses of a flag, with `architecture` next to `dead-code`.

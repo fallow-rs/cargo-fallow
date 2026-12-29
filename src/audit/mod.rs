@@ -40,6 +40,7 @@ use crate::finding::Finding;
 use crate::format::Format;
 use crate::hooks::base::Export;
 use crate::policy::GatePolicy;
+use crate::render::output::Output;
 use crate::report::RustGateName;
 use crate::runner::AnalysisKind;
 use crate::scope::{Packages, ScopeArgs};
@@ -147,30 +148,32 @@ struct Head<'a> {
 }
 
 /// Runs `audit`, writes the document and returns the exit code.
-pub fn run(options: &Options) -> Result<u8, CliError> {
+pub fn run(options: &Options, output: &Output) -> Result<u8, CliError> {
     let progress = Progress::new(options.quiet);
     let head = Head::load(options)?;
     let judged = head.judge(progress)?;
-    let (text, fails) = match options.view {
-        View::Verdict => (
-            output::text(&judged.report, &head.diff, options.format)?,
-            judged.report.fails_run(),
-        ),
+    let report = &judged.report;
+    let fails = match options.view {
+        View::Verdict => {
+            output.write(options.format, &|format| {
+                output::text(report, &head.diff, format)
+            })?;
+            report.fails_run()
+        }
         View::Brief(max) | View::Decisions(max) => {
             let export = match judged.export {
                 Some(export) => export,
                 None => head.export()?,
             };
             progress.step("Reading the structure of the change");
-            let facts = structure::facts(&head, &judged.report, &export)?;
+            let facts = structure::facts(&head, report, &export)?;
             let full = matches!(options.view, View::Brief(_));
-            (
-                brief::text(&judged.report, facts, max, full, options.format)?,
-                false,
-            )
+            output.write(options.format, &|format| {
+                brief::text(report, &facts, max, full, format)
+            })?;
+            false
         }
     };
-    crate::console::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
     Ok(if fails { EXIT_GATE_FAILED } else { EXIT_OK })
 }
 

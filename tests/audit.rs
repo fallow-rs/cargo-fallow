@@ -677,11 +677,29 @@ fn each_format_marks_the_inherited_finding() {
     assert_eq!(position["new_path"], "engine/src/lib.rs", "{review:#}");
     assert_eq!(position["position_type"], "text");
 
-    // Another command has no review output.
-    let output = Command::new(BIN)
-        .args(["dead-code", "--offline", "--format", "review-github"])
-        .current_dir(root)
-        .output()
-        .expect("run the binary");
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    // The same run also writes the report files.
+    let files = [
+        "--json-file",
+        "a.json",
+        "--sarif-file",
+        "a.sarif",
+        "-o",
+        "a.md",
+    ];
+    let args = [&["--base", "main", "--format", "markdown"], &files[..]].concat();
+    let output = audit(root, &args);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let read = |name: &str| fs::read_to_string(root.join(name)).expect("a report file");
+    let saved: Value = serde_json::from_str(&read("a.json")).expect("JSON");
+    assert_eq!(saved["verdict"], "fail");
+    assert!(read("a.sarif").contains("baselineState"));
+    assert!(read("a.md").contains("### introduced (1)"));
+    for wrong in [
+        &["--lean", "--format", "json"][..],
+        &["--brief", "--sarif-file", "b"],
+    ] {
+        let output = audit(root, &[&["--base", "main"], wrong].concat());
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+    }
 }

@@ -291,13 +291,13 @@ pub struct AuditBrief<'a> {
     /// The number of changed files.
     changed_files_count: usize,
     /// The size of the change.
-    triage: DiffTriage,
+    triage: &'a DiffTriage,
     /// The changed files in review order.
-    partition: ReviewPartition,
+    partition: &'a ReviewPartition,
     /// The files outside the diff that the change affects.
-    impact_closure: ImpactClosure,
+    impact_closure: &'a ImpactClosure,
     /// The changes of the structure.
-    deltas: ReviewDeltas,
+    deltas: &'a ReviewDeltas,
     /// The decisions, the largest `consequence` first.
     decisions: Vec<Decision>,
     /// Present when the limit leaves out a decision.
@@ -316,12 +316,12 @@ pub struct AuditBrief<'a> {
 /// The text of `--brief` when `full`, else of `--decisions`.
 pub(super) fn text(
     report: &AuditReport,
-    facts: Facts,
+    facts: &Facts,
     max: usize,
     full: bool,
     format: Format,
 ) -> Result<String, CliError> {
-    let mut decisions = facts.decisions;
+    let mut decisions = facts.decisions.clone();
     decisions.sort_by(|a, b| {
         (b.consequence, b.category)
             .cmp(&(a.consequence, a.category))
@@ -365,10 +365,10 @@ pub(super) fn text(
         base_sha: &report.base_sha,
         head_sha: &report.head_sha,
         changed_files_count: report.changed_files_count,
-        triage: facts.triage,
-        partition: facts.partition,
-        impact_closure: facts.impact,
-        deltas: facts.deltas,
+        triage: &facts.triage,
+        partition: &facts.partition,
+        impact_closure: &facts.impact,
+        deltas: &facts.deltas,
         decisions,
         truncated,
         signal_count,
@@ -385,7 +385,7 @@ pub(super) fn text(
 /// A brief for a person, as plain text or as markdown.
 fn page(brief: &AuditBrief<'_>, report: &AuditReport, format: Format) -> String {
     let mut page = Page::new(format, "Review brief", report);
-    let triage = &brief.triage;
+    let triage = brief.triage;
     let (risk, effort) = match triage.risk_class {
         RiskClass::Low => ("low", "a glance"),
         RiskClass::Medium => ("medium", "a review"),

@@ -26,24 +26,29 @@ pub enum Format {
     /// A flat SVG badge with the health grade. Only bare `cargo fallow` and
     /// `health` give it, and it exits 0 also when a gate fails.
     Badge,
-    /// A sticky GitHub pull request comment in markdown. Only `audit` gives it.
+    /// A sticky pull request comment for GitHub.
     PrCommentGithub,
-    /// A sticky GitLab merge request comment in markdown. Only `audit` gives
-    /// it.
+    /// A sticky merge request comment for GitLab.
     PrCommentGitlab,
-    /// A GitHub review as JSON, with one comment for each changed line that has
-    /// an introduced finding. Only `audit` gives it.
+    /// A GitHub review with inline comments as JSON.
     ReviewGithub,
-    /// GitLab merge request discussions as JSON. Only `audit` gives it.
+    /// A GitLab review with inline discussions as JSON.
     ReviewGitlab,
 }
 
 impl Format {
-    /// True for a format that only `audit` gives.
     pub const fn is_review(self) -> bool {
+        matches!(self, Self::ReviewGithub | Self::ReviewGitlab)
+    }
+
+    pub const fn is_json(self) -> bool {
+        matches!(self, Self::Json | Self::Sarif | Self::Codeclimate) || self.is_review()
+    }
+
+    pub const fn accepts_mutation(self) -> bool {
         matches!(
             self,
-            Self::PrCommentGithub | Self::PrCommentGitlab | Self::ReviewGithub | Self::ReviewGitlab
-        )
+            Self::GithubSummary | Self::PrCommentGithub | Self::PrCommentGitlab
+        ) || self.is_review()
     }
 }

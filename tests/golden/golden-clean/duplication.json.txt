@@ -40,5 +40,10 @@
       "threshold": 0.0
     }
   },
-  "suppressed": 0
+  "suppressed": 0,
+  "render": {
+    "rules": [],
+    "successful": true,
+    "findings": []
+  }
 }

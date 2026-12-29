@@ -112,7 +112,9 @@
           "auto_fixable": true,
           "description": "Remove `core` from [dependencies]."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "major"
     },
     {
       "id": "77e8b11f584f2ae0",
@@ -130,7 +132,9 @@
           "auto_fixable": true,
           "description": "Remove `app` from [dev-dependencies]."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "major"
     },
     {
       "id": "52da15b37e037c52",
@@ -148,7 +152,9 @@
           "auto_fixable": true,
           "description": "Remove `core` from [dependencies]."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "major"
     },
     {
       "id": "e2356700723999dd",
@@ -165,7 +171,9 @@
           "auto_fixable": false,
           "description": "Delete the file, or declare it with a `mod` item"
         }
-      ]
+      ],
+      "category": "clarity",
+      "impact": "minor"
     },
     {
       "id": "66b3425eedffedea",
@@ -190,7 +198,9 @@
           "auto_fixable": false,
           "description": "Remove the item when no code needs it."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "minor"
     },
     {
       "id": "3421ce2da3156908",
@@ -215,7 +225,9 @@
           "auto_fixable": false,
           "description": "Remove the item when no code needs it."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "minor"
     },
     {
       "id": "68badde6f4cd1cef",
@@ -240,7 +252,9 @@
           "auto_fixable": false,
           "description": "Remove the item when no code needs it."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "minor"
     },
     {
       "id": "071cb6e4a9d4f9c4",
@@ -265,7 +279,9 @@
           "auto_fixable": false,
           "description": "Remove the item when no code needs it."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "minor"
     },
     {
       "id": "de48ac716e8f4f70",
@@ -290,7 +306,9 @@
           "auto_fixable": false,
           "description": "Remove the item when no code needs it."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "minor"
     },
     {
       "id": "5b3a079eac3a6e8e",
@@ -309,7 +327,9 @@
           "auto_fixable": false,
           "description": "Remove the dependency of process on core, or move the shared code to a crate that the rule allows"
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "major"
     },
     {
       "id": "e3c618f5f2752664",
@@ -328,7 +348,9 @@
           "auto_fixable": false,
           "description": "Move the code with `process_group(0)` to process, and call it from here"
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "major"
     },
     {
       "id": "4139f93cbf798ef0",
@@ -347,7 +369,9 @@
           "auto_fixable": false,
           "description": "Remove the use of crate::engine from crate::render, or move the shared code to a module that the rule allows"
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "major"
     },
     {
       "id": "3a0a930787913fe1",
@@ -366,7 +390,9 @@
           "auto_fixable": false,
           "description": "Remove the use of crate::engine from crate::render, or move the shared code to a module that the rule allows"
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "major"
     },
     {
       "id": "f2a0be7a837ae9c2",
@@ -385,7 +411,9 @@
           "auto_fixable": false,
           "description": "Move the new code to a new module, or remove lines from the file in the same change"
         }
-      ]
+      ],
+      "category": "complexity",
+      "impact": "minor"
     },
     {
       "id": "86c93bef8fad876d",
@@ -409,7 +437,9 @@
           "auto_fixable": false,
           "description": "Suppress with an inline comment"
         }
-      ]
+      ],
+      "category": "complexity",
+      "impact": "minor"
     },
     {
       "id": "b17e9118122d6e6c",
@@ -442,7 +472,9 @@
           "auto_fixable": false,
           "description": "Suppress with an inline comment"
         }
-      ]
+      ],
+      "category": "duplication",
+      "impact": "minor"
     },
     {
       "id": "f97614e6feed94f6",
@@ -475,7 +507,9 @@
           "auto_fixable": false,
           "description": "Suppress with an inline comment"
         }
-      ]
+      ],
+      "category": "duplication",
+      "impact": "minor"
     },
     {
       "id": "0e4f7a389185254a",
@@ -508,7 +542,9 @@
           "auto_fixable": false,
           "description": "Suppress with an inline comment"
         }
-      ]
+      ],
+      "category": "duplication",
+      "impact": "minor"
     },
     {
       "id": "83a55f0595d72e30",
@@ -541,7 +577,9 @@
           "auto_fixable": false,
           "description": "Suppress with an inline comment"
         }
-      ]
+      ],
+      "category": "duplication",
+      "impact": "minor"
     }
   ],
   "gate_outcomes": {
@@ -1129,7 +1167,117 @@
           "threshold": 0.0
         }
       },
-      "suppressed": 0
+      "suppressed": 0,
+      "render": {
+        "rules": [
+          [
+            "process-stays-a-leaf",
+            "A workspace crate depends on a crate that a rule denies."
+          ],
+          [
+            "process-tree-in-process",
+            "A file contains a pattern that a rule denies."
+          ],
+          [
+            "render-does-not-run",
+            "A module uses a module that a rule denies."
+          ]
+        ],
+        "notifications": [
+          {
+            "level": "error",
+            "text": "The `boundary-violations` gate failed (enforced).",
+            "id": "boundary-violations"
+          }
+        ],
+        "successful": true,
+        "findings": [
+          {
+            "id": "5b3a079eac3a6e8e",
+            "check": "boundaries",
+            "rule": "process-stays-a-leaf",
+            "severity": "error",
+            "message": "process must not depend on workspace crate core",
+            "location": {
+              "path": "crates/process/Cargo.toml",
+              "line": 8,
+              "column": 1
+            },
+            "actions": [
+              {
+                "type": "remove-dependency",
+                "auto_fixable": false,
+                "description": "Remove the dependency of process on core, or move the shared code to a crate that the rule allows"
+              }
+            ],
+            "category": "bug-risk",
+            "impact": "major"
+          },
+          {
+            "id": "e3c618f5f2752664",
+            "check": "boundaries",
+            "rule": "process-tree-in-process",
+            "severity": "error",
+            "message": "crates/app/src/lib.rs contains process_group(0), which belongs to process",
+            "location": {
+              "path": "crates/app/src/lib.rs",
+              "line": 9,
+              "column": 13
+            },
+            "actions": [
+              {
+                "type": "move-code",
+                "auto_fixable": false,
+                "description": "Move the code with `process_group(0)` to process, and call it from here"
+              }
+            ],
+            "category": "bug-risk",
+            "impact": "major"
+          },
+          {
+            "id": "4139f93cbf798ef0",
+            "check": "boundaries",
+            "rule": "render-does-not-run",
+            "severity": "error",
+            "message": "crate::render must not use crate::engine::run",
+            "location": {
+              "path": "crates/app/src/render.rs",
+              "line": 1,
+              "column": 5
+            },
+            "actions": [
+              {
+                "type": "move-code",
+                "auto_fixable": false,
+                "description": "Remove the use of crate::engine from crate::render, or move the shared code to a module that the rule allows"
+              }
+            ],
+            "category": "bug-risk",
+            "impact": "major"
+          },
+          {
+            "id": "3a0a930787913fe1",
+            "check": "boundaries",
+            "rule": "render-does-not-run",
+            "severity": "error",
+            "message": "crate::render must not use crate::engine::stop",
+            "location": {
+              "path": "crates/app/src/render.rs",
+              "line": 6,
+              "column": 5
+            },
+            "actions": [
+              {
+                "type": "move-code",
+                "auto_fixable": false,
+                "description": "Remove the use of crate::engine from crate::render, or move the shared code to a module that the rule allows"
+              }
+            ],
+            "category": "bug-risk",
+            "impact": "major"
+          }
+        ]
+      }
     },
     "size": {
       "protocol_version": 1,
@@ -1417,7 +1565,250 @@
           "threshold": 0.0
         }
       },
-      "suppressed": 0
+      "suppressed": 0,
+      "render": {
+        "rules": [
+          [
+            "code-duplication",
+            "A block of code has a copy in the workspace."
+          ]
+        ],
+        "notifications": [
+          {
+            "level": "error",
+            "text": "The `duplication-findings` gate failed (enforced).",
+            "id": "duplication-findings"
+          }
+        ],
+        "successful": true,
+        "findings": [
+          {
+            "id": "b17e9118122d6e6c",
+            "check": "duplication",
+            "rule": "code-duplication",
+            "severity": "warn",
+            "message": "Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances.",
+            "location": {
+              "path": "crates/core/src/lib.rs",
+              "line": 4,
+              "column": 15,
+              "end_line": 22
+            },
+            "related_locations": [
+              {
+                "path": "crates/core/src/lib.rs",
+                "line": 22,
+                "column": 13,
+                "end_line": 40
+              }
+            ],
+            "actions": [
+              {
+                "type": "extract-shared",
+                "auto_fixable": false,
+                "description": "Extract duplicated code (19 lines, 2 instances) into a shared function"
+              },
+              {
+                "type": "suppress-line",
+                "auto_fixable": false,
+                "description": "Suppress with an inline comment"
+              }
+            ],
+            "category": "duplication",
+            "impact": "minor"
+          },
+          {
+            "id": "f97614e6feed94f6",
+            "check": "duplication",
+            "rule": "code-duplication",
+            "severity": "warn",
+            "message": "Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances.",
+            "location": {
+              "path": "crates/core/src/lib.rs",
+              "line": 22,
+              "column": 13,
+              "end_line": 40
+            },
+            "related_locations": [
+              {
+                "path": "crates/core/src/lib.rs",
+                "line": 4,
+                "column": 15,
+                "end_line": 22
+              }
+            ],
+            "actions": [
+              {
+                "type": "extract-shared",
+                "auto_fixable": false,
+                "description": "Extract duplicated code (19 lines, 2 instances) into a shared function"
+              },
+              {
+                "type": "suppress-line",
+                "auto_fixable": false,
+                "description": "Suppress with an inline comment"
+              }
+            ],
+            "category": "duplication",
+            "impact": "minor"
+          },
+          {
+            "id": "0e4f7a389185254a",
+            "check": "duplication",
+            "rule": "code-duplication",
+            "severity": "warn",
+            "message": "Clone dup:547bc167: 9 lines, 57 tokens, 2 instances.",
+            "location": {
+              "path": "crates/core/src/lib.rs",
+              "line": 40,
+              "column": 1,
+              "end_line": 48
+            },
+            "related_locations": [
+              {
+                "path": "crates/process/src/lib.rs",
+                "line": 4,
+                "column": 1,
+                "end_line": 12
+              }
+            ],
+            "actions": [
+              {
+                "type": "extract-shared",
+                "auto_fixable": false,
+                "description": "Extract duplicated code (9 lines, 2 instances) into a shared function"
+              },
+              {
+                "type": "suppress-line",
+                "auto_fixable": false,
+                "description": "Suppress with an inline comment"
+              }
+            ],
+            "category": "duplication",
+            "impact": "minor"
+          },
+          {
+            "id": "83a55f0595d72e30",
+            "check": "duplication",
+            "rule": "code-duplication",
+            "severity": "warn",
+            "message": "Clone dup:547bc167: 9 lines, 57 tokens, 2 instances.",
+            "location": {
+              "path": "crates/process/src/lib.rs",
+              "line": 4,
+              "column": 1,
+              "end_line": 12
+            },
+            "related_locations": [
+              {
+                "path": "crates/core/src/lib.rs",
+                "line": 40,
+                "column": 1,
+                "end_line": 48
+              }
+            ],
+            "actions": [
+              {
+                "type": "extract-shared",
+                "auto_fixable": false,
+                "description": "Extract duplicated code (9 lines, 2 instances) into a shared function"
+              },
+              {
+                "type": "suppress-line",
+                "auto_fixable": false,
+                "description": "Suppress with an inline comment"
+              }
+            ],
+            "category": "duplication",
+            "impact": "minor"
+          }
+        ]
+      }
     }
+  },
+  "render": {
+    "context": [
+      "Health (rust): 30.0 (F), formula version 2"
+    ],
+    "rules": [
+      [
+        "unused-dependency",
+        "A [dependencies] entry that no code of the package uses."
+      ],
+      [
+        "unused-dev-dependency",
+        "A [dev-dependencies] entry that no test, bench or example uses."
+      ],
+      [
+        "unused-file",
+        "No target compiles the file."
+      ],
+      [
+        "dead-public",
+        "A `pub` item that no code reaches."
+      ],
+      [
+        "process-stays-a-leaf",
+        "A workspace crate depends on a crate that a rule denies."
+      ],
+      [
+        "process-tree-in-process",
+        "A file contains a pattern that a rule denies."
+      ],
+      [
+        "render-does-not-run",
+        "A module uses a module that a rule denies."
+      ],
+      [
+        "new-large-file",
+        "A new file is over the line limit."
+      ],
+      [
+        "complexity",
+        "A function is over the cyclomatic or the cognitive complexity limit."
+      ],
+      [
+        "code-duplication",
+        "A block of code has a copy in the workspace."
+      ]
+    ],
+    "notifications": [
+      {
+        "level": "error",
+        "text": "The `error-severity-findings` gate failed (enforced).",
+        "id": "error-severity-findings"
+      },
+      {
+        "level": "error",
+        "text": "The `unused-files` gate failed (enforced).",
+        "id": "unused-files"
+      },
+      {
+        "level": "error",
+        "text": "The `visibility-findings` gate failed (enforced).",
+        "id": "visibility-findings"
+      },
+      {
+        "level": "error",
+        "text": "The `boundary-violations` gate failed (enforced).",
+        "id": "boundary-violations"
+      },
+      {
+        "level": "error",
+        "text": "The `file-growth` gate failed (enforced).",
+        "id": "file-growth"
+      },
+      {
+        "level": "error",
+        "text": "The `health-findings` gate failed (enforced).",
+        "id": "health-findings"
+      },
+      {
+        "level": "error",
+        "text": "The `duplication-findings` gate failed (enforced).",
+        "id": "duplication-findings"
+      }
+    ],
+    "successful": true
   }
 }

@@ -68,6 +68,8 @@ pub struct Mutant {
     /// The replacement text of a mutant of a rebuild operator. It replaces the
     /// range [`Site::origin`].
     pub text: Option<String>,
+    /// A replacement can bind more or less tightly than the other at this site.
+    pub group: Option<Group>,
 }
 
 /// The replacement text of a negated condition.
@@ -88,8 +90,6 @@ pub struct Site {
     /// The original range that a mutant of a rebuild operator replaces. The report,
     /// the line data and `--in-diff` use this range.
     pub origin: Option<Range<usize>>,
-    /// True when a rebuild must put the site in parentheses, see [`needs_group`].
-    pub grouped: bool,
 }
 
 impl Site {
@@ -204,7 +204,7 @@ struct Pending {
     /// The shape with offsets in the original source.
     shape: Shape,
     replacements: &'static [&'static str],
-    grouped: bool,
+    group: Option<Group>,
     under_cfg: bool,
     /// The enclosing items, as in [`scope_of`].
     scope: String,
@@ -286,7 +286,7 @@ impl Walk<'_> {
                 rhs_start: original(rhs.syntax().text_range().start()),
             },
             replacements,
-            grouped: needs_group(binary.syntax(), replacements[0]),
+            group: grouping(binary.syntax(), replacements[0]),
             under_cfg,
             scope: scope_of(binary.syntax()),
         });
@@ -310,7 +310,7 @@ impl Walk<'_> {
             range: range_of(condition.syntax()),
             shape: Shape::Condition,
             replacements: &[NEGATE],
-            grouped: false,
+            group: None,
             under_cfg,
             scope: scope_of(condition.syntax()),
         });
@@ -418,6 +418,7 @@ impl Walk<'_> {
                         replacement,
                         operator,
                         text: None,
+                        group: site.group,
                     }
                 })
                 .collect();
@@ -429,7 +430,6 @@ impl Walk<'_> {
                 mutants,
                 under_cfg: site.under_cfg,
                 origin: None,
-                grouped: site.grouped,
             });
         }
         self.found
@@ -479,23 +479,63 @@ pub fn range_of(node: &SyntaxNode) -> Range<usize> {
     usize::from(range.start())..usize::from(range.end())
 }
 
-/// True when the binary expression `node` needs parentheses with the operator
-/// `replacement`. `||` binds looser than `&&`, and `|` binds looser than `&`. In a
-/// chain, the plain text `a || b && c` is then `a || (b && c)`, but the switch of
-/// the schema runs `(a || b) && c`.
-pub fn needs_group(node: &SyntaxNode, replacement: &str) -> bool {
-    let outer = node.parent().and_then(ast::BinExpr::cast);
-    let Some(outer) = outer.and_then(|outer| outer.op_token()) else {
-        return false;
-    };
-    match replacement {
+/// Parentheses that keep the operands of a binary expression intact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    /// A looser operator needs the same boundary as the arm of a switch.
+    Expression,
+    /// A tighter operator can take part of a compound operand.
+    Operands,
+}
+
+impl Group {
+    pub fn render(self, left: &str, operator: &str, right: &str) -> String {
+        match self {
+            Self::Expression => format!("({left}{operator}{right})"),
+            Self::Operands => {
+                let left = left.trim_end_matches([' ', '\t']);
+                let right = right.trim_start_matches([' ', '\t']);
+                format!("({left}) {operator} ({right})")
+            }
+        }
+    }
+}
+
+/// Keep `a - (b + c)` for the inner swap in `a - b * c` and
+/// `a / (b * c)` for the outer swap. A slash next to `*` can start a comment.
+pub fn grouping(node: &SyntaxNode, replacement: &str) -> Option<Group> {
+    if matches!(replacement, "*" | "/" | "&")
+        && node.children_with_tokens().any(|child| {
+            matches!(
+                child.kind(),
+                SyntaxKind::BIN_EXPR
+                    | SyntaxKind::PREFIX_EXPR
+                    | SyntaxKind::REF_EXPR
+                    | SyntaxKind::COMMENT
+            )
+        })
+    {
+        return Some(Group::Operands);
+    }
+    let outer = node.parent().and_then(ast::BinExpr::cast)?.op_token()?;
+    let group = match replacement {
         "||" => matches!(outer.kind(), SyntaxKind::AMP2 | SyntaxKind::PIPE2),
         "|" => matches!(
             outer.kind(),
             SyntaxKind::AMP | SyntaxKind::CARET | SyntaxKind::PIPE
         ),
+        "^" => matches!(outer.kind(), SyntaxKind::AMP | SyntaxKind::CARET),
+        "+" => matches!(
+            outer.kind(),
+            SyntaxKind::PLUS
+                | SyntaxKind::MINUS
+                | SyntaxKind::STAR
+                | SyntaxKind::SLASH
+                | SyntaxKind::PERCENT
+        ),
         _ => false,
-    }
+    };
+    group.then_some(Group::Expression)
 }
 
 /// The replacements of a binary operator, or `None` when it has no mutant.

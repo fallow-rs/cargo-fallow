@@ -7,7 +7,7 @@
 //! one-based character, and `col` there is a zero-based byte offset.
 
 pub use fallow_report_protocol::{Action, Severity, fnv1a64_parts_hex as fingerprint};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// The prefix of a CodeClimate `check_name`, the same as in fallow.
@@ -25,7 +25,8 @@ pub const fn sarif_level(severity: Severity) -> &'static str {
 }
 
 /// The CodeClimate category of a finding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
 pub enum Category {
     /// Code or a dependency that can hide a defect.
     BugRisk,
@@ -50,7 +51,8 @@ impl Category {
 }
 
 /// The CodeClimate severity of a finding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
 pub enum Impact {
     /// `minor`.
     Minor,
@@ -72,7 +74,7 @@ impl Impact {
 }
 
 /// A place in a file. Lines and columns start at 1.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Location {
     /// The path relative to the workspace root, with `/` separators.
     pub path: String,
@@ -99,14 +101,17 @@ impl Location {
     }
 }
 
+type CheckName = &'static str;
+
 /// One finding of one check. The field order is the wire order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Finding {
     /// A stable id: 16 hex digits of a hash of the check, the rule and the
     /// identity of the finding. A run on the same code gives the same id.
     pub id: String,
     /// The check that found it, for example `deps`.
-    pub check: &'static str,
+    #[serde(deserialize_with = "check_name")]
+    pub check: CheckName,
     /// The rule, for example `unused-dependency`.
     pub rule: String,
     /// The severity of the rule.
@@ -117,15 +122,13 @@ pub struct Finding {
     pub location: Location,
     /// The other places of the same finding, for example the other copies of
     /// a clone.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub related_locations: Vec<Location>,
     /// The next steps.
     pub actions: Vec<Action>,
     /// The CodeClimate category.
-    #[serde(skip)]
     pub category: Category,
     /// The CodeClimate severity.
-    #[serde(skip)]
     pub impact: Impact,
     /// The parts of [`Draft::identity`], for a match that the id cannot give.
     #[serde(skip)]
@@ -134,6 +137,15 @@ pub struct Finding {
     /// have libraries with one name.
     #[serde(skip)]
     pub package: Option<String>,
+}
+
+fn check_name<'de, D: serde::Deserializer<'de>>(input: D) -> Result<&'static str, D::Error> {
+    let name = String::deserialize(input)?;
+    crate::registry::RULES
+        .iter()
+        .map(|rule| rule.check)
+        .find(|check| *check == name)
+        .ok_or_else(|| serde::de::Error::custom("unknown check"))
 }
 
 /// The parts of a finding that the builder needs.

@@ -8,7 +8,7 @@ use crate::mutation::id::id_text;
 use crate::mutation::report::MutantRow;
 use crate::mutation::rewrites::{FileRewrites, ProbeSpot, Rewrite, find_rewrites, schema_sites};
 use crate::mutation::schema::mutated_text;
-use crate::mutation::sites::{Shape, Site};
+use crate::mutation::sites::{Group, Shape, Site};
 use crate::mutation::status::{Status, Tier};
 
 /// The longest text of the `original` field, in bytes.
@@ -95,7 +95,7 @@ pub fn schema_mutants(files: &[CrateFile]) -> Vec<Planned> {
                     ),
                 };
                 let report_range = range.clone();
-                let group = site.grouped.then_some(&site.range);
+                let group = mutant.group.map(|group| (group, &site.range));
                 let (range, text) = grouped(&file.original, group, range, text);
                 planned.push(Planned {
                     id: mutant.id,
@@ -137,26 +137,25 @@ pub fn rebuild_mutants(files: &[CrateFile], rewrites: &[FileRewrites]) -> Vec<Pl
     planned
 }
 
-/// The range and the text of a rebuild. With a `group`, the text is the whole group
-/// in parentheses, as in the arm of the schema switch.
+/// The range and the text of a rebuild, with parentheses where necessary.
 fn grouped(
     original: &str,
-    group: Option<&Range<usize>>,
+    group: Option<(Group, &Range<usize>)>,
     range: Range<usize>,
     text: String,
 ) -> (Range<usize>, String) {
-    let Some(group) = group else {
+    let Some((kind, group)) = group else {
         return (range, text);
     };
     let before = &original[group.start..range.start];
     let after = &original[range.end..group.end];
-    (group.clone(), format!("({before}{text}{after})"))
+    (group.clone(), kind.render(before, &text, after))
 }
 
 fn rebuild_mutant(file: &CrateFile, index: usize, rewrite: &Rewrite) -> Planned {
     let (range, text) = grouped(
         &file.original,
-        rewrite.group.as_ref(),
+        rewrite.group.as_ref().map(|(group, range)| (*group, range)),
         rewrite.range.clone(),
         rewrite.replacement.clone(),
     );
@@ -475,6 +474,33 @@ mod tests {
         }
     }
 
+    /// A tighter replacement must keep the original operands in both tiers.
+    #[test]
+    fn arithmetic_swaps_keep_both_operands() {
+        for (expr, replacement, expected) in [
+            ("a - b * c", "+", "a - (b + c)"),
+            ("a + b + c", "*", "(a + b) * c"),
+            ("a - b / c", "/", "a / (b / c)"),
+            ("a-*b", "/", "a / *b"),
+        ] {
+            let source = format!("fn f() {{ let _ = {expr}; }}");
+            let files = [file_of(&source)];
+            for plans in [
+                schema_mutants(&files),
+                rebuild_mutants(&files, &rewrites_of(&files)),
+            ] {
+                let expected = grouping(&format!("fn f() {{ let _ = {expected}; }}"));
+                assert!(
+                    plans.iter().any(|plan| {
+                        plan.row.replacement == replacement
+                            && grouping(&apply(&source, &plan.range, &plan.text)) == expected
+                    }),
+                    "{expr} with {replacement}"
+                );
+            }
+        }
+    }
+
     /// In `a?` with ` & b` on the next line, a test can execute `a?` and no operator.
     /// The parentheses of a rebuild must not make such a test select the mutant.
     #[test]
@@ -491,7 +517,7 @@ mod tests {
                 (lines(&plan.range), lines(&plan.report_range))
             })
             .collect();
-        // One plan of the schema and one of the rebuild tier.
-        assert_eq!(lines, [((2, 3), (3, 3)); 2]);
+        // Each tier has a plan for `|` and one for `^`.
+        assert_eq!(lines, [((2, 3), (3, 3)); 4]);
     }
 }

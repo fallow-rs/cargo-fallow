@@ -16,8 +16,8 @@ use ra_ap_syntax::{AstNode, Direction, SourceFile, SyntaxKind, SyntaxNode, Synta
 use crate::mutation::id::{IdInput, mutant_id};
 use crate::mutation::schema::PROBE_PREFIX;
 use crate::mutation::sites::{
-    Mutant, OffsetMap, Shape, Site, attr_context, has_chain_let, in_constant_context, needs_group,
-    range_of, scope_of,
+    Group, Mutant, OffsetMap, Shape, Site, attr_context, grouping, has_chain_let,
+    in_constant_context, range_of, scope_of,
 };
 use crate::parse::{Edition, ParseOutcome, with_parsed};
 
@@ -46,8 +46,8 @@ pub struct Rewrite {
     pub range: Range<usize>,
     /// The new text of the range.
     pub replacement: String,
-    /// The original range that a rebuild puts in parentheses, see [`needs_group`].
-    pub group: Option<Range<usize>>,
+    /// The parentheses and the expression that needs them in a rebuild.
+    pub group: Option<(Group, Range<usize>)>,
     /// True when a `cfg` attribute other than `cfg(test)` is on an enclosing item.
     pub under_cfg: bool,
     /// True when the mutant is in a constant context.
@@ -414,7 +414,8 @@ impl Walk<'_> {
             id,
             operator: part.operator,
             range: map(part.range),
-            group: needs_group(part.site, &part.replacement).then(|| map(range_of(part.site))),
+            group: grouping(part.site, &part.replacement)
+                .map(|group| (group, map(range_of(part.site)))),
             replacement: part.replacement,
             under_cfg: part.under_cfg,
             constant: self.constant,
@@ -488,22 +489,26 @@ fn ends_with_cast(expr: &ast::Expr) -> bool {
     }
 }
 
+/// The replacements of an arithmetic or bitwise operator. A test can kill one and
+/// miss the other. `|` has no `^`, because the two are equal for separate bits.
 const fn arithmetic_swaps(kind: SyntaxKind) -> Option<&'static [&'static str]> {
     Some(match kind {
-        SyntaxKind::PLUS => &["-"],
-        SyntaxKind::MINUS => &["+"],
-        SyntaxKind::STAR | SyntaxKind::PERCENT => &["/"],
-        SyntaxKind::SLASH => &["*"],
-        SyntaxKind::AMP => &["|"],
-        SyntaxKind::PIPE | SyntaxKind::CARET => &["&"],
+        SyntaxKind::PLUS => &["-", "*"],
+        SyntaxKind::MINUS => &["+", "/"],
+        SyntaxKind::STAR | SyntaxKind::PERCENT => &["/", "+"],
+        SyntaxKind::SLASH => &["*", "%"],
+        SyntaxKind::AMP => &["|", "^"],
+        SyntaxKind::PIPE => &["&"],
+        SyntaxKind::CARET => &["&", "|"],
         SyntaxKind::SHL => &[">>"],
         SyntaxKind::SHR => &["<<"],
-        SyntaxKind::PLUSEQ => &["-="],
-        SyntaxKind::MINUSEQ => &["+="],
-        SyntaxKind::STAREQ | SyntaxKind::PERCENTEQ => &["/="],
-        SyntaxKind::SLASHEQ => &["*="],
+        SyntaxKind::PLUSEQ => &["-=", "*="],
+        SyntaxKind::MINUSEQ => &["+=", "/="],
+        SyntaxKind::STAREQ | SyntaxKind::PERCENTEQ => &["/=", "+="],
+        SyntaxKind::SLASHEQ => &["*=", "%="],
         SyntaxKind::AMPEQ => &["|="],
-        SyntaxKind::PIPEEQ | SyntaxKind::CARETEQ => &["&="],
+        SyntaxKind::PIPEEQ => &["&="],
+        SyntaxKind::CARETEQ => &["&=", "|="],
         SyntaxKind::SHLEQ => &[">>="],
         SyntaxKind::SHREQ => &["<<="],
         _ => return None,
@@ -801,6 +806,7 @@ pub fn schema_sites(rewrites: &[Rewrite]) -> Vec<Site> {
             replacement: "",
             operator: rewrite.operator,
             text: Some(rewrite.replacement.clone()),
+            group: rewrite.group.as_ref().map(|(group, _)| *group),
         };
         let same = sites.iter_mut().find(|site| {
             site.range == form.range
@@ -815,7 +821,6 @@ pub fn schema_sites(rewrites: &[Rewrite]) -> Vec<Site> {
                 mutants: vec![mutant],
                 under_cfg: rewrite.under_cfg,
                 origin: Some(rewrite.range.clone()),
-                grouped: rewrite.group.is_some(),
             }),
         }
     }
@@ -1112,22 +1117,22 @@ mod tests {
     #[test]
     fn arithmetic_operators_swap() {
         for (op, swapped) in [
-            ("+", "-"),
-            ("-", "+"),
-            ("*", "/"),
-            ("/", "*"),
-            ("%", "/"),
-            ("&", "|"),
-            ("|", "&"),
-            ("^", "&"),
-            ("<<", ">>"),
-            (">>", "<<"),
+            ("+", &["-", "*"][..]),
+            ("-", &["+", "/"]),
+            ("*", &["/", "+"]),
+            ("/", &["*", "%"]),
+            ("%", &["/", "+"]),
+            ("&", &["|", "^"]),
+            ("|", &["&"]),
+            ("^", &["&", "|"]),
+            ("<<", &[">>"]),
+            (">>", &["<<"]),
         ] {
-            let source = format!("fn f(a: u8, b: u8) {{ let _ = a {op} b; }}");
-            let expected = format!("fn f(a: u8, b: u8) {{ let _ = a {swapped} b; }}");
+            let source = |op: &str| format!("fn f(a: u8, b: u8) {{ let _ = a {op} b; }}");
+            let expected: Vec<String> = swapped.iter().map(|op| source(op)).collect();
             assert_eq!(
-                only_operator(&source, "arithmetic-operator"),
-                [expected],
+                only_operator(&source(op), "arithmetic-operator"),
+                expected,
                 "{op}"
             );
         }
@@ -1136,22 +1141,22 @@ mod tests {
     #[test]
     fn compound_assignment_swaps() {
         for (op, swapped) in [
-            ("+=", "-="),
-            ("-=", "+="),
-            ("*=", "/="),
-            ("/=", "*="),
-            ("%=", "/="),
-            ("&=", "|="),
-            ("|=", "&="),
-            ("^=", "&="),
-            ("<<=", ">>="),
-            (">>=", "<<="),
+            ("+=", &["-=", "*="][..]),
+            ("-=", &["+=", "/="]),
+            ("*=", &["/=", "+="]),
+            ("/=", &["*=", "%="]),
+            ("%=", &["/=", "+="]),
+            ("&=", &["|="]),
+            ("|=", &["&="]),
+            ("^=", &["&=", "|="]),
+            ("<<=", &[">>="]),
+            (">>=", &["<<="]),
         ] {
-            let source = format!("fn f(mut a: u8) {{ a {op} 1; }}");
-            let expected = format!("fn f(mut a: u8) {{ a {swapped} 1; }}");
+            let source = |op: &str| format!("fn f(mut a: u8) {{ a {op} 1; }}");
+            let expected: Vec<String> = swapped.iter().map(|op| source(op)).collect();
             assert_eq!(
-                only_operator(&source, "arithmetic-operator"),
-                [expected],
+                only_operator(&source(op), "arithmetic-operator"),
+                expected,
                 "{op}"
             );
         }
@@ -1415,7 +1420,7 @@ mod tests {
 
     #[test]
     fn a_constant_context_is_marked() {
-        let source = "const fn f(a: u8) -> u8 { a + 1 }\nfn g(a: u8) -> u8 { a + 1 }\nconst X: u8 = 1 + 2;\n";
+        let source = "const fn f(a: u8) -> u8 { a << 1 }\nfn g(a: u8) -> u8 { a << 1 }\nconst X: u8 = 1 << 2;\n";
         let flags: Vec<(usize, bool)> = found(source)
             .rewrites
             .iter()
@@ -1433,7 +1438,7 @@ mod tests {
 
     #[test]
     fn a_closure_body_in_a_constant_gets_a_schema_form() {
-        let source = "const F: fn(u8) -> u8 = |a| a + 1;";
+        let source = "const F: fn(u8) -> u8 = |a| a << 1;";
         let found = found(source);
         assert_eq!(found.rewrites.len(), 1);
         assert!(!found.rewrites[0].constant);
@@ -1443,8 +1448,8 @@ mod tests {
     #[test]
     fn a_rebuild_can_mutate_a_constant_context() {
         assert_eq!(
-            only_operator("const X: u8 = 1 + 2;", "arithmetic-operator"),
-            ["const X: u8 = 1 - 2;"]
+            only_operator("const X: u8 = 1 << 2;", "arithmetic-operator"),
+            ["const X: u8 = 1 >> 2;"]
         );
         assert_eq!(
             only_operator("const fn f() -> u8 { 1 }", "return-value"),
@@ -1464,7 +1469,7 @@ mod tests {
 
     #[test]
     fn equal_sites_have_different_ids_and_an_edit_elsewhere_keeps_them() {
-        let source = "fn f(a: u8) { let _ = a + 1; let _ = a + 1; }";
+        let source = "fn f(a: u8) { let _ = a << 1; let _ = a << 1; }";
         let ids: Vec<u64> = found(source)
             .rewrites
             .iter()
@@ -1473,7 +1478,7 @@ mod tests {
             .collect();
         assert_eq!(ids.len(), 2);
         assert_ne!(ids[0], ids[1]);
-        let moved = found("\n\n// A comment.\nfn f(a: u8) { let _ = a + 1; let _ = a + 1; }");
+        let moved = found("\n\n// A comment.\nfn f(a: u8) { let _ = a << 1; let _ = a << 1; }");
         let moved_ids: Vec<u64> = moved
             .rewrites
             .iter()
@@ -1485,11 +1490,11 @@ mod tests {
 
     #[test]
     fn crlf_offsets_map_to_the_original_text() {
-        let source = "fn f(a: u8) {\r\n  let _ = a\r\n    + 1;\r\n}\r\n";
+        let source = "fn f(a: u8) {\r\n  let _ = a\r\n    << 1;\r\n}\r\n";
         let results = only_operator(source, "arithmetic-operator");
         assert_eq!(
             results,
-            ["fn f(a: u8) {\r\n  let _ = a\r\n    - 1;\r\n}\r\n"]
+            ["fn f(a: u8) {\r\n  let _ = a\r\n    >> 1;\r\n}\r\n"]
         );
     }
 
@@ -1506,15 +1511,15 @@ mod tests {
     #[test]
     fn probe_wraps_an_expression_and_opens_a_body() {
         assert_eq!(
-            all_probes("fn f() -> u8 { 1 + 2 }"),
-            "fn f() -> u8 { P;  P;  ({ P; 1 + 2 }) }"
+            all_probes("fn f() -> u8 { 1 << 2 }"),
+            "fn f() -> u8 { P;  P;  ({ P; 1 << 2 }) }"
         );
     }
 
     #[test]
     fn probe_nests_outer_around_inner() {
-        let text = all_probes("const X: u8 = 1 + 2 * 3;");
-        assert_eq!(text, "const X: u8 = ({ P; 1 + ({ P; 2 * 3 }) });");
+        let text = all_probes("const X: u8 = 1 << !2;");
+        assert_eq!(text, "const X: u8 = ({ P; 1 << ({ P; !2 }) });");
     }
 
     #[test]
@@ -1532,10 +1537,10 @@ mod tests {
     /// The disabled code of a probe build must also parse.
     #[test]
     fn probe_of_a_block_arm_with_no_comma_stays_a_block() {
-        let text = all_probes("const X: u8 = match 1 { 1 => { 2 } 2 => 3 + 4, _ => 5 };");
+        let text = all_probes("const X: u8 = match 1 { 1 => { 2 } 2 => 3 << 4, _ => 5 };");
         assert_eq!(
             text,
-            "const X: u8 = match 1 { 1 => { P; { 2 } } 2 => ({ P; { P; 3 + 4 } }), _ => 5 };"
+            "const X: u8 = match 1 { 1 => { P; { 2 } } 2 => ({ P; { P; 3 << 4 } }), _ => 5 };"
         );
     }
 }

@@ -3,13 +3,13 @@
 mod audit;
 mod duplication;
 mod lookup;
+mod reporting;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::error::{ContextKind, ContextValue, ErrorKind};
-use clap::parser::ValueSource;
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
 
@@ -18,6 +18,7 @@ use crate::format::Format;
 use crate::mutation::guard::{DEFAULT_LIMIT_MIB, DEFAULT_LOW_PERCENT};
 use crate::mutation::kill_matrix::proposal::Weight;
 use crate::mutation::run::{TierChoice, safe_build_jobs, safe_jobs};
+use crate::render::output::Output;
 use crate::rules::RuleSurface;
 use crate::runner::AnalysisKind;
 use crate::runner::spec::{CloneSearch, GatePolicy, Limits, RuleFilter};
@@ -30,6 +31,18 @@ const CARGO_SUBCOMMAND: &str = "fallow";
 /// The result of argument parsing.
 #[derive(Debug)]
 pub enum Parsed {
+    /// Render a saved report.
+    Report {
+        from: PathBuf,
+        mutation_report: Option<PathBuf>,
+        format: Format,
+    },
+    /// Write the interactive map.
+    Viz {
+        manifest_path: Option<PathBuf>,
+        cargo_flags: Vec<String>,
+        quiet: bool,
+    },
     /// Inspect a target, list boundary rules or find an import route.
     Lookup(Box<crate::check::lookup::Options>),
     /// Run bare combined analysis, `dead-code`, or `health`.
@@ -141,6 +154,8 @@ pub enum Parsed {
     about = "Keep Rust workspaces clean: dead code, duplication, architecture rules, complexity health, API diffs, and mutation testing"
 )]
 struct Cli {
+    #[command(flatten)]
+    output: Output,
     /// Print version. Accepts `-v`, `-V`, and `--version`.
     #[arg(
         short = 'v',
@@ -362,6 +377,17 @@ impl GlobalArgs {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Render an existing JSON report without a workspace.
+    Report {
+        /// Full JSON report from an analysis command.
+        #[arg(long, value_name = "JSON")]
+        from: PathBuf,
+        /// Include mutation results in the comment, review or summary.
+        #[arg(long, value_name = "PATH")]
+        mutation_report: Option<PathBuf>,
+    },
+    /// Write a self-contained HTML map of module dependencies and hotspots.
+    Viz,
     /// Show items, references, complexity, hotspots and active findings.
     Inspect(lookup::InspectArgs),
     /// List the architecture rules for existing or proposed files.
@@ -694,23 +720,38 @@ pub fn strip_cargo_subcommand(mut args: Vec<OsString>) -> Vec<OsString> {
 
 /// Parses the arguments. On a usage error, writes the error and returns the
 /// exit code.
+#[cfg(test)]
 pub fn parse(args: &[OsString]) -> Parsed {
+    parse_with_output(args).0
+}
+
+/// Parse the command and its output options.
+pub fn parse_with_output(args: &[OsString]) -> (Parsed, Output) {
     if let Some(err) = removed_command_or_flag_error(args) {
-        return emit_cli_error(&err, args);
+        return (emit_cli_error(&err, args), Output::default());
     }
+    let usage_error = |err: &clap::Error| {
+        (
+            Parsed::Exit(report_usage_error(err, args)),
+            Output::default(),
+        )
+    };
     let matches = match Cli::command().try_get_matches_from(args) {
         Ok(matches) => matches,
-        Err(err) => return Parsed::Exit(report_usage_error(&err, args)),
+        Err(err) => return usage_error(&err),
     };
-    let explicit_format = format_was_explicit(&matches);
-    let cli = match Cli::from_arg_matches(&matches) {
+    let explicit_format = reporting::format_was_explicit(&matches);
+    let mut cli = match Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,
-        Err(err) => return Parsed::Exit(report_usage_error(&err, args)),
+        Err(err) => return usage_error(&err),
     };
-    match build_parsed(cli, explicit_format) {
-        Ok(parsed) => parsed,
-        Err(err) => emit_cli_error(&err, args),
-    }
+    let output = std::mem::take(&mut cli.output);
+    let parsed = build_parsed(cli, explicit_format)
+        .and_then(|parsed| reporting::validate(parsed, &output, &matches));
+    (
+        parsed.unwrap_or_else(|err| emit_cli_error(&err, args)),
+        output,
+    )
 }
 
 struct ResolvedGlobal {
@@ -740,15 +781,6 @@ impl ResolvedGlobal {
     }
 }
 
-fn format_was_explicit(matches: &clap::ArgMatches) -> bool {
-    let mut current = matches;
-    while let Some((_, sub)) = current.subcommand() {
-        current = sub;
-    }
-    current.value_source("format") == Some(ValueSource::CommandLine)
-        || matches.value_source("format") == Some(ValueSource::CommandLine)
-}
-
 fn build_parsed(cli: Cli, explicit_format: bool) -> Result<Parsed, CliError> {
     if cli.command.is_some()
         && (!cli.only_analyses.is_empty()
@@ -764,7 +796,6 @@ fn build_parsed(cli: Cli, explicit_format: bool) -> Result<Parsed, CliError> {
     }
 
     let resolved = ResolvedGlobal::from_args(cli.global, explicit_format);
-    audit::check_format(resolved.format, cli.command.as_ref())?;
     match cli.command {
         None => build_combined(
             CombinedArgs {
@@ -794,6 +825,19 @@ fn build_utility(
     explicit_format: bool,
 ) -> Result<Parsed, CliError> {
     match command {
+        Command::Report {
+            from,
+            mutation_report,
+        } => Ok(Parsed::Report {
+            from,
+            mutation_report,
+            format: resolved.format,
+        }),
+        Command::Viz => Ok(Parsed::Viz {
+            manifest_path: resolved.global.manifest_path,
+            cargo_flags: resolved.cargo_flags,
+            quiet: resolved.quiet,
+        }),
         Command::Inspect(args) => lookup::inspect(args, resolved),
         Command::Guard { files } => {
             lookup::build(crate::check::lookup::Request::Guard(files), resolved)
@@ -1560,6 +1604,10 @@ fn first_positional(tokens: &[String]) -> Option<(usize, &str)> {
     const GLOBAL_VALUE_FLAGS: &[&str] = &[
         "-f",
         "--format",
+        "--output-file",
+        "-o",
+        "--sarif-file",
+        "--json-file",
         "--manifest-path",
         "--changed-since",
         "--base",

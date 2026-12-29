@@ -158,7 +158,8 @@ An inherited finding stays visible, but does not look like a new one:
 | `compact` | `[inherited]` at the end of the line |
 | `github-annotations` | A notice |
 
-Four more formats exist only for `audit`:
+The [comment and review formats](output.md#comments-and-reviews) have the
+verdict and the base commit:
 
 | Format | Output |
 | --- | --- |
@@ -176,6 +177,11 @@ does not post a comment itself.
 cargo fallow audit --format pr-comment-github --quiet > comment.md
 cargo fallow audit --format review-github --quiet > review.json
 ```
+
+The [file options](output.md#save-and-reuse-a-report) `--output-file`,
+`--json-file`, `--sarif-file` and `--pretty` also work here. The run exits 2 with
+`--lean`, and with `--sarif-file` next to `--brief` or `--decisions`.
+`report --from` does not read an `audit` report.
 
 ## Differences from fallow for JavaScript
 

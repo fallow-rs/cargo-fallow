@@ -43,7 +43,7 @@ cargo fallow dead-code --only-rules unused-deps --format sarif --quiet
 | Flag | Meaning |
 | --- | --- |
 | `--manifest-path <PATH>` | The `Cargo.toml` of the workspace. |
-| `-f, --format human\|json\|sarif\|codeclimate\|compact\|markdown\|github-annotations\|github-summary` | The output format. The default is `human`. |
+| `-f, --format <FORMAT>` | See [Output formats and files](output.md#save-and-reuse-a-report). The default is `human`. |
 | `-q, --quiet` | Hide the progress lines on stderr. |
 | `--only-rules <RULE>,...`, `--skip-rules <RULE>,...` | Select rule groups (`deps`, `unused-deps`, `misplaced-deps`, `files`, `visibility`) or individual rules. |
 | `--report-only`, `--no-findings-gate`, `--fail-on-findings`, `--ci` | Control gate enforcement. By default, error-severity findings exit 1. |

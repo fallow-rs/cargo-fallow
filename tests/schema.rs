@@ -229,34 +229,38 @@ fn each_report_of_the_structure_fixture_validates() {
     let baseline = root.join("baseline.json");
     let baseline = baseline.to_str().expect("UTF-8");
     let cases: Vec<(&str, Vec<&str>)> = vec![
-        ("check", vec!["check"]),
+        ("combined", vec![]),
         (
-            "check",
-            vec!["check", "--skip", "deps", "--changed-since", "main"],
+            "combined",
+            vec!["--skip-analyses", "duplication", "--changed-since", "main"],
         ),
-        ("check", vec!["check", "--save-baseline", baseline]),
-        ("check", vec!["check", "--baseline", baseline]),
+        ("combined", vec!["--save-baseline", baseline]),
+        ("combined", vec!["--baseline", baseline]),
         ("init", vec!["init"]),
-        ("deps", vec!["deps"]),
+        ("dead-code", vec!["dead-code"]),
+        ("dead-code", vec!["dead-code", "--only-rules", "deps"]),
+        ("dead-code", vec!["dead-code", "--only-rules", "files"]),
+        ("dead-code", vec!["dead-code", "--only-rules", "visibility"]),
         ("fix", vec!["fix", "--dry-run"]),
-        ("visibility", vec!["visibility"]),
         (
             "visibility-trace",
-            vec!["visibility", "--trace", "core::branchy"],
+            vec!["dead-code", "--trace", "core::branchy"],
         ),
-        ("deps-trace", vec!["deps", "--trace", "core"]),
-        ("files", vec!["files"]),
-        ("boundaries", vec!["boundaries", "--fail-on-issues"]),
-        ("size", vec!["size", "--base", "main"]),
-        ("size", vec!["size", "--staged"]),
-        ("complexity", vec!["complexity", "--changed-since", "main"]),
         (
-            "dupes",
-            vec!["dupes", "--min-tokens", "30", "--threshold", "1"],
+            "deps-trace",
+            vec!["dead-code", "--trace-dependency", "core"],
         ),
-        ("dupes", vec!["dupes", "--baseline", baseline]),
-        ("error", vec!["size", "--base", "no-such-ref"]),
-        ("error", vec!["check", "--bogus"]),
+        ("architecture", vec!["architecture"]),
+        ("health", vec!["health", "--base", "main"]),
+        ("health", vec!["health", "--staged"]),
+        ("health", vec!["health", "--changed-since", "main"]),
+        (
+            "duplication",
+            vec!["duplication", "--min-tokens", "30", "--threshold", "1"],
+        ),
+        ("duplication", vec!["duplication", "--baseline", baseline]),
+        ("error", vec!["health", "--base", "no-such-ref"]),
+        ("error", vec!["--bogus"]),
     ];
     for (kind, args) in cases {
         let document = json_run(root, &args);
@@ -269,17 +273,17 @@ fn each_report_of_the_structure_fixture_validates() {
         }
         assert_valid(&schema, kind, &document);
     }
-    let dupes = json_run(root, &["dupes", "--min-tokens", "30"]);
+    let dupes = json_run(root, &["duplication", "--min-tokens", "30"]);
     let fingerprint = dupes["findings"][0]["fingerprint"]
         .as_str()
         .unwrap_or_else(|| panic!("the fixture has a clone group: {dupes:#}"));
     let traced = json_run(
         root,
-        &["dupes", "--min-tokens", "30", "--trace", fingerprint],
+        &["duplication", "--min-tokens", "30", "--trace", fingerprint],
     );
     assert_header(&traced);
-    assert_eq!(traced["kind"], "dupes-trace", "{traced:#}");
-    assert_valid(&schema, "dupes-trace", &traced);
+    assert_eq!(traced["kind"], "duplication-trace", "{traced:#}");
+    assert_valid(&schema, "duplication-trace", &traced);
     let saved: Value =
         serde_json::from_str(&fs::read_to_string(baseline).expect("read")).expect("JSON");
     assert_valid(&schema, "baseline", &saved);
@@ -290,24 +294,27 @@ fn a_mutants_list_validates() {
     let schema = schema();
     let dir = tempfile::tempdir().expect("temporary directory");
     copy_dir(&Path::new(FIXTURES).join("action-mutants"), dir.path());
-    let document = json_run(dir.path(), &["mutants", "--list"]);
+    let document = json_run(dir.path(), &["mutation", "--list"]);
     assert_header(&document);
-    assert_eq!(document["kind"], "mutants", "{document:#}");
-    assert_valid(&schema, "mutants", &document);
+    assert_eq!(document["kind"], "mutation", "{document:#}");
+    assert_valid(&schema, "mutation", &document);
 
     let first_id = document["mutants"][0]["id"]
         .as_str()
         .expect("a mutant id")
         .to_owned();
-    let excluded = json_run(dir.path(), &["mutants", "--list", "--exclude", &first_id]);
+    let excluded = json_run(dir.path(), &["mutation", "--list", "--exclude", &first_id]);
     assert_eq!(excluded["summary"]["excluded"], 1, "{excluded:#}");
-    assert_valid(&schema, "mutants", &excluded);
+    assert_valid(&schema, "mutation", &excluded);
 }
 
 #[test]
 fn a_document_of_another_kind_does_not_validate() {
     let schema = schema();
-    assert!(!validator(&schema, "deps").is_valid(&json!({ "schema_version": 1, "kind": "deps" })));
+    assert!(
+        !validator(&schema, "dead-code")
+            .is_valid(&json!({ "schema_version": 1, "kind": "dead-code" }))
+    );
 }
 
 #[test]
@@ -317,13 +324,19 @@ fn the_hooks_reports_validate() {
     copy_dir(&Path::new(FIXTURES).join("action-mutants"), dir.path());
     git(dir.path(), &["init", "--quiet"]);
     for (args, kind) in [
-        (&["hooks", "install", "--target", "agent"][..], "hooks"),
         (
-            &["hooks", "install", "--target", "git", "--dry-run"],
+            &["setup", "hooks", "install", "--target", "agent"][..],
             "hooks",
         ),
-        (&["hooks", "status"], "hooks-status"),
-        (&["hooks", "uninstall", "--target", "agent"], "hooks"),
+        (
+            &["setup", "hooks", "install", "--target", "git", "--dry-run"],
+            "hooks",
+        ),
+        (&["setup", "hooks", "status"], "hooks-status"),
+        (
+            &["setup", "hooks", "uninstall", "--target", "agent"],
+            "hooks",
+        ),
     ] {
         let output = binary()
             .current_dir(dir.path())
@@ -348,9 +361,9 @@ fn the_agent_reports_validate() {
     copy_dir(&Path::new(FIXTURES).join("action-mutants"), dir.path());
     git(dir.path(), &["init", "--quiet"]);
     for (args, kind) in [
-        (&["agent", "install"][..], "agent"),
-        (&["agent", "status"], "agent-status"),
-        (&["agent", "uninstall", "--dry-run"], "agent"),
+        (&["setup", "agent", "install"][..], "agent"),
+        (&["setup", "agent", "status"], "agent-status"),
+        (&["setup", "agent", "uninstall", "--dry-run"], "agent"),
     ] {
         let output = binary()
             .current_dir(dir.path())

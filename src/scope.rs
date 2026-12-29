@@ -16,7 +16,7 @@ use crate::baseline::{self, Entry, Loaded, Recorder};
 use crate::diff::{ChangedFiles, CommittedFiles, member_dirs, owner};
 use crate::error::{CliError, ErrorCode};
 use crate::finding::Finding;
-use crate::rules::Rules;
+use crate::rules::{RuleSelection, Rules};
 use crate::section::{Detail, Facts, Section};
 use crate::suppress::{Registry, Stale};
 use crate::workspace::{Workspace, text_map};
@@ -30,16 +30,19 @@ pub struct ScopeArgs {
     /// Report only the findings in the files that changed since the fork point
     /// of this ref and `HEAD`. Uncommitted and untracked files count. The
     /// analysis still reads the whole workspace.
-    #[arg(long, value_name = "REF")]
+    #[arg(long, visible_alias = "base", value_name = "REF")]
     pub changed_since: Option<String>,
     /// Leave out each finding whose id is in this baseline file, from
     /// `--save-baseline`.
-    #[arg(long, value_name = "PATH", conflicts_with = "save_baseline")]
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["save_baseline", "no_baseline"])]
     pub baseline: Option<PathBuf>,
     /// Write the id, the check and the rule of each finding to this file, and
     /// exit 0. A later run with `--baseline` leaves out these findings.
-    #[arg(long, value_name = "PATH", conflicts_with = "changed_since")]
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["changed_since", "no_baseline"])]
     pub save_baseline: Option<PathBuf>,
+    /// Ignore the `baseline` key in `[workspace.metadata.fallow]` for this run.
+    #[arg(long)]
+    pub no_baseline: bool,
     /// Exit 1 when the baseline has an entry with no finding in the run. The
     /// run needs `--baseline` or the `baseline` key of the configuration.
     #[arg(long)]
@@ -122,6 +125,9 @@ const BASELINE_KEY: &str = "baseline";
 /// Loads the explicit baseline or the baseline from the workspace root.
 /// A run with `--save-baseline` ignores the configuration key.
 fn load_baseline(workspace: &Workspace, args: &ScopeArgs) -> Result<Option<Loaded>, CliError> {
+    if args.no_baseline {
+        return Ok(None);
+    }
     if args.baseline.is_some() || args.save_baseline.is_some() {
         return args.baseline.as_deref().map(Loaded::read).transpose();
     }
@@ -218,6 +224,12 @@ pub struct Scope {
     member_folders: BTreeMap<String, String>,
     /// The levels of `[workspace.metadata.fallow.rules]`.
     rules: Rules,
+    /// The active rule selection from `--only-rules` or `--skip-rules`.
+    rule_selection: RuleSelection,
+    /// True when `--fail-on-findings` or `--ci` promotes warnings to gate failures.
+    fail_on_findings: bool,
+    /// True when `--report-only` keeps every gate advisory.
+    report_only: bool,
 }
 
 impl Scope {
@@ -262,6 +274,9 @@ impl Scope {
             visibility_kinds: Vec::new(),
             explain: args.explain,
             rules: Rules::load(workspace, &boundary_rules(workspace))?,
+            rule_selection: RuleSelection::All,
+            fail_on_findings: false,
+            report_only: false,
             suppressions: Registry::new(workspace.root.as_std_path(), boundary_rules(workspace)),
             marked_files: marked_files(workspace),
             member_folders: text_map(&mut workspace.members.iter().map(|member| {
@@ -315,7 +330,7 @@ impl Scope {
     /// The suppression comments of `check` that hid no finding in this run. A
     /// scoped run judges only the comments in the files of its scope.
     pub fn stale_suppressions(&self, check: &'static str, section: &Section) -> Vec<Stale> {
-        if self.narrowed {
+        if self.narrowed || !self.rule_selection.keeps_stale_suppression() {
             return Vec::new();
         }
         let unjudged = unjudged_folders(&section.facts.skipped_packages, &self.member_folders);
@@ -350,11 +365,59 @@ impl Scope {
         self
     }
 
+    /// Applies `--only-rules` or `--skip-rules` to this scope.
+    #[must_use]
+    pub fn with_rule_selection(mut self, selection: RuleSelection) -> Self {
+        self.rule_selection = selection;
+        self
+    }
+
+    /// Sets whether `--fail-on-findings` or `--ci` promotes warnings to gate
+    /// failures.
+    #[must_use]
+    pub const fn with_fail_on_findings(mut self, fail_on_findings: bool) -> Self {
+        self.fail_on_findings = fail_on_findings;
+        self
+    }
+
+    /// Sets whether `--report-only` keeps every gate advisory.
+    #[must_use]
+    pub const fn with_report_only(mut self, report_only: bool) -> Self {
+        self.report_only = report_only;
+        self
+    }
+
+    /// True when the active rule selection keeps a finding with any of `names`.
+    pub fn keeps_rule(&self, names: &[&str]) -> bool {
+        self.rule_selection.keeps(names)
+    }
+
+    /// True when a finding with `names` counts for its gate, respecting
+    /// `[workspace.metadata.fallow.rules]` and `--fail-on-findings`.
+    pub fn counts_for_gate(&self, names: &[&str], default: bool) -> bool {
+        self.rules
+            .counts_with_promotion(names, default, self.fail_on_findings)
+    }
+
+    /// True when `--fail-on-findings` or `--ci` is active.
+    pub const fn fail_on_findings(&self) -> bool {
+        self.fail_on_findings
+    }
+
     /// True when the run looks for findings of `rule` in the check described by
     /// `facts`. A baseline entry or suppression comment for a rule that the run
     /// does not look for is not stale.
     fn looks_for(&self, facts: &Facts, rule: &str) -> bool {
         let rule = rule.replace('_', "-");
+        let selected = if rule == facts.kind {
+            self.rule_selection.keeps_all_of_check(facts.kind)
+        } else {
+            self.rule_selection.is_stale_suppression_only()
+                || self.rule_selection.keeps(&[rule.as_str()])
+        };
+        if !selected {
+            return false;
+        }
         match facts.kind {
             "visibility" => {
                 self.visibility_kinds.is_empty() || self.visibility_kinds.contains(&rule.as_str())
@@ -456,8 +519,8 @@ impl Scope {
     /// True when the baseline does not hold the entry. The entry then goes to
     /// the baseline file of `--save-baseline`.
     pub fn keeps_entry(&self, entry: Entry) -> bool {
-        // A rule that is off gives no finding, so a baseline does not hold it.
-        if self.rules.is_off(&[&entry.rule]) {
+        // A rule that is off or filtered out gives no finding.
+        if !self.rule_selection.keeps(&[&entry.rule]) || self.rules.is_off(&[&entry.rule]) {
             return false;
         }
         if self
@@ -491,7 +554,11 @@ impl Scope {
     /// A run without a baseline and without `--save-baseline` builds no
     /// entry.
     pub fn keeps_entry_of(&self, entry: impl FnOnce() -> Entry) -> bool {
-        if self.baseline.is_none() && self.recorder.is_none() && self.rules.is_empty() {
+        if self.baseline.is_none()
+            && self.recorder.is_none()
+            && self.rules.is_empty()
+            && self.rule_selection.is_all()
+        {
             return true;
         }
         self.keeps_entry(entry())
@@ -499,7 +566,11 @@ impl Scope {
 
     /// True when the baseline does not hold the finding.
     pub fn keeps_finding(&self, finding: &Finding) -> bool {
-        if self.baseline.is_none() && self.recorder.is_none() && self.rules.is_empty() {
+        if self.baseline.is_none()
+            && self.recorder.is_none()
+            && self.rules.is_empty()
+            && self.rule_selection.is_all()
+        {
             return true;
         }
         self.keeps_entry(Entry::of(finding))
@@ -571,7 +642,11 @@ impl Scope {
 
     /// The `stale-baseline` gate of a report with this baseline member.
     pub fn stale_gate(&self, summary: &baseline::Summary) -> fallow_report_protocol::GateOutcome {
-        baseline::stale_gate(summary.stale.len(), self.judges_stale(), self.fail_on_stale)
+        baseline::stale_gate(
+            summary.stale.len(),
+            self.judges_stale(),
+            self.fail_on_stale && !self.report_only,
+        )
     }
 
     /// True when the run writes a baseline file. Such a run exits 0.
@@ -607,6 +682,10 @@ fn unjudged_folders(skipped: &[String], folders: &BTreeMap<String, String>) -> V
 /// The names of the boundary rules in the configuration. The rules table and a
 /// suppression comment can name one. Each array of the `boundaries` table is a
 /// list of rules, so a new kind of rule needs no change here.
+pub fn boundary_rules_of(workspace: &Workspace) -> Vec<String> {
+    boundary_rules(workspace)
+}
+
 fn boundary_rules(workspace: &Workspace) -> Vec<String> {
     workspace
         .metadata

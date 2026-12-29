@@ -3,24 +3,24 @@
 The `test-integrity` check finds low-signal Rust tests from the syntax tree and
 the workspace module graph, without running the tests.
 
-All four rules are opt-in preview rules. Default `cargo fallow check` runs do
+All four rules are opt-in preview rules. Default `cargo fallow` runs do
 not include them.
 
 ## Enable preview rules
 
-Pass `--preview` to `cargo fallow check` to enable all four rules at `warn`
+Pass `--preview` to `cargo fallow` to enable all four rules at `warn`
 severity:
 
 ```bash
-cargo fallow check --preview
-cargo fallow check --only test-integrity
+cargo fallow --preview
+cargo fallow --only-analyses test-integrity
 ```
 
-Passing `--only test-integrity` also enables all four preview rules at `warn`
-severity unless overridden in `[workspace.metadata.fallow.rules]`.
+Passing `--only-analyses test-integrity` also enables all four preview rules at
+`warn` severity unless overridden in `[workspace.metadata.fallow.rules]`.
 
-Preview findings have `warn` severity by default, so `--fail-on-issues` does
-not fail a run unless you promote a rule to `error` in
+Preview findings have `warn` severity by default, so a default run exits 0
+unless you pass `--fail-on-findings` or promote a rule to `error` in
 `[workspace.metadata.fallow.rules]`.
 
 You can also enable or disable individual rules in the root `Cargo.toml`:
@@ -34,7 +34,7 @@ test-no-production-reach = "warn"
 ```
 
 When `[workspace.metadata.fallow.rules]` sets at least one test-integrity rule
-to `warn` or `error`, `cargo fallow check` runs only the configured rules even
+to `warn` or `error`, `cargo fallow` runs only the configured rules even
 without `--preview`.
 
 ## Rules

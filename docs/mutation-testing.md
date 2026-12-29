@@ -1,18 +1,19 @@
 # Mutation testing
 
-`cargo fallow mutants` makes small changes (mutants) in the source of one
+`cargo fallow mutation` makes small changes (mutants) in the source of one
 package, runs the tests against each mutant, and reports the mutants that no test
 detects. The command needs `cargo-nextest`. It does not change your checkout,
-because it makes each change in a copy. Survivors fail the run only when you pass
-`--fail-on-survivors`.
+because it makes each change in a copy. Survivors fail the run with exit code 1
+by default (pass `--report-only` or `--no-findings-gate` to report without
+failing).
 
 ```bash
-cargo fallow mutants --package my-crate
-cargo fallow mutants --in-diff main --fail-on-survivors --format sarif --quiet
-cargo fallow mutants --tier schema --format json --quiet
-cargo fallow mutants --max-mutants 200 --time-budget 3600
-cargo fallow mutants --inspect 04658712a47ab204
-cargo fallow mutants --package my-crate --list --format json
+cargo fallow mutation --package my-crate
+cargo fallow mutation --in-diff main --format sarif --quiet
+cargo fallow mutation --tier schema --format json --quiet
+cargo fallow mutation --max-mutants 200 --time-budget 3600
+cargo fallow mutation --inspect 04658712a47ab204
+cargo fallow mutation --package my-crate --list --format json
 ```
 
 | Flag | Meaning |
@@ -32,7 +33,7 @@ cargo fallow mutants --package my-crate --list --format json
 | `--max-mutants <N>` | Run at most this many mutants. The other mutants keep the status `pending`. |
 | `--timeout <SECONDS>` | The time limit of each mutant run. |
 | `--memory-limit <MIB>` | Kill a test process when its memory footprint is more than this value. The default is 4096. |
-| `--fail-on-survivors` | Exit 1 when a mutant survives. `--fail-on-issues` is the same flag. See [Gate](#gate). |
+| `--report-only`, `--no-findings-gate`, `--fail-on-findings`, `--ci` | Control gate enforcement. By default, surviving mutants exit 1. See [Gate](#gate). |
 | `--inspect <ID>` | Show one mutant and its tests. See [Inspect](#inspect). |
 | `--no-build` | With `--inspect`, read the coverage map only from the cache. The command compiles nothing and runs no test. |
 | `--list` | List the mutants, and do not run them. See [List](#list). |
@@ -41,7 +42,7 @@ cargo fallow mutants --package my-crate --list --format json
 | `--weight count\|time` | With `--kill-matrix` or `--from-report`: what the removal proposal weighs. See [Removal proposal](#removal-proposal). |
 | `--from-report <PATH>` | Read the JSON report of a `--kill-matrix` run, and make its removal proposal again. The command runs no test. See [Saved report](#saved-report). |
 
-`cargo fallow mutants --help` lists the other flags.
+`cargo fallow mutation --help` lists the other flags.
 
 ## Output
 
@@ -50,7 +51,7 @@ survivors, the flaky mutants and the runtime errors, grouped by file. The output
 has no colors.
 
 ```text
-cargo fallow mutants: my-crate 0.1.0
+cargo fallow mutation: my-crate 0.1.0
 6 mutants, score 50.0%: 2 killed, 2 survived, 2 no coverage
 test selection: 1 tests in the map, 0 with no data, 6 test runs, 0 doctest runs
 
@@ -61,13 +62,13 @@ Survived (2)
     :8:5 relational-operator `a == 2` -> `!=` [a17e40c2d95b3f68]
 
 Gates:
-  surviving-mutants: fail (2 files), not enforced
+  surviving-mutants: fail (2 files)
 
-Inspect a mutant: cargo fallow mutants --inspect <id>
+Inspect a mutant: cargo fallow mutation --inspect <id>
 ```
 
 The JSON report has these top-level fields: `protocol_version`,
-`schema_version`, `version` (the cargo-fallow version), `kind` (`mutants`),
+`schema_version`, `version` (the cargo-fallow version), `kind` (`mutation`),
 `language` (`rust`), `type_aware`, `package`,
 `package_version`, `total_issues` (the number of survivors), `summary`,
 `gate_outcomes`, `in_diff` (only with `--in-diff`), `stopped_by` (why the run
@@ -112,7 +113,7 @@ number of survivors, and `files` lists each file with its count.
 
 | `status` | Meaning |
 | --- | --- |
-| `fail` | A mutant survived. With `--fail-on-survivors`, the exit code is 1. |
+| `fail` | A mutant survived. The exit code is 1 by default (0 with `--report-only` or `--no-findings-gate`). |
 | `pass` | No mutant survived, and each mutant has a result. |
 | `warn` | No mutant survived, but a mutant is `pending` or has `runtime_error`. |
 | `skipped` | The run used `--no-run` or `--list`, so no mutant ran. |
@@ -125,20 +126,20 @@ If `--time-budget` or `--max-mutants` leaves mutants `pending` and none
 survived, the gate reports `warn`. The command exits 0 because you set the
 limit. A survivor still gives `fail`.
 
-A low-memory stop causes exit code 2 only if you set `--fail-on-survivors`
-and the gate reports `warn`. The command keeps the journal after each stop.
+A low-memory stop causes exit code 2 when the gate is enforced (default)
+and reports `warn`. The command keeps the journal after each stop.
 See [Cache and journal](#cache-and-journal).
 
 ## Exclude
 
 No test can detect some mutants. For example, a `<` and a `<=` that compare two
 `Instant` values give different results only when the two values are equal.
-Each run gives such a mutant the status `survived`, so `--fail-on-survivors`
+Each run gives such a mutant the status `survived`, so the default gate
 fails each run. A new survivor is then difficult to see. `--exclude <ID>` takes
 the id of such a mutant, and you can repeat the flag:
 
 ```bash
-cargo fallow mutants --package my-crate --fail-on-survivors --exclude 3f6c1d2a9b804e57
+cargo fallow mutation --package my-crate --exclude 3f6c1d2a9b804e57
 ```
 
 - No test runs with the mutant, but the schema build still compiles it.
@@ -212,7 +213,7 @@ The command reads the coverage map of the last run. When the source changed or
 the cache has no map, the command builds the map first. To do this, it compiles a
 copy with coverage and runs the tests with no mutant, under the memory guard. The
 next run uses this map again. This build needs the LLVM tools. In the JSON form,
-`kind` is `mutants-inspect`, and the report has the fields `mutant` and `coverage`.
+`kind` is `mutation-inspect`, and the report has the fields `mutant` and `coverage`.
 `coverage.state` has one of these values:
 
 | `state` | Meaning |
@@ -358,8 +359,8 @@ killer. With the matrix, you can find the tests that other tests make
 redundant.
 
 ```bash
-cargo fallow mutants --package my-crate --kill-matrix
-cargo fallow mutants --package my-crate --kill-matrix --format json --quiet
+cargo fallow mutation --package my-crate --kill-matrix
+cargo fallow mutation --package my-crate --kill-matrix --format json --quiet
 ```
 
 A run with the flag is slower, because each selected test runs to its end. A
@@ -522,9 +523,9 @@ command reads no workspace, compiles nothing and runs no test, so a new
 `--keep` value needs no new run.
 
 ```bash
-cargo fallow mutants --package my-crate --kill-matrix --format json --quiet > report.json
-cargo fallow mutants --from-report report.json --keep rejects_empty_input
-cargo fallow mutants --from-report report.json --weight time --format json
+cargo fallow mutation --package my-crate --kill-matrix --format json --quiet > report.json
+cargo fallow mutation --from-report report.json --keep rejects_empty_input
+cargo fallow mutation --from-report report.json --weight time --format json
 ```
 
 - With `--format json`, the command writes the saved report with the new
@@ -687,11 +688,11 @@ With `--target-cache <PATH>`, consecutive runs of different packages in one
 workspace reuse the same Cargo target folder:
 
 ```bash
-cargo fallow mutants --package crate-a --target-cache ~/.cache/cargo-fallow/target
-cargo fallow mutants --package crate-b --target-cache ~/.cache/cargo-fallow/target
+cargo fallow mutation --package crate-a --target-cache ~/.cache/cargo-fallow/target
+cargo fallow mutation --package crate-b --target-cache ~/.cache/cargo-fallow/target
 ```
 
-- Use a dedicated folder that only `cargo fallow mutants` writes to. A folder
+- Use a dedicated folder that only `cargo fallow mutation` writes to. A folder
   that equals, contains or is inside the workspace `target/` folder is an error.
 - The command creates the folder when it does not exist. On Unix, only
   the owner can access the new folder. The current user must own an

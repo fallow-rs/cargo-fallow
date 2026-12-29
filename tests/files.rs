@@ -65,11 +65,29 @@ fn run_args(dir: &TempDir, args: &[&str]) -> (i32, Value) {
     (output.status.code().unwrap_or(-1), report)
 }
 
-/// Runs `files --format json --quiet` with the extra arguments.
+/// Runs `dead-code --only-rules files --format json --quiet` and returns the
+/// exit code and the `files` section.
 fn run(dir: &TempDir, extra: &[&str]) -> (i32, Value) {
-    let mut args = vec!["files", "--format", "json", "--quiet"];
+    let mut args = vec![
+        "dead-code",
+        "--only-rules",
+        "files",
+        "--format",
+        "json",
+        "--quiet",
+    ];
     args.extend_from_slice(extra);
-    run_args(dir, &args)
+    let (code, report) = run_args(dir, &args);
+    let value = if report
+        .get("sections")
+        .and_then(|s| s.get("files"))
+        .is_some()
+    {
+        report["sections"]["files"].clone()
+    } else {
+        report
+    };
+    (code, value)
 }
 
 /// The paths of the findings.
@@ -103,7 +121,7 @@ fn orphan_file_is_reported_and_declared_files_are_not() {
             ("app/src/nested/old.rs", ""),
         ],
     );
-    let (code, report) = run(&dir, &[]);
+    let (code, report) = run(&dir, &["--report-only"]);
     assert_eq!(code, 0, "{report}");
     assert_eq!(
         paths(&report),
@@ -124,11 +142,11 @@ fn orphan_file_is_reported_and_declared_files_are_not() {
 #[test]
 fn fail_on_issues_enforces_the_gate() {
     let dir = workspace("", &[("app/src/orphan.rs", "")]);
-    let (code, report) = run(&dir, &["--fail-on-issues"]);
+    let (code, report) = run(&dir, &[]);
     assert_eq!(code, 1, "{report}");
     assert_eq!(report["gate_outcomes"]["unused-files"]["enforced"], true);
     let clean = workspace("", &[]);
-    let (code, report) = run(&clean, &["--fail-on-issues"]);
+    let (code, report) = run(&clean, &[]);
     assert_eq!(code, 0, "{report}");
     assert_eq!(report["gate_outcomes"]["unused-files"]["status"], "pass");
 }
@@ -344,24 +362,24 @@ fn a_generated_root_that_does_not_parse_fails_the_gate_and_hides_no_orphan() {
             ("app/src/orphan.rs", ""),
         ],
     );
-    for checks in ["parse,files", "parse,deps,files"] {
+    for rules in ["files", "deps,files"] {
         let (code, report) = run_args(
             &dir,
             &[
-                "check",
-                "--only",
-                checks,
+                "dead-code",
+                "--only-rules",
+                rules,
                 "--fail-on-parse-error",
                 "--format",
                 "json",
                 "--quiet",
             ],
         );
-        assert_eq!(code, 1, "{checks}: {report}");
+        assert_eq!(code, 1, "{rules}: {report}");
         assert_eq!(
             paths(&report["sections"]["files"]),
             set(&["app/src/orphan.rs"]),
-            "{checks}"
+            "{rules}"
         );
     }
 }
@@ -385,7 +403,7 @@ fn check_runs_the_files_check_by_default() {
     let dir = workspace("", &[("app/src/orphan.rs", "")]);
     let (code, report) = run_args(
         &dir,
-        &["check", "--format", "json", "--quiet", "--skip", "deps"],
+        &["--format", "json", "--quiet", "--report-only", "--offline"],
     );
     assert_eq!(code, 0, "{report}");
     let checks: Vec<&str> = report["checks"]
@@ -406,13 +424,12 @@ fn check_runs_the_files_check_by_default() {
     let (code, _) = run_args(
         &dir,
         &[
-            "check",
+            "dead-code",
+            "--only-rules",
+            "files",
             "--format",
             "json",
             "--quiet",
-            "--only",
-            "files",
-            "--fail-on-issues",
         ],
     );
     assert_eq!(code, 1);
@@ -424,13 +441,23 @@ fn human_and_sarif_forms_name_the_file() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["files", "--quiet"])
+        .args(["dead-code", "--only-rules", "files", "--quiet"])
         .output()
         .expect("run the binary");
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("app/src/orphan.rs"), "{text}");
     assert!(text.contains("unused-files"), "{text}");
-    let (_, sarif) = run_args(&dir, &["files", "--format", "sarif", "--quiet"]);
+    let (_, sarif) = run_args(
+        &dir,
+        &[
+            "dead-code",
+            "--only-rules",
+            "files",
+            "--format",
+            "sarif",
+            "--quiet",
+        ],
+    );
     let result = &sarif["runs"][0]["results"][0];
     assert_eq!(result["ruleId"], "unused-file");
     assert_eq!(
@@ -445,7 +472,17 @@ fn human_and_sarif_forms_name_the_file() {
 #[test]
 fn a_sarif_uri_is_encoded_and_an_annotation_has_the_plain_path() {
     let dir = workspace("", &[("app/src/old #1 50%.rs", "")]);
-    let (_, sarif) = run_args(&dir, &["files", "--format", "sarif", "--quiet"]);
+    let (_, sarif) = run_args(
+        &dir,
+        &[
+            "dead-code",
+            "--only-rules",
+            "files",
+            "--format",
+            "sarif",
+            "--quiet",
+        ],
+    );
     assert_eq!(
         sarif["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
         "app/src/old%20%231%2050%25.rs"
@@ -453,7 +490,14 @@ fn a_sarif_uri_is_encoded_and_an_annotation_has_the_plain_path() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["files", "--format", "github-annotations", "--quiet"])
+        .args([
+            "dead-code",
+            "--only-rules",
+            "files",
+            "--format",
+            "github-annotations",
+            "--quiet",
+        ])
         .output()
         .expect("run the binary");
     let text = String::from_utf8_lossy(&output.stdout);
@@ -470,7 +514,7 @@ fn a_line_break_in_a_file_name_does_not_start_a_line() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["files", "--quiet"])
+        .args(["dead-code", "--only-rules", "files", "--quiet"])
         .output()
         .expect("run the binary");
     let text = String::from_utf8_lossy(&output.stdout);
@@ -900,10 +944,7 @@ fn check_reuses_the_graph_parse_and_gives_the_same_files_section() {
         ],
     );
     let (_, files) = run(&dir, &[]);
-    let (_, check) = run_args(
-        &dir,
-        &["check", "--format", "json", "--quiet", "--skip", "deps"],
-    );
+    let (_, check) = run_args(&dir, &["--format", "json", "--quiet", "--offline"]);
     assert_eq!(check["sections"]["files"], files, "{check:#}");
     assert_eq!(
         paths(&files),
@@ -923,10 +964,7 @@ fn an_error_of_files_comes_after_an_error_of_boundaries_in_check() {
          [workspace.metadata.fallow.boundaries]\nnope = 1\n"
     );
     fs::write(&manifest, text).expect("write the manifest");
-    let (code, report) = run_args(
-        &dir,
-        &["check", "--format", "json", "--quiet", "--skip", "deps"],
-    );
+    let (code, report) = run_args(&dir, &["--format", "json", "--quiet", "--offline"]);
     assert_eq!(code, 2, "{report}");
     let message = report["message"].as_str().unwrap_or_default();
     assert!(message.contains("fallow.boundaries"), "{message}");

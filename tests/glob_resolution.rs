@@ -76,7 +76,10 @@ fn many_glob_imports_through_a_cycle_resolve_quickly() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
         .args([
+            "dead-code",
+            "--only-rules",
             "visibility",
+            "--report-only",
             "--format",
             "json",
             "--quiet",
@@ -93,7 +96,7 @@ fn many_glob_imports_through_a_cycle_resolve_quickly() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report: Value = serde_json::from_slice(&output.stdout).expect("the output is JSON");
-    let text = report["findings"].to_string();
+    let text = report["sections"]["visibility"]["findings"].to_string();
     assert!(!text.contains("Marker"), "{text}");
     assert!(text.contains("\"item\":\"prelude::unused\""), "{text}");
 }

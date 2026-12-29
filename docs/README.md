@@ -7,16 +7,16 @@ for each command.
 
 | Page | Contents |
 | --- | --- |
-| [The check command](check.md) | Flags of `check`, and the health score |
+| [Combined analysis](check.md) | Flags of bare `cargo fallow`, and the health score |
 | [Adoption](adoption.md) | Changed files, packages, rule severity, baselines, `init` and suppressions |
-| [Unused dependencies](dependencies.md) | Rules of `deps`, and the cases where it counts a dependency as used |
+| [Unused dependencies](dependencies.md) | Dependency rules of `dead-code`, and the cases where it counts a dependency as used |
 | [Fix](fix.md) | What `cargo fallow fix` changes, and how the command checks the result |
-| [Unused files](unused-files.md) | How `files` finds the files that no target compiles |
-| [Visibility](visibility.md) | Kinds of `visibility`, and precise mode |
-| [Structure checks](structure.md) | `boundaries`, `size`, `complexity` and `dupes` |
+| [Unused files](unused-files.md) | How `dead-code` finds `.rs` files that no target compiles |
+| [Visibility](visibility.md) | Visibility rules of `dead-code`, and precise mode |
+| [Structure checks](structure.md) | `architecture`, `health` and `duplication` |
 | [API changes](api.md) | `api --base <REF>` |
-| [Trace](trace.md) | `--trace` of `visibility`, `deps` and `dupes`, to see why a check reports one item or does not |
-| [Mutation testing](mutation-testing.md) | `mutants`: tiers, status, test selection and safety |
+| [Trace](trace.md) | `--trace` and `--trace-dependency` on `dead-code` and `duplication` |
+| [Mutation testing](mutation-testing.md) | `mutation`: tiers, status, test selection and safety |
 | [Test selection](test-selection.md) | `tests map` and `tests select`: run only the tests that a change can affect |
 | [Test integrity (preview)](test-integrity.md) | Opt-in `--preview` rules for empty tests, missing assertions, discarded results, and tests reaching zero production code |
 | [Output formats](output.md) | Each format, the JSON Schema, `explain` and the exit codes |

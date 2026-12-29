@@ -25,5 +25,5 @@ else
   "gates-warned=\(names("warn"))",
   "gates-passed=\(names("pass"))",
   "gates-skipped=\(names("skipped"))",
-  "mutation-score=\(if .kind == "mutants" and .summary.score != null then (.summary.score * 10 | round / 10 | tostring) else "" end)"
+  "mutation-score=\(if (.kind == "mutation" or .kind == "mutants") and .summary.score != null then (.summary.score * 10 | round / 10 | tostring) else "" end)"
 end

@@ -112,7 +112,23 @@ impl Demo {
         let mut all = args.to_vec();
         all.extend(["--format", "json"]);
         let (code, stdout, stderr) = self.run(&all);
-        let value = serde_json::from_str(&stdout).expect("the output is JSON");
+        let value: Value = serde_json::from_str(&stdout).expect("the output is JSON");
+        (code, value, stderr)
+    }
+
+    fn complexity_json(&self, args: &[&str]) -> (i32, Value, String) {
+        let mut all = vec!["health", "--only-rules", "complexity"];
+        all.extend_from_slice(args);
+        let (code, report, stderr) = self.json(&all);
+        let value = if report
+            .get("sections")
+            .and_then(|s| s.get("complexity"))
+            .is_some()
+        {
+            report["sections"]["complexity"].clone()
+        } else {
+            report
+        };
         (code, value, stderr)
     }
 }
@@ -190,7 +206,7 @@ fn by_name<'a>(report: &'a Value, name: &str) -> &'a Value {
 fn complexity_coverage_reports_each_function_at_or_over_the_crap_limit() {
     let demo = Demo::new();
     let lcov = demo.lcov(&standard(&demo, &root_prefix(&demo)));
-    let (code, report, stderr) = demo.json(&["complexity", "--coverage", &lcov]);
+    let (code, report, stderr) = demo.complexity_json(&["--coverage", &lcov, "--report-only"]);
     assert_eq!(code, 0, "{report:#}\n{stderr}");
     // `covered`, `nodata` and the test units give no finding. The closure of
     // `outer` is covered, and `outer` is not: the closure lines do not count
@@ -221,7 +237,7 @@ fn complexity_coverage_reports_each_function_at_or_over_the_crap_limit() {
         (Some("fail"), Some(false))
     );
 
-    let (code, _, _) = demo.json(&["complexity", "--coverage", &lcov, "--fail-on-issues"]);
+    let (code, _, _) = demo.complexity_json(&["--coverage", &lcov]);
     assert_eq!(code, 1);
 }
 
@@ -229,8 +245,13 @@ fn complexity_coverage_reports_each_function_at_or_over_the_crap_limit() {
 fn a_function_over_the_complexity_limit_shows_its_crap_score_without_data() {
     let demo = Demo::new();
     let lcov = demo.lcov(&standard(&demo, &root_prefix(&demo)));
-    let (code, report, _) =
-        demo.json(&["complexity", "--coverage", &lcov, "--max-cyclomatic", "5"]);
+    let (code, report, _) = demo.complexity_json(&[
+        "--coverage",
+        &lcov,
+        "--max-cyclomatic",
+        "5",
+        "--report-only",
+    ]);
     assert_eq!(code, 0);
     let risky = by_name(&report, "risky");
     assert_eq!(risky["exceeded"], "cyclomatic_crap");
@@ -248,7 +269,7 @@ fn a_function_over_the_complexity_limit_shows_its_crap_score_without_data() {
 #[test]
 fn without_coverage_the_report_has_no_crap_field() {
     let demo = Demo::new();
-    let (code, report, _) = demo.json(&["complexity", "--max-cyclomatic", "5"]);
+    let (code, report, _) = demo.complexity_json(&["--max-cyclomatic", "5", "--report-only"]);
     assert_eq!(code, 0);
     let risky = by_name(&report, "risky");
     assert_eq!(risky["exceeded"], "cyclomatic");
@@ -264,7 +285,7 @@ fn without_coverage_the_report_has_no_crap_field() {
 fn coverage_root_remaps_the_paths_of_another_machine() {
     let demo = Demo::new();
     let lcov = demo.lcov(&standard(&demo, "/ci/work"));
-    let (code, report, _) = demo.json(&["complexity", "--coverage", &lcov]);
+    let (code, report, _) = demo.complexity_json(&["--coverage", &lcov]);
     assert_eq!(code, 2, "{report:#}");
     assert_eq!(report["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
     assert!(
@@ -273,12 +294,12 @@ fn coverage_root_remaps_the_paths_of_another_machine() {
             .is_some_and(|help| help.contains("--coverage-root")),
         "{report:#}"
     );
-    let (code, report, _) = demo.json(&[
-        "complexity",
+    let (code, report, _) = demo.complexity_json(&[
         "--coverage",
         &lcov,
         "--coverage-root",
         "/ci/work",
+        "--report-only",
     ]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(names(&report), ["generic", "outer", "partial", "risky"]);
@@ -287,7 +308,7 @@ fn coverage_root_remaps_the_paths_of_another_machine() {
 #[test]
 fn a_missing_coverage_file_is_an_error() {
     let demo = Demo::new();
-    let (code, report, _) = demo.json(&["complexity", "--coverage", "nothing.info"]);
+    let (code, report, _) = demo.complexity_json(&["--coverage", "nothing.info"]);
     assert_eq!(code, 2);
     assert_eq!(report["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
 }
@@ -300,7 +321,7 @@ fn stale_coverage_data_gives_a_warning_and_a_summary_entry() {
     text.push_str(&record(&format!("{prefix}/src/gone.rs"), &[(1, 1)]));
     text.push_str(&record(&format!("{prefix}/src/helpers.rs"), &[(900, 1)]));
     let lcov = demo.lcov(&text);
-    let (code, report, stderr) = demo.json(&["complexity", "--coverage", &lcov]);
+    let (code, report, stderr) = demo.complexity_json(&["--coverage", &lcov, "--report-only"]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(
         report["summary"]["stale_files"],
@@ -315,13 +336,13 @@ fn a_crap_limit_of_zero_turns_the_check_off() {
     let demo = Demo::new();
     let manifest = demo.root().join("Cargo.toml");
     let mut text = fs::read_to_string(&manifest).expect("read the manifest");
-    text.push_str("\n[workspace.metadata.fallow.complexity]\nmax-crap = 0\n");
+    text.push_str("\n[workspace.metadata.fallow.health]\nmax-crap = 0\n");
     fs::write(&manifest, text).expect("write the manifest");
     let lcov = demo.lcov(&standard(&demo, &root_prefix(&demo)));
-    let (code, report, _) = demo.json(&["complexity", "--coverage", &lcov]);
+    let (code, report, _) = demo.complexity_json(&["--coverage", &lcov]);
     assert_eq!(code, 0, "{report:#}");
     assert!(names(&report).is_empty(), "{report:#}");
-    let (_, human, _) = demo.run(&["complexity", "--coverage", &lcov]);
+    let (_, human, _) = demo.run(&["health", "--only-rules", "complexity", "--coverage", &lcov]);
     assert!(human.contains("CRAP off"), "{human}");
 }
 
@@ -333,7 +354,7 @@ fn a_crap_rule_set_to_warn_keeps_the_finding_out_of_the_gate() {
     text.push_str("\n[workspace.metadata.fallow.rules]\ncomplexity-crap = \"warn\"\n");
     fs::write(&manifest, text).expect("write the manifest");
     let lcov = demo.lcov(&standard(&demo, &root_prefix(&demo)));
-    let (code, report, _) = demo.json(&["complexity", "--coverage", &lcov, "--fail-on-issues"]);
+    let (code, report, _) = demo.complexity_json(&["--coverage", &lcov]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(names(&report).len(), 4);
 }
@@ -351,7 +372,7 @@ fn the_suppression_comment_hides_a_crap_finding() {
     );
     fs::write(&lib, text).expect("write lib.rs");
     let lcov = demo.lcov(&standard(&demo, &root_prefix(&demo)));
-    let (code, report, _) = demo.json(&["complexity", "--coverage", &lcov]);
+    let (code, report, _) = demo.complexity_json(&["--coverage", &lcov, "--report-only"]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(names(&report), ["generic", "outer", "partial"]);
     assert_eq!(report["summary"]["suppressed"], 1);
@@ -361,23 +382,27 @@ fn the_suppression_comment_hides_a_crap_finding() {
 fn check_coverage_adds_the_crap_findings_to_the_complexity_section() {
     let demo = Demo::new();
     let lcov = demo.lcov(&standard(&demo, &root_prefix(&demo)));
-    let (code, report, _) = demo.json(&["check", "--only", "complexity", "--coverage", &lcov]);
+    let (code, report, _) = demo.json(&["health", "--coverage", &lcov, "--report-only"]);
     assert_eq!(code, 0, "{report:#}");
     let section = &report["sections"]["complexity"];
     assert_eq!(names(section), ["generic", "outer", "partial", "risky"]);
-
-    let (code, report, _) = demo.json(&["check", "--skip", "complexity", "--coverage", &lcov]);
-    assert_eq!(code, 2, "{report:#}");
-    assert_eq!(report["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
 }
 
 #[test]
 fn the_human_output_and_sarif_name_the_crap_score() {
     let demo = Demo::new();
     let lcov = demo.lcov(&standard(&demo, &root_prefix(&demo)));
-    let (_, human, _) = demo.run(&["complexity", "--coverage", &lcov]);
+    let (_, human, _) = demo.run(&["health", "--only-rules", "complexity", "--coverage", &lcov]);
     assert!(human.contains("crap 42.0"), "{human}");
-    let (_, sarif, _) = demo.run(&["complexity", "--coverage", &lcov, "--format", "sarif"]);
+    let (_, sarif, _) = demo.run(&[
+        "health",
+        "--only-rules",
+        "complexity",
+        "--coverage",
+        &lcov,
+        "--format",
+        "sarif",
+    ]);
     let sarif: Value = serde_json::from_str(&sarif).expect("SARIF is JSON");
     let rules: Vec<&str> = sarif["runs"][0]["results"]
         .as_array()
@@ -403,7 +428,7 @@ fn complexity_crap_is_its_own_rule_key() {
         format!("{base}\n[workspace.metadata.fallow.rules]\ncomplexity = \"off\"\n"),
     )
     .expect("write the manifest");
-    let (code, report, _) = demo.json(&["complexity", "--coverage", &lcov, "--fail-on-issues"]);
+    let (code, report, _) = demo.complexity_json(&["--coverage", &lcov]);
     assert_eq!(code, 1, "{report:#}");
     assert_eq!(names(&report).len(), 4);
     fs::write(
@@ -411,7 +436,7 @@ fn complexity_crap_is_its_own_rule_key() {
         format!("{base}\n[workspace.metadata.fallow.rules]\ncomplexity-crap = \"off\"\n"),
     )
     .expect("write the manifest");
-    let (code, report, _) = demo.json(&["complexity", "--coverage", &lcov, "--fail-on-issues"]);
+    let (code, report, _) = demo.complexity_json(&["--coverage", &lcov]);
     assert_eq!(code, 0, "{report:#}");
     assert!(names(&report).is_empty(), "{report:#}");
 }
@@ -427,7 +452,7 @@ fn a_crap_comment_is_not_stale_in_a_run_without_coverage() {
         1,
     );
     fs::write(&lib, text).expect("write lib.rs");
-    let (_, report, _) = demo.json(&["complexity"]);
+    let (_, report, _) = demo.complexity_json(&[]);
     assert_eq!(
         report["stale_suppressions"].as_array().map_or(0, Vec::len),
         0,
@@ -440,7 +465,7 @@ fn a_crap_comment_is_not_stale_in_a_run_without_coverage() {
         &format!("{prefix}/src/lib.rs"),
         &span(start, end, 1),
     ));
-    let (_, report, _) = demo.json(&["complexity", "--coverage", &lcov]);
+    let (_, report, _) = demo.complexity_json(&["--coverage", &lcov]);
     assert_eq!(
         report["stale_suppressions"].as_array().map_or(0, Vec::len),
         1,
@@ -455,7 +480,7 @@ fn a_file_with_stale_data_gets_no_score() {
     let mut text = standard(&demo, &prefix);
     text.push_str(&record(&format!("{prefix}/src/lib.rs"), &[(9999, 1)]));
     let lcov = demo.lcov(&text);
-    let (code, report, _) = demo.json(&["complexity", "--coverage", &lcov]);
+    let (code, report, _) = demo.complexity_json(&["--coverage", &lcov]);
     assert_eq!(code, 0, "{report:#}");
     assert!(names(&report).is_empty(), "{report:#}");
     assert_eq!(
@@ -481,7 +506,7 @@ fn a_file_that_a_test_target_and_the_library_reach_is_not_test_code() {
     let mut text = standard(&demo, &prefix);
     text.push_str(&record(&format!("{prefix}/src/util.rs"), &span(1, 8, 0)));
     let lcov = demo.lcov(&text);
-    let (code, report, _) = demo.json(&["complexity", "--coverage", &lcov]);
+    let (code, report, _) = demo.complexity_json(&["--coverage", &lcov, "--report-only"]);
     assert_eq!(code, 0, "{report:#}");
     assert!(names(&report).contains(&"shared".to_owned()), "{report:#}");
 }
@@ -490,7 +515,7 @@ fn a_file_that_a_test_target_and_the_library_reach_is_not_test_code() {
 fn an_empty_coverage_file_names_the_lcov_format() {
     let demo = Demo::new();
     let lcov = demo.lcov("");
-    let (code, report, _) = demo.json(&["complexity", "--coverage", &lcov]);
+    let (code, report, _) = demo.complexity_json(&["--coverage", &lcov]);
     assert_eq!(code, 2);
     assert!(
         report["message"]

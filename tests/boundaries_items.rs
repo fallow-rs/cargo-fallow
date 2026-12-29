@@ -219,7 +219,7 @@ fn findings<'a>(report: &'a Value, kind: &str) -> Vec<&'a Value> {
 #[test]
 fn item_rules_report_each_exact_use_of_a_denied_item() {
     let demo = Demo::new(RULES);
-    let (code, report) = demo.json(&["boundaries"]);
+    let (code, report) = demo.json(&["architecture", "--report-only"]);
     assert_eq!(code, 0, "{report:#}");
     let mut found: Vec<(u64, String, String)> = findings(&report, "item-path")
         .iter()
@@ -286,7 +286,7 @@ fn item_rules_report_each_exact_use_of_a_denied_item() {
         report["gate_outcomes"]["boundary-violations"]["enforced"],
         false
     );
-    let (code, _) = demo.json(&["boundaries", "--fail-on-issues"]);
+    let (code, _) = demo.json(&["architecture"]);
     assert_eq!(code, 1);
 }
 
@@ -296,7 +296,7 @@ fn a_deny_path_outside_the_workspace_or_to_a_macro_is_an_invalid_config() {
         let rules = format!(
             "\n[[workspace.metadata.fallow.boundaries.items]]\nrule = \"r\"\nfrom = [\"cli\"]\ndeny = [\"{deny}\"]\n"
         );
-        let (code, report) = Demo::new(&rules).json(&["boundaries"]);
+        let (code, report) = Demo::new(&rules).json(&["architecture"]);
         assert_eq!(code, 2, "{deny}: {report:#}");
         assert_eq!(report["code"], "CARGO_FALLOW_INVALID_CONFIG", "{deny}");
     }
@@ -305,7 +305,7 @@ fn a_deny_path_outside_the_workspace_or_to_a_macro_is_an_invalid_config() {
 #[test]
 fn a_rule_without_allow_via_reports_the_session_path_too() {
     let rules = "\n[[workspace.metadata.fallow.boundaries.items]]\nrule = \"r\"\nfrom = [\"cli\"]\ndeny = [\"engine::dead_code::analyze\"]\n";
-    let (_, report) = Demo::new(rules).json(&["boundaries"]);
+    let (_, report) = Demo::new(rules).json(&["architecture", "--report-only"]);
     let lines: Vec<u64> = findings(&report, "item-path")
         .iter()
         .filter_map(|finding| finding["line"].as_u64())
@@ -323,7 +323,7 @@ fn a_rule_without_allow_via_reports_the_session_path_too() {
 #[test]
 fn a_removed_deny_item_gives_a_warning_and_no_error() {
     let rules = "\n[[workspace.metadata.fallow.boundaries.items]]\nrule = \"r\"\nfrom = [\"cli\"]\ndeny = [\"engine::nothing::here\"]\n";
-    let (code, report) = Demo::new(rules).json(&["boundaries", "--fail-on-issues"]);
+    let (code, report) = Demo::new(rules).json(&["architecture"]);
     assert_eq!(code, 0, "{report:#}");
     assert!(findings(&report, "item-path").is_empty(), "{report:#}");
 }
@@ -335,7 +335,7 @@ fn a_name_from_a_glob_of_an_allowed_import_stays_allowed() {
     );
     let demo = Demo::new(RULES);
     fs::write(demo.dir.path().join("cli/src/lib.rs"), &cli).expect("write lib.rs");
-    let (code, report) = demo.json(&["boundaries"]);
+    let (code, report) = demo.json(&["architecture", "--report-only"]);
     assert_eq!(code, 0, "{report:#}");
     let lines: Vec<u64> = findings(&report, "item-path")
         .iter()
@@ -351,7 +351,7 @@ fn a_name_from_a_glob_of_an_allowed_import_stays_allowed() {
 fn cli_findings(rules: &str, lib: &str) -> (Vec<u64>, Value) {
     let demo = Demo::new(rules);
     fs::write(demo.dir.path().join("cli/src/lib.rs"), lib).expect("write lib.rs");
-    let (code, report) = demo.json(&["boundaries"]);
+    let (code, report) = demo.json(&["architecture", "--report-only"]);
     assert_eq!(code, 0, "{report:#}");
     let lines = findings(&report, "item-path")
         .iter()
@@ -442,7 +442,7 @@ fn a_glob_clique_ends_in_time() {
 #[test]
 fn allow_via_names_a_module_only() {
     let rules = "\n[[workspace.metadata.fallow.boundaries.items]]\nrule = \"r\"\nfrom = [\"cli\"]\ndeny = [\"engine::dead_code::analyze\"]\nallow-via = [\"engine::session::analyze\"]\n";
-    let (code, report) = Demo::new(rules).json(&["boundaries"]);
+    let (code, report) = Demo::new(rules).json(&["architecture"]);
     assert_eq!(code, 2, "{report:#}");
     assert_eq!(report["code"], "CARGO_FALLOW_INVALID_CONFIG");
 }
@@ -458,7 +458,7 @@ fn a_glob_reexport_in_a_private_module_is_no_public_reexport() {
          cfg_if! {\n    if #[cfg(unix)] { mod inner { pub use types::*; } }\n}\n",
     )
     .expect("write lib.rs");
-    let (_, report) = demo.json(&["boundaries"]);
+    let (_, report) = demo.json(&["architecture", "--report-only"]);
     let lines: Vec<u64> = findings(&report, "glob-reexport")
         .iter()
         .filter_map(|finding| finding["line"].as_u64())
@@ -498,8 +498,8 @@ fn the_boundary_section_of_check_is_the_section_of_boundaries() {
         let types = fs::read_to_string(root.join("types/src/lib.rs")).expect("read lib.rs");
         fs::write(root.join("types/src/lib.rs"), format!("{types}{MIRI_GAP}"))
             .expect("write lib.rs");
-        let (_, single) = demo.json(&["boundaries"]);
-        let (_, combined) = demo.json(&["check"]);
+        let (_, single) = demo.json(&["architecture"]);
+        let (_, combined) = demo.json(&[]);
         let rules: Vec<&str> = single["findings"]
             .as_array()
             .expect("the findings")

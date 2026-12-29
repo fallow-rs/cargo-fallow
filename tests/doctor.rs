@@ -331,7 +331,7 @@ fn detects_missing_baseline_and_partial_hooks() {
          [workspace.metadata.fallow]\nbaseline = \"missing-baseline.json\"\n",
     );
     // Partial Claude hook: install agent hook, then remove the script.
-    let (code, stdout, stderr) = run(root, &["hooks", "install", "--target", "agent"]);
+    let (code, stdout, stderr) = run(root, &["setup", "hooks", "install", "--target", "agent"]);
     assert_eq!(code, 0, "hooks install failed: {stdout}\n{stderr}");
     fs::remove_file(root.join(".claude/hooks/cargo-fallow-gate.sh")).expect("remove gate script");
 

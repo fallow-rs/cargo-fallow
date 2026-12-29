@@ -35,13 +35,10 @@ pub mod report;
 pub mod trace;
 pub mod usage;
 
-use std::path::PathBuf;
-
 use fallow_report_protocol::{GateOutcome, GateStatus};
 
 use crate::baseline::Entry;
 use crate::finding::Severity;
-use crate::format::Format;
 use crate::graph;
 use crate::scope::Scope;
 use crate::workspace;
@@ -49,25 +46,6 @@ use report::DepsReport;
 
 /// The rule severity that the gate counts.
 const ERROR_SEVERITY: &str = "error";
-
-/// The options of one `deps` run.
-#[derive(Debug, Clone)]
-pub struct Options {
-    /// The `Cargo.toml` of the workspace, when the user gave one.
-    pub manifest_path: Option<PathBuf>,
-    /// The output format.
-    pub format: Format,
-    /// True when progress lines stay hidden.
-    pub quiet: bool,
-    /// True when an `error` finding fails the run.
-    pub fail_on_issues: bool,
-    /// The flags for `cargo metadata`: `--locked`, `--offline`, `--frozen`.
-    pub cargo_flags: Vec<String>,
-    /// The scope flags: `--changed-since` and the baseline flags.
-    pub scope: crate::scope::ScopeArgs,
-    /// The dependency of `--trace`.
-    pub trace: Option<String>,
-}
 
 /// Runs the `feature-unification-drift` rule for validated `members` under
 /// one shared `Cargo.lock` guard.
@@ -121,7 +99,9 @@ pub fn report_with(
 ) -> DepsReport {
     let classify = |finding: &report::Finding| {
         if !scope.keeps(&finding.manifest_path) {
-            if scope.rules().is_off(&[finding.rule.as_str()]) {
+            if !scope.keeps_rule(&[finding.rule.as_str()])
+                || scope.rules().is_off(&[finding.rule.as_str()])
+            {
                 return analyze::Visibility::Hidden;
             }
             if scope
@@ -134,12 +114,14 @@ pub fn report_with(
             return analyze::Visibility::OutOfChanged;
         }
         let lines = finding.line.map(|line| line..=line);
-        if scope.hides(
-            "deps",
-            finding.rule.as_str(),
-            &finding.manifest_path,
-            lines.as_ref(),
-        ) || scope.rules().is_off(&[finding.rule.as_str()])
+        if !scope.keeps_rule(&[finding.rule.as_str()])
+            || scope.hides(
+                "deps",
+                finding.rule.as_str(),
+                &finding.manifest_path,
+                lines.as_ref(),
+            )
+            || scope.rules().is_off(&[finding.rule.as_str()])
         {
             return analyze::Visibility::Hidden;
         }
@@ -174,7 +156,10 @@ pub fn report_with(
     let errors = analysis
         .findings
         .iter()
-        .filter(|finding| finding.severity == Severity::Error)
+        .filter(|finding| {
+            finding.severity == Severity::Error
+                || (scope.fail_on_findings() && finding.severity == Severity::Warn)
+        })
         .count();
     let status = if errors == 0 {
         GateStatus::Pass

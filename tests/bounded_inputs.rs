@@ -9,11 +9,11 @@ use assert_cmd::Command;
 use serde_json::Value;
 
 const INPUTS: &[(&[&str], u64)] = &[
-    (&["check", "--trend-from"], 1),
-    (&["check", "--baseline"], 64),
-    (&["complexity", "--coverage"], 512),
+    (&["health", "--trend-from"], 1),
+    (&["--baseline"], 64),
+    (&["health", "--coverage"], 512),
     (&["tests", "select", "--map"], 256),
-    (&["mutants", "--from-report"], 128),
+    (&["mutation", "--from-report"], 128),
 ];
 
 fn workspace() -> tempfile::TempDir {
@@ -96,7 +96,7 @@ fn a_device_is_refused() {
     let device = Path::new("/dev/zero");
     assert_refused(
         root,
-        &["check", "--trend-from"],
+        &["health", "--trend-from"],
         device,
         "not a regular file",
     );
@@ -106,7 +106,7 @@ fn a_device_is_refused() {
     std::os::unix::fs::symlink(device, snapshots.join("2026-01-01T00-00-00Z.json"))
         .expect("link the device");
     let result = command(root)
-        .args(["check", "--trend", "--format", "json"])
+        .args(["health", "--trend", "--format", "json"])
         .assert()
         .success();
     let warning = String::from_utf8_lossy(&result.get_output().stderr);
@@ -121,7 +121,7 @@ fn a_saved_baseline_or_a_link_overrides_a_configured_socket() {
     fs::write(root.join("src/unused.rs"), "").expect("write an unused file");
     let files = |extra: &[&str]| {
         command(root)
-            .args(["files", "--format", "json", "--fail-on-issues"])
+            .args(["dead-code", "--only-rules", "files", "--format", "json"])
             .args(extra)
             .assert()
     };
@@ -130,7 +130,7 @@ fn a_saved_baseline_or_a_link_overrides_a_configured_socket() {
     let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind the socket");
     assert_refused(
         root,
-        &["files", "--baseline"],
+        &["dead-code", "--only-rules", "files", "--baseline"],
         &socket,
         "not a regular file",
     );

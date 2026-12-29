@@ -391,7 +391,14 @@ fn a_configured_baseline_does_not_hide_an_edit() {
     let saved = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["deps", "--quiet", "--save-baseline", "fallow-baseline.json"])
+        .args([
+            "dead-code",
+            "--only-rules",
+            "deps",
+            "--quiet",
+            "--save-baseline",
+            "fallow-baseline.json",
+        ])
         .output()
         .expect("run the binary");
     assert!(saved.status.success(), "{saved:?}");
@@ -424,11 +431,19 @@ fn deps_json(dir: &TempDir, args: &[&str]) -> Value {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["deps", "--format", "json", "--quiet"])
+        .args([
+            "dead-code",
+            "--only-rules",
+            "deps",
+            "--report-only",
+            "--format",
+            "json",
+            "--quiet",
+        ])
         .args(args)
         .output()
         .expect("run the binary");
-    json(&String::from_utf8_lossy(&output.stdout))
+    json(&String::from_utf8_lossy(&output.stdout))["sections"]["deps"].clone()
 }
 
 fn has_workspace_finding(report: &Value, dependency: &str) -> bool {
@@ -452,7 +467,14 @@ fn hidden_member_by_suppression_keeps_workspace_dependency() {
     assert!(!has_workspace_finding(&report, "beta"), "{report}");
     let (code, stdout, stderr) = fix(
         &dir,
-        &["--yes", "--only", "deps", "--format", "json", "--quiet"],
+        &[
+            "--yes",
+            "--only-rules",
+            "deps",
+            "--format",
+            "json",
+            "--quiet",
+        ],
         &[],
     );
     assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
@@ -471,7 +493,14 @@ fn hidden_member_by_rule_off_keeps_workspace_dependency() {
     assert!(!has_workspace_finding(&report, "beta"), "{report}");
     let (code, stdout, stderr) = fix(
         &dir,
-        &["--yes", "--only", "deps", "--format", "json", "--quiet"],
+        &[
+            "--yes",
+            "--only-rules",
+            "deps",
+            "--format",
+            "json",
+            "--quiet",
+        ],
         &[],
     );
     assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
@@ -492,7 +521,7 @@ fn hidden_member_by_package_filter_keeps_workspace_dependency() {
         &dir,
         &[
             "--yes",
-            "--only",
+            "--only-rules",
             "deps",
             "--package",
             "root",
@@ -518,7 +547,14 @@ fn unhidden_unused_member_still_reports_and_fixes_workspace_dependency() {
     assert!(has_workspace_finding(&report, "beta"), "{report}");
     let (code, stdout, stderr) = fix(
         &dir,
-        &["--yes", "--only", "deps", "--format", "json", "--quiet"],
+        &[
+            "--yes",
+            "--only-rules",
+            "deps",
+            "--format",
+            "json",
+            "--quiet",
+        ],
         &[],
     );
     assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");

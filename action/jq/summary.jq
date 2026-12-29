@@ -82,17 +82,17 @@ def findings($results):
     end;
 
 if .error == true then
-  "### cargo fallow \($command)",
+  (if ($command == "" or $command == "combined") then "### cargo fallow" else "### cargo fallow \($command)" end),
   "",
   "The run failed with exit code \($exit_code): \(.message | prose)",
   "",
   "- Code: `\(.code // "" | cell)`",
   (if .help then "- Help: \(.help | prose)" else empty end)
 else
-  "### cargo fallow \(.kind // $command)",
+  ((.kind // $command) as $title | if ($title == "" or $title == "combined") then "### cargo fallow" else "### cargo fallow \($title)" end),
   "",
   "\(plural(.total_issues // 0; "issue")), exit code \($exit_code).",
-  (if .kind == "mutants" and .summary.score != null then "", mutants_line else empty end),
+  (if (.kind == "mutation" or .kind == "mutants") and .summary.score != null then "", mutants_line else empty end),
   (if .kind == "api" then "", "\(.summary.added // 0) added, \(.summary.removed // 0) removed, \(.summary.changed // 0) changed against \(.summary.base // "the base" | cell)." else empty end),
   "",
   "| Gate | Status | Enforced | Observed |",

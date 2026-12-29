@@ -96,43 +96,58 @@ const CORE: &str = "pub fn used() { helper(); }\n\
 #[test]
 fn next_line_comment_hides_a_visibility_finding_and_counts_it() {
     let dir = workspace("", &[("core/src/lib.rs", CORE)]);
-    let (report, _) = run(&dir, &["visibility"]);
-    assert_eq!(
-        findings(&report),
-        ["dead-public core/src/lib.rs"],
-        "{report}"
+    let (report, _) = run(
+        &dir,
+        &["dead-code", "--only-rules", "visibility", "--report-only"],
     );
-    assert_eq!(report["findings"][0]["item"], "other");
-    assert_eq!(report["suppressed"], 1);
+    let vis = &report["sections"]["visibility"];
+    assert_eq!(findings(vis), ["dead-public core/src/lib.rs"], "{report}");
+    assert_eq!(vis["findings"][0]["item"], "other");
+    assert_eq!(vis["suppressed"], 1);
 }
 
 #[test]
 fn file_comment_hides_each_finding_of_the_kind_in_the_file() {
     let core = format!("/* fallow-ignore-file dead_public */\n{CORE}");
     let dir = workspace("", &[("core/src/lib.rs", &core)]);
-    let (report, _) = run(&dir, &["visibility"]);
-    assert_eq!(findings(&report), Vec::<String>::new(), "{report}");
+    let (report, _) = run(
+        &dir,
+        &["dead-code", "--only-rules", "visibility", "--report-only"],
+    );
+    let vis = &report["sections"]["visibility"];
+    assert_eq!(findings(vis), Vec::<String>::new(), "{report}");
 }
 
 #[test]
 fn comment_that_hides_nothing_is_a_stale_suppression() {
     let core = "pub fn used() {}\n// fallow-ignore-next-line visibility\nfn private() {}\n";
     let dir = workspace("", &[("core/src/lib.rs", core)]);
-    let (report, _) = run(&dir, &["visibility"]);
-    let stale = &report["stale_suppressions"][0];
+    let (report, _) = run(
+        &dir,
+        &["dead-code", "--only-rules", "visibility", "--report-only"],
+    );
+    let stale = &report["sections"]["visibility"]["stale_suppressions"][0];
     assert_eq!(stale["path"], "core/src/lib.rs", "{report}");
     assert_eq!(stale["line"], 2);
-    // In `check`, the warning is a finding in the shared shape.
-    let (check, _) = run(&dir, &["check", "--only", "visibility"]);
-    let rules: Vec<&str> = check["findings"]
+    // In `dead-code`, the warning is a finding in the shared shape.
+    let rules: Vec<&str> = report["findings"]
         .as_array()
         .expect("findings is an array")
         .iter()
         .filter_map(|finding| finding["rule"].as_str())
         .collect();
-    assert_eq!(rules, ["stale-suppression"], "{check}");
-    assert_eq!(check["findings"][0]["severity"], "warn");
-    let (explained, _) = run(&dir, &["visibility", "--explain"]);
+    assert_eq!(rules, ["stale-suppression"], "{report}");
+    assert_eq!(report["findings"][0]["severity"], "warn");
+    let (explained, _) = run(
+        &dir,
+        &[
+            "dead-code",
+            "--only-rules",
+            "visibility",
+            "--report-only",
+            "--explain",
+        ],
+    );
     assert_eq!(
         explained["_meta"]["rules"]["stale-suppression"]["check"], "any",
         "{explained}"
@@ -143,7 +158,10 @@ fn comment_that_hides_nothing_is_a_stale_suppression() {
 fn unknown_kind_gives_a_warning() {
     let core = "pub fn used() {}\n// fallow-ignore-next-line no-such-rule\nfn private() {}\n";
     let dir = workspace("", &[("core/src/lib.rs", core)]);
-    let (_, stderr) = run(&dir, &["visibility"]);
+    let (_, stderr) = run(
+        &dir,
+        &["dead-code", "--only-rules", "visibility", "--report-only"],
+    );
     assert!(stderr.contains("`no-such-rule`"), "{stderr}");
 }
 
@@ -153,9 +171,13 @@ fn manifest_comment_hides_a_dependency_finding() {
     let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\n# fallow-ignore-next-line unused-dependency\ncore-lib = { path = \"../core\" }\n";
     write(dir.path(), "app/Cargo.toml", manifest);
     write(dir.path(), "app/src/main.rs", "fn main() {}\n");
-    let (report, _) = run(&dir, &["deps"]);
-    assert_eq!(findings(&report), Vec::<String>::new(), "{report}");
-    assert_eq!(report["suppressed"], 1);
+    let (report, _) = run(
+        &dir,
+        &["dead-code", "--only-rules", "deps", "--report-only"],
+    );
+    let deps = &report["sections"]["deps"];
+    assert_eq!(findings(deps), Vec::<String>::new(), "{report}");
+    assert_eq!(deps["suppressed"], 1);
 }
 
 #[test]
@@ -168,9 +190,13 @@ fn file_comment_hides_an_unused_file() {
             ("core/src/orphan.rs", ""),
         ],
     );
-    let (report, _) = run(&dir, &["files"]);
+    let (report, _) = run(
+        &dir,
+        &["dead-code", "--only-rules", "files", "--report-only"],
+    );
+    let files = &report["sections"]["files"];
     assert_eq!(
-        findings(&report),
+        findings(files),
         ["unused-file core/src/orphan.rs"],
         "{report}"
     );
@@ -185,7 +211,7 @@ fn next_line_comment_hides_a_boundary_violation() {
         rules,
         &[("core/src/lib.rs", core), ("core/src/other.rs", other)],
     );
-    let (report, stderr) = run(&dir, &["boundaries"]);
+    let (report, stderr) = run(&dir, &["architecture", "--report-only"]);
     let places: Vec<String> = report["findings"]
         .as_array()
         .expect("findings is an array")
@@ -244,7 +270,7 @@ fn graph_rules_lib(marker: impl Fn(&str) -> String) -> String {
 fn the_name_of_an_item_reexport_or_cfg_rule_works_in_a_comment_and_in_the_rules_table() {
     let plain = graph_rules_lib(|_| String::new());
     let dir = workspace(GRAPH_RULES, &[("core/src/lib.rs", &plain)]);
-    let (report, stderr) = run(&dir, &["boundaries"]);
+    let (report, stderr) = run(&dir, &["architecture", "--report-only"]);
     let mut kinds = findings(&report);
     kinds.sort();
     assert_eq!(
@@ -260,7 +286,7 @@ fn the_name_of_an_item_reexport_or_cfg_rule_works_in_a_comment_and_in_the_rules_
 
     let marked = graph_rules_lib(|rule| format!("// fallow-ignore-next-line {rule}"));
     let dir = workspace(GRAPH_RULES, &[("core/src/lib.rs", &marked)]);
-    let (report, stderr) = run(&dir, &["boundaries"]);
+    let (report, stderr) = run(&dir, &["architecture", "--report-only"]);
     assert_eq!(findings(&report), Vec::<String>::new(), "{report}");
     assert_eq!(report["suppressed"], 4, "{report}");
     assert!(!stderr.contains("names no check"), "{stderr}");
@@ -270,7 +296,7 @@ fn the_name_of_an_item_reexport_or_cfg_rule_works_in_a_comment_and_in_the_rules_
          no-hidden = \"off\"\nno-glob = \"off\"\nmiri-build = \"off\"\n"
     );
     let dir = workspace(&levels, &[("core/src/lib.rs", &plain)]);
-    let (report, _) = run(&dir, &["boundaries"]);
+    let (report, _) = run(&dir, &["architecture", "--report-only"]);
     assert_eq!(report["total_issues"], 0, "{report}");
 }
 
@@ -278,9 +304,17 @@ fn the_name_of_an_item_reexport_or_cfg_rule_works_in_a_comment_and_in_the_rules_
 fn a_narrowed_run_and_size_without_a_base_judge_no_stale_comment() {
     let core = "pub fn used() {}\n// fallow-ignore-next-line unnecessary_public\npub fn helper() {}\n// fallow-ignore-next-line grown-file\nfn f() {}\n";
     let dir = workspace("", &[("core/src/lib.rs", core)]);
-    let (narrowed, _) = run(&dir, &["visibility", "--kind", "dead-public"]);
-    assert!(narrowed.get("stale_suppressions").is_none(), "{narrowed}");
-    let (check, _) = run(&dir, &["check", "--only", "size"]);
+    let (narrowed, _) = run(
+        &dir,
+        &["dead-code", "--only-rules", "dead-public", "--report-only"],
+    );
+    assert!(
+        narrowed["sections"]["visibility"]
+            .get("stale_suppressions")
+            .is_none(),
+        "{narrowed}"
+    );
+    let (check, _) = run(&dir, &["health", "--only-rules", "size", "--report-only"]);
     assert!(
         check["findings"]
             .as_array()
@@ -320,29 +354,49 @@ fn g() {}
             .map_or_default(|rows| rows.iter().filter_map(|row| row["line"].as_u64()).collect())
     };
 
-    let (vis, _) = run(&dir, &["visibility"]);
-    assert_eq!(stale_lines(&vis), [8], "{vis}");
+    let (vis_doc, _) = run(
+        &dir,
+        &["dead-code", "--only-rules", "visibility", "--report-only"],
+    );
+    assert_eq!(
+        stale_lines(&vis_doc["sections"]["visibility"]),
+        [8],
+        "{vis_doc}"
+    );
 
-    let (check_vis, _) = run(&dir, &["check", "--only", "visibility"]);
-    let check_lines: Vec<u64> = check_vis["findings"]
+    let check_lines: Vec<u64> = vis_doc["findings"]
         .as_array()
         .expect("findings is an array")
         .iter()
         .filter(|finding| finding["rule"] == "stale-suppression")
         .filter_map(|finding| finding["location"]["line"].as_u64())
         .collect();
-    assert_eq!(check_lines, [8], "{check_vis}");
+    assert_eq!(check_lines, [8], "{vis_doc}");
 
-    let (complexity, _) = run(&dir, &["complexity"]);
-    assert_eq!(stale_lines(&complexity), [14], "{complexity}");
+    let (complexity, _) = run(
+        &dir,
+        &["health", "--only-rules", "complexity", "--report-only"],
+    );
+    assert_eq!(
+        stale_lines(&complexity["sections"]["complexity"]),
+        [14],
+        "{complexity}"
+    );
 
     // Listing every visibility kind still judges the check-level `visibility` comment.
     let all_kinds = workspace(
         "\n[workspace.metadata.fallow.visibility]\nkinds = [\"dead-public\", \"unnecessary-public\", \"unnecessary-restricted-visibility\"]\n",
         &[("core/src/lib.rs", core)],
     );
-    let (vis_all, _) = run(&all_kinds, &["visibility"]);
-    assert_eq!(stale_lines(&vis_all), [2, 4, 6, 8], "{vis_all}");
+    let (vis_all, _) = run(
+        &all_kinds,
+        &["dead-code", "--only-rules", "visibility", "--report-only"],
+    );
+    assert_eq!(
+        stale_lines(&vis_all["sections"]["visibility"]),
+        [2, 4, 6, 8],
+        "{vis_all}"
+    );
 }
 
 #[test]
@@ -352,7 +406,15 @@ fn sarif_names_the_stale_suppression_rule() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["visibility", "--format", "sarif", "--quiet"])
+        .args([
+            "dead-code",
+            "--only-rules",
+            "visibility",
+            "--report-only",
+            "--format",
+            "sarif",
+            "--quiet",
+        ])
         .output()
         .expect("run the binary");
     let sarif: Value = serde_json::from_slice(&output.stdout).expect("SARIF is JSON");
@@ -380,12 +442,20 @@ fn comment_in_a_skipped_package_is_not_stale() {
     write(dir.path(), "app/Cargo.toml", manifest);
     write(dir.path(), "app/src/main.rs", "fn main( {\n");
 
-    let (deps, _) = run(&dir, &["deps"]);
+    let (deps_doc, _) = run(
+        &dir,
+        &["dead-code", "--only-rules", "deps", "--report-only"],
+    );
+    let deps = &deps_doc["sections"]["deps"];
     assert_eq!(deps["skipped"][0]["package"], "app", "{deps}");
     assert_eq!(deps["suppressed"], 0, "{deps}");
     assert!(deps.get("stale_suppressions").is_none(), "{deps}");
 
-    let (files, _) = run(&dir, &["files"]);
+    let (files_doc, _) = run(
+        &dir,
+        &["dead-code", "--only-rules", "files", "--report-only"],
+    );
+    let files = &files_doc["sections"]["files"];
     assert_eq!(
         files["summary"]["skipped_packages"][0]["package"], "app",
         "{files}"

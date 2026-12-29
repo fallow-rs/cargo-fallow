@@ -72,12 +72,29 @@ fn visibility(dir: &TempDir) -> (i32, Value) {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["visibility", "--format", "json", "--quiet"])
+        .args([
+            "dead-code",
+            "--only-rules",
+            "visibility",
+            "--report-only",
+            "--format",
+            "json",
+            "--quiet",
+        ])
         .output()
         .expect("run the binary");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let value = serde_json::from_str(&stdout)
+    let report: Value = serde_json::from_str(&stdout)
         .unwrap_or_else(|err| panic!("stdout is JSON ({err}): {stdout}"));
+    let value = if report
+        .get("sections")
+        .and_then(|s| s.get("visibility"))
+        .is_some()
+    {
+        report["sections"]["visibility"].clone()
+    } else {
+        report
+    };
     (output.status.code().unwrap_or(-1), value)
 }
 
@@ -301,7 +318,7 @@ fn check_with_work(dir: &TempDir, flags: &[&str]) -> (i32, Value) {
         .expect("the binary exists")
         .current_dir(dir.path())
         .env("CARGO_FALLOW_WORK_COUNTERS", "1")
-        .args(["check", "--format", "json", "--quiet"])
+        .args(["--report-only", "--format", "json", "--quiet"])
         .args(flags)
         .output()
         .expect("run the binary");
@@ -337,8 +354,8 @@ fn an_included_module_file_is_parsed_one_time_for_two_graphs() {
     for flags in [
         &[][..],
         &[
-            "--only",
-            "visibility,boundaries,test-integrity",
+            "--only-analyses",
+            "dead-code,architecture,test-integrity",
             "--preview",
         ],
     ] {
@@ -361,15 +378,33 @@ fn the_work_counters_add_the_sizes_of_the_module_graphs() {
         "app/src/main.rs",
         "use core_lib::used;\nfn main() {\n    used();\n}\n",
     );
-    for (checks, builds, refs, items, imports) in
+    for (rules, builds, refs, items, imports) in
         [("visibility", 1, 4, 6, 1), ("deps,visibility", 2, 7, 10, 2)]
     {
-        let (code, report) = check_with_work(&dir, &["--only", checks]);
-        assert_eq!(code, 0, "{checks} {report:#}");
+        let output = Command::cargo_bin("cargo-fallow")
+            .expect("the binary exists")
+            .current_dir(dir.path())
+            .env("CARGO_FALLOW_WORK_COUNTERS", "1")
+            .args([
+                "dead-code",
+                "--only-rules",
+                rules,
+                "--report-only",
+                "--format",
+                "json",
+                "--quiet",
+            ])
+            .output()
+            .expect("run the binary");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let report: Value = serde_json::from_str(&stdout)
+            .unwrap_or_else(|err| panic!("stdout is JSON ({err}): {stdout}"));
+        let code = output.status.code().unwrap_or(-1);
+        assert_eq!(code, 0, "{rules} {report:#}");
         let work = &report["_meta"]["work"];
-        assert_eq!(work["graph_builds"], builds, "{checks} {work:#}");
-        assert_eq!(work["refs"], refs, "{checks} {work:#}");
-        assert_eq!(work["items"], items, "{checks} {work:#}");
-        assert_eq!(work["imports"], imports, "{checks} {work:#}");
+        assert_eq!(work["graph_builds"], builds, "{rules} {work:#}");
+        assert_eq!(work["refs"], refs, "{rules} {work:#}");
+        assert_eq!(work["items"], items, "{rules} {work:#}");
+        assert_eq!(work["imports"], imports, "{rules} {work:#}");
     }
 }

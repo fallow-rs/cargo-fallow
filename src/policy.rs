@@ -3,17 +3,71 @@
 //! One pass applies stale suppressions, rule levels, `--explain` metadata, and
 //! baseline accounting across the sections of a run.
 
-use fallow_report_protocol::GateOutcome;
+use fallow_report_protocol::{GateOutcome, GateStatus};
 use serde_json::Value;
 
 use crate::baseline;
 use crate::diff::ChangedFiles;
 use crate::error::CliError;
 use crate::finding::{Action, Category, Draft, Finding, Impact, Location, Severity};
+use crate::report::RustGateName;
 use crate::rules::Rules;
 use crate::scope::Scope;
 use crate::section::{Facts, Section};
 use crate::suppress::{STALE_RULE, Stale};
+
+/// How a run enforces its gates.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GatePolicy {
+    /// Enforce error-severity findings and configured thresholds (default).
+    #[default]
+    Default,
+    /// Promote warnings to fail gates and fail on any clone group.
+    FailOnFindings,
+    /// Keep default findings gates advisory while leaving explicit gates
+    /// (`--threshold`, `--fail-on-parse-error`, `--fail-on-stale-baseline`)
+    /// enforced.
+    NoFindingsGate,
+    /// Keep every gate advisory so findings exit 0.
+    ReportOnly,
+}
+
+impl GatePolicy {
+    /// Resolves the gate policy from CLI flags.
+    pub const fn from_flags(
+        report_only: bool,
+        no_findings_gate: bool,
+        fail_on_findings: bool,
+        ci: bool,
+    ) -> Self {
+        if report_only {
+            Self::ReportOnly
+        } else if no_findings_gate {
+            Self::NoFindingsGate
+        } else if fail_on_findings || ci {
+            Self::FailOnFindings
+        } else {
+            Self::Default
+        }
+    }
+
+    /// True when default findings gates fail the run on error findings.
+    pub const fn enforces_findings(self) -> bool {
+        matches!(self, Self::Default | Self::FailOnFindings)
+    }
+
+    /// True when explicit gates (`--threshold`, `--fail-on-parse-error`,
+    /// `--fail-on-stale-baseline`) fail the run.
+    pub const fn enforces_explicit(self) -> bool {
+        !matches!(self, Self::ReportOnly)
+    }
+
+    /// True when `--fail-on-findings` or `--ci` promotes warnings to gate
+    /// failures.
+    pub const fn promotes_warnings(self) -> bool {
+        matches!(self, Self::FailOnFindings)
+    }
+}
 
 /// The suppression policy results of one check section.
 #[derive(Debug, Clone, Default)]
@@ -119,7 +173,46 @@ fn check_policy(scope: &Scope, section: &mut Section) -> CheckPolicy {
     if !scope.rules().is_empty() {
         scope.rules().apply(&mut section.findings);
     }
+    apply_stale_gate(scope, section, stale.len());
     CheckPolicy { suppressed, stale }
+}
+
+/// Counts stale suppression findings toward the section's findings gate when
+/// `--fail-on-findings` / `--ci` promotes warnings or `stale-suppression` is
+/// configured at `error` severity.
+fn apply_stale_gate(scope: &Scope, section: &mut Section, stale_count: usize) {
+    if stale_count == 0 || !scope.counts_for_gate(&[STALE_RULE], false) {
+        return;
+    }
+    let Some(gate_name) = findings_gate_for(section.facts.kind) else {
+        return;
+    };
+    let added = stale_count as f64;
+    if let Some(outcome) = section.gates.get_mut(&gate_name) {
+        let next = outcome.observed.unwrap_or(0.0) + added;
+        outcome.observed = Some(next);
+        if next > outcome.threshold.unwrap_or(0.0) {
+            outcome.status = GateStatus::Fail;
+        }
+    } else {
+        section.gates.insert(
+            gate_name,
+            crate::gates::count_gate(stale_count, scope.enforces(true)),
+        );
+    }
+}
+
+fn findings_gate_for(kind: &str) -> Option<RustGateName> {
+    match kind {
+        "deps" => Some(RustGateName::ErrorSeverityFindings),
+        "files" => Some(RustGateName::UnusedFiles),
+        "visibility" => Some(RustGateName::VisibilityFindings),
+        "boundaries" => Some(RustGateName::BoundaryViolations),
+        "complexity" | "size" => Some(RustGateName::HealthFindings),
+        "duplication" => Some(RustGateName::DuplicationFindings),
+        "test-integrity" => Some(RustGateName::TestIntegrityFindings),
+        _ => None,
+    }
 }
 
 /// Builds the shared finding for a stale suppression comment.

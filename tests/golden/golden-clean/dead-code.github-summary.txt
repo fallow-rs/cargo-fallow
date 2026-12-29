@@ -1,0 +1,9 @@
+### cargo fallow dead-code
+
+0 issues, exit code 0.
+
+| Gate | Status | Enforced | Observed |
+| --- | --- | --- | --- |
+| `error-severity-findings` | pass | yes | 0 |
+| `unused-files` | pass | yes | 0 |
+| `visibility-findings` | pass | yes | 0 |

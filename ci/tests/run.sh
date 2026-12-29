@@ -135,8 +135,8 @@ reset
 run_job STUB_EXIT=0
 code=$?
 assert_equals "$code" "0" "a clean run exits 0"
-assert_contains "$(cat "$STUB_LOG")" "check --format codeclimate --quiet" "the run writes the code quality report"
-assert_contains "$(cat "$STUB_LOG")" "check --format json --quiet --fail-on-issues" "the JSON run has the gate flag"
+assert_contains "$(cat "$STUB_LOG")" "--format codeclimate --quiet --report-only" "the run writes the code quality report"
+assert_contains "$(cat "$STUB_LOG")" "--format json --quiet" "the JSON run uses default gating"
 assert_contains "$(cat "$OUT/gl-code-quality-report.json")" "unused-dependency" "the code quality file holds the report"
 assert_contains "$(cat "$OUT/cargo-fallow-results.json")" '"total_issues":2' "the results file holds the JSON report"
 assert_not_contains "$(cat "$STUB_LOG")" "--changed-since" "a run outside a merge request has no changed-since"
@@ -148,9 +148,13 @@ assert_equals "$?" "1" "a failed gate fails the job"
 assert_contains "$(cat "$WORK/job.log")" "gate" "the log names the failed gate"
 
 reset
-run_job STUB_EXIT=1 CARGO_FALLOW_FAIL_ON_ISSUES=false
-assert_equals "$?" "0" "without the gate a finding does not fail the job"
-assert_not_contains "$(cat "$STUB_LOG")" "--fail-on-issues" "without the gate the run has no gate flag"
+run_job STUB_EXIT=1 CARGO_FALLOW_REPORT_ONLY=true
+assert_equals "$?" "0" "report-only does not fail the job on findings"
+assert_contains "$(cat "$STUB_LOG")" "--format json --quiet --report-only" "report-only passes --report-only"
+
+reset
+run_job STUB_EXIT=0 CARGO_FALLOW_FAIL_ON_FINDINGS=true
+assert_contains "$(cat "$STUB_LOG")" "--format json --quiet --fail-on-findings" "fail-on-findings passes --fail-on-findings"
 
 reset
 run_job STUB_EXIT=2
@@ -160,7 +164,7 @@ reset
 run_job CI_MERGE_REQUEST_IID=12 CI_MERGE_REQUEST_DIFF_BASE_SHA=abc123
 assert_contains "$(cat "$STUB_LOG")" "--changed-since abc123" "a merge request run scopes the findings to the changed files"
 
-assert_contains "$(grep -- '--format codeclimate' "$STUB_LOG")" "check --format codeclimate --quiet" "the code quality run runs"
+assert_contains "$(grep -- '--format codeclimate' "$STUB_LOG")" "--format codeclimate --quiet --report-only" "the code quality run runs"
 assert_not_contains "$(grep -- '--format codeclimate' "$STUB_LOG")" "--changed-since" "the code quality report has the full scope, so the widget does not show findings as fixed"
 
 reset
@@ -177,17 +181,28 @@ run_job CARGO_FALLOW_CHANGED_SINCE=origin/main
 assert_contains "$(cat "$STUB_LOG")" "--changed-since origin/main" "an explicit changed-since is passed"
 
 reset
-run_job CARGO_FALLOW_COMMAND=deps CARGO_FALLOW_ARGS="--offline --package app"
-assert_contains "$(cat "$STUB_LOG")" "deps --format json --quiet --fail-on-issues --offline --package app" "the command and the extra arguments are passed"
+run_job CARGO_FALLOW_COMMAND=dead-code CARGO_FALLOW_ARGS="--offline --package app"
+assert_contains "$(cat "$STUB_LOG")" "dead-code --format json --quiet --offline --package app" "the command and the extra arguments are passed"
 
 reset
-run_job CARGO_FALLOW_COMMAND=mutants
+run_job CARGO_FALLOW_REPORT_ONLY=true CARGO_FALLOW_ARGS="--report-only --offline"
+assert_equals "$?" "0" "a gate flag in CARGO_FALLOW_ARGS does not duplicate or break code quality"
+assert_not_contains "$(cat "$STUB_LOG")" "--report-only --report-only" "report-only is not passed twice"
+assert_not_contains "$(cat "$STUB_LOG")" "--report-only --offline --report-only" "codeclimate strips duplicate report-only"
+
+reset
+run_job CARGO_FALLOW_FAIL_ON_FINDINGS=true CARGO_FALLOW_ARGS="--fail-on-findings --offline"
+assert_equals "$?" "0" "fail-on-findings in CARGO_FALLOW_ARGS does not duplicate"
+assert_not_contains "$(cat "$STUB_LOG")" "--fail-on-findings --fail-on-findings" "fail-on-findings is not passed twice"
+
+reset
+run_job CARGO_FALLOW_COMMAND=mutation
 assert_equals "$?" "1" "an unknown command is an input error"
 assert_contains "$(cat "$WORK/job.log")" "CARGO_FALLOW_COMMAND" "the error names the variable"
 assert_equals "$(cat "$STUB_LOG")" "" "an input error runs nothing"
 
 reset
-run_job CARGO_FALLOW_FAIL_ON_ISSUES=yes
+run_job CARGO_FALLOW_REPORT_ONLY=yes
 assert_equals "$?" "1" "an invalid boolean is an input error"
 
 reset

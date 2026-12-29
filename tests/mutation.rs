@@ -98,7 +98,8 @@ fn run(files: &[(&str, &str)], flags: &[&str]) -> Run {
         // outer run gives a map from an earlier run.
         .env_remove("CARGO_TARGET_DIR")
         .args([
-            "mutants",
+            "mutation",
+            "--report-only",
             "--format",
             "json",
             "--jobs",
@@ -234,7 +235,7 @@ fn schema_mutants_are_killed_or_survive() {
     let run = run(&[("src/lib.rs", CHECK)], &["--tier", "schema"]);
     let report = &run.report;
     assert_eq!(run.code, Some(0), "{}", run.stderr);
-    assert_eq!(report["kind"], "mutants", "{report}");
+    assert_eq!(report["kind"], "mutation", "{report}");
     assert_eq!(report["summary"]["killed"], 1, "{report}");
     assert_eq!(report["summary"]["survived"], 1, "{report}");
     assert_eq!(report["summary"]["score"], 50.0, "{report}");
@@ -1137,7 +1138,7 @@ mod tests {
     let binary = assert_cmd::cargo::cargo_bin("cargo-fallow");
     let mut parent = Process::new(binary)
         .args([
-            "mutants",
+            "mutation",
             "--tier",
             "schema",
             "--quiet",
@@ -1204,7 +1205,14 @@ fn run_in(source: &Path, flags: &[&str], rustc: Option<&Path>) -> (Value, String
         // The cache of a fixture goes to the target folder. A shared folder of the
         // outer run gives a map from an earlier run.
         .env_remove("CARGO_TARGET_DIR")
-        .args(["mutants", "--format", "json", "--jobs", "2"])
+        .args([
+            "mutation",
+            "--report-only",
+            "--format",
+            "json",
+            "--jobs",
+            "2",
+        ])
         .arg("--manifest-path")
         .arg(source.join("Cargo.toml"))
         .arg("--work-dir")

@@ -100,14 +100,14 @@ fn run(mut command: Command, args: &[&str]) -> Run {
 fn check(fixture: &Fixture, extra: &[&str]) -> Run {
     let manifest = fixture.manifest();
     let manifest = manifest.to_str().expect("the path is UTF-8");
-    let mut args = vec!["check", "--manifest-path", manifest];
+    let mut args = vec!["--manifest-path", manifest];
     args.extend_from_slice(extra);
     run(cargo_fallow(), &args)
 }
 
 fn assert_ok_report(report: &Value) {
     assert_eq!(report["schema_version"], 1);
-    assert_eq!(report["kind"], "check");
+    assert_eq!(report["kind"], "combined");
     assert_eq!(report["language"], "rust");
     assert_eq!(report["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
@@ -120,7 +120,7 @@ fn assert_ok_report(report: &Value) {
             "boundaries",
             "size",
             "complexity",
-            "dupes"
+            "duplication"
         ])
     );
     // The fixture has one `pub` function that no code reaches.
@@ -148,7 +148,7 @@ fn assert_ok_report(report: &Value) {
             "boundaries",
             "size",
             "complexity",
-            "dupes"
+            "duplication"
         ]
     );
     assert_eq!(report["sections"]["visibility"]["kind"], "visibility");
@@ -208,7 +208,7 @@ fn assert_ok_report(report: &Value) {
 #[test]
 fn json_report_for_a_clean_workspace() {
     let fixture = Fixture::new("ws-ok");
-    let result = check(&fixture, &["--format", "json", "--quiet"]);
+    let result = check(&fixture, &["--format", "json", "--quiet", "--report-only"]);
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert_ok_report(&result.json());
     assert_eq!(result.stderr, "");
@@ -217,7 +217,7 @@ fn json_report_for_a_clean_workspace() {
 #[test]
 fn human_summary_and_progress() {
     let fixture = Fixture::new("ws-ok");
-    let loud = check(&fixture, &[]);
+    let loud = check(&fixture, &["--report-only"]);
     assert_eq!(loud.code, 0, "{}", loud.stderr);
     assert!(
         loud.stdout.contains("2 members, 3 targets"),
@@ -230,7 +230,11 @@ fn human_summary_and_progress() {
         "{}",
         loud.stdout
     );
-    assert!(loud.stdout.contains("\n== dupes ==\n"), "{}", loud.stdout);
+    assert!(
+        loud.stdout.contains("\n== duplication ==\n"),
+        "{}",
+        loud.stdout
+    );
     // One gate block for the run, not one for each check.
     assert_eq!(loud.stdout.matches("Gates:").count(), 1, "{}", loud.stdout);
     assert!(
@@ -245,7 +249,7 @@ fn human_summary_and_progress() {
         loud.stderr
     );
 
-    let quiet = check(&fixture, &["--quiet"]);
+    let quiet = check(&fixture, &["--quiet", "--report-only"]);
     assert_eq!(quiet.code, 0);
     assert_eq!(quiet.stdout, loud.stdout);
     assert_eq!(quiet.stderr, "");
@@ -295,7 +299,15 @@ fn standalone_static_command_writes_phase_times_unless_quiet() {
     let manifest = manifest.to_str().expect("the path is UTF-8");
     let timed = run(
         cargo_fallow(),
-        &["files", "--manifest-path", manifest, "--format", "json"],
+        &[
+            "dead-code",
+            "--only-rules",
+            "files",
+            "--manifest-path",
+            manifest,
+            "--format",
+            "json",
+        ],
     );
     assert_eq!(timed.code, 0);
     assert!(
@@ -311,6 +323,8 @@ fn standalone_static_command_writes_phase_times_unless_quiet() {
     let quiet = run(
         cargo_fallow(),
         &[
+            "dead-code",
+            "--only-rules",
             "files",
             "--manifest-path",
             manifest,
@@ -358,22 +372,18 @@ fn each_sarif_level_follows_the_severity_of_its_finding() {
         .collect();
     wanted.sort();
     assert!(wanted.iter().any(|(_, level)| level == "error"), "{json:#}");
-    // No gate flag: each gate is not enforced.
-    let sarif = check(&fixture, &["--format", "sarif", "--quiet"]).json();
+    // Report-only: each gate is not enforced.
+    let sarif = check(&fixture, &["--format", "sarif", "--quiet", "--report-only"]).json();
     assert_eq!(sarif_levels(&sarif), wanted, "{sarif:#}");
-    // An enforced gate does not change the level of a finding.
-    let enforced = check(
-        &fixture,
-        &["--format", "sarif", "--quiet", "--fail-on-issues"],
-    )
-    .json();
+    // Enforced gates do not change the level of a finding.
+    let enforced = check(&fixture, &["--format", "sarif", "--quiet"]).json();
     assert_eq!(sarif_levels(&enforced), wanted, "{enforced:#}");
 }
 
 #[test]
 fn sarif_log_for_a_clean_workspace() {
     let fixture = Fixture::new("ws-ok");
-    let result = check(&fixture, &["--format", "sarif", "--quiet"]);
+    let result = check(&fixture, &["--format", "sarif", "--quiet", "--report-only"]);
     assert_eq!(result.code, 0, "{}", result.stderr);
     let log = result.json();
     assert_eq!(log["version"], "2.1.0");
@@ -394,12 +404,9 @@ fn sarif_log_for_a_clean_workspace() {
 }
 
 #[test]
-fn fail_on_issues_enforces_the_gate_of_each_check_that_ran() {
+fn default_run_enforces_the_gate_of_each_check_that_ran() {
     let fixture = Fixture::new("ws-ok");
-    let result = check(
-        &fixture,
-        &["--format", "json", "--quiet", "--fail-on-issues"],
-    );
+    let result = check(&fixture, &["--format", "json", "--quiet"]);
     assert_eq!(result.code, 1, "{}", result.stderr);
     let gates = result.json()["gate_outcomes"].clone();
     for name in [
@@ -407,17 +414,17 @@ fn fail_on_issues_enforces_the_gate_of_each_check_that_ran() {
         "duplication-findings",
         "error-severity-findings",
         "health-findings",
-        "parse-error",
         "visibility-findings",
     ] {
         assert_eq!(gates[name]["enforced"], true, "{name}");
     }
-    // `size` has no old version to compare with in a `check` run.
+    assert_eq!(gates["parse-error"]["enforced"], false);
+    // `size` has no old version to compare with in a bare run.
     assert_eq!(gates["file-growth"]["status"], "skipped");
 }
 
 #[test]
-fn skip_leaves_a_check_and_its_gate_out() {
+fn skip_analyses_leaves_an_analysis_and_its_gates_out() {
     let fixture = Fixture::new("ws-ok");
     let result = check(
         &fixture,
@@ -425,9 +432,8 @@ fn skip_leaves_a_check_and_its_gate_out() {
             "--format",
             "json",
             "--quiet",
-            "--fail-on-issues",
-            "--skip",
-            "visibility",
+            "--skip-analyses",
+            "dead-code",
         ],
     );
     assert_eq!(result.code, 0, "{}", result.stderr);
@@ -439,15 +445,24 @@ fn skip_leaves_a_check_and_its_gate_out() {
 }
 
 #[test]
-fn only_runs_the_named_checks() {
+fn only_analyses_runs_the_named_analyses() {
     let fixture = Fixture::new("ws-ok");
     let result = check(
         &fixture,
-        &["--format", "json", "--quiet", "--only", "parse,dupes"],
+        &[
+            "--format",
+            "json",
+            "--quiet",
+            "--only-analyses",
+            "duplication",
+        ],
     );
     assert_eq!(result.code, 0, "{}", result.stderr);
     let report = result.json();
-    assert_eq!(report["checks"], serde_json::json!(["parse", "dupes"]));
+    assert_eq!(
+        report["checks"],
+        serde_json::json!(["parse", "duplication"])
+    );
     let gates: Vec<&String> = report["gate_outcomes"]
         .as_object()
         .expect("gate_outcomes is an object")
@@ -470,8 +485,9 @@ fn a_partial_run_has_no_score_and_names_the_missing_checks() {
             "json",
             "--quiet",
             "--offline",
-            "--only",
-            "deps,visibility",
+            "--report-only",
+            "--only-analyses",
+            "dead-code",
         ],
     )
     .json();
@@ -480,24 +496,30 @@ fn a_partial_run_has_no_score_and_names_the_missing_checks() {
     assert!(health.get("grade").is_none(), "{health}");
     assert_eq!(
         health["missing_checks"],
-        serde_json::json!(["boundaries", "size", "complexity", "dupes"])
+        serde_json::json!(["boundaries", "size", "complexity", "duplication"])
     );
     assert_eq!(health["penalties"]["dead_public"], 15.0);
     let human = check(
         &fixture,
-        &["--quiet", "--offline", "--only", "deps,visibility"],
+        &[
+            "--quiet",
+            "--offline",
+            "--report-only",
+            "--only-analyses",
+            "dead-code",
+        ],
     )
     .stdout;
     assert!(
         human.contains(
-            "Health (rust): no score. The run did not include boundaries, size, complexity, dupes."
+            "Health (rust): no score. The run did not include boundaries, size, complexity, duplication."
         ),
         "{human}"
     );
 }
 
 #[test]
-fn a_skipped_check_takes_the_score_and_a_run_without_penalties_has_no_health() {
+fn a_skipped_analysis_takes_the_score_and_a_run_without_penalties_has_no_health() {
     let fixture = Fixture::new("ws-ok");
     let report = check(
         &fixture,
@@ -506,24 +528,31 @@ fn a_skipped_check_takes_the_score_and_a_run_without_penalties_has_no_health() {
             "json",
             "--quiet",
             "--offline",
-            "--skip",
-            "dupes",
+            "--report-only",
+            "--skip-analyses",
+            "duplication",
         ],
     )
     .json();
     let health = &report["health"];
     assert!(health.get("score").is_none(), "{health}");
-    assert_eq!(health["missing_checks"], serde_json::json!(["dupes"]));
+    assert_eq!(health["missing_checks"], serde_json::json!(["duplication"]));
     let report = check(
         &fixture,
-        &["--format", "json", "--quiet", "--only", "parse"],
+        &[
+            "--format",
+            "json",
+            "--quiet",
+            "--only-analyses",
+            "test-integrity",
+        ],
     )
     .json();
     assert!(report.get("health").is_none(), "{report}");
 }
 
 #[test]
-fn only_and_skip_that_leave_no_check_exit_2() {
+fn only_and_skip_that_leave_no_analysis_exit_2() {
     let fixture = Fixture::new("ws-ok");
     let result = check(
         &fixture,
@@ -531,51 +560,78 @@ fn only_and_skip_that_leave_no_check_exit_2() {
             "--format",
             "json",
             "--quiet",
-            "--skip",
-            "parse,deps,files,visibility,boundaries,size,complexity,dupes",
+            "--skip-analyses",
+            "dead-code,duplication,health,architecture,test-integrity",
         ],
     );
     assert_json_error(&result, "CARGO_FALLOW_INVALID_ARGUMENT");
 }
 
-/// The JSON report and the SARIF results of `check`, and of each single
-/// command, on one fixture.
+/// The JSON report and the SARIF results of bare `cargo fallow`, and of each
+/// subcommand, on one fixture.
 fn assert_combined_equals_single(fixture: &str) {
     let fixture = Fixture::new(fixture);
-    let combined = check(&fixture, &["--format", "json", "--quiet"]).json();
-    let sarif = check(&fixture, &["--format", "sarif", "--quiet"]).json();
-    let issues = check(&fixture, &["--format", "codeclimate", "--quiet"]).json();
+    let combined = check(&fixture, &["--format", "json", "--quiet", "--report-only"]).json();
+    let sarif = check(&fixture, &["--format", "sarif", "--quiet", "--report-only"]).json();
+    let issues = check(
+        &fixture,
+        &["--format", "codeclimate", "--quiet", "--report-only"],
+    )
+    .json();
     let manifest = fixture.manifest();
     let manifest = manifest.to_str().expect("the path is UTF-8");
-    let mut single_results = Vec::new();
-    for name in [
-        "deps",
-        "visibility",
-        "boundaries",
-        "size",
-        "complexity",
-        "dupes",
-    ] {
-        let args = |format: &'static str| {
-            [
-                name,
+    let sub = |cmd: &str, fmt: &str| {
+        run(
+            cargo_fallow(),
+            &[
+                cmd,
                 "--manifest-path",
                 manifest,
                 "--format",
-                format,
+                fmt,
                 "--quiet",
-            ]
-        };
-        let single = run(cargo_fallow(), &args("json"));
-        assert_eq!(combined["sections"][name], single.json(), "{name}");
-        let log = run(cargo_fallow(), &args("sarif")).json();
+                "--report-only",
+            ],
+        )
+        .json()
+    };
+
+    let dead_code = sub("dead-code", "json");
+    for name in ["deps", "files", "visibility"] {
+        assert_eq!(
+            combined["sections"][name], dead_code["sections"][name],
+            "{name}"
+        );
+    }
+    assert_eq!(
+        combined["sections"]["boundaries"],
+        sub("architecture", "json"),
+        "architecture"
+    );
+    let health = sub("health", "json");
+    for name in ["size", "complexity"] {
+        assert_eq!(
+            combined["sections"][name], health["sections"][name],
+            "{name}"
+        );
+    }
+    assert_eq!(
+        combined["sections"]["duplication"],
+        sub("duplication", "json"),
+        "duplication"
+    );
+
+    let mut single_results = Vec::new();
+    for cmd in ["dead-code", "architecture", "health", "duplication"] {
+        let doc = sub(cmd, "sarif");
         single_results.extend(
-            log["runs"][0]["results"]
+            doc["runs"][0]["results"]
                 .as_array()
                 .cloned()
                 .unwrap_or_default(),
         );
     }
+
     assert_eq!(sarif["runs"][0]["results"], Value::Array(single_results));
     let total = combined["total_issues"].as_u64().map(|n| n as usize);
     assert_eq!(issues.as_array().map(Vec::len), total);
@@ -602,7 +658,10 @@ fn combined_report_equals_the_single_commands() {
 #[test]
 fn codeclimate_report_has_one_issue_for_each_finding_with_a_stable_fingerprint() {
     let fixture = Fixture::new("ws-ok");
-    let first = check(&fixture, &["--format", "codeclimate", "--quiet"]);
+    let first = check(
+        &fixture,
+        &["--format", "codeclimate", "--quiet", "--report-only"],
+    );
     assert_eq!(first.code, 0, "{}", first.stderr);
     let issues = first.json();
     assert_eq!(issues.as_array().map(Vec::len), Some(1));
@@ -613,9 +672,12 @@ fn codeclimate_report_has_one_issue_for_each_finding_with_a_stable_fingerprint()
     assert_eq!(issue["severity"], "minor");
     assert_eq!(issue["location"]["path"], "crates/alpha-lib/src/lib.rs");
     assert_eq!(issue["location"]["lines"]["begin"], 4);
-    let json = check(&fixture, &["--format", "json", "--quiet"]).json();
+    let json = check(&fixture, &["--format", "json", "--quiet", "--report-only"]).json();
     assert_eq!(issue["fingerprint"], json["findings"][0]["id"]);
-    let second = check(&fixture, &["--format", "codeclimate", "--quiet"]);
+    let second = check(
+        &fixture,
+        &["--format", "codeclimate", "--quiet", "--report-only"],
+    );
     assert_eq!(first.stdout, second.stdout);
 }
 
@@ -624,14 +686,7 @@ fn each_single_command_writes_codeclimate() {
     let fixture = Fixture::new("ws-ok");
     let manifest = fixture.manifest();
     let manifest = manifest.to_str().expect("the path is UTF-8");
-    for name in [
-        "deps",
-        "visibility",
-        "boundaries",
-        "size",
-        "complexity",
-        "dupes",
-    ] {
+    for name in ["dead-code", "architecture", "health", "duplication"] {
         let result = run(
             cargo_fallow(),
             &[
@@ -641,10 +696,11 @@ fn each_single_command_writes_codeclimate() {
                 "--format",
                 "codeclimate",
                 "--quiet",
+                "--report-only",
             ],
         );
         assert_eq!(result.code, 0, "{name}: {}", result.stderr);
-        let expected = usize::from(name == "visibility");
+        let expected = usize::from(name == "dead-code");
         assert_eq!(
             result.json().as_array().map(Vec::len),
             Some(expected),
@@ -656,7 +712,7 @@ fn each_single_command_writes_codeclimate() {
 #[test]
 fn parse_error_is_reported_but_not_enforced_by_default() {
     let fixture = Fixture::new("ws-parse-error");
-    let result = check(&fixture, &["--format", "json", "--quiet"]);
+    let result = check(&fixture, &["--format", "json", "--quiet", "--report-only"]);
     assert_eq!(result.code, 0, "{}", result.stderr);
     let gate = &result.json()["gate_outcomes"]["parse-error"];
     assert_eq!(gate["status"], "fail");
@@ -710,7 +766,7 @@ fn sarif_log_shows_each_file_of_a_failed_gate() {
     let fixture = Fixture::new("ws-parse-error");
     for (flags, level) in [
         (&["--fail-on-parse-error"][..], "error"),
-        (&[][..], "warning"),
+        (&["--report-only"][..], "warning"),
     ] {
         let mut args = vec!["--format", "sarif", "--quiet"];
         args.extend_from_slice(flags);
@@ -837,14 +893,7 @@ fn missing_manifest_exits_2_in_json() {
     let missing = missing.to_str().expect("the path is UTF-8");
     let result = run(
         cargo_fallow(),
-        &[
-            "check",
-            "--manifest-path",
-            missing,
-            "--format",
-            "json",
-            "--quiet",
-        ],
+        &["--manifest-path", missing, "--format", "json", "--quiet"],
     );
     assert_json_error(&result, "CARGO_FALLOW_MANIFEST_NOT_FOUND");
 }
@@ -858,10 +907,7 @@ fn bad_manifest_exits_2_in_json() {
 
 #[test]
 fn invalid_format_exits_2_in_json() {
-    let result = run(
-        cargo_fallow(),
-        &["check", "--format", "xml", "--format=json"],
-    );
+    let result = run(cargo_fallow(), &["--format", "xml", "--format=json"]);
     assert_json_error(&result, "CARGO_FALLOW_INVALID_ARGUMENT");
 }
 
@@ -879,14 +925,7 @@ fn errors_go_to_stderr_in_human_and_sarif() {
     for format in ["human", "sarif"] {
         let result = run(
             cargo_fallow(),
-            &[
-                "check",
-                "--manifest-path",
-                missing,
-                "--format",
-                format,
-                "--quiet",
-            ],
+            &["--manifest-path", missing, "--format", format, "--quiet"],
         );
         assert_eq!(result.code, 2, "{format}");
         assert!(
@@ -896,7 +935,7 @@ fn errors_go_to_stderr_in_human_and_sarif() {
         );
         assert_eq!(result.stdout, "", "{format}");
     }
-    let usage = run(cargo_fallow(), &["check", "--format", "xml"]);
+    let usage = run(cargo_fallow(), &["--format", "xml"]);
     assert_eq!(usage.code, 2);
     assert!(usage.stderr.contains("error:"), "{}", usage.stderr);
     assert_eq!(usage.stdout, "");
@@ -935,7 +974,7 @@ fn package_never_installs_a_binary_named_fallow() {
     assert_eq!(bins, ["cargo-fallow"]);
 }
 
-const COMPLEX_MANIFEST: &str = "[package]\nname = \"single\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[workspace.metadata.fallow.complexity]\nmax-cyclomatic = 1\n";
+const COMPLEX_MANIFEST: &str = "[package]\nname = \"single\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[workspace.metadata.fallow.health]\nmax-cyclomatic = 1\n";
 const COMPLEX_FN: &str = "pub fn f(a: u8) -> u8 { if a == 0 { 1 } else { 2 } }\n";
 
 fn complexity_ids(source: &str) -> Vec<String> {
@@ -943,9 +982,21 @@ fn complexity_ids(source: &str) -> Vec<String> {
         ("Cargo.toml", COMPLEX_MANIFEST.as_bytes()),
         ("src/lib.rs", source.as_bytes()),
     ]);
-    let report = check(
-        &fixture,
-        &["--format", "json", "--quiet", "--only", "complexity"],
+    let manifest = fixture.manifest();
+    let manifest = manifest.to_str().expect("the path is UTF-8");
+    let report = run(
+        cargo_fallow(),
+        &[
+            "health",
+            "--only-rules",
+            "complexity",
+            "--report-only",
+            "--manifest-path",
+            manifest,
+            "--format",
+            "json",
+            "--quiet",
+        ],
     )
     .json();
     report["findings"]
@@ -979,7 +1030,15 @@ fn an_unused_workspace_dependency_does_not_count_against_member_dependencies() {
     ]);
     let report = check(
         &fixture,
-        &["--format", "json", "--quiet", "--offline", "--only", "deps"],
+        &[
+            "--format",
+            "json",
+            "--quiet",
+            "--offline",
+            "--report-only",
+            "--only-analyses",
+            "dead-code",
+        ],
     )
     .json();
     let finding = &report["sections"]["deps"]["findings"][0];
@@ -988,4 +1047,327 @@ fn an_unused_workspace_dependency_does_not_count_against_member_dependencies() {
     assert_eq!(health["metrics"]["unused_deps"], 0);
     assert_eq!(health["metrics"]["declared_dependencies"], 0);
     assert_eq!(health["penalties"]["unused_deps"], 0.0);
+}
+
+#[test]
+fn v4_global_short_flags_and_no_baseline_override() {
+    for flag in ["-v", "-V", "--version"] {
+        let out = run(direct(), &[flag]);
+        assert_eq!(out.code, 0, "{flag}: {}", out.stderr);
+        assert!(
+            out.stdout.contains(env!("CARGO_PKG_VERSION")),
+            "{flag}: {}",
+            out.stdout
+        );
+    }
+
+    let fixture = Fixture::new("ws-ok");
+    let short = check(&fixture, &["-f", "json", "-q", "--report-only"]);
+    assert_eq!(short.code, 0, "{}", short.stderr);
+    assert_eq!(short.stderr, "");
+    assert_eq!(short.json()["kind"], "combined");
+
+    // Configure a baseline in Cargo.toml, then bypass it with `--no-baseline`.
+    let base = fixture.dir.path().join("base.json");
+    let base_str = base.to_str().expect("UTF-8");
+    let saved = check(&fixture, &["-f", "json", "-q", "--save-baseline", base_str]);
+    assert_eq!(saved.code, 0, "{}", saved.stderr);
+    let manifest_path = fixture.manifest();
+    let manifest = fs::read_to_string(&manifest_path).expect("read manifest");
+    fs::write(
+        &manifest_path,
+        format!("{manifest}\n[workspace.metadata.fallow]\nbaseline = \"base.json\"\n"),
+    )
+    .expect("write manifest");
+
+    let with_cfg = check(&fixture, &["-f", "json", "-q"]);
+    assert_eq!(with_cfg.code, 0, "{}", with_cfg.stderr);
+    assert_eq!(with_cfg.json()["total_issues"], 0);
+
+    let bypassed = check(&fixture, &["-f", "json", "-q", "--no-baseline"]);
+    assert_eq!(bypassed.code, 1, "{}", bypassed.stderr);
+    assert_eq!(bypassed.json()["total_issues"], 1);
+    assert!(bypassed.json().get("baseline").is_none());
+}
+
+#[test]
+fn v4_gate_flags_cover_report_only_no_findings_gate_fail_on_findings_and_ci() {
+    let manifest = "[package]\nname = \"single\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[workspace.metadata.fallow.rules]\ndead-public = \"warn\"\n";
+    let fixture = Fixture::package(&[
+        ("Cargo.toml", manifest.as_bytes()),
+        ("src/lib.rs", b"pub fn unused() {}\n"),
+    ]);
+
+    // Default enforces only errors, so a warn-only finding exits 0.
+    let default = check(&fixture, &["-f", "json", "-q"]);
+    assert_eq!(default.code, 0, "{}", default.stderr);
+    assert_eq!(default.json()["total_issues"], 1);
+
+    // `--fail-on-findings` promotes warnings to enforced failures (exit 1).
+    let promoted = check(&fixture, &["-f", "json", "-q", "--fail-on-findings"]);
+    assert_eq!(promoted.code, 1, "{}", promoted.stderr);
+
+    // `--ci` implies `--format sarif --fail-on-findings --quiet`.
+    let ci = check(&fixture, &["--ci"]);
+    assert_eq!(ci.code, 1, "{}", ci.stderr);
+    assert_eq!(ci.stderr, "");
+    assert_eq!(ci.json()["version"], "2.1.0");
+
+    // `--no-findings-gate` disables findings gates even for errors.
+    let err_fixture = Fixture::new("ws-ok");
+    let no_gate = check(&err_fixture, &["-f", "json", "-q", "--no-findings-gate"]);
+    assert_eq!(no_gate.code, 0, "{}", no_gate.stderr);
+    assert_eq!(no_gate.json()["total_issues"], 1);
+}
+
+#[test]
+fn v4_duplication_modes_and_v3_mode_rejection() {
+    let fixture = Fixture::new("ws-ok");
+    let manifest = fixture.manifest();
+    let manifest = manifest.to_str().expect("UTF-8");
+    for mode in ["exact", "structural", "loose"] {
+        let out = run(
+            cargo_fallow(),
+            &[
+                "duplication",
+                "--mode",
+                mode,
+                "--manifest-path",
+                manifest,
+                "-f",
+                "json",
+                "-q",
+            ],
+        );
+        assert_eq!(out.code, 0, "{mode}: {}", out.stderr);
+    }
+    for (legacy, replacement) in [
+        ("strict", "exact"),
+        ("mild", "exact"),
+        ("weak", "ignore-string-values"),
+        ("semantic", "loose"),
+    ] {
+        let out = run(
+            cargo_fallow(),
+            &[
+                "duplication",
+                "--mode",
+                legacy,
+                "--manifest-path",
+                manifest,
+                "-f",
+                "json",
+                "-q",
+            ],
+        );
+        assert_json_error(&out, "CARGO_FALLOW_INVALID_ARGUMENT");
+        let help = out.json()["help"].as_str().unwrap_or_default().to_owned();
+        assert!(help.contains(replacement), "{legacy}: {help}");
+    }
+}
+
+#[test]
+fn v4_removed_subcommands_flags_and_config_tables_emit_migration_hints() {
+    for (args, expected_hint) in [
+        (&["check"][..], "cargo fallow"),
+        (&["deps"], "dead-code"),
+        (&["files"], "dead-code"),
+        (&["visibility"], "dead-code"),
+        (&["boundaries"], "architecture"),
+        (&["size"], "health"),
+        (&["complexity"], "health"),
+        (&["dupes"], "duplication"),
+        (&["mutants"], "mutation"),
+        (&["agent", "status"], "setup agent"),
+        (&["hooks", "status"], "setup hooks"),
+        (&["--only", "deps"], "--only-analyses"),
+        (&["--skip", "deps"], "--skip-analyses"),
+        (&["--fail-on-issues"], "--fail-on-findings"),
+        (&["mutation", "--fail-on-survivors"], "default"),
+        (&["duplication", "--fail-on-clones"], "default"),
+        (&["architecture", "--fail-on-violations"], "default"),
+        (&["health", "--fail-on-complexity"], "default"),
+        (&["health", "--fail-on-growth"], "default"),
+        (&["dead-code", "--kind", "dead-public"], "--only-rules"),
+        (&["dead-code", "--production", "a:b"], "--production-bin"),
+        (&["init", "--ci", "github"], "setup ci-template"),
+    ] {
+        let mut full = args.to_vec();
+        full.extend(["-f", "json"]);
+        let out = run(cargo_fallow(), &full);
+        assert_json_error(&out, "CARGO_FALLOW_INVALID_ARGUMENT");
+        let err = out.json();
+        let combined = format!(
+            "{} {}",
+            err["message"].as_str().unwrap_or_default(),
+            err["help"].as_str().unwrap_or_default()
+        );
+        assert!(
+            combined.contains(expected_hint),
+            "{args:?}: expected `{expected_hint}` in `{combined}`"
+        );
+    }
+
+    for (legacy_table, body, expected_hint) in [
+        ("dupes", "min-tokens = 30\n", "duplication"),
+        ("size", "max-file-lines = 500\n", "health"),
+        ("complexity", "max-cyclomatic = 10\n", "health"),
+    ] {
+        let manifest = format!(
+            "[package]\nname = \"single\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[workspace.metadata.fallow.{legacy_table}]\n{body}"
+        );
+        let fixture = Fixture::package(&[
+            ("Cargo.toml", manifest.as_bytes()),
+            ("src/lib.rs", b"pub fn f() {}\n"),
+        ]);
+        let out = check(&fixture, &["-f", "json", "-q"]);
+        assert_json_error(&out, "CARGO_FALLOW_INVALID_CONFIG");
+        let err = out.json();
+        let combined = format!(
+            "{} {}",
+            err["message"].as_str().unwrap_or_default(),
+            err["help"].as_str().unwrap_or_default()
+        );
+        assert!(
+            combined.contains(expected_hint),
+            "{legacy_table}: expected `{expected_hint}` in `{combined}`"
+        );
+    }
+}
+
+#[test]
+fn v4_review_regressions_parse_gate_stale_gate_badge_and_passthrough() {
+    // 1. `architecture --fail-on-parse-error` and `duplication --fail-on-parse-error` enforce parse-error.
+    let broken = Fixture::package(&[
+        (
+            "Cargo.toml",
+            b"[package]\nname = \"broken\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+        ),
+        ("src/lib.rs", b"pub fn broken( {\n"),
+    ]);
+    let broken_manifest = broken.manifest();
+    let broken_manifest = broken_manifest.to_str().expect("UTF-8 path");
+    for sub in ["architecture", "duplication"] {
+        let out = run(
+            cargo_fallow(),
+            &[
+                sub,
+                "--fail-on-parse-error",
+                "--manifest-path",
+                broken_manifest,
+                "-f",
+                "json",
+                "-q",
+            ],
+        );
+        assert_eq!(out.code, 1, "{sub}: {}", out.stdout);
+        assert_eq!(
+            out.json()["gate_outcomes"]["parse-error"]["status"],
+            "fail",
+            "{sub}: {}",
+            out.stdout
+        );
+        assert_eq!(
+            out.json()["gate_outcomes"]["parse-error"]["enforced"],
+            true,
+            "{sub}: {}",
+            out.stdout
+        );
+    }
+
+    // 2. `--fail-on-findings` promotes `stale-suppression` warnings to exit 1.
+    let stale_ws = Fixture::package(&[
+        (
+            "Cargo.toml",
+            b"[package]\nname = \"stale\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+        ),
+        (
+            "src/lib.rs",
+            b"// fallow-ignore-next-line dead-public\nfn private() {}\n",
+        ),
+    ]);
+    let stale_manifest = stale_ws.manifest();
+    let stale_manifest = stale_manifest.to_str().expect("UTF-8 path");
+    let default_run = run(
+        cargo_fallow(),
+        &[
+            "dead-code",
+            "--only-rules",
+            "visibility",
+            "--manifest-path",
+            stale_manifest,
+            "-f",
+            "json",
+            "-q",
+        ],
+    );
+    assert_eq!(default_run.code, 0, "warn stays 0: {}", default_run.stdout);
+    let promoted = run(
+        cargo_fallow(),
+        &[
+            "dead-code",
+            "--only-rules",
+            "visibility",
+            "--fail-on-findings",
+            "--manifest-path",
+            stale_manifest,
+            "-f",
+            "json",
+            "-q",
+        ],
+    );
+    assert_eq!(
+        promoted.code, 1,
+        "promoted warn exits 1: {}",
+        promoted.stdout
+    );
+}
+
+#[test]
+fn v4_badge_snapshot_and_passthrough_contracts() {
+    let ok = Fixture::new("ws-ok");
+    let ok_manifest = ok.manifest();
+    let ok_manifest = ok_manifest.to_str().expect("UTF-8 path");
+    let health_badge = run(
+        cargo_fallow(),
+        &[
+            "health",
+            "--manifest-path",
+            ok_manifest,
+            "-f",
+            "badge",
+            "-q",
+        ],
+    );
+    assert_eq!(health_badge.code, 2, "{}", health_badge.stderr);
+    let snap_path = ok.dir.path().join("snap.json");
+    let snap_str = snap_path.to_str().expect("UTF-8 path");
+    let snap_run = check(
+        &ok,
+        &[
+            "--report-only",
+            "--offline",
+            "--save-snapshot",
+            snap_str,
+            "-f",
+            "json",
+            "-q",
+        ],
+    );
+    assert_eq!(snap_run.code, 0, "{}", snap_run.stdout);
+    let snap_doc: Value =
+        serde_json::from_str(&fs::read_to_string(&snap_path).expect("read snapshot"))
+            .expect("snapshot JSON");
+    assert!(snap_doc["score"].is_number(), "{snap_doc:#}");
+
+    // 4. `tests profile-runner` does not reject `--skip` as a removed flag.
+    let passthrough = run(
+        cargo_fallow(),
+        &["tests", "profile-runner", "/bin/echo", "--skip", "x"],
+    );
+    assert!(
+        !passthrough.stderr.contains("`--skip` was removed"),
+        "passthrough intercepted: {}",
+        passthrough.stderr
+    );
 }

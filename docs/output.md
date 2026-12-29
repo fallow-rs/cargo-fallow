@@ -1,7 +1,8 @@
 # Output formats
 
-This page describes the output of `check`. [Output](mutation-testing.md#output)
-describes the output of `mutants`.
+This page describes the output of bare `cargo fallow` and the static analysis
+subcommands. [Output](mutation-testing.md#output) describes the output of
+`mutation`.
 
 - `human`: the score, then the text of each check, then one gate block, on
   stdout. The progress lines go to stderr. Only the `parse-error` gate lists
@@ -57,23 +58,23 @@ describes the output of `mutants`.
   most 50 findings. Append it to `$GITHUB_STEP_SUMMARY`.
 
 - `badge`: a flat SVG badge with the health grade on stdout, for example
-  `fallow rust: A (92)`. The number is the whole part of the score. Only
-  `check` has this format. A run with no health score gives a grey `no score`
-  badge, for example `check --only deps` or a scoped run. The run exits 0 also
-  when a gate fails, so a job can upload the badge. When another command gets
-  `--format badge`, it exits 2 before it runs. The badge has the shape and the
-  colors of the fallow badge for JavaScript.
+  `fallow rust: A (92)`. The number is the whole part of the score. Bare
+  `cargo fallow` has this format. A run with no health score gives a grey
+  `no score` badge, for example `--only-analyses dead-code` or a scoped run.
+  The run exits 0 also when a gate fails, so a job can upload the badge. When
+  another command gets `--format badge`, it exits 2 before it runs. The badge
+  has the shape and the colors of the fallow badge for JavaScript.
 
 ```bash
-cargo fallow check --format github-annotations --quiet
-cargo fallow check --format github-summary --quiet >> "$GITHUB_STEP_SUMMARY"
+cargo fallow --format github-annotations --quiet
+cargo fallow --format github-summary --quiet >> "$GITHUB_STEP_SUMMARY"
 ```
 
 ```bash
-cargo fallow check --format badge --quiet > fallow-badge.svg
+cargo fallow --format badge --quiet > fallow-badge.svg
 ```
 
-Each run writes one format. A `mutants` run takes minutes, so choose its
+Each run writes one format. A `mutation` run takes minutes, so choose its
 format before you start it.
 
 The annotations have the same text as the output of the jq filter in the
@@ -153,18 +154,19 @@ formats, it writes the error to stderr.
 `cargo fallow schema` prints the same schema.
 
 - Each `document-<name>` definition describes one document. There is one for
-  the report of each command (`check`, `deps`, `fix`, `visibility`, `files`,
-  `boundaries`, `size`, `complexity`, `dupes`, `api`, `mutants`, `explain` and
-  `init`). The schema also defines these documents.
-  - The `--trace` reports use `visibility-trace`, `deps-trace` and `dupes-trace`.
-  - `mutants --inspect` uses `mutants-inspect`.
+  each report (`combined`, `dead-code`, `health`, `deps`, `fix`, `visibility`,
+  `files`, `architecture`, `size`, `complexity`, `duplication`, `api`,
+  `mutation`, `explain` and `init`). The schema also defines these documents.
+  - The `--trace` reports use `visibility-trace`, `deps-trace` and
+    `duplication-trace`.
+  - `mutation --inspect` uses `mutation-inspect`.
   - `tests map` and `tests select` use `tests-map` and `tests-select`.
-  - The baseline file uses `baseline`. A snapshot from `check --save-snapshot`
+  - The baseline file uses `baseline`. A snapshot from `--save-snapshot`
     uses `health-snapshot`.
-  - `hooks install` and `hooks uninstall` use `hooks`. `hooks status` uses
-    `hooks-status`.
-  - `agent install` and `agent uninstall` use `agent`. `agent status` uses
-    `agent-status`.
+  - `setup hooks install` and `setup hooks uninstall` use `hooks`.
+    `setup hooks status` uses `hooks-status`.
+  - `setup agent install` and `setup agent uninstall` use `agent`.
+    `setup agent status` uses `agent-status`.
   - `doctor` uses `doctor`.
   - The error document uses `error`.
 - Each report, also the error document, has the same header as a report of
@@ -190,7 +192,7 @@ fix. An agent can use it to read about a rule without a documentation site.
 ```bash
 cargo fallow explain unused-dependency
 cargo fallow explain dead-public --format json
-cargo fallow check --format json --explain
+cargo fallow --format json --explain
 ```
 
 - With `--format json`, the output has the report header, `rule`, `check`, `severity`,
@@ -210,7 +212,7 @@ cargo fallow check --format json --explain
 | Code | Meaning |
 | --- | --- |
 | `0` | No enforced gate failed. |
-| `1` | An enforced gate failed. For `mutants`, a survivor with `--fail-on-issues` or `--fail-on-survivors`. For `visibility`, an `error` finding with `--fail-on-issues`. |
+| `1` | An enforced gate failed (by default, any error-severity finding or surviving mutant; with `--fail-on-findings`, warnings too). |
 | `2` | The input was not valid, or the run could not complete. |
 
 All commands use these exit codes and the same error document.

@@ -55,8 +55,6 @@ pub struct VisibilityOptions {
     pub precise: Option<crate::visibility::precise::Limits>,
     /// The flags for each `cargo metadata` call, for example `--offline`.
     pub cargo_flags: Vec<String>,
-    /// The item path of `--trace`, as `crate::path`.
-    pub trace: Option<String>,
 }
 
 impl VisibilityOptions {
@@ -77,7 +75,6 @@ impl VisibilityOptions {
             scope: crate::scope::ScopeArgs::default(),
             precise: None,
             cargo_flags: Vec::new(),
-            trace: None,
         }
     }
 }

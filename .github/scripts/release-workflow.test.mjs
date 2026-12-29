@@ -360,7 +360,7 @@ test("each build runs the packed binary before the upload", () => {
   const step = build.slice(smoke, build.indexOf("      - name: Upload the archive"));
   assert.match(step, /ARCHIVE: \$\{\{ steps\.archive\.outputs\.archive \}\}/u);
   assert.match(step, /"\$binary" --version/u);
-  assert.match(step, /"\$binary" fallow check --quiet --offline --format json/u);
+  assert.match(step, /"\$binary" fallow --report-only --quiet --offline --format json/u);
 });
 
 // crates.io never replaces a version. A second run must not publish binaries of

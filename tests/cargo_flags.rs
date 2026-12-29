@@ -12,17 +12,14 @@ use assert_cmd::Command;
 /// The commands that read the workspace with `cargo metadata`, with the
 /// extra arguments that each command needs.
 const COMMANDS: &[&[&str]] = &[
-    &["check"],
-    &["deps"],
-    &["visibility"],
-    &["files"],
-    &["boundaries"],
-    &["size"],
-    &["complexity"],
-    &["dupes"],
+    &[],
+    &["dead-code"],
+    &["architecture"],
+    &["health"],
+    &["duplication"],
     &["fix", "--dry-run"],
     &["init"],
-    &["mutants", "--list"],
+    &["mutation", "--list"],
 ];
 
 #[test]
@@ -30,7 +27,7 @@ fn each_command_that_reads_the_workspace_accepts_the_cargo_flags() {
     let dir = tempfile::tempdir().expect("create a temporary directory");
     fs::write(
         dir.path().join("Cargo.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
     )
     .expect("write the manifest");
     fs::create_dir_all(dir.path().join("src")).expect("create a folder");
@@ -57,10 +54,10 @@ fn each_command_that_reads_the_workspace_accepts_the_cargo_flags() {
             String::from_utf8_lossy(&output.stderr)
         );
     };
-    // Every command flattens the shared CargoArgs struct; test each flag once
-    // on `check` and verify every command accepts the group.
+    // Every command shares the global cargo flags; test each flag once
+    // on the default combined run and verify every command accepts the group.
     for flag in ["--locked", "--offline", "--frozen"] {
-        run_with(&["check"], &[flag]);
+        run_with(&[], &[flag]);
     }
     for command in &COMMANDS[1..] {
         run_with(command, &["--locked", "--offline", "--frozen"]);
@@ -92,7 +89,7 @@ fn the_flag_reaches_the_cargo_metadata_call_of_each_command() {
     let dir = tempfile::tempdir().expect("create a temporary directory");
     fs::write(
         dir.path().join("Cargo.toml"),
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
     )
     .expect("write the manifest");
     fs::create_dir_all(dir.path().join("src")).expect("create a folder");
@@ -100,10 +97,10 @@ fn the_flag_reaches_the_cargo_metadata_call_of_each_command() {
     let tools = tempfile::tempdir().expect("create a temporary directory");
     let cargo = logging_cargo(tools.path());
     for command in [
-        &["visibility"][..],
-        &["files"],
-        &["dupes"],
-        &["mutants", "--list"],
+        &["dead-code"][..],
+        &["architecture"],
+        &["duplication"],
+        &["mutation", "--list"],
     ] {
         let _ = fs::remove_file(tools.path().join("cargo.log"));
         let output = Command::cargo_bin("cargo-fallow")

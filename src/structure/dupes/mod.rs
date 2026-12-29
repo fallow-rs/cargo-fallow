@@ -192,10 +192,10 @@ pub struct Stats {
 
 /// The summary of a duplication run.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
-#[schemars(rename = "DupesSummary")]
+#[schemars(rename = "DuplicationSummary")]
 pub struct Summary {
     /// The normalization mode.
-    #[schemars(extend("enum" = ["strict", "mild", "weak", "semantic"]))]
+    #[schemars(extend("enum" = ["exact", "structural", "loose"]))]
     pub mode: &'static str,
     /// The smallest clone, in tokens.
     pub min_tokens: u32,
@@ -241,8 +241,9 @@ pub fn report(
         .collect();
     let _phase = progress.phase("Finding clones");
     let limits = Limits::default();
-    let hides =
-        |path: &str, line: u32| scope.hides("dupes", SUPPRESS_KIND, path, Some(&(line..=line)));
+    let hides = |path: &str, line: u32| {
+        scope.hides("duplication", SUPPRESS_KIND, path, Some(&(line..=line)))
+    };
     let found = detect(&files, settings, &limits, &hides).map_err(|TimedOut| {
         CliError::new(
             ErrorCode::TimedOut,
@@ -251,7 +252,7 @@ pub fn report(
                 limits.deadline.as_secs()
             ),
         )
-        .with_help("Add the large generated or data files to `exclude` in `[workspace.metadata.fallow.dupes]`.")
+        .with_help("Add the large generated or data files to `exclude` in `[workspace.metadata.fallow.duplication]`.")
     })?;
     let mut skipped_files = loaded.skipped_files();
     skipped_files.extend(found.skipped.iter().cloned());
@@ -288,11 +289,11 @@ pub fn report(
         clone_families: families,
         skipped_files,
     };
-    let mut report = Report::new("dupes", summary, groups);
+    let mut report = Report::new("duplication", summary, groups);
     report.gate_outcomes.insert(
         Gate::DuplicationFindings,
         count_gate(
-            if scope.rules().counts(&[DUPES_RULE], true) {
+            if scope.counts_for_gate(&[DUPES_RULE], false) {
                 report.findings.len()
             } else {
                 0
@@ -303,11 +304,13 @@ pub fn report(
     // The percentage counts the whole workspace, so a scoped run does not
     // judge it. An `off` rule hides the clone groups, but the gate still
     // judges the percentage: a workspace can gate the percentage only.
-    if settings.threshold > 0.0 && scope.is_full() {
+    if let Some(threshold) = settings.threshold
+        && scope.is_full()
+    {
         let observed = report.summary.stats.duplication_percentage;
         report.gate_outcomes.insert(
             Gate::DuplicationThreshold,
-            threshold_gate(observed, settings.threshold, enforced.threshold),
+            threshold_gate(observed, threshold, enforced.threshold),
         );
     }
     Ok(report)
@@ -411,7 +414,7 @@ fn kept_groups(groups: Vec<CloneGroup>, loaded: &Loaded, scope: &Scope) -> Vec<C
         return scoped
             .into_iter()
             .filter(|group| {
-                scope.keeps_entry_of(|| Entry::new("dupes", DUPES_RULE, &group.fingerprint))
+                scope.keeps_entry_of(|| Entry::new("duplication", DUPES_RULE, &group.fingerprint))
             })
             .collect();
     }
@@ -423,7 +426,7 @@ fn kept_groups(groups: Vec<CloneGroup>, loaded: &Loaded, scope: &Scope) -> Vec<C
         .map(|group| {
             let entry = Entry {
                 instances: regions(&group, loaded),
-                ..Entry::new("dupes", DUPES_RULE, &group.fingerprint)
+                ..Entry::new("duplication", DUPES_RULE, &group.fingerprint)
             };
             (group, entry)
         })
@@ -517,9 +520,9 @@ fn shared_findings(report: &Report<Summary, CloneGroup>) -> Vec<shared::Finding>
                     &[&group.fingerprint, &instance.file, &line, &col]
                 };
                 shared::Finding::new(Draft {
-                    check: "dupes",
+                    check: "duplication",
                     rule: DUPES_RULE,
-                    severity: Severity::Error,
+                    severity: Severity::Warn,
                     message: format!(
                         "Clone {}: {} lines, {} tokens, {} instances.",
                         group.fingerprint,
@@ -1251,7 +1254,7 @@ fn stats(files: &[&File], text: &[u32], groups: &[CloneGroup]) -> Stats {
 pub fn human_body(report: &Report<Summary, CloneGroup>) -> String {
     let stats = &report.summary.stats;
     let mut text = format!(
-        "cargo fallow dupes: {} {}, {} clone {}, {} of {} lines duplicated ({:.2}%)\n",
+        "cargo fallow duplication: {} {}, {} clone {}, {} of {} lines duplicated ({:.2}%)\n",
         stats.total_files,
         plural(stats.total_files, "file", "files"),
         stats.clone_groups,

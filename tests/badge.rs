@@ -37,10 +37,7 @@ fn run(dir: &std::path::Path, args: &[&str]) -> (i32, String, String) {
 #[test]
 fn check_gives_a_badge_with_the_grade() {
     let dir = package();
-    let (code, svg, stderr) = run(
-        dir.path(),
-        &["check", "--format", "badge", "--quiet", "--offline"],
-    );
+    let (code, svg, stderr) = run(dir.path(), &["--format", "badge", "--quiet", "--offline"]);
     assert_eq!(code, 0, "{stderr}");
     assert!(svg.starts_with("<svg "), "{svg}");
     assert!(svg.contains("aria-label=\"fallow rust: A (100)\""), "{svg}");
@@ -51,7 +48,14 @@ fn a_partial_run_gives_the_no_score_badge() {
     let dir = package();
     let (code, svg, stderr) = run(
         dir.path(),
-        &["check", "--only", "files", "--format", "badge", "--quiet"],
+        &[
+            "--only-analyses",
+            "dead-code",
+            "--format",
+            "badge",
+            "--quiet",
+            "--offline",
+        ],
     );
     assert_eq!(code, 0, "{stderr}");
     assert!(svg.contains("fallow rust: no score"), "{svg}");
@@ -60,12 +64,9 @@ fn a_partial_run_gives_the_no_score_badge() {
 #[test]
 fn a_command_without_a_score_refuses_the_badge() {
     let dir = package();
-    let (code, svg, stderr) = run(dir.path(), &["files", "--format", "badge", "--quiet"]);
+    let (code, svg, stderr) = run(dir.path(), &["dead-code", "--format", "badge", "--quiet"]);
     assert_eq!(code, 2, "{svg}");
-    assert!(
-        stderr.contains("cargo fallow check --format badge"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("cargo fallow --format badge"), "{stderr}");
 }
 
 #[test]
@@ -75,20 +76,16 @@ fn the_badge_exits_0_when_a_gate_fails_and_mutants_refuses_it_at_once() {
     let (code, svg, stderr) = run(
         dir.path(),
         &[
-            "check",
             "--format",
             "badge",
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--quiet",
             "--offline",
         ],
     );
     assert_eq!(code, 0, "{stderr}");
     assert!(svg.starts_with("<svg "), "{svg}");
-    let (code, _, stderr) = run(dir.path(), &["mutants", "--format", "badge", "--quiet"]);
+    let (code, _, stderr) = run(dir.path(), &["mutation", "--format", "badge", "--quiet"]);
     assert_eq!(code, 2);
-    assert!(
-        stderr.contains("cargo fallow check --format badge"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("cargo fallow --format badge"), "{stderr}");
 }

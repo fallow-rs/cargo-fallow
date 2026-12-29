@@ -44,22 +44,22 @@ pub enum Part {
     Gate,
 }
 
-/// The subcommands of `agent`.
+/// The subcommands of `setup agent`.
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Install the guide in `AGENTS.md`, the `cargo-fallow` skill and the
     /// gate for Claude Code and Codex.
-    Install(InstallArgs),
+    Install(AgentActionArgs),
     /// Show the state of the guide, the skill and the gate.
-    Status(StatusArgs),
+    Status,
     /// Remove the guide, the skill and the gate. A file that someone edited
     /// stays, unless you give `--force`.
-    Uninstall(InstallArgs),
+    Uninstall(AgentActionArgs),
 }
 
-/// The flags of `agent install` and `agent uninstall`.
+/// CLI flags of `setup agent install` and `setup agent uninstall`.
 #[derive(Debug, Clone, Args)]
-pub struct InstallArgs {
+pub struct AgentActionArgs {
     /// Only this harness: `claude` (`.claude/`) or `codex` (`.codex/` and
     /// `.agents/skills/`). The default is each harness whose `.claude/` or
     /// `.codex/` folder exists, else Claude Code. `AGENTS.md` is shared.
@@ -69,17 +69,28 @@ pub struct InstallArgs {
     /// repeat.
     #[arg(long, value_enum, value_name = "PART", value_delimiter = ',')]
     pub without: Vec<Part>,
-    /// Path to the Cargo.toml of the workspace.
-    #[arg(long, value_name = "PATH")]
-    pub manifest_path: Option<PathBuf>,
     /// Show the changes, and write nothing.
     #[arg(long)]
     pub dry_run: bool,
     /// Replace or remove a file that someone edited.
     #[arg(long)]
     pub force: bool,
-    /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
+}
+
+/// Resolved options of `setup agent install` and `setup agent uninstall`.
+#[derive(Debug, Clone)]
+pub struct InstallArgs {
+    /// Only this harness.
+    pub harness: Option<Harness>,
+    /// Leave out these parts.
+    pub without: Vec<Part>,
+    /// Path to the Cargo.toml of the workspace.
+    pub manifest_path: Option<PathBuf>,
+    /// Show the changes, and write nothing.
+    pub dry_run: bool,
+    /// Replace or remove a file that someone edited.
+    pub force: bool,
+    /// The output format (`human` or `json`).
     pub format: Format,
 }
 
@@ -97,18 +108,27 @@ impl InstallArgs {
     }
 }
 
-/// The flags of `agent status`.
-#[derive(Debug, Clone, Args)]
+/// Resolved options of `setup agent status`.
+#[derive(Debug, Clone)]
 pub struct StatusArgs {
     /// Path to the Cargo.toml of the workspace.
-    #[arg(long, value_name = "PATH")]
     pub manifest_path: Option<PathBuf>,
-    /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
+    /// The output format (`human` or `json`).
     pub format: Format,
 }
 
-impl Command {
+/// Resolved `agent` action to execute.
+#[derive(Debug)]
+pub enum Action {
+    /// Install agent files.
+    Install(InstallArgs),
+    /// Show agent file status.
+    Status(StatusArgs),
+    /// Uninstall agent files.
+    Uninstall(InstallArgs),
+}
+
+impl Action {
     /// The output format.
     pub const fn format(&self) -> Format {
         match self {
@@ -195,15 +215,15 @@ fn skill_text() -> String {
     files::with_checksum(&marked, SKILL_MARKER)
 }
 
-/// Runs one `agent` subcommand and returns the exit code.
-pub fn run(command: &Command) -> u8 {
-    let result = match command {
-        Command::Install(args) => install(args),
-        Command::Uninstall(args) => uninstall(args),
-        Command::Status(args) => status(args),
+/// Runs one `agent` action and returns the exit code.
+pub fn run(action: &Action) -> u8 {
+    let result = match action {
+        Action::Install(args) => install(args),
+        Action::Uninstall(args) => uninstall(args),
+        Action::Status(args) => status(args),
     };
     result.unwrap_or_else(|err| {
-        crate::render::error::emit(&err, command.format());
+        crate::render::error::emit(&err, action.format());
         EXIT_INVALID_INPUT
     })
 }
@@ -398,7 +418,7 @@ impl AgentReport {
                 );
             }
             if self.action == "install" && !self.dry_run {
-                text.push_str("\nRun `cargo fallow agent status` to see the state.\n");
+                text.push_str("\nRun `cargo fallow setup agent status` to see the state.\n");
             }
             text
         };

@@ -570,10 +570,19 @@ fn a_finding_that_fix_leaves_for_a_person_is_not_auto_fixable_and_counts_as_skip
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["visibility", "--format", "json", "--quiet"])
+        .args([
+            "dead-code",
+            "--only-rules",
+            "visibility",
+            "--report-only",
+            "--format",
+            "json",
+            "--quiet",
+        ])
         .output()
         .expect("run the binary");
-    let visibility = json(&String::from_utf8_lossy(&output.stdout));
+    let visibility =
+        json(&String::from_utf8_lossy(&output.stdout))["sections"]["visibility"].clone();
     let finding = |item: &str| -> Value {
         visibility["findings"]
             .as_array()

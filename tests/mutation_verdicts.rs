@@ -106,7 +106,14 @@ fn run_in_with_env(
         // outer run gives a map from an earlier run.
         .env_remove("CARGO_TARGET_DIR")
         .current_dir(source.path().join(folder))
-        .args(["mutants", "--no-cache", "--format", "json", "--work-dir"])
+        .args([
+            "mutation",
+            "--report-only",
+            "--no-cache",
+            "--format",
+            "json",
+            "--work-dir",
+        ])
         .arg(work.path().join("run"))
         .args(flags)
         .timeout(RUN_TIMEOUT);
@@ -1390,7 +1397,7 @@ fn a_signal_leaves_no_temporary_folder() {
     files.push(("src/lib.rs", &lib));
     write_files(source.path(), &files);
     let mut parent = std::process::Command::new(assert_cmd::cargo::cargo_bin("cargo-fallow"))
-        .args(["mutants", "--no-cache", "--quiet", "--tier", "schema"])
+        .args(["mutation", "--no-cache", "--quiet", "--tier", "schema"])
         .current_dir(source.path())
         .env("MBX_DISABLE", "1")
         // An outer nextest run names its own profile, and a fixture has no such profile.
@@ -1466,7 +1473,7 @@ fn a_time_limit_of_zero_is_a_usage_error() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .args([
-            "mutants",
+            "mutation",
             "--timeout",
             "0",
             "--manifest-path",

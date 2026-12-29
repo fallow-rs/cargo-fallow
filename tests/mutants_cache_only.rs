@@ -149,7 +149,7 @@ fn mutants_with(
         // The cache of a fixture goes to the target folder. A shared folder of the
         // outer run gives a map from an earlier run.
         .env_remove("CARGO_TARGET_DIR")
-        .args(["mutants", "--quiet", "--jobs", "2", "--manifest-path"])
+        .args(["mutation", "--quiet", "--jobs", "2", "--manifest-path"])
         .arg(dir.join("Cargo.toml"))
         .args(flags)
         .timeout(Duration::from_secs(280));
@@ -191,7 +191,7 @@ fn list_gives_the_mutants_of_one_package_without_a_build() {
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert_eq!(fake.calls(), "", "the list ran cargo");
     let report = run.json();
-    assert_eq!(report["kind"], "mutants", "{report}");
+    assert_eq!(report["kind"], "mutation", "{report}");
     assert_eq!(report["language"], "rust", "{report}");
     assert_eq!(report["package"], "b", "{report}");
     assert_eq!(report["total_issues"], 0, "{report}");
@@ -353,7 +353,7 @@ fn inspect_without_a_build_and_without_a_map_exits_2_with_its_own_code() {
     assert_eq!(error["code"], "CARGO_FALLOW_NO_CACHED_MAP", "{error}");
     let help = error["help"].as_str().expect("a help text");
     assert!(
-        help.contains("`cargo fallow mutants --package b "),
+        help.contains("`cargo fallow mutation --package b "),
         "{help}"
     );
     assert!(help.contains(&format!(" --inspect {id}`")), "{help}");
@@ -428,7 +428,7 @@ fn inspect_without_a_build_reads_the_map_of_an_earlier_inspect() {
     let run = mutants(dir.path(), Some(&fake), &flags);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     let report = run.json();
-    assert_eq!(report["kind"], "mutants-inspect", "{report}");
+    assert_eq!(report["kind"], "mutation-inspect", "{report}");
     assert_eq!(report["package"], "b", "{report}");
     assert_eq!(report["mutant"]["file"], "b/src/lib.rs", "{report}");
     assert_eq!(report["coverage"]["map"], "cached", "{report}");
@@ -642,7 +642,7 @@ fn a_work_folder_in_the_workspace_is_refused() {
         .env("MBX_DISABLE", "1")
         .env("TMPDIR", "")
         .env("CARGO", fake.program())
-        .args(["mutants", "--quiet", "--jobs", "2"])
+        .args(["mutation", "--quiet", "--jobs", "2"])
         .args(list)
         .output()
         .expect("the binary runs");

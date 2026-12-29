@@ -331,7 +331,7 @@ impl DepsTrace {
         let mut text = String::new();
         let _ = writeln!(
             text,
-            "cargo fallow deps --trace {}",
+            "cargo fallow dead-code --trace-dependency {}",
             printable(&self.package_name)
         );
         let _ = writeln!(text, "\ndeclarations:");

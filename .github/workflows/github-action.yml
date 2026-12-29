@@ -88,59 +88,61 @@ jobs:
         with:
           tool: cargo-nextest
 
-      - name: check (install from source, report only)
+      - name: combined (install from source, report only)
         id: check
         uses: ./
         with:
-          command: check
           install: source
-          fail-on-issues: 'false'
+          report-only: 'true'
 
       - name: Clean JSON check without unused SARIF
         id: clean-json
         uses: ./
         with:
-          command: check
-          args: --only deps
+          args: --only-analyses architecture
           format: json
           annotations: 'false'
           sarif-output: when-needed
 
-      - name: deps
+      - name: dead-code (deps)
         id: deps
         uses: ./
         with:
-          command: deps
+          command: dead-code
+          args: --only-rules deps
           format: json
 
-      - name: boundaries
+      - name: architecture
         id: boundaries
         uses: ./
         with:
-          command: boundaries
+          command: architecture
 
-      - name: size
+      - name: health (size growth)
         id: size
         # `base: auto` takes the base commit of a pull request, or the commit
         # before a push.
         uses: ./
         with:
-          command: size
+          command: health
+          args: --only-rules size
           base: auto
 
-      - name: visibility
+      - name: dead-code (visibility, report only)
         id: visibility
         uses: ./
         with:
-          command: visibility
-          fail-on-issues: 'false'
+          command: dead-code
+          args: --only-rules visibility
+          report-only: 'true'
 
-      - name: files (changed files, sticky comment)
+      - name: dead-code (files, changed files, sticky comment)
         id: comment
         if: github.event_name == 'pull_request'
         uses: ./
         with:
-          command: files
+          command: dead-code
+          args: --only-rules files
           auto-changed-since: 'true'
           comment: 'true'
           comment-key: self-test-pr
@@ -169,21 +171,23 @@ jobs:
 
       # The gate is on. A new function over the limits of Cargo.toml fails
       # the job, and the SARIF upload still runs.
-      - name: complexity (gate, with SARIF)
+      - name: health (complexity gate, with SARIF)
         id: complexity
         uses: ./
         with:
-          command: complexity
+          command: health
+          args: --only-rules complexity
           format: sarif
           sarif: 'true'
           max-annotations: '5'
 
-      - name: dupes (the gate must fail)
+      - name: duplication (the gate must fail)
         id: dupes
         continue-on-error: true
         uses: ./
         with:
-          command: dupes
+          command: duplication
+          fail-on-findings: 'true'
           annotations: 'false'
 
       - name: An invalid manifest (exit code 2)
@@ -191,18 +195,17 @@ jobs:
         continue-on-error: true
         uses: ./
         with:
-          command: check
           manifest-path: does-not-exist/Cargo.toml
 
-      - name: mutants on a fixture crate
+      - name: mutation on a fixture crate
         id: mutants
         if: runner.os == 'Linux'
         uses: ./
         with:
-          command: mutants
+          command: mutation
           working-directory: tests/fixtures/action-mutants
-          fail-on-issues: 'false'
-          mutants-jobs: '2'
+          report-only: 'true'
+          mutation-jobs: '2'
 
       - name: Check the outputs
         shell: bash
@@ -247,7 +250,7 @@ jobs:
           expect "check: install method" "$CHECK_METHOD" "source"
           expect "check: exit code" "$CHECK_EXIT" "0"
           expect "check: issues match the findings" "$CHECK_ISSUES" "$(jq '.findings | length' "$CHECK_RESULTS")"
-          expect "check: sections" "$(jq -c '.sections | keys' "$CHECK_RESULTS")" '["boundaries","complexity","deps","dupes","files","size","visibility"]'
+          expect "check: sections" "$(jq -c '.sections | keys' "$CHECK_RESULTS")" '["boundaries","complexity","deps","duplication","files","size","visibility"]'
           expect "check: health language" "$(jq -r .health.language "$CHECK_RESULTS")" "rust"
           expect "deps: install method" "$DEPS_METHOD" "path"
           expect "clean JSON check: exit code" "$CLEAN_JSON_EXIT" "0"
@@ -255,7 +258,7 @@ jobs:
           expect "clean JSON check: no unused SARIF" "$CLEAN_JSON_SARIF" ""
           expect "clean JSON check: selected report" "$CLEAN_JSON_REPORT" "$CLEAN_JSON_RESULTS"
           expect "deps: format json reports the JSON file" "$DEPS_REPORT" "$DEPS_RESULTS"
-          expect "deps: kind" "$(jq -r .kind "$DEPS_RESULTS")" "deps"
+          expect "deps: kind" "$(jq -r .kind "$DEPS_RESULTS")" "dead-code"
           expect "boundaries: exit code" "$BOUNDARIES_EXIT" "0"
           expect "size: exit code" "$SIZE_EXIT" "0"
           expect "visibility: exit code" "$VISIBILITY_EXIT" "0"

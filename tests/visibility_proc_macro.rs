@@ -129,12 +129,16 @@ fn write(root: &Path, path: &str, text: &str) {
     fs::write(path, text).expect("write a file");
 }
 
-/// Runs `cargo-fallow visibility` and returns the JSON report.
+/// Runs `cargo-fallow dead-code --only-rules visibility` and returns the
+/// `visibility` section of the JSON report.
 fn report(dir: &TempDir) -> Value {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
         .args([
+            "dead-code",
+            "--only-rules",
             "visibility",
+            "--report-only",
             "--format",
             "json",
             "--quiet",
@@ -149,7 +153,8 @@ fn report(dir: &TempDir) -> Value {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    serde_json::from_slice(&output.stdout).expect("the output is JSON")
+    let doc: Value = serde_json::from_slice(&output.stdout).expect("the output is JSON");
+    doc["sections"]["visibility"].clone()
 }
 
 /// The findings of `report`, as `kind item` strings.

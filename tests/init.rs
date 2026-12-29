@@ -57,10 +57,7 @@ fn package() -> tempfile::TempDir {
 #[test]
 fn write_then_check_passes_and_a_new_finding_fails() {
     let dir = package();
-    let (code, _) = run(
-        dir.path(),
-        &["check", "--fail-on-issues", "--quiet", "--format", "json"],
-    );
+    let (code, _) = run(dir.path(), &["--quiet", "--format", "json"]);
     assert_eq!(code, 1, "the fixture has findings");
     let (code, text) = run(dir.path(), &["init", "--write", "--quiet"]);
     assert_eq!(code, 0, "{text}");
@@ -70,16 +67,10 @@ fn write_then_check_passes_and_a_new_finding_fails() {
         manifest.contains("baseline = \"fallow-baseline.json\""),
         "{manifest}"
     );
-    let (code, report) = run(
-        dir.path(),
-        &["check", "--fail-on-issues", "--quiet", "--format", "json"],
-    );
+    let (code, report) = run(dir.path(), &["--quiet", "--format", "json"]);
     assert_eq!(code, 0, "{report}");
     write(dir.path(), "lib/src/second.rs", "");
-    let (code, _) = run(
-        dir.path(),
-        &["check", "--fail-on-issues", "--quiet", "--format", "json"],
-    );
+    let (code, _) = run(dir.path(), &["--quiet", "--format", "json"]);
     assert_eq!(code, 1, "a new unused file fails the run");
 }
 
@@ -90,13 +81,13 @@ fn print_changes_no_file_and_ci_gives_a_workflow() {
     let (code, text) = run(dir.path(), &["init", "--quiet"]);
     assert_eq!(code, 0, "{text}");
     assert!(
-        text.contains("[workspace.metadata.fallow.complexity]"),
+        text.contains("[workspace.metadata.fallow.health]"),
         "{text}"
     );
     assert!(!text.contains("holds"), "{text}");
     assert!(text.contains("cargo fallow init --write"), "{text}");
     assert!(
-        text.contains("cargo fallow check --changed-since origin/main --fail-on-issues"),
+        text.contains("cargo fallow --changed-since origin/main"),
         "{text}"
     );
     assert_eq!(
@@ -109,7 +100,7 @@ fn print_changes_no_file_and_ci_gives_a_workflow() {
     let json: serde_json::Value = serde_json::from_str(&json).expect("JSON");
     assert_eq!(json["written"], false);
     assert!(json["baseline_findings"].is_null(), "{json}");
-    let (code, workflow) = run(dir.path(), &["init", "--ci", "github"]);
+    let (code, workflow) = run(dir.path(), &["init", "--ci-template", "github"]);
     assert_eq!(code, 0);
     assert!(
         workflow.contains("uses: fallow-rs/cargo-fallow@v0\n"),
@@ -119,6 +110,9 @@ fn print_changes_no_file_and_ci_gives_a_workflow() {
         workflow.contains("auto-changed-since: 'true'\n"),
         "{workflow}"
     );
+    let (code, workflow2) = run(dir.path(), &["setup", "ci-template", "github"]);
+    assert_eq!(code, 0);
+    assert_eq!(workflow2, workflow);
 }
 
 /// A function with a cyclomatic complexity over the default limit of 20.
@@ -142,14 +136,7 @@ fn the_baseline_has_no_entry_that_the_new_limits_make_stale() {
     assert_eq!(code, 0, "{text}");
     let (code, report) = run(
         dir.path(),
-        &[
-            "check",
-            "--fail-on-issues",
-            "--fail-on-stale-baseline",
-            "--quiet",
-            "--format",
-            "json",
-        ],
+        &["--fail-on-stale-baseline", "--quiet", "--format", "json"],
     );
     assert_eq!(code, 0, "{report}");
 }
@@ -167,7 +154,17 @@ fn a_configured_baseline_outside_the_root_or_missing_exits_2() {
             "Cargo.toml",
             &format!("{manifest}\n[workspace.metadata.fallow]\nbaseline = \"{path}\"\n"),
         );
-        let (code, error) = run(dir.path(), &["files", "--quiet", "--format", "json"]);
+        let (code, error) = run(
+            dir.path(),
+            &[
+                "dead-code",
+                "--only-rules",
+                "files",
+                "--quiet",
+                "--format",
+                "json",
+            ],
+        );
         assert_eq!(code, 2, "{error}");
         assert!(error.contains(text), "{error}");
     }
@@ -223,10 +220,20 @@ fn size_skips_a_file_with_an_at_generated_comment() {
         "lib/src/big.rs",
         &long_file("// Hand-written.", 2100),
     );
-    let (code, report) = run(dir.path(), &["size", "--quiet", "--format", "json"]);
+    let (code, report) = run(
+        dir.path(),
+        &[
+            "health",
+            "--only-rules",
+            "size",
+            "--quiet",
+            "--format",
+            "json",
+        ],
+    );
     assert_eq!(code, 0, "{report}");
     let report: serde_json::Value = serde_json::from_str(&report).expect("JSON");
-    let paths: Vec<&str> = report["summary"]["large_files"]
+    let paths: Vec<&str> = report["sections"]["size"]["summary"]["large_files"]
         .as_array()
         .expect("large_files")
         .iter()
@@ -279,7 +286,7 @@ fn the_tables_are_the_tables_that_write_writes() {
     write(
         dir.path(),
         "Cargo.toml",
-        &format!("{manifest}\n[workspace.metadata.fallow.dupes]\nproduction = true\n"),
+        &format!("{manifest}\n[workspace.metadata.fallow.duplication]\nproduction = true\n"),
     );
     let printed = json(dir.path(), &["init", "--quiet", "--format", "json"]);
     let printed = printed["tables"].as_str().expect("tables").to_owned();
@@ -320,7 +327,9 @@ fn the_saved_count_is_the_number_of_baseline_entries() {
     write(
         dir.path(),
         "Cargo.toml",
-        &format!("{manifest}\n[workspace.metadata.fallow.dupes]\nmin-tokens = 30\nmin-lines = 3\n"),
+        &format!(
+            "{manifest}\n[workspace.metadata.fallow.duplication]\nmin-tokens = 30\nmin-lines = 3\n"
+        ),
     );
     let report = json(
         dir.path(),
@@ -330,7 +339,7 @@ fn the_saved_count_is_the_number_of_baseline_entries() {
     let baseline: serde_json::Value = serde_json::from_str(&baseline).expect("JSON");
     let entries = baseline["findings"].as_array().expect("findings");
     assert!(
-        entries.iter().any(|entry| entry["check"] == "dupes"),
+        entries.iter().any(|entry| entry["check"] == "duplication"),
         "{baseline}"
     );
     assert_eq!(report["baseline_findings"], entries.len(), "{report}");
@@ -368,7 +377,17 @@ fn the_reported_baseline_is_the_configured_baseline() {
     );
     assert!(dir.path().join("custom.json").is_file());
     // A run names the file as the key does, not with an absolute path.
-    let report = json(dir.path(), &["files", "--quiet", "--format", "json"]);
+    let report = json(
+        dir.path(),
+        &[
+            "dead-code",
+            "--only-rules",
+            "files",
+            "--quiet",
+            "--format",
+            "json",
+        ],
+    );
     assert_eq!(
         report["baseline"]["path"].as_str(),
         Some("custom.json"),
@@ -410,7 +429,17 @@ fn a_configured_baseline_must_resolve_inside_the_workspace() {
     let dir = package();
     let root = dir.path();
     let outside = tempfile::tempdir().expect("create a second folder");
-    let (code, text) = run(root, &["files", "--save-baseline", "base.json", "--quiet"]);
+    let (code, text) = run(
+        root,
+        &[
+            "dead-code",
+            "--only-rules",
+            "files",
+            "--save-baseline",
+            "base.json",
+            "--quiet",
+        ],
+    );
     assert_eq!(code, 0, "{text}");
     fs::copy(root.join("base.json"), outside.path().join("base.json")).expect("copy baseline");
     symlink("base.json", root.join("inside.json")).expect("link inside");
@@ -418,7 +447,14 @@ fn a_configured_baseline_must_resolve_inside_the_workspace() {
     symlink(outside.path(), root.join("dir")).expect("link the folder");
     symlink("missing.json", root.join("dangling.json")).expect("link a missing file");
     let manifest = fs::read_to_string(root.join("Cargo.toml")).expect("read the manifest");
-    let args = ["files", "--quiet", "--format", "json", "--fail-on-issues"];
+    let args = [
+        "dead-code",
+        "--only-rules",
+        "files",
+        "--quiet",
+        "--format",
+        "json",
+    ];
     assert_eq!(run(root, &args).0, 1, "the package has an unused file");
     for path in [
         "inside.json",

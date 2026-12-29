@@ -220,7 +220,7 @@ fn default_check_without_preview_skips_test_integrity() {
     let dir = tempfile::tempdir().expect("create tempdir");
     build_fixture(dir.path(), "");
 
-    let (code, doc) = run_json(dir.path(), &["check", "--skip", "deps"]);
+    let (code, doc) = run_json(dir.path(), &["--report-only"]);
     assert_eq!(code, 0, "{doc:#}");
     let checks = doc["checks"].as_array().expect("checks array");
     assert!(
@@ -242,15 +242,9 @@ fn preview_reports_all_four_rules_as_non_gating_warnings_with_clean_negative_con
 
     let (code, doc) = run_json(
         dir.path(),
-        &[
-            "check",
-            "--only",
-            "test-integrity",
-            "--preview",
-            "--fail-on-issues",
-        ],
+        &["--only-analyses", "test-integrity", "--preview"],
     );
-    // Preview rules default to warn, so --fail-on-issues still exits 0.
+    // Preview rules default to warn, so default gating still exits 0.
     assert_eq!(code, 0, "{doc:#}");
     assert_eq!(
         doc["gate_outcomes"]["test-integrity-findings"]["status"],
@@ -327,7 +321,7 @@ fn inactive_preview_rule_does_not_mark_suppressions_or_baselines_stale() {
 
     // `suppressed_no_assertions` has `// fallow-ignore-next-line test-no-assertions`,
     // which is NOT active when only `test-empty-body` is configured.
-    let (_, doc) = run_json(dir.path(), &["check", "--skip", "deps"]);
+    let (_, doc) = run_json(dir.path(), &["--report-only"]);
     let stale = doc["sections"]["test-integrity"].get("stale_suppressions");
     assert!(
         stale.is_none() || stale.and_then(Value::as_array).is_some_and(Vec::is_empty),
@@ -341,8 +335,7 @@ fn inactive_preview_rule_does_not_mark_suppressions_or_baselines_stale() {
     let (save_code, _) = run_json(
         dir.path(),
         &[
-            "check",
-            "--only",
+            "--only-analyses",
             "test-integrity",
             "--save-baseline",
             baseline_str,
@@ -357,8 +350,7 @@ fn inactive_preview_rule_does_not_mark_suppressions_or_baselines_stale() {
     let (check_code, check_doc) = run_json(
         dir.path(),
         &[
-            "check",
-            "--only",
+            "--only-analyses",
             "test-integrity",
             "--preview",
             "--baseline",
@@ -381,7 +373,7 @@ fn explicit_rule_config_enables_only_configured_rule_and_gates_errors() {
     );
 
     // Without --preview, explicit rule config still activates test-integrity for that rule only.
-    let (code, doc) = run_json(dir.path(), &["check", "--skip", "deps", "--fail-on-issues"]);
+    let (code, doc) = run_json(dir.path(), &["--skip-analyses", "dead-code"]);
     assert_eq!(code, 1, "{doc:#}");
     assert_eq!(
         doc["gate_outcomes"]["test-integrity-findings"]["status"],
@@ -404,7 +396,7 @@ fn rule_off_in_config_overrides_preview_flag() {
 
     let (code, doc) = run_json(
         dir.path(),
-        &["check", "--only", "test-integrity", "--preview"],
+        &["--only-analyses", "test-integrity", "--preview"],
     );
     assert_eq!(code, 0, "{doc:#}");
     let findings = doc["sections"]["test-integrity"]["findings"]
@@ -453,7 +445,7 @@ fn write_manifest(root: &Path) {
 
 /// The `(rule, test)` pairs of the findings, and the section of the report.
 fn run_preview(root: &Path) -> (Vec<(String, String)>, Value) {
-    let (code, doc) = run_json(root, &["check", "--only", "test-integrity", "--preview"]);
+    let (code, doc) = run_json(root, &["--only-analyses", "test-integrity", "--preview"]);
     assert_eq!(code, 0, "{doc:#}");
     let section = doc["sections"]["test-integrity"].clone();
     let text = |value: &Value| value.as_str().expect("a string").to_owned();

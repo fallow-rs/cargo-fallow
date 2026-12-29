@@ -74,12 +74,11 @@ fn workspace(clones: bool) -> tempfile::TempDir {
 #[test]
 fn the_output_ends_with_the_gates_that_fail_and_a_next_step() {
     let dir = workspace(false);
-    let (code, text) = run(dir.path(), &["check", "--quiet"]);
+    let (code, text) = run(dir.path(), &["--quiet", "--report-only"]);
     assert_eq!(code, 0, "{text}");
     let tail: Vec<&str> = text.trim_end().lines().rev().take(3).collect();
     assert!(
-        tail.iter()
-            .any(|line| line.contains("not enforced") && line.contains("--fail-on-issues")),
+        tail.iter().any(|line| line.contains("not enforced")),
         "{text}"
     );
     assert!(
@@ -91,12 +90,12 @@ fn the_output_ends_with_the_gates_that_fail_and_a_next_step() {
     assert!(!gates.contains("lib/src/lib.rs"), "{gates}");
     assert!(
         text.contains(
-            "Add `--base <ref>` or `--staged` to `cargo fallow size` or `cargo fallow check`"
+            "Add `--changed-since <ref>` or `--staged` to `cargo fallow health` or `cargo fallow`"
         ),
         "{text}"
     );
 
-    let (code, text) = run(dir.path(), &["check", "--quiet", "--fail-on-issues"]);
+    let (code, text) = run(dir.path(), &["--quiet"]);
     assert_eq!(code, 1, "{text}");
     let failed = text
         .lines()
@@ -111,10 +110,9 @@ fn a_clean_run_has_no_next_step() {
     let dir = workspace(false);
     write(dir.path(), "lib/src/lib.rs", "pub fn used() {}\n");
     fs::remove_file(dir.path().join("lib/src/orphan.rs")).expect("remove a file");
-    let (code, text) = run(dir.path(), &["check", "--quiet"]);
+    let (code, text) = run(dir.path(), &["--quiet"]);
     assert_eq!(code, 0, "{text}");
     assert!(text.contains("No issues found"), "{text}");
-    assert!(!text.contains("--fail-on-issues"), "{text}");
     assert!(!text.contains("fix --dry-run"), "{text}");
     assert!(!text.contains("Next:"), "{text}");
     assert!(!text.contains("Failed:"), "{text}");
@@ -123,7 +121,7 @@ fn a_clean_run_has_no_next_step() {
 #[test]
 fn dupes_does_not_say_no_clones_when_a_baseline_hides_them() {
     let dir = workspace(true);
-    let (code, text) = run(dir.path(), &["dupes", "--quiet"]);
+    let (code, text) = run(dir.path(), &["duplication", "--quiet", "--report-only"]);
     assert_eq!(code, 0, "{text}");
     assert!(
         !text.contains("No clones found"),
@@ -131,10 +129,13 @@ fn dupes_does_not_say_no_clones_when_a_baseline_hides_them() {
     );
     let (code, text) = run(
         dir.path(),
-        &["dupes", "--quiet", "--save-baseline", "base.json"],
+        &["duplication", "--quiet", "--save-baseline", "base.json"],
     );
     assert_eq!(code, 0, "{text}");
-    let (code, text) = run(dir.path(), &["dupes", "--quiet", "--baseline", "base.json"]);
+    let (code, text) = run(
+        dir.path(),
+        &["duplication", "--quiet", "--baseline", "base.json"],
+    );
     assert_eq!(code, 0, "{text}");
     assert!(!text.contains("No clones found"), "{text}");
     assert!(
@@ -146,18 +147,8 @@ fn dupes_does_not_say_no_clones_when_a_baseline_hides_them() {
 #[test]
 fn a_save_run_does_not_ask_for_the_flag_that_it_has() {
     let dir = workspace(false);
-    let (code, text) = run(
-        dir.path(),
-        &[
-            "check",
-            "--quiet",
-            "--fail-on-issues",
-            "--save-baseline",
-            "base.json",
-        ],
-    );
+    let (code, text) = run(dir.path(), &["--quiet", "--save-baseline", "base.json"]);
     assert_eq!(code, 0, "{text}");
-    assert!(!text.contains("Add `--fail-on-issues`"), "{text}");
     assert!(
         text.contains("A run with `--save-baseline` enforces no gate."),
         "{text}"
@@ -177,8 +168,8 @@ fn a_value_of_the_workspace_does_not_start_a_workflow_command() {
              [target.'cfg(unix)'.dependencies]\n\n[workspace]\n\n\
              [[workspace.metadata.fallow.boundaries.sources]]\nrule = \"no\\n::error::todo\"\n\
              paths = [\"{paths}\"]\ndeny = [\"todo!(\"]\n\n\
-             [workspace.metadata.fallow.size]\nmax-file-lines = 5\nmax-function-lines = 3\n\n\
-             [workspace.metadata.fallow.complexity]\nmax-cyclomatic = 1\nmax-cognitive = 1\n"
+             [workspace.metadata.fallow.health]\nmax-file-lines = 5\nmax-function-lines = 3\n\
+             max-cyclomatic = 1\nmax-cognitive = 1\n"
         )
     };
     write(dir.path(), "Cargo.toml", &manifest("src"));
@@ -199,29 +190,25 @@ fn a_value_of_the_workspace_does_not_start_a_workflow_command() {
     write(dir.path(), &format!("src/un{name}"), "");
     let clean = |text: &str| !text.lines().any(|line| line.trim_start().starts_with("::"));
     let mut named = 0;
-    for command in [
-        "check",
-        "deps",
-        "files",
-        "visibility",
-        "boundaries",
-        "size",
-        "complexity",
-        "dupes",
+    for args in [
+        &["--quiet", "--report-only"][..],
+        &["dead-code", "--quiet", "--report-only"],
+        &["architecture", "--quiet", "--report-only"],
+        &["health", "--quiet", "--report-only"],
+        &["duplication", "--quiet", "--report-only"],
     ] {
-        let (code, text) = run(dir.path(), &[command, "--quiet"]);
-        assert_eq!(code, 0, "{command}: {text}");
-        assert!(clean(&text), "{command}: {text}");
+        let (code, text) = run(dir.path(), args);
+        assert_eq!(code, 0, "{args:?}: {text}");
+        assert!(clean(&text), "{args:?}: {text}");
         named += usize::from(text.contains("l ::error title=x::ib.rs"));
     }
-    // `deps` is the one command that does not name the file.
-    assert_eq!(named, 7);
+    assert_eq!(named, 5);
 
     write(dir.path(), "Cargo.toml", &manifest("src/**"));
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["boundaries", "--quiet"])
+        .args(["architecture", "--quiet"])
         .output()
         .expect("run the binary");
     assert_eq!(output.status.code(), Some(2));

@@ -241,7 +241,7 @@ pub fn fast_report(
         precise: None,
         enforced: options.fail_on_issues,
     });
-    report.regate(scope.rules());
+    report.regate(scope);
     report
 }
 

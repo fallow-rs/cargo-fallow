@@ -44,7 +44,6 @@ use crate::gates::count_gate;
 use crate::report::RustGateName as Gate;
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
-use crate::structure::CommonArgs;
 use crate::structure::report::{Action, Report, plural, shared_actions};
 use crate::workspace;
 
@@ -58,30 +57,41 @@ pub const ADDITION_RULE: &str = "api-addition";
 /// The flags of `api`.
 #[derive(Debug, Clone, Args)]
 pub struct ApiArgs {
-    #[command(flatten)]
-    pub(crate) common: CommonArgs,
-    /// The git ref to compare with. The command compares HEAD with the merge
-    /// base of HEAD and the ref, and reads the full tree of the merge base. A
-    /// shallow clone needs the history of the merge base: in GitHub Actions,
-    /// set `fetch-depth: 0` in actions/checkout.
-    #[arg(long, value_name = "REF")]
-    base: String,
-    /// Exit 1 when a published library removed an item, a crate or a feature
-    /// with no breaking version bump.
-    #[arg(long)]
-    fail_on_issues: bool,
     /// A library whose API the command reads. The flag replaces
     /// `public-crates` of the visibility table. A crate or package name, with
     /// `*` as a glob. The flag can repeat.
     #[arg(long, value_name = "CRATE", conflicts_with = "all_published")]
-    public_crate: Vec<String>,
+    pub public_crate: Vec<String>,
     /// Read each library that a registry can publish, and ignore
     /// `public-crates` and `exclude-crates`.
     #[arg(long)]
-    all_published: bool,
+    pub all_published: bool,
 }
 
-impl ApiArgs {
+/// Resolved options for running `api`.
+#[derive(Debug, Clone)]
+pub struct ApiOptions {
+    /// Path to the Cargo.toml of the workspace.
+    pub manifest_path: Option<std::path::PathBuf>,
+    /// The output format.
+    pub format: crate::format::Format,
+    /// Hide progress lines on stderr.
+    pub quiet: bool,
+    /// The scope arguments (`--base`/`--changed-since` is extracted into `base`).
+    pub scope: crate::scope::ScopeArgs,
+    /// Cargo flags (`--locked`, `--offline`, `--frozen`).
+    pub cargo_flags: Vec<String>,
+    /// The git ref to compare with.
+    pub base: String,
+    /// Gate enforcement policy.
+    pub gate_policy: crate::policy::GatePolicy,
+    /// Libraries whose API the command reads.
+    pub public_crate: Vec<String>,
+    /// Read each library that a registry can publish.
+    pub all_published: bool,
+}
+
+impl ApiOptions {
     /// The libraries of HEAD that the run reads, before the base tree loads:
     /// a bad table or pattern stops the run early.
     fn head_selection(&self, head: &workspace::Workspace) -> Result<surface::Selection, CliError> {
@@ -225,19 +235,20 @@ pub struct Summary {
 }
 
 /// Runs `api` and gives its report, with the scope for the policy pass.
-pub fn run(args: &ApiArgs) -> Result<(Scope, Checked<Report<Summary, Finding>>), CliError> {
-    let progress = Progress::new(args.common.quiet);
+pub fn run(args: &ApiOptions) -> Result<(Scope, Checked<Report<Summary, Finding>>), CliError> {
+    let progress = Progress::new(args.quiet);
     progress.step("Reading cargo metadata");
-    let cargo_flags = args.common.cargo.flags();
-    refuse_baseline(&args.common.scope)?;
-    let head = workspace::load(args.common.manifest_path.as_deref(), &cargo_flags)?;
+    refuse_baseline(&args.scope)?;
+    let head = workspace::load(args.manifest_path.as_deref(), &args.cargo_flags)?;
     let root = head.root.as_std_path();
     let merge_base = crate::structure::git::merge_base(root, &args.base)?;
-    let scope = Scope::load(&head, &args.common.scope, true)?;
+    let scope = Scope::load(&head, &args.scope, false)?
+        .with_fail_on_findings(args.gate_policy.promotes_warnings())
+        .with_report_only(!args.gate_policy.enforces_explicit());
     let mut selection = args.head_selection(&head)?;
     progress.step("Reading the tree of the merge base");
     let tree = tree::checkout(root, &merge_base)?;
-    let base = workspace::load(Some(&tree.root.join("Cargo.toml")), &cargo_flags)?;
+    let base = workspace::load(Some(&tree.root.join("Cargo.toml")), &args.cargo_flags)?;
     // One selection reads both trees, so a change of the lists gives no
     // crate finding. The table of the base adds its names: a library that a
     // change removes together with its name still gives `crate-removed`.
@@ -285,7 +296,7 @@ pub fn run(args: &ApiArgs) -> Result<(Scope, Checked<Report<Summary, Finding>>),
             .map(|(package, reason)| SkippedPackage { package, reason })
             .collect(),
     };
-    let enforced = scope.enforces(args.fail_on_issues);
+    let enforced = scope.enforces(args.gate_policy.enforces_findings());
     let checked = section(summary, findings, enforced, &scope);
     Ok((scope, checked))
 }
@@ -307,12 +318,12 @@ fn unread_libraries(before: &Surface, after: &Surface) -> BTreeMap<String, Strin
 /// `--save-baseline` or `--changed-since`. An API change is a change between
 /// two trees, and `--base` names the other tree.
 fn refuse_baseline(scope: &crate::scope::ScopeArgs) -> Result<(), CliError> {
-    if scope.baseline.is_none() && scope.save_baseline.is_none() && scope.changed_since.is_none() {
+    if scope.baseline.is_none() && scope.save_baseline.is_none() {
         return Ok(());
     }
     Err(CliError::new(
         crate::error::ErrorCode::InvalidArgument,
-        "`api` does not take `--baseline`, `--save-baseline` or `--changed-since`",
+        "`api` does not take `--baseline` or `--save-baseline`",
     )
     .with_help("`--base` names the tree to compare with. To accept a removal, bump the version or keep the item."))
 }
@@ -327,7 +338,13 @@ fn section(
     let counted = report
         .findings
         .iter()
-        .filter(|finding| finding.breaking && scope.rules().counts(&[REMOVAL_RULE], true))
+        .filter(|finding| {
+            if finding.breaking {
+                scope.counts_for_gate(&[REMOVAL_RULE], true)
+            } else {
+                scope.counts_for_gate(&[finding.change.rule()], false)
+            }
+        })
         .count();
     report
         .gate_outcomes

@@ -5,18 +5,18 @@ before you change or delete the item.
 
 A trace has no gate. The command exits 0 when the item exists, and exits 2
 for an unknown item. Only `--format human` and `--format json` are available.
-The baseline, `--changed-since` and `--fail-on-issues` do not change the result.
-`visibility --trace` still reads the baseline and the ref, so it exits 2 when one
-of them is not valid. For `visibility --trace`, the `kinds` list of the
+The baseline, `--changed-since` and gate flags do not change the result.
+`dead-code --trace` still reads the baseline and the ref, so it exits 2 when
+one of them is not valid. For `dead-code --trace`, the `kinds` list of the
 configuration table still limits the finding kinds in the result.
 
 ```bash
-cargo fallow visibility --trace my_crate::module::Type::method
-cargo fallow deps --trace serde --format json --quiet
-cargo fallow dupes --trace dup:1a2b3c4d
+cargo fallow dead-code --trace my_crate::module::Type::method
+cargo fallow dead-code --trace-dependency serde --format json --quiet
+cargo fallow duplication --trace dup:1a2b3c4d
 ```
 
-For `visibility --trace <CRATE::PATH>`, give the crate name and the item path
+For `dead-code --trace <CRATE::PATH>`, give the crate name and the item path
 from the `crate` and `item` fields of a finding. The JSON document has the
 `kind` `visibility-trace`. Each entry in `items` has the fast-mode result
 (`findings`, `undecided` and `reason`), `holds` and `uses`. One path can name
@@ -55,8 +55,8 @@ reasons other than a use that the check does not report the item:
 a library that a registry can publish, or with `public-crates` a library
 that the list names.
 
-For `deps --trace <DEPENDENCY>`, give the key in `Cargo.toml` or the package
-name. The JSON document has the `kind` `deps-trace`. `declarations` lists each
+For `dead-code --trace-dependency <DEPENDENCY>`, give the key in `Cargo.toml`
+or the package name. The JSON document has the `kind` `deps-trace`. `declarations` lists each
 `Cargo.toml` entry of the dependency. `uses` lists each place in the code of a
 declaring package that uses the dependency. An entry has `context` (the names
 of `used_by`) and `via`, which is one of these values:
@@ -70,7 +70,7 @@ dependency. `findings` lists the `deps` findings of the dependency, except
 `feature-unification-drift`. `skipped` lists the declaring packages that the
 check skipped.
 
-For `dupes --trace <FINGERPRINT>`, give the `fingerprint` of a clone group.
+For `duplication --trace <FINGERPRINT>`, give the `fingerprint` of a clone group.
 Use the same `--mode`, `--min-tokens` and `--min-lines` as the run that
-reported the fingerprint. The JSON document has the `kind` `dupes-trace` and the group in
-`clone_groups`.
+reported the fingerprint. The JSON document has the `kind` `duplication-trace`
+and the group in `clone_groups`.

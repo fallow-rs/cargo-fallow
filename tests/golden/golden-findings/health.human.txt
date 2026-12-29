@@ -1,0 +1,25 @@
+cargo fallow health: 3 members, 3 targets
+Checks: size, complexity
+Health (rust): no score. The run did not include deps, visibility, boundaries, duplication.
+2 issues
+
+== size ==
+cargo fallow size: 5 files, limits 40 lines for a file and 10 for a function
+Growth rule: 6 changed files against HEAD
+  crates/core/src/lib.rs: new file with 48 lines. The limit for a new file is 40 lines.
+Files over the limit: 1
+  crates/core/src/lib.rs (48 lines)
+Functions over the limit: 2
+  crates/core/src/lib.rs:4 branchy (16 lines)
+  crates/core/src/lib.rs:22 quiet (16 lines)
+
+== complexity ==
+cargo fallow complexity: 5 files, 9 functions, limits cyclomatic 5 and cognitive 5
+  crates/core/src/lib.rs:4 branchy cyclomatic 7 cognitive 10 (moderate, 16 lines)
+
+Gates:
+  file-growth: fail
+  health-findings: fail
+
+Failed: file-growth (1), health-findings (1)
+Next: `cargo fallow explain <rule>` explains a rule.

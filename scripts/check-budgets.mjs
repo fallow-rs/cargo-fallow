@@ -28,7 +28,7 @@ const TREE_ARGS = Object.freeze([
   "none",
 ]);
 
-const CHECK_ARGS = Object.freeze(["fallow", "check", "--quiet", "--locked", "--format", "json"]);
+const CHECK_ARGS = Object.freeze(["fallow", "--quiet", "--locked", "--format", "json"]);
 
 const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 const DEFAULT_BUDGETS = fileURLToPath(new URL("./budgets.json", import.meta.url));

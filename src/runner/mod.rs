@@ -49,6 +49,43 @@ use crate::{deps, visibility};
 use session::Session;
 use spec::{CloneSearch, Limits, RunSpec, Staleness};
 
+/// High-level analysis categories for `--only-analyses` and `--skip-analyses`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
+pub enum AnalysisKind {
+    /// Unused dependencies, unused files and visibility leaks.
+    DeadCode,
+    /// Exact, structural and loose code duplication.
+    Duplication,
+    /// Complexity, file and function size, and the health score.
+    Health,
+    /// Crate, module, source, item, re-export and cfg boundary rules.
+    Architecture,
+    /// Opt-in preview test-integrity rules.
+    TestIntegrity,
+}
+
+impl AnalysisKind {
+    /// Default analyses run by bare `cargo fallow` (plus opt-in `test-integrity`).
+    pub const ALL: [Self; 5] = [
+        Self::DeadCode,
+        Self::Duplication,
+        Self::Health,
+        Self::Architecture,
+        Self::TestIntegrity,
+    ];
+
+    /// The internal checks executed for this analysis category.
+    pub const fn checks(self) -> &'static [CheckName] {
+        match self {
+            Self::DeadCode => &[CheckName::Deps, CheckName::Files, CheckName::Visibility],
+            Self::Duplication => &[CheckName::Duplication],
+            Self::Health => &[CheckName::Size, CheckName::Complexity],
+            Self::Architecture => &[CheckName::Boundaries],
+            Self::TestIntegrity => &[CheckName::TestIntegrity],
+        }
+    }
+}
+
 /// One check of the run.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, ValueEnum, Serialize, schemars::JsonSchema,
@@ -57,20 +94,20 @@ use spec::{CloneSearch, Limits, RunSpec, Staleness};
 pub enum CheckName {
     /// The parse of each target root file: the `parse-error` gate.
     Parse,
-    /// Unused dependencies, the same as `cargo fallow deps`.
+    /// Unused dependencies.
     Deps,
-    /// Unused source files, the same as `cargo fallow files`.
+    /// Unused source files.
     Files,
-    /// Visibility in the fast mode, the same as `cargo fallow visibility`.
+    /// Visibility in the fast mode.
     Visibility,
-    /// Boundary rules, the same as `cargo fallow boundaries`.
+    /// Boundary rules (`architecture`).
     Boundaries,
-    /// File and function size, the same as `cargo fallow size`.
+    /// File and function size (`health`).
     Size,
-    /// Complexity, the same as `cargo fallow complexity`.
+    /// Complexity (`health`).
     Complexity,
-    /// Duplicated code, the same as `cargo fallow dupes`.
-    Dupes,
+    /// Duplicated code (`duplication`).
+    Duplication,
     /// Preview test-integrity checks on the workspace syntax trees and module graph.
     TestIntegrity,
 }
@@ -85,7 +122,7 @@ impl CheckName {
         Self::Boundaries,
         Self::Size,
         Self::Complexity,
-        Self::Dupes,
+        Self::Duplication,
         Self::TestIntegrity,
     ];
 
@@ -99,7 +136,7 @@ impl CheckName {
             Self::Boundaries => "boundaries",
             Self::Size => "size",
             Self::Complexity => "complexity",
-            Self::Dupes => "dupes",
+            Self::Duplication => "duplication",
             Self::TestIntegrity => "test-integrity",
         }
     }
@@ -114,7 +151,7 @@ impl CheckName {
             Self::Boundaries => &[RustGateName::BoundaryViolations],
             Self::Size => &[RustGateName::FileGrowth],
             Self::Complexity => &[RustGateName::HealthFindings],
-            Self::Dupes => &[
+            Self::Duplication => &[
                 RustGateName::DuplicationFindings,
                 RustGateName::DuplicationThreshold,
             ],
@@ -141,19 +178,33 @@ impl SourceSettings {
     /// The tables of the checks of the run.
     fn read(workspace: &Workspace, spec: &RunSpec) -> Result<Self, CliError> {
         let runs = |check: CheckName| spec.checks.contains(&check);
-        let complexity = runs(CheckName::Complexity)
-            .then(|| complexity_settings(workspace, spec.limits))
+        let needs_health = runs(CheckName::Size) || runs(CheckName::Complexity);
+        let health = needs_health
+            .then(|| config::health_section(workspace))
             .transpose()?;
-        let dupes = runs(CheckName::Dupes)
+        let size = health
+            .as_ref()
+            .filter(|_| runs(CheckName::Size))
+            .map(|table| {
+                let mut size = table.to_size();
+                if let Some(value) = spec.limits.file_lines {
+                    size.max_file_lines = value;
+                }
+                size
+            });
+        let complexity = health
+            .as_ref()
+            .filter(|_| runs(CheckName::Complexity))
+            .map(|table| complexity_settings(table.to_complexity(), spec.limits))
+            .transpose()?;
+        let dupes = runs(CheckName::Duplication)
             .then(|| clone_settings(workspace, &spec.clones))
             .transpose()?;
         Ok(Self {
             scores: false,
             changes: None,
             coverage: None,
-            size: runs(CheckName::Size)
-                .then(|| config::section(workspace, "size"))
-                .transpose()?,
+            size,
             complexity,
             dupes,
         })
@@ -162,27 +213,28 @@ impl SourceSettings {
 
 /// The settings of `complexity`: the limit flags, then the table.
 fn complexity_settings(
-    workspace: &Workspace,
+    mut settings: config::Complexity,
     limits: Limits,
 ) -> Result<config::Complexity, CliError> {
-    let mut settings: config::Complexity = config::section(workspace, "complexity")?;
-    if let Some(value) = limits.max_cyclomatic {
+    if let Some(value) = limits.cyclomatic {
         settings.max_cyclomatic = value;
     }
-    if let Some(value) = limits.max_cognitive {
+    if let Some(value) = limits.cognitive {
         settings.max_cognitive = value;
+    }
+    if let Some(value) = limits.crap {
+        settings.max_crap = value;
     }
     settings.validate()?;
     Ok(settings)
 }
 
-/// The settings of `dupes`: the search flags, then the table.
+/// The settings of `duplication`: the search flags, then the table.
 pub fn clone_settings(
     workspace: &Workspace,
     search: &CloneSearch,
 ) -> Result<config::Duplication, CliError> {
-    let mut settings: config::Duplication = config::section(workspace, "dupes")?;
-    settings.validate()?;
+    let mut settings = config::duplication_section(workspace)?;
     if let Some(mode) = search.mode {
         settings.mode = mode;
     }
@@ -192,12 +244,22 @@ pub fn clone_settings(
     if let Some(value) = search.min_lines {
         settings.min_lines = value;
     }
+    if let Some(value) = search.min_occurrences {
+        settings.min_occurrences = value;
+    }
+    if search.skip_local {
+        settings.skip_local = true;
+    }
+    if let Some(ignore_imports) = search.ignore_imports {
+        settings.ignore_imports = ignore_imports;
+    }
     if let Some(value) = search.threshold {
-        settings.threshold = value;
+        settings.threshold = Some(value);
     }
     if let Some(production) = search.production {
         settings.production = production;
     }
+    settings.validate()?;
     Ok(settings)
 }
 
@@ -210,17 +272,17 @@ fn growth_changes(
 ) -> Result<Option<crate::structure::git::Changes>, CliError> {
     let root = workspace.root.as_std_path();
     let size_runs = spec.checks.contains(&CheckName::Size);
-    if !size_runs && spec.growth.compares() {
+    if !size_runs && spec.growth.staged {
         return Err(CliError::new(
             ErrorCode::InvalidArgument,
-            "`--base` and `--staged` need the size check, and this run leaves it out",
+            "`--staged` needs the health analysis, and this run leaves it out",
         )
-        .with_help("Add `size` to `--only`, or remove it from `--skip`."));
+        .with_help("Include `health` in `--only-analyses` or remove it from `--skip-analyses`."));
     }
     Ok(match (&spec.growth.base, spec.growth.staged) {
         _ if !size_runs => None,
-        (Some(base), _) => Some(crate::structure::git::since_base(root, base)?),
-        (None, true) => Some(crate::structure::git::staged(root)?),
+        (_, true) => Some(crate::structure::git::staged(root)?),
+        (Some(base), false) => Some(crate::structure::git::since_base(root, base)?),
         (None, false) => None,
     })
 }
@@ -230,9 +292,9 @@ fn read_coverage(spec: &RunSpec, workspace: &Workspace) -> Result<Option<crap::L
     if spec.coverage.path.is_some() && !spec.checks.contains(&CheckName::Complexity) {
         return Err(CliError::new(
             ErrorCode::InvalidArgument,
-            "`--coverage` needs the complexity check",
+            "`--coverage` needs the complexity check of `health`",
         )
-        .with_help("Add `complexity` to `--only`, or remove it from `--skip`."));
+        .with_help("Include `complexity` in `--only-rules` or remove it from `--skip-rules`."));
     }
     crap::read(&spec.coverage, workspace)
 }
@@ -592,9 +654,13 @@ fn needs_source_walk(
     boundary_table: Option<&boundaries::Settings>,
 ) -> bool {
     let runs = |check: CheckName| spec.checks.contains(&check);
-    if [CheckName::Size, CheckName::Complexity, CheckName::Dupes]
-        .into_iter()
-        .any(runs)
+    if [
+        CheckName::Size,
+        CheckName::Complexity,
+        CheckName::Duplication,
+    ]
+    .into_iter()
+    .any(runs)
     {
         return true;
     }
@@ -635,7 +701,7 @@ fn source_needs(
             tokens: source
                 .dupes
                 .as_ref()
-                .map(|dupes| (dupes.mode, dupes.ignore_imports)),
+                .map(|dupes| (dupes.mode, dupes.ignore_imports, dupes.ignore_string_values)),
         })
     } else if code {
         Some(Needs::default())
@@ -764,14 +830,30 @@ impl Report {
             .map(|(_, part)| &part.section.facts)
     }
 
-    /// The run of a command with one check.
+    /// The run of a command with one primary check (plus an optional `parse`
+    /// gate from `--fail-on-parse-error`).
     pub fn single(self) -> Result<Single, CliError> {
-        let Some((_, part)) = self.parts.into_iter().next() else {
+        let mut parse_part = None;
+        let mut primary = None;
+        for (name, part) in self.parts {
+            if name == CheckName::Parse {
+                parse_part = Some(part);
+            } else if primary.is_none() {
+                primary = Some(part);
+            }
+        }
+        let Some(mut part) = primary.or_else(|| parse_part.take()) else {
             return Err(CliError::new(
                 ErrorCode::OutputFailed,
                 "the run has no check to report",
             ));
         };
+        if let Some(parse) = parse_part {
+            for (gate, outcome) in parse.section.gates {
+                part.section.gates.insert(gate, outcome);
+            }
+            part.section.findings.extend(parse.section.findings);
+        }
         Ok(Single {
             part,
             policy: self.policy,
@@ -789,8 +871,23 @@ pub fn resolve(spec: &RunSpec, progress: Progress) -> Result<ResolvedRun<'_>, Cl
     } else {
         (load(manifest_path, &spec.cargo_flags, progress)?, None)
     };
+    let rule_selection = match &spec.rule_filter {
+        Some(filter) => {
+            let custom = crate::scope::boundary_rules_of(&workspace);
+            crate::rules::RuleSelection::resolve(
+                filter.surface,
+                &filter.only,
+                &filter.skip,
+                &custom,
+            )?
+        }
+        None => crate::rules::RuleSelection::All,
+    };
     let scope = Scope::load(&workspace, &spec.scope, spec.reads_baseline)?
-        .narrowed(spec.staleness == Staleness::NotJudged);
+        .narrowed(spec.staleness == Staleness::NotJudged)
+        .with_rule_selection(rule_selection)
+        .with_fail_on_findings(spec.gate_policy.promotes_warnings())
+        .with_report_only(!spec.gate_policy.enforces_explicit());
     let mut visibility = spec.visibility.clone();
     if spec.checks.contains(&CheckName::Visibility) {
         visibility.cargo_flags.clone_from(&spec.cargo_flags);
@@ -914,6 +1011,52 @@ pub fn run(spec: &RunSpec) -> Result<Report, CliError> {
     })
 }
 
+/// Runs the non-visibility checks (`parse`, `deps`, `files`) of a
+/// `dead-code --precise` run on the already-resolved [`ResolvedRun`] and
+/// [`Session`] so every check shares one scope, baseline, and suppression pass.
+pub fn run_dead_code_siblings(
+    run: &ResolvedRun<'_>,
+    session: &Session<'_>,
+) -> Result<Vec<(CheckName, Part)>, CliError> {
+    let mut parts = Vec::new();
+    if run.runs(CheckName::Parse) {
+        let _phase = run.progress.phase("Parsing target root files");
+        let checked = parse_section(run, run.enforces(RustGateName::ParseError));
+        parts.push((CheckName::Parse, part(checked)));
+    }
+    if let Some(metadata) = &run.metadata
+        && run.runs(CheckName::Deps)
+    {
+        let drift_members = drift_members(run)?;
+        let drift = if drift_members.is_empty() {
+            deps::drift::Drift::default()
+        } else {
+            deps::run_feature_drift(
+                &run.workspace,
+                &drift_members,
+                run.spec.manifest_path.as_deref(),
+                &run.spec.cargo_flags,
+            )
+        };
+        let module_graph = session.graph();
+        let _phase = run.progress.phase("Checking the dependencies");
+        let enforced = run.enforces(RustGateName::ErrorSeverityFindings);
+        let report = deps::report_with(
+            &run.workspace,
+            metadata,
+            module_graph,
+            enforced,
+            &run.scope,
+            &drift,
+        );
+        parts.push((CheckName::Deps, part(deps::section(report))));
+    }
+    if run.runs(CheckName::Files) {
+        parts.push((CheckName::Files, part(files_section(run)?)));
+    }
+    Ok(parts)
+}
+
 /// The results of the check threads.
 struct Results {
     graph: GraphPart,
@@ -997,7 +1140,7 @@ fn join_parts(
         (CheckName::Boundaries, boundaries.map(part)),
         (CheckName::Size, source.size.map(part)),
         (CheckName::Complexity, source.complexity.map(part)),
-        (CheckName::Dupes, source.dupes.map(part)),
+        (CheckName::Duplication, source.dupes.map(part)),
         (CheckName::TestIntegrity, graph.test_integrity.map(part)),
     ];
     parts.extend(
@@ -1301,7 +1444,7 @@ fn source_checks(run: &ResolvedRun<'_>) -> Result<SourcePart, CliError> {
             tokens: settings
                 .dupes
                 .as_ref()
-                .map(|dupes| (dupes.mode, dupes.ignore_imports)),
+                .map(|dupes| (dupes.mode, dupes.ignore_imports, dupes.ignore_string_values)),
         },
         &|path, edition, take_heavy| read_source_file(run, path, edition, take_heavy),
     );

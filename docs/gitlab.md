@@ -25,9 +25,11 @@ the vendored scripts.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `CARGO_FALLOW_COMMAND` | `check` | `check`, `deps`, `files`, `visibility`, `boundaries`, `size`, `complexity` or `dupes`. The template does not run `mutants`, because it builds and runs the tests of each mutant. |
+| `CARGO_FALLOW_COMMAND` | empty | Empty or `combined` for all static analyses, or `dead-code`, `duplication`, `architecture` or `health`. The template does not run `mutation`, because it builds and runs the tests of each mutant. |
 | `CARGO_FALLOW_ARGS` | empty | More flags for the command, split on white space. |
-| `CARGO_FALLOW_FAIL_ON_ISSUES` | `true` | Fail the job when an enforced gate fails. |
+| `CARGO_FALLOW_REPORT_ONLY` | `false` | Pass `--report-only`: report findings without failing the job. |
+| `CARGO_FALLOW_FINDINGS_GATE` | `true` | Enforce error-severity findings gates by default. Set `false` to pass `--no-findings-gate`. |
+| `CARGO_FALLOW_FAIL_ON_FINDINGS` | `false` | Pass `--fail-on-findings`: promote warning-severity findings to gate failures. |
 | `CARGO_FALLOW_CHANGED_SINCE` | empty | A ref for `--changed-since`. |
 | `CARGO_FALLOW_AUTO_CHANGED_SINCE` | `true` | In a merge request pipeline without `CARGO_FALLOW_CHANGED_SINCE`, give `--changed-since` the merge request base. The code quality report always has the full scope: GitLab compares it with the report of the target branch. |
 | `CARGO_FALLOW_COMMENT` | `false` | Post or update one merge request note. A clean run posts no first note. |

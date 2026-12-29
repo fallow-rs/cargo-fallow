@@ -1410,11 +1410,11 @@ mod tests {
         let result = run_loop(&files, |rendered| {
             let text = &rendered[0].text;
             let has = |n: &u32| text.contains(&format!("a != {n})"));
-            if (0..13).any(|n| has(&n)) {
+            if (13..26).any(|n| has(&n)) {
                 // An error in the library hides the errors in the binary.
                 return fail(vec![CompilerError::default()]);
             }
-            let errors: Vec<_> = (13..25)
+            let errors: Vec<_> = (0..12)
                 .filter(has)
                 .map(|n| error_at(text, &format!("a != {n})")))
                 .collect();

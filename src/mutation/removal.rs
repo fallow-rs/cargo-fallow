@@ -420,38 +420,73 @@ where
             .copied()
             .filter(|id| enabled.contains(id) && !self.compiled.contains(id))
             .collect();
-        self.bisect(&suspects, failed)
+        self.bisect(suspects, failed)
     }
 
-    /// Finds one mutant that breaks the build. The proof is a prefix that compiles and
-    /// that fails with this mutant more. An error span in a prefix is no proof, because
-    /// a mutant outside the prefix can change the place of the error.
-    fn bisect(&mut self, suspects: &[u64], failed: &Build) -> io::Result<Selection> {
-        let (mut low, mut high) = (0, suspects.len());
-        let base = self.compiled.clone();
+    /// Finds one mutant that breaks the build. The proof is a set that compiles and
+    /// that fails with this mutant more.
+    ///
+    /// An error span in a trial is no proof, because a mutant outside the trial can
+    /// change the place of the error. The search sets such a mutant aside and goes on
+    /// without it. A later full round then removes all mutants that still have a span.
+    fn bisect(&mut self, mut suspects: Vec<u64>, failed: &Build) -> io::Result<Selection> {
         let mut last_error = failed.errors.first().cloned().unwrap_or_default();
-        while high - low > 1 {
-            let middle = low + (high - low) / 2;
-            let mut enabled = base.clone();
-            enabled.extend(&suspects[..middle]);
-            let Some((build, _)) = self.compile(&enabled, "bisection")? else {
-                return Ok(Vec::new());
+        let mut aside = BTreeSet::new();
+        let mut use_spans = true;
+        // The compiled set fails with all suspects, except after a change of `aside`.
+        let mut check_all = false;
+        while check_all || suspects.len() > 1 {
+            let count = if check_all {
+                suspects.len()
+            } else {
+                suspects.len() / 2
             };
-            if build.success {
-                low = middle;
-                self.compiled = enabled;
-                continue;
+            let mut trial = self.compiled.clone();
+            trial.extend(&suspects[..count]);
+            let mut passed = count == 0;
+            if !passed {
+                let Some((build, rendered)) = self.compile(&trial, "bisection")? else {
+                    return Ok(Vec::new());
+                };
+                passed = build.success;
+                if !passed {
+                    let spans = if use_spans {
+                        select(self.files, &rendered, &trial, &build.errors)
+                    } else {
+                        Vec::new()
+                    };
+                    let before = suspects.len();
+                    for (id, ..) in spans {
+                        if suspects.contains(&id) {
+                            suspects.retain(|&other| other != id);
+                            aside.insert(id);
+                        }
+                    }
+                    check_all = suspects.len() < before;
+                    if !check_all {
+                        suspects.truncate(count);
+                        if let Some(error) = build.errors.into_iter().next() {
+                            last_error = error;
+                        }
+                    }
+                }
             }
-            if let Some(error) = build.errors.first() {
-                last_error.clone_from(error);
+            if passed {
+                self.compiled = trial;
+                suspects.drain(..count);
+                if check_all {
+                    // Only a mutant with a span can be the cause.
+                    suspects = std::mem::take(&mut aside).into_iter().collect();
+                    use_spans = false;
+                    check_all = false;
+                }
             }
-            high = middle;
         }
         if self.compiled.is_empty() && !self.helper_compiles()? {
             return Ok(Vec::new());
         }
         Ok(suspects
-            .get(low)
+            .first()
             .map(|&id| (id, Via::Bisection, last_error))
             .into_iter()
             .collect())
@@ -538,8 +573,10 @@ where
         enabled: &BTreeSet<u64>,
         mut groups: Vec<Suspects>,
     ) -> io::Result<Option<Selection>> {
+        // The mutants that an error span of a trial selects. See [`Self::bisect`].
+        let mut aside = BTreeSet::new();
         loop {
-            let mut trial = enabled.clone();
+            let mut trial: BTreeSet<u64> = enabled.difference(&aside).copied().collect();
             for group in &groups {
                 for id in &group.ids[group.middle()..] {
                     trial.remove(id);
@@ -558,10 +595,10 @@ where
                 if build.success {
                     self.compiled = trial;
                 } else {
-                    // A trial leaves out mutants in many places, so a new error in a
-                    // switch is no proof against its mutant.
-                    if !select(self.files, &rendered, &trial, &build.errors).is_empty() {
-                        return Ok(None);
+                    let spans = select(self.files, &rendered, &trial, &build.errors);
+                    if !spans.is_empty() {
+                        aside.extend(spans.into_iter().map(|(id, ..)| id));
+                        continue;
                     }
                     for error in &build.errors {
                         let function = self.function_of(&rendered, error);
@@ -585,14 +622,15 @@ where
             }
             groups.iter_mut().for_each(Suspects::halve);
         }
-        let selected = self.confirm(groups)?;
+        // With one function and no mutant aside, the last build that failed has only the
+        // candidate more.
+        let proven = groups.len() == 1 && aside.is_empty();
+        let selected = self.confirm(groups, proven)?;
         Ok((!selected.is_empty()).then_some(selected))
     }
 
     /// Adds each candidate to the compiled set and keeps the ones that break the build.
-    fn confirm(&mut self, groups: Vec<Suspects>) -> io::Result<Selection> {
-        // With one function, the last build that failed has only this mutant more.
-        let proven = groups.len() == 1;
+    fn confirm(&mut self, groups: Vec<Suspects>, proven: bool) -> io::Result<Selection> {
         let mut selected = Vec::new();
         for group in groups {
             let id = group.ids[group.low];
@@ -1099,15 +1137,43 @@ mod tests {
                 pass()
             } else if text.contains("a != 7)") {
                 fail(vec![borrow_error(text, 0)])
-            } else {
+            } else if text.contains("a != 16)") {
                 // Without `a != 7`, the same cause gives an error in another switch.
                 fail(vec![error_at(text, "a != 16)")])
+            } else {
+                fail(vec![CompilerError::default()])
             }
         });
-        // Each prefix with `a != 40` also has `a != 7`, so the search over all mutants
-        // finds the cause.
         let removed: Vec<u64> = result.removed.iter().map(|removal| removal.id).collect();
         assert_eq!(removed, [mutant_of(&files, 40)]);
+    }
+
+    #[test]
+    fn spans_that_a_trial_uncovers_cost_one_full_round() {
+        let files = comparisons(64);
+        let broken: Vec<String> = (20..60).map(|n| format!("a != {n})")).collect();
+        let result = run_loop(&files, |rendered| {
+            let text = &rendered[0].text;
+            if text.contains("a != 0)") {
+                // An error in the library hides the errors in the binaries.
+                return fail(vec![CompilerError::default()]);
+            }
+            let errors: Vec<_> = broken
+                .iter()
+                .filter(|arm| text.contains(*arm))
+                .map(|arm| error_at(text, arm))
+                .collect();
+            if errors.is_empty() {
+                pass()
+            } else {
+                fail(errors)
+            }
+        });
+        assert_eq!(result.kept.len(), 23);
+        assert!(
+            result.rounds.is_some_and(|rounds| rounds <= 12),
+            "{result:?}"
+        );
     }
 
     #[test]

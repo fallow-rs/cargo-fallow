@@ -44,6 +44,7 @@ use crate::report::RustGateName as Gate;
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
 use crate::workspace::parse_edition;
+pub mod guard;
 pub mod sources;
 
 use crate::gates::count_gate;
@@ -757,6 +758,20 @@ fn declares_dependency(line: &str, key: &str) -> bool {
     name == key && line.len() > name.len()
 }
 
+fn check_patterns(rule: &SourceRule) -> Result<(), CliError> {
+    if let Some(pattern) = rule
+        .deny
+        .iter()
+        .find(|pattern| sources::is_empty_pattern(rule.matching, pattern))
+    {
+        return Err(invalid(&format!(
+            "rule `{}` has the empty pattern `{pattern}`",
+            rule.rule
+        )));
+    }
+    Ok(())
+}
+
 /// Validates one source rule and collects its target files and allow entries.
 /// `tests` holds the test files of the workspace after the first rule with
 /// `scope = "production"`.
@@ -771,16 +786,7 @@ fn prepare_source_rule<'r>(
         .iter()
         .map(|pattern| (pattern.clone(), lex(pattern)))
         .collect();
-    if let Some(pattern) = rule
-        .deny
-        .iter()
-        .find(|pattern| sources::is_empty_pattern(rule.matching, pattern))
-    {
-        return Err(invalid(&format!(
-            "rule `{}` has the empty pattern `{pattern}`",
-            rule.rule
-        )));
-    }
+    check_patterns(rule)?;
     let root = workspace.root.as_std_path();
     let pruned_targets = pruned_target_dirs(workspace);
     let mut files = BTreeSet::new();
@@ -1087,11 +1093,10 @@ struct ModuleFacts {
     open: bool,
 }
 
-fn module_rule(
-    workspace: &Workspace,
+fn module_inputs<'w>(
+    workspace: &'w Workspace,
     rule: &ModuleRule,
-    walks_by_package: &mut BTreeMap<String, Vec<Walk<FileScan>>>,
-) -> Result<Vec<Finding>, CliError> {
+) -> Result<Option<(&'w Member, RulePaths)>, CliError> {
     let Some(member) = workspace
         .members
         .iter()
@@ -1101,12 +1106,23 @@ fn module_rule(
             "rule `{}` names `{}`, which is not a workspace package",
             rule.rule, rule.package
         ))?;
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let paths = RulePaths {
         from: module_paths(&rule.rule, &rule.from)?,
         deny: module_paths(&rule.rule, &rule.deny)?,
         allow: module_paths(&rule.rule, &rule.allow)?,
+    };
+    Ok(Some((member, paths)))
+}
+
+fn module_rule(
+    workspace: &Workspace,
+    rule: &ModuleRule,
+    walks_by_package: &mut BTreeMap<String, Vec<Walk<FileScan>>>,
+) -> Result<Vec<Finding>, CliError> {
+    let Some((member, paths)) = module_inputs(workspace, rule)? else {
+        return Ok(Vec::new());
     };
     let root = workspace.root.as_std_path();
     let walks = walks_by_package

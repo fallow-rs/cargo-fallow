@@ -1,6 +1,8 @@
 //! `visibility --trace <crate>::<path>`: each use and each credit that keeps
 //! one item, and the verdict of the fast mode.
 
+pub mod inspect;
+
 use std::fmt::Write as _;
 
 use serde::Serialize;
@@ -121,7 +123,7 @@ pub fn trace(
     kinds: &[super::FindingKind],
     target: &str,
 ) -> Result<VisibilityTrace, CliError> {
-    let items = matching_items(graph, target)?;
+    let items = matching_items(graph, &options.root, target)?;
     let (mut analysis, credits, surface) = analyze_with_context(graph, options);
     skip_generated(graph, &mut analysis);
     analysis.retain_kinds(kinds);
@@ -174,7 +176,11 @@ pub fn trace(
 }
 
 /// The items that `target` names, or an input error when it names none.
-fn matching_items(graph: &Graph, target: &str) -> Result<Vec<ItemId>, CliError> {
+fn matching_items(
+    graph: &Graph,
+    root: &std::path::Path,
+    target: &str,
+) -> Result<Vec<ItemId>, CliError> {
     let not_found = || {
         CliError::new(
             ErrorCode::InvalidArgument,
@@ -186,16 +192,31 @@ fn matching_items(graph: &Graph, target: &str) -> Result<Vec<ItemId>, CliError> 
              finding give them.",
         )
     };
-    let Some((krate, path)) = target.split_once("::") else {
+    let (file, krate, path) = if let Some((base, name)) = target.split_once(".rs:") {
+        (
+            Some(crate::trace::relative(root, &format!("{base}.rs"))?),
+            None,
+            name,
+        )
+    } else if let Some((krate, path)) = target.split_once("::") {
+        (None, Some(crate_name(krate)), path)
+    } else {
         return Err(not_found());
     };
-    let krate = crate_name(krate);
     let items: Vec<ItemId> = (0..graph.items.len())
         .filter(|&item| {
             let entry = &graph.items[item];
-            entry.kind != ItemKind::Impl
-                && graph.crates[entry.krate].name == krate
-                && graph.item_path(item) == path
+            if entry.kind == ItemKind::Impl {
+                return false;
+            }
+            if let Some(file) = &file {
+                if graph.item_file(entry) != file {
+                    return false;
+                }
+                let full = graph.item_path(item);
+                return full == path || full.strip_suffix(path).is_some_and(|p| p.ends_with("::"));
+            }
+            Some(&graph.crates[entry.krate].name) == krate.as_ref() && graph.item_path(item) == path
         })
         .collect();
     if items.is_empty() {

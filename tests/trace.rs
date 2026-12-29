@@ -340,6 +340,19 @@ fn a_dupes_trace_lists_the_instances_of_one_group() {
     );
     assert_eq!(code, Some(0), "{trace:#}");
     assert_eq!(trace["kind"], "duplication-trace");
+    let standalone = run(
+        &dir,
+        &[
+            "trace",
+            "--clone",
+            &fingerprint,
+            "--min-tokens",
+            "20",
+            "--min-lines",
+            "3",
+        ],
+    );
+    assert_eq!(standalone.1, trace);
     assert_eq!(trace["fingerprint"], fingerprint.as_str());
     let files: Vec<&str> = trace["clone_groups"][0]["instances"]
         .as_array()
@@ -442,4 +455,363 @@ fn a_visibility_trace_follows_the_kinds_of_the_configuration() {
         Value::Array(Vec::new()),
         "{trace:#}"
     );
+}
+
+#[test]
+fn inspect_limits_evidence_to_the_requested_file_or_symbol() {
+    let dir = workspace(&[]);
+    let (code, file) = run(&dir, &["inspect", "--file", "./base/src/lib.rs"]);
+    assert_eq!(code, Some(0), "{file:#}");
+    assert_eq!(file["kind"], "inspect");
+    assert_eq!(file["file"], "base/src/lib.rs");
+    assert!(file["hotspots"].is_array());
+    assert!(
+        file["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|i| i["path"] == "unused")
+    );
+    assert!(
+        file["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .any(|f| f["rule"] == "dead-public")
+    );
+    for symbol in ["base::direct", "base/src/lib.rs:direct"] {
+        let (code, item) = run(&dir, &["inspect", "--symbol", symbol]);
+        assert_eq!(code, Some(0), "{item:#}");
+        assert_eq!(
+            uses(&item),
+            ["mid/src/lib.rs:3 path", "mid/src/lib.rs:12 import"]
+        );
+        assert_eq!(item["complexity"].as_array().expect("functions").len(), 1);
+        assert_eq!(item["complexity"][0]["name"], "direct");
+        assert_eq!(item["complexity"][0]["cyclomatic"], 1);
+        assert_eq!(item["findings"], serde_json::json!([]));
+    }
+    for args in [["--file", "missing.rs"], ["--symbol", "base::missing"]] {
+        let (code, error) = run(&dir, &["inspect", args[0], args[1]]);
+        assert_eq!(code, Some(2), "{error:#}");
+        assert_eq!(error["error"], true);
+    }
+}
+
+#[test]
+fn guard_matches_future_modules_packages_and_source_exclusions() {
+    let dir = workspace(&[(
+        "Cargo.toml",
+        r#"
+[workspace]
+members = ["app", "mid", "base"]
+resolver = "3"
+[workspace.metadata.fallow.boundaries.groups]
+libs = ["base", "mid"]
+[[workspace.metadata.fallow.boundaries.crates]]
+rule = "no-app"
+from = ["@libs"]
+deny = ["app"]
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "isolated"
+package = "base"
+from = ["crate::internal"]
+deny = ["crate::ui"]
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "no-print"
+paths = ["base/src"]
+exclude = ["base/src/lib.rs"]
+deny = ["println!"]
+"#,
+    )]);
+    let (code, doc) = run(
+        &dir,
+        &[
+            "guard",
+            "./base/src/internal/new.rs",
+            "base/src/lib.rs",
+            "app/src/main.rs",
+        ],
+    );
+    assert_eq!(code, Some(0), "{doc:#}");
+    assert_eq!(doc["kind"], "guard");
+    let files = &doc["files"];
+    assert_eq!(files[0]["path"], "base/src/internal/new.rs");
+    assert_eq!(files[0]["exists"], false);
+    assert!(!dir.path().join("base/src/internal").exists());
+    let names = |i: usize| {
+        files[i]["rules"]
+            .as_array()
+            .expect("rules")
+            .iter()
+            .map(|r| r["rule"].as_str().expect("name"))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(names(0), ["isolated", "no-app", "no-print"].into());
+    assert_eq!(files[1]["exists"], true);
+    assert_eq!(names(1), ["no-app"].into());
+    assert!(names(2).is_empty());
+    assert_eq!(run(&dir, &["guard", "../outside.rs"]).0, Some(2));
+}
+
+#[test]
+fn path_traces_follow_directed_imports_across_crates() {
+    let dir = workspace(&[]);
+    let (code, doc) = run(
+        &dir,
+        &["trace", "--path", "app/src/main.rs", "base/src/lib.rs"],
+    );
+    assert_eq!(code, Some(0), "{doc:#}");
+    assert_eq!(doc["kind"], "path-trace");
+    assert_eq!(doc["reachable"], true);
+    assert_eq!(doc["hops"], 2);
+    assert_eq!(doc["path"][0]["from"], "app/src/main.rs");
+    assert_eq!(doc["path"][0]["to"], "mid/src/lib.rs");
+    assert_eq!(doc["path"][1]["to"], "base/src/lib.rs");
+    assert_eq!(run(&dir, &["trace", "--path", "app", "base"]).1["hops"], 2);
+    for (to, reachable) in [("app", false), ("base", true)] {
+        let (code, path) = run(&dir, &["trace", "--path", "base", to]);
+        assert_eq!(code, Some(0), "{path:#}");
+        assert_eq!(path["reachable"], reachable);
+        assert_eq!(path["path"], serde_json::json!([]));
+    }
+    assert_eq!(run(&dir, &["trace", "--path", "app", "missing"]).0, Some(2));
+}
+
+#[test]
+fn path_traces_choose_a_short_route_despite_cycles() {
+    let dir = workspace(&[
+        ("base/src/lib.rs", "mod a; mod b; mod c; mod d; mod e;"),
+        (
+            "base/src/a.rs",
+            "use crate::b::b; use crate::d::d; pub fn a() {}",
+        ),
+        ("base/src/b.rs", "use crate::c::c; pub fn b() {}"),
+        ("base/src/c.rs", "use crate::e::e; pub fn c() {}"),
+        (
+            "base/src/d.rs",
+            "use crate::a::a; use crate::e::e; pub fn d() {}",
+        ),
+        ("base/src/e.rs", "pub fn e() {}"),
+    ]);
+    let (code, doc) = run(&dir, &["trace", "--path", "base::a", "base::e"]);
+    assert_eq!(code, Some(0), "{doc:#}");
+    assert_eq!(doc["hops"], 2);
+    assert_eq!(doc["path"][0]["to"], "base::d");
+}
+
+#[test]
+fn standalone_traces_keep_the_original_documents() {
+    let dir = workspace(&[]);
+    for (new, old) in [
+        (
+            vec!["trace", "base::direct"],
+            vec!["dead-code", "--trace", "base::direct"],
+        ),
+        (
+            vec!["trace", "--dependency", "base"],
+            vec!["dead-code", "--trace-dependency", "base"],
+        ),
+    ] {
+        let (code, doc) = run(&dir, &new);
+        assert_eq!(code, Some(0), "{doc:#}");
+        assert_eq!(doc, run(&dir, &old).1);
+    }
+}
+
+#[test]
+fn inspecting_a_symbol_excludes_other_items_on_its_line() {
+    let dir = workspace(&[(
+        "base/src/lib.rs",
+        "pub fn unused() {} pub fn direct() {} pub fn other() {}\n",
+    )]);
+    let (code, item) = run(&dir, &["inspect", "--symbol", "base::direct"]);
+    assert_eq!(code, Some(0), "{item:#}");
+    assert_eq!(item["complexity"].as_array().expect("functions").len(), 1);
+    assert_eq!(item["complexity"][0]["name"], "direct");
+    assert_eq!(item["findings"], serde_json::json!([]));
+}
+
+#[test]
+fn guard_uses_declared_module_paths_and_effective_rule_levels() {
+    let dir = workspace(&[
+        ("base/src/lib.rs", "#[path = \"shared.rs\"] mod internals;"),
+        ("base/src/shared.rs", "pub fn direct() {}"),
+        (
+            "Cargo.toml",
+            r#"
+[workspace]
+members = ["app", "mid", "base"]
+resolver = "3"
+[workspace.metadata.fallow.rules]
+isolated = "warn"
+no-print = "off"
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "isolated"
+package = "base"
+from = ["crate::internals"]
+deny = ["crate::ui"]
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "no-print"
+paths = ["base/src"]
+deny = ["println!"]
+"#,
+        ),
+    ]);
+    let (code, report) = run(&dir, &["guard", "base/src/shared.rs"]);
+    assert_eq!(code, Some(0), "{report:#}");
+    let file = &report["files"][0];
+    assert_eq!(file["modules"], serde_json::json!(["crate::internals"]));
+    assert_eq!(file["rules"].as_array().expect("rules").len(), 1);
+    assert_eq!(file["rules"][0]["severity"], "warn");
+    assert_eq!(file["rules"][0]["rule"], "isolated");
+}
+
+#[test]
+fn path_traces_keep_named_and_glob_reexports_as_separate_hops() {
+    let dir = workspace(&[
+        (
+            "base/src/lib.rs",
+            "mod user; mod facade; mod implementation;",
+        ),
+        ("base/src/user.rs", "use crate::facade::run;"),
+        ("base/src/implementation.rs", "pub fn run() {}"),
+    ]);
+    for name in ["run", "*"] {
+        write(
+            dir.path(),
+            "base/src/facade.rs",
+            &format!("pub use crate::implementation::{name};"),
+        );
+        let (code, route) = run(
+            &dir,
+            &["trace", "--path", "base::user", "base::implementation"],
+        );
+        assert_eq!(code, Some(0), "{route:#}");
+        assert_eq!(route["hops"], 2, "{route:#}");
+        assert_eq!(route["path"][0]["to"], "base::facade");
+    }
+}
+
+#[test]
+fn path_traces_stop_at_the_first_import_in_a_chain() {
+    let dir = workspace(&[
+        (
+            "base/src/lib.rs",
+            "mod client; mod middle; mod z; mod core;",
+        ),
+        (
+            "base/src/client.rs",
+            "use crate::z::run; fn f(){crate::z::nested::call();}",
+        ),
+        (
+            "base/src/z.rs",
+            "pub use crate::middle::run; pub(crate) use crate::middle::nested;",
+        ),
+        ("base/src/middle.rs", "pub use crate::core::{run, nested};"),
+        (
+            "base/src/core.rs",
+            "pub fn run() {} pub mod nested { pub fn call() {} }",
+        ),
+    ]);
+    let (code, route) = run(
+        &dir,
+        &["trace", "--path", "base/src/client.rs", "base/src/core.rs"],
+    );
+    assert_eq!(code, Some(0), "{route:#}");
+    assert_eq!(route["hops"], 3, "{route:#}");
+    assert_eq!(route["path"][0]["to"], "base/src/z.rs");
+}
+
+#[test]
+fn file_routes_keep_distinct_sources_of_one_module() {
+    let dir = workspace(&[
+        (
+            "base/src/lib.rs",
+            r#"#[cfg(unix)] #[path="unix.rs"] mod imp;
+#[cfg(windows)] #[path="windows.rs"] mod imp;
+include!("extra.rs");
+mod common;"#,
+        ),
+        ("base/src/unix.rs", "use crate::common::run;"),
+        ("base/src/windows.rs", ""),
+        ("base/src/extra.rs", "use crate::common::run;"),
+        ("base/src/common.rs", "pub fn run() {}"),
+    ]);
+    for (name, reachable) in [("unix", true), ("windows", false), ("extra", true)] {
+        let path = format!("base/src/{name}.rs");
+        let (code, doc) = run(&dir, &["trace", "--path", &path, "base/src/common.rs"]);
+        assert_eq!(code, Some(0), "{doc:#}");
+        assert_eq!(doc["reachable"], reachable, "{doc:#}");
+        if reachable {
+            assert_eq!(doc["path"][0]["file"], path);
+        }
+    }
+}
+
+#[test]
+fn guard_uses_the_package_of_the_target_and_predicts_new_target_roots() {
+    let dir = workspace(&[
+        (
+            "Cargo.toml",
+            r#"[workspace]
+members = ["app", "mid", "base"]
+resolver = "3"
+[[workspace.metadata.fallow.boundaries.modules]]
+rule = "root"
+package = "base"
+from = ["crate"]
+deny = ["crate::private"]
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "in-production"
+paths = ["base"]
+scope = "production"
+deny = ["println!"]
+"#,
+        ),
+        (
+            "base/src/lib.rs",
+            "#[path = \"../../shared/core.rs\"] mod private;",
+        ),
+        ("shared/core.rs", ""),
+    ]);
+    let (code, doc) = run(
+        &dir,
+        &[
+            "guard",
+            "shared/core.rs",
+            "base/tests/new.rs",
+            "base/src/bin/task.rs",
+            "base/examples/new/main.rs",
+        ],
+    );
+    assert_eq!(code, Some(0), "{doc:#}");
+    let files = &doc["files"];
+    assert_eq!(files[0]["package"], "base");
+    assert_eq!(files[0]["modules"][0], "crate::private");
+    assert_eq!(files[0]["rules"][0]["rule"], "root");
+    for i in 1..=3 {
+        assert_eq!(files[i]["modules"][0], "crate", "{doc:#}");
+    }
+    assert_eq!(files[1]["rules"].as_array().expect("rules").len(), 1);
+    assert_eq!(files[1]["rules"][0]["rule"], "root");
+    assert_eq!(files[2]["rules"][0]["rule"], "in-production");
+}
+
+#[test]
+fn guard_rejects_bad_rules_even_when_the_path_does_not_match() {
+    let dir = workspace(&[(
+        "Cargo.toml",
+        r#"[workspace]
+members = ["app", "mid", "base"]
+resolver = "3"
+[[workspace.metadata.fallow.boundaries.crates]]
+rule = "no-tools"
+from = ["base"]
+deny = ["typo"]
+"#,
+    )]);
+    let (code, error) = run(&dir, &["guard", "app/src/other.rs"]);
+    assert_eq!(code, Some(2), "{error:#}");
+    assert!(error["message"].as_str().expect("message").contains("typo"));
 }

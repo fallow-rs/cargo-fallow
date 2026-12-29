@@ -91,6 +91,10 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 | Unused files only | `cargo fallow dead-code --only-rules files --format json --quiet` |
 | Visibility only | `cargo fallow dead-code --only-rules visibility --format json --quiet` |
 | Why an item is reported | `cargo fallow dead-code --trace <CRATE::PATH> --format json --quiet` |
+| Inspect a file | `cargo fallow inspect --file <PATH> --format json --quiet` |
+| Inspect a symbol | `cargo fallow inspect --symbol <CRATE::PATH> --format json --quiet` |
+| Check the rules for a proposed file | `cargo fallow guard <PATH> --format json --quiet` |
+| Find a shortest import path | `cargo fallow trace --path <FROM> <TO> --format json --quiet` |
 | Architecture and boundaries | `cargo fallow architecture --format json --quiet` |
 | Health, complexity and file size | `cargo fallow health --format json --quiet` |
 | Duplicated code | `cargo fallow duplication --format json --quiet` |

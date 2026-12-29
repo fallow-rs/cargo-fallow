@@ -87,7 +87,8 @@ a short summary.
 
 Each static check, `check`, `api` and `mutants` have the `compact`, `markdown`,
 `github-annotations` and `github-summary` formats. The other commands do not
-have them. `--trace`, `mutants --inspect` and `mutants --from-report` have only
+have them. `inspect`, `guard`, `trace`, `--trace`, `mutation --inspect` and
+`mutation --from-report` have only
 `human` and `json`, and exit 2 with another format. A `mutants --list` run has
 no findings, so these formats show no mutant.
 
@@ -157,7 +158,8 @@ formats, it writes the error to stderr.
   each report (`combined`, `dead-code`, `health`, `deps`, `fix`, `visibility`,
   `files`, `architecture`, `size`, `complexity`, `duplication`, `api`,
   `mutation`, `explain` and `init`). The schema also defines these documents.
-  - The `--trace` reports use `visibility-trace`, `deps-trace` and
+  - [File and symbol lookups](lookup.md) use `inspect` and `guard`.
+  - [Traces](trace.md) use `path-trace`, `visibility-trace`, `deps-trace` and
     `duplication-trace`.
   - `mutation --inspect` uses `mutation-inspect`.
   - `tests map` and `tests select` use `tests-map` and `tests-select`.

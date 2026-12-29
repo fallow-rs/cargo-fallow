@@ -211,6 +211,8 @@ pub struct Item {
     pub column: u32,
     /// The one-based last line.
     pub end_line: u32,
+    /// The one-based column after the last character of the item.
+    pub end_column: u32,
     /// The written visibility keyword, when the item has one.
     pub vis_span: Option<crate::graph::extract::Span>,
     /// True for a name in a `use` with a `{...}` group. The visibility keyword
@@ -304,6 +306,8 @@ pub struct Graph {
     /// workspace root. A file in more than one crate has one entry for each
     /// crate, so compare the paths and not the ids.
     pub paths: Vec<String>,
+    /// The crate and base module of each source file, including empty modules.
+    pub file_modules: Vec<(FileId, CrateId, ModuleId)>,
     /// The number of parsed files, counted once for each crate.
     pub files: u32,
     /// The code that the graph does not have.
@@ -379,7 +383,6 @@ pub struct GraphFile {
 pub type Files<'a> = dyn Fn(&str, Edition) -> Result<GraphFile, Failure> + Sync + 'a;
 
 /// Builds the graph of a workspace by reading and parsing files directly.
-#[cfg(test)]
 pub fn build(workspace: &Workspace, production: &Production) -> Graph {
     use crate::graph::extract::extract;
     use crate::source_set::{has_generated_marker, is_generated};
@@ -851,8 +854,9 @@ fn add_file(
         base: file.module_path.clone(),
         last: None,
     };
+    let module = module_id(graph, modules.by_path, &modules.base);
+    graph.file_modules.push((file_id, context.krate, module));
     if file.facts.allow_dead {
-        let module = module_id(graph, modules.by_path, &modules.base);
         graph.modules[module].allow_dead = true;
     }
     let ids = add_items(graph, &mut modules, context.krate, &file, file_id);
@@ -1107,6 +1111,7 @@ fn add_raw_items(
             line: raw.line,
             column: raw.column,
             end_line: raw.end_line,
+            end_column: raw.end_column,
             vis_span: raw.vis_span,
             in_use_group: raw.in_use_group,
             parent: None,

@@ -73,7 +73,7 @@ See "Module layers" in `CONTRIBUTING.md` for the nine-layer import order and its
 - `src/mutation/` holds the `mutants` command. `src/mutation/mod.rs` lists its
   parts. A mutated binary runs only through `process::run_to_files`, under a time
   limit and the memory guard.
-- `src/cli.rs` holds the command-line interface.
+- `src/cli/` holds the command-line interface.
 - `src/diff.rs` is the git layer: the one way to run `git`, and only for a
   read. `src/hooks/base.rs` has the one other `git` call, with its own index.
 - `src/files/` holds the `files` check: the `.rs` files that no target
@@ -90,7 +90,7 @@ See "Module layers" in `CONTRIBUTING.md` for the nine-layer import order and its
   and `_meta` builder, `src/explain.rs` the `explain` command, and
   `src/schema.rs` the JSON Schema of each JSON document.
 - `src/hotspots/` holds the file scores, the hotspots, the snapshots and the
-  trend of `check`. `src/trace.rs` holds the shared parts of `--trace`.
+  trend of `check`. `src/trace/` holds the shared parts of `--trace`.
 - `src/test_integrity/` holds the preview `test-integrity` rules on the syntax
   trees and the workspace module graph.
 

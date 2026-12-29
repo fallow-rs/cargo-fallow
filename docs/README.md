@@ -15,7 +15,8 @@ for each command.
 | [Visibility](visibility.md) | Visibility rules of `dead-code`, and precise mode |
 | [Structure checks](structure.md) | `architecture`, `health` and `duplication` |
 | [API changes](api.md) | `api --base <REF>` |
-| [Trace](trace.md) | `--trace` and `--trace-dependency` on `dead-code` and `duplication` |
+| [Inspect and guard](lookup.md) | References, complexity, hotspots, findings and rules for proposed files |
+| [Trace](trace.md) | Shortest import paths and traces of symbols, dependencies and clone groups |
 | [Mutation testing](mutation-testing.md) | `mutation`: tiers, status, test selection and safety |
 | [Test selection](test-selection.md) | `tests map` and `tests select`: run only the tests that a change can affect |
 | [Test integrity (preview)](test-integrity.md) | Opt-in `--preview` rules for empty tests, missing assertions, discarded results, and tests reaching zero production code |

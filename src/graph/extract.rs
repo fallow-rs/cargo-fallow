@@ -185,6 +185,8 @@ pub struct RawItem {
     pub column: u32,
     /// The one-based last line of the item.
     pub end_line: u32,
+    /// The one-based column after the last character of the item.
+    pub end_column: u32,
     /// The written visibility keyword, when the item has one.
     pub vis_span: Option<Span>,
     /// True for a name in a `use` with a `{...}` group. The visibility keyword
@@ -924,7 +926,7 @@ impl<'a> Walker<'a> {
         vis: Vis,
     ) -> usize {
         let (line, column) = self.line_col(name_offset);
-        let (end_line, _) = self.line_col(usize::from(node.text_range().end()));
+        let (end_line, end_column) = self.line_col(usize::from(node.text_range().end()));
         let vis_span = ast::AnyHasVisibility::cast(node.clone())
             .and_then(|owner| owner.visibility())
             .map(|keyword| {
@@ -952,6 +954,7 @@ impl<'a> Walker<'a> {
             line,
             column,
             end_line,
+            end_column,
             vis_span,
             in_use_group: ast::Use::cast(node.clone())
                 .and_then(|item| item.use_tree())
@@ -1561,6 +1564,7 @@ impl<'a> Walker<'a> {
                 line,
                 column,
                 end_line: line,
+                end_column: column.saturating_add(1),
                 vis_span: None,
                 test_only: self.test_only() || item.test_only,
                 under_cfg: !cfg.is_empty() || self.under_cfg() || item.under_cfg,

@@ -88,7 +88,7 @@ pub fn allowed<'r>(
 }
 
 /// A path relative to the workspace root, with `/` and without `./`.
-fn normalize(path: &str) -> String {
+pub(super) fn normalize(path: &str) -> String {
     let path = path.replace('\\', "/");
     path.split('/')
         .filter(|part| !part.is_empty() && *part != ".")

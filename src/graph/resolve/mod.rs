@@ -157,6 +157,8 @@ pub struct PathResolution {
     pub modules: Vec<ModuleId>,
     /// The modules, re-exports and types that the path goes through.
     pub through: Vec<ItemId>,
+    /// The first import that supplies a segment of the written path.
+    pub via: Option<usize>,
     /// True when the path resolved to its end.
     pub exact: bool,
     /// True when the first name is not in scope, so the resolver guessed it.
@@ -624,6 +626,10 @@ impl<'g> Resolver<'g> {
         let (targets, class, trail) = self.resolve_path(krate, module, segments, global, false);
         let mut found = PathResolution {
             through: trail.items,
+            via: trail
+                .lookups
+                .iter()
+                .find_map(|&(module, name)| self.import_of(module, name)),
             exact: class == Class::Exact,
             guessed,
             ..PathResolution::default()
@@ -636,6 +642,23 @@ impl<'g> Resolver<'g> {
             }
         }
         found
+    }
+
+    /// Keep a re-export as a separate step, even when the path continues
+    /// into a type or module. Item order does not give the import order.
+    fn import_of(&self, module: ModuleId, name: &str) -> Option<usize> {
+        if self.declared[module].contains_key(name) || matches!(name, "crate" | "self" | "super") {
+            return None;
+        }
+        if let Some(imports) = self.named.get(&(module, name)) {
+            return imports.first().copied();
+        }
+        self.globs[module].iter().copied().find(|&index| {
+            self.glob_targets(index).iter().any(|target| {
+                self.module_of(*target)
+                    .is_some_and(|source| !self.lookup(source, name).is_empty())
+            })
+        })
     }
 
     /// Resolves the path of the import at `index`, with the path rule of its

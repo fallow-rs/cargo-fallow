@@ -1,5 +1,40 @@
 # Trace
 
+## Find a shortest import path
+
+```bash
+cargo fallow trace --path src/app.rs src/db.rs
+cargo fallow trace --path my_crate::app my_crate::db
+cargo fallow trace --path app storage --format json --quiet
+```
+
+Give two workspace files, two Rust module paths or two crate names.
+Use paths relative to the workspace root. File queries include inline
+modules. Crate queries combine the modules of each crate.
+
+The search follows resolved `use` declarations and qualified Rust paths
+from the user of a name to its definition. Each re-export adds a hop
+when it crosses a file, module or crate in the selected view.
+A `mod` declaration alone adds no import. The graph reads all `cfg` branches. The search excludes guesses
+and unresolved references. It does not expand macros.
+
+The JSON report has the `kind` `path-trace`. Each hop in `path` gives
+`from`, `to`, `file` and `line`. The `hops` count is the length of `path`.
+A target reaches itself in zero hops. If no path exists, `reachable` is
+false and `path` is empty. Both cases exit 0. An unknown target exits 2.
+
+## Trace a symbol, dependency or clone group
+
+```bash
+cargo fallow trace my_crate::module::Type::method
+cargo fallow trace --symbol src/module.rs:Type::method
+cargo fallow trace --dependency serde --format json --quiet
+cargo fallow trace --clone dup:1a2b3c4d --min-tokens 30
+```
+
+The standalone command gives the same reports as the flags below.
+For the other checks on a symbol, use [`inspect`](lookup.md).
+
 A trace shows why a check reports one item, or why it does not. Run a trace
 before you change or delete the item.
 

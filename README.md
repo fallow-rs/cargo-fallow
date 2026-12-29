@@ -54,6 +54,9 @@ compile the workspace first.
 | What is copied? | [Clone groups](docs/structure.md) on normalized token streams, in three modes (`exact`, `structural`, `loose`) | `cargo fallow duplication` |
 | Where is the code hard to change or growing too large? | [Functions over cyclomatic or cognitive limits](docs/structure.md), [CRAP score from LCOV](docs/structure.md#crap-score), [file and function line limits](docs/structure.md), and a [0 to 100 health score](docs/check.md#health-score) | `cargo fallow health` |
 | Do crates and modules follow your dependency rules? | [Crate, module, source, item, glob re-export and `cfg` rules](docs/structure.md#item-rules-and-glob-re-export-rules) in `Cargo.toml` | `cargo fallow architecture` |
+| What does a change affect? | [Items, references, complexity, hotspots and findings](docs/lookup.md) | `cargo fallow inspect --file src/lib.rs` |
+| Which rules apply to a new file? | [Boundary rules for a path](docs/lookup.md#check-the-rules-for-file-paths) | `cargo fallow guard src/new.rs` |
+| How does one file reach another? | [Shortest import path](docs/trace.md) | `cargo fallow trace --path src/app.rs src/db.rs` |
 | Which public API does a change remove? | [Added, removed and changed items of each published library](docs/api.md) against a base ref | `cargo fallow api --base <REF>` |
 | Do the tests detect a code change? | [Mutation testing](docs/mutation-testing.md) with test selection from a coverage map (opt-in, runs the tests) | `cargo fallow mutation` |
 | Which tests can a change affect? | [A map from each function to the tests that run it](docs/test-selection.md), and a nextest filter for the changes since the map (opt-in, runs the tests) | `cargo fallow tests select` |
@@ -356,7 +359,8 @@ skill against `cargo fallow --help`.
 | [API changes](docs/api.md) | `api --base <REF>` |
 | [Mutation testing](docs/mutation-testing.md) | `mutation`: tiers, status, test selection and safety |
 | [Test selection](docs/test-selection.md) | `tests map` and `tests select`: run only the tests that a change can affect |
-| [Trace](docs/trace.md) | `--trace` and `--trace-dependency` on `dead-code` and `duplication` |
+| [Inspect and guard](docs/lookup.md) | References, complexity, hotspots, findings and rules for proposed files |
+| [Trace](docs/trace.md) | Shortest import paths and traces of symbols, dependencies and clone groups |
 | [Output formats](docs/output.md) | Each format, the JSON Schema, `explain` and the exit codes |
 | [Hooks](docs/hooks.md) | The agent gate of Claude Code and Codex, and the git pre-commit hook |
 | [GitHub Action](action/README.md) | Inputs, outputs and install methods of the action |

@@ -59,7 +59,7 @@ pub struct DuplicationArgs {
 }
 
 /// Options that select clone groups.
-#[derive(Debug, Clone, Args)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
 pub struct CloneArgs {
     /// Match exact tokens (default), consistent local renames (`structural`),
     /// or all identifiers and literals (`loose`).

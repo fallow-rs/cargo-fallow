@@ -5,6 +5,7 @@
 //! sections.
 
 pub mod hotspots;
+pub mod lookup;
 pub mod report;
 
 use std::path::PathBuf;

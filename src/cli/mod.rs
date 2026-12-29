@@ -1,6 +1,7 @@
 //! The command-line interface.
 
 mod duplication;
+mod lookup;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -28,6 +29,8 @@ const CARGO_SUBCOMMAND: &str = "fallow";
 /// The result of argument parsing.
 #[derive(Debug)]
 pub enum Parsed {
+    /// Inspect a target, list boundary rules or find an import route.
+    Lookup(Box<crate::check::lookup::Options>),
     /// Run bare combined analysis, `dead-code`, or `health`.
     Run(Box<crate::check::Options>),
     /// Run `dead-code --trace <CRATE::PATH>`.
@@ -356,6 +359,16 @@ impl GlobalArgs {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Show items, references, complexity, hotspots and active findings.
+    Inspect(lookup::InspectArgs),
+    /// List the architecture rules for existing or proposed files.
+    Guard {
+        /// File paths relative to the workspace root.
+        #[arg(required = true, value_name = "FILE")]
+        files: Vec<String>,
+    },
+    /// Trace a symbol, a dependency, a clone group or an import path.
+    Trace(lookup::TraceArgs),
     /// Analyze unused dependencies, unused `.rs` files, and overly broad
     /// visibility (`pub` / `pub(crate)`).
     #[command(name = "dead-code")]
@@ -773,6 +786,11 @@ fn build_utility(
     explicit_format: bool,
 ) -> Result<Parsed, CliError> {
     match command {
+        Command::Inspect(args) => lookup::inspect(args, resolved),
+        Command::Guard { files } => {
+            lookup::build(crate::check::lookup::Request::Guard(files), resolved)
+        }
+        Command::Trace(args) => lookup::trace(args, resolved),
         Command::Explain(args) => {
             require_human_or_json(resolved.format, "explain")?;
             Ok(Parsed::Explain {

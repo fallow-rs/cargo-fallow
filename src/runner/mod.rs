@@ -44,6 +44,7 @@ use crate::structure::source::{self, Heavy, Loaded, Needs, SourceFacts};
 use crate::structure::{boundaries, complexity, crap, dupes, size};
 use crate::test_integrity::{self, FileTests};
 use crate::visibility::config::VisibilityOptions;
+use crate::visibility::trace::inspect::Selection;
 use crate::workspace::{self, Workspace};
 use crate::{deps, visibility};
 use session::Session;
@@ -309,6 +310,7 @@ type TestIntegrityChecked =
 /// What the graph thread gives back.
 #[derive(Default)]
 struct GraphPart {
+    selection: Option<Selection>,
     /// The `pub` items and the `dead_public` findings of each file.
     dead_counts: Option<crate::hotspots::DeadCounts>,
     deps: Option<Checked<deps::report::DepsReport>>,
@@ -412,6 +414,7 @@ fn boundary_thread(run: &ResolvedRun<'_>, share_graph: bool) -> Result<Boundarie
 /// What the source thread gives back.
 #[derive(Default)]
 struct SourcePart {
+    functions: Vec<(String, Vec<Function>)>,
     /// The file scores, when a flag asks for them.
     file_scores: Option<Vec<crate::hotspots::FileScore>>,
     size: Option<Checked<StructureReport<size::Summary, size::Finding>>>,
@@ -805,6 +808,10 @@ fn has_consumers(workspace: &Workspace, options: &VisibilityOptions) -> bool {
 
 /// The result of a run, before a command renders it.
 pub struct Report {
+    /// Target details for an inspection.
+    pub selection: Option<Selection>,
+    /// Functions in the selected file.
+    pub functions: Vec<Function>,
     /// The workspace.
     pub workspace: Workspace,
     /// The findings that the report keeps.
@@ -961,7 +968,7 @@ pub fn run(spec: &RunSpec) -> Result<Report, CliError> {
     let run = resolve(spec, Progress::new(spec.quiet))?;
     let root = run.workspace.root.as_std_path();
     let mut parts: Vec<(CheckName, Part)> = Vec::new();
-    let (results, cached_total_files, churn) = thread::scope(|threads| {
+    let (mut results, cached_total_files, churn) = thread::scope(|threads| {
         let churn_thread = run
             .spec
             .health
@@ -991,6 +998,16 @@ pub fn run(spec: &RunSpec) -> Result<Report, CliError> {
     })?;
     let metrics = run_metrics(&run, &results, cached_total_files);
     drop(run.files);
+    let selection = results.graph.selection.take();
+    let functions = selection
+        .as_ref()
+        .and_then(|selected| {
+            std::mem::take(&mut results.source.functions)
+                .into_iter()
+                .find(|(path, _)| *path == selected.file)
+                .map(|(_, functions)| functions)
+        })
+        .unwrap_or_default();
     let scores = join_parts(results, &mut parts);
     let (policy, checks) = crate::policy::apply(
         &run.scope,
@@ -1001,6 +1018,8 @@ pub fn run(spec: &RunSpec) -> Result<Report, CliError> {
         part.policy = check;
     }
     Ok(Report {
+        selection,
+        functions,
         workspace: run.workspace,
         scope: run.scope,
         parts,
@@ -1336,7 +1355,19 @@ fn graph_sections(
         }
         let module_graph = &*session.visibility_graph()?.graph;
         let _phase = progress.phase("Checking the visibility");
-        let report = visibility::fast_report(module_graph, options, workspace, scope);
+        let report = if let Some(target) = &run.spec.inspect {
+            let (report, selection) = visibility::trace::inspect::inspect(
+                module_graph,
+                options,
+                workspace,
+                scope,
+                target,
+            )?;
+            part.selection = Some(selection);
+            report
+        } else {
+            visibility::fast_report(module_graph, options, workspace, scope)
+        };
         if run.counts_health() {
             part.public_items = Some(public_items(module_graph, options));
             part.dead_public = Some(report.summary.dead_public);
@@ -1503,6 +1534,13 @@ fn source_checks(run: &ResolvedRun<'_>) -> Result<SourcePart, CliError> {
                     } => Some(duplication_percentage),
                     _ => None,
                 });
+    }
+    if run.spec.inspect.is_some() {
+        part.functions = loaded
+            .files
+            .into_iter()
+            .map(|file| (file.path, file.functions))
+            .collect();
     }
     Ok(part)
 }

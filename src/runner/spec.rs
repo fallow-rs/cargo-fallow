@@ -70,6 +70,8 @@ pub struct RunSpec {
     /// True when preview rules (such as test-integrity) are enabled at `warn`
     /// unless overridden in `[workspace.metadata.fallow.rules]`.
     pub preview: bool,
+    /// Optional target for item and function details.
+    pub inspect: Option<crate::visibility::trace::inspect::Target>,
 }
 
 impl RunSpec {
@@ -95,6 +97,7 @@ impl RunSpec {
             visibility: VisibilityOptions::table_only(),
             health: HealthCounts::Off,
             preview: false,
+            inspect: None,
         }
     }
 

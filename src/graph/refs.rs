@@ -142,6 +142,11 @@ impl<'g> RefPath<'g> {
         Some(self.symbols.name(*last))
     }
 
+    /// True if the path contains a qualifier before the final name.
+    pub fn qualified(self) -> bool {
+        self.symbols.path(self.segments).len() > 1
+    }
+
     /// The segments.
     pub(super) fn names(self) -> impl Iterator<Item = &'g str> {
         self.symbols.names(self.segments)

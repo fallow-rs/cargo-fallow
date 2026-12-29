@@ -17,13 +17,16 @@ const SCHEMA_ID: &str =
 
 /// The JSON documents, keyed by the name of their definition: the `kind` of a
 /// report, or a name for a document with no `kind`.
-const DOCUMENTS: [&str; 29] = [
+const DOCUMENTS: [&str; 32] = [
     "combined",
     "dead-code",
     "health",
     "deps",
     "fix",
     "visibility",
+    "inspect",
+    "guard",
+    "path-trace",
     "visibility-trace",
     "deps-trace",
     "duplication-trace",
@@ -81,7 +84,7 @@ pub fn document() -> Value {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": SCHEMA_ID,
         "title": "cargo-fallow JSON output",
-        "description": "Each JSON document that cargo-fallow writes: the report of each command (also `fix`), the inspect report of `mutation --inspect`, the trace of `dead-code --trace`, `dead-code --trace-dependency` and `duplication --trace`, the baseline file of `--save-baseline`, the snapshot of `health --save-snapshot`, the rule of `explain`, the report of `init` and `doctor`, the reports of `setup hooks` and `setup agent`, and the error document of exit code 2. The `document-<name>` definitions name each document.",
+        "description": "Each document-<name> definition describes one JSON document that cargo-fallow writes. The definitions include command reports, inspect, guard, path-trace, other traces, baselines, snapshots and errors.",
         "anyOf": any_of,
         "$defs": defs,
     })
@@ -253,11 +256,6 @@ fn subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
         "deps" => generator.subschema_for::<crate::deps::report::DepsReport>(),
         "fix" => generator.subschema_for::<crate::fix::FixReport>(),
         "visibility" => generator.subschema_for::<crate::visibility::report::VisibilityReport>(),
-        "visibility-trace" => {
-            generator.subschema_for::<crate::visibility::trace::VisibilityTrace>()
-        }
-        "deps-trace" => generator.subschema_for::<crate::deps::trace::DepsTrace>(),
-        "duplication-trace" => generator.subschema_for::<dupes::trace::DupesTrace>(),
         "files" => structure::<crate::files::Summary, crate::files::Finding>(generator),
         "architecture" => structure::<boundaries::Summary, boundaries::Finding>(generator),
         "size" => structure::<size::Summary, size::Finding>(generator),
@@ -268,14 +266,25 @@ fn subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
         "mutation-inspect" => generator.subschema_for::<crate::mutation::report::InspectReport>(),
         "baseline" => generator.subschema_for::<crate::baseline::File>(),
         "health-snapshot" => generator.subschema_for::<crate::hotspots::snapshot::Snapshot>(),
-        _ => setup_subschema(generator, name),
+        _ => utility_subschema(generator, name),
     }
 }
 
-/// The schema of a document of a setup command (`explain`, `init`, `hooks`),
-/// or of the error document.
-fn setup_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
+/// The schema of a lookup, a setup command or the error document.
+fn utility_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
     match name {
+        "inspect" => generator.subschema_for::<crate::check::lookup::inspect::InspectReport>(),
+        "guard" => {
+            generator.subschema_for::<crate::structure::boundaries::guard::GuardReport<'_>>()
+        }
+        "path-trace" => generator.subschema_for::<crate::trace::path::PathTrace>(),
+        "visibility-trace" => {
+            generator.subschema_for::<crate::visibility::trace::VisibilityTrace>()
+        }
+        "deps-trace" => generator.subschema_for::<crate::deps::trace::DepsTrace>(),
+        "duplication-trace" => {
+            generator.subschema_for::<crate::structure::dupes::trace::DupesTrace>()
+        }
         "explain" => generator.subschema_for::<crate::rule_texts::Explanation>(),
         "init" => generator.subschema_for::<crate::init::InitReport>(),
         "doctor" => generator.subschema_for::<crate::doctor::DoctorReport>(),

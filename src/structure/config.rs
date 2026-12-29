@@ -114,7 +114,7 @@ pub struct Boundaries {
 }
 
 /// A rule that checks each path of the code in a set of `cfg` builds.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct CfgRule {
     /// The rule name in the findings.
@@ -130,7 +130,7 @@ pub struct CfgRule {
 }
 
 /// A rule on the workspace items that the code of some packages must not use.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ItemRule {
     /// The rule name in the findings.
@@ -150,7 +150,7 @@ pub struct ItemRule {
 }
 
 /// A rule on the glob re-exports of some packages.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ReexportRule {
     /// The rule name in the findings.
@@ -167,7 +167,18 @@ pub struct ReexportRule {
 }
 
 /// The section of `Cargo.toml` that a crate rule checks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Deserialize,
+    serde::Serialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum DependencyKind {
     /// `[dependencies]`.
@@ -179,7 +190,7 @@ pub enum DependencyKind {
 }
 
 /// A rule on the dependencies between workspace packages.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct CrateRule {
     /// The rule name in the findings.
@@ -201,7 +212,7 @@ pub struct CrateRule {
 }
 
 /// A rule that keeps code patterns out of source folders.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SourceRule {
     /// The rule name in the findings.
@@ -232,7 +243,9 @@ pub struct SourceRule {
 }
 
 /// The code that a source rule reads.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, serde::Serialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum SourceScope {
     /// All the code of each file.
@@ -244,7 +257,7 @@ pub enum SourceScope {
 }
 
 /// A file that a source rule allows, up to `max` matches.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AllowedFile {
     /// The file, relative to the workspace root.
@@ -259,7 +272,9 @@ pub struct AllowedFile {
 }
 
 /// How a source pattern matches.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, serde::Serialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Matching {
     /// The same token sequence. Whitespace and comments do not count, and a
@@ -271,7 +286,7 @@ pub enum Matching {
 }
 
 /// A rule on the paths between the modules of one package.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ModuleRule {
     /// The rule name in the findings.

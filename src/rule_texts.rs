@@ -8,8 +8,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::error::CliError;
+use crate::format::to_value;
 use crate::registry::{self, DOCS};
-use crate::section::to_value;
 
 /// The explanation of one rule. The field order is the wire order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]

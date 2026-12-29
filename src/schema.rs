@@ -150,7 +150,7 @@ fn with_constants(name: &str, schema: Value) -> Value {
     json!({ "allOf": [schema, constants, header] })
 }
 
-/// The members that `section::with_header` puts first in each report.
+/// The members that `format::with_header` puts first in each report.
 fn report_header() -> Value {
     json!({
         "description": "The header of each report, the same as in fallow.",

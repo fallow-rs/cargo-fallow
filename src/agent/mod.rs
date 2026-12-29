@@ -20,12 +20,11 @@ use serde::Serialize;
 
 use crate::console;
 use crate::error::CliError;
-use crate::format::Format;
+use crate::format::{Format, report_text};
 use crate::hooks::files::{self, Outcome, ScriptState};
 use crate::hooks::install::{self as hooks, FileOutcome, file_error};
 use crate::hooks::settings::{self, Harness};
 use crate::report::TOOL_VERSION;
-use crate::section::report_text;
 
 /// The skill text, from `skills/cargo-fallow/SKILL.md`.
 const SKILL: &str = include_str!("../../skills/cargo-fallow/SKILL.md");

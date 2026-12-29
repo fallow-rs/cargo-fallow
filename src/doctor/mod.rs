@@ -20,10 +20,9 @@ use toml_edit::{DocumentMut, Item};
 
 use crate::console::{self, Progress, printable};
 use crate::error::{CliError, ErrorCode};
-use crate::format::Format;
+use crate::format::{Format, report_text};
 use crate::hooks::install as hooks_install;
 use crate::report::TOOL_VERSION;
-use crate::section::report_text;
 use crate::workspace::Workspace;
 
 /// Exit code when `--fail-on-warnings` is set and `doctor` reports a warning.

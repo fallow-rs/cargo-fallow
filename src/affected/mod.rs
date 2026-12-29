@@ -30,10 +30,9 @@ use serde::Serialize;
 
 use crate::console::{self, printable};
 use crate::error::{CliError, ErrorCode};
-use crate::format::Format;
+use crate::format::{Format, report_text};
 use crate::mutation::run::shell_word;
 use crate::parse::Edition;
-use crate::section::report_text;
 use crate::workspace::CargoArgs;
 use crate::workspace::parse_edition;
 use crate::workspace::{LinkKind, Workspace};

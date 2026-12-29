@@ -30,12 +30,11 @@ use serde::Serialize;
 
 use crate::console::{self, Progress, printable, printable_lines};
 use crate::error::{CliError, ErrorCode};
-use crate::format::Format;
+use crate::format::{Format, report_text};
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::runner::spec::RunSpec;
 use crate::runner::{self, CheckName, ResolvedRun};
 use crate::scope::{Scope, ScopeArgs};
-use crate::section::report_text;
 use crate::visibility::config::VisibilityOptions;
 use crate::workspace::{self, Workspace};
 

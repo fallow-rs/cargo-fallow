@@ -374,7 +374,7 @@ fn replay_report(options: &mutation::run::Options, path: &Path) -> Result<u8, Cl
             )
         })?;
     let text = match options.format {
-        Format::Json => section::report_text(&replay.report)?,
+        Format::Json => format::report_text(&replay.report)?,
         _ => render::mutants::replay_human(&replay),
     };
     console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
@@ -385,7 +385,7 @@ fn inspect_report(options: &mutation::run::Options, id: &str) -> Result<u8, CliE
     human_or_json(options.format, "--inspect")?;
     let report = mutation::run::inspect(options, id)?;
     let text = match options.format {
-        Format::Json => section::report_text(&report)?,
+        Format::Json => format::report_text(&report)?,
         _ => render::mutants::inspect_human(&report),
     };
     console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;

@@ -13,7 +13,7 @@ use crate::baseline;
 use crate::diff::ChangedFiles;
 use crate::error::CliError;
 use crate::finding::{Finding, codeclimate};
-use crate::format::Format;
+use crate::format::{Format, pretty, report_text};
 use crate::health::Health;
 use crate::part::Part;
 use crate::policy::RunPolicy;
@@ -23,7 +23,6 @@ use crate::report::RustGateName;
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::rules::Rules;
 use crate::runner::CheckName;
-use crate::section::{pretty, report_text};
 use crate::workspace::{Member, Workspace};
 
 /// The version of the report shape of `check`. A change that removes a member

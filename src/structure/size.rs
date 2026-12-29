@@ -354,8 +354,12 @@ fn new_texts(
     version: &NewVersion,
 ) -> Result<Vec<Option<String>>, CliError> {
     if *version == NewVersion::WorkTree {
-        // A file that goes during the run has no lines to check.
-        let read = |change: &&Change| std::fs::read(root.join(&change.path)).ok();
+        // The target of a link is another file, with its own check.
+        let read = |change: &&Change| {
+            let path = root.join(&change.path);
+            let is_file = std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file());
+            is_file.then(|| std::fs::read(path).ok()).flatten()
+        };
         return Ok(changes
             .iter()
             .map(|change| Some(String::from_utf8_lossy(&read(change)?).into_owned()))

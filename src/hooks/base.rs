@@ -223,6 +223,8 @@ fn run(top: &Path, index: &Path, args: &[&OsStr]) -> bool {
         .env("GIT_INDEX_FILE", index)
         .arg("-C")
         .arg(top)
+        // A split index writes a second file to the folder of the repository.
+        .args(["-c", "core.splitIndex=false"])
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

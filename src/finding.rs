@@ -127,6 +127,9 @@ pub struct Finding {
     /// The CodeClimate severity.
     #[serde(skip)]
     pub impact: Impact,
+    /// The parts of [`Draft::identity`], for a match that the id cannot give.
+    #[serde(skip)]
+    pub identity: Vec<String>,
 }
 
 /// The parts of a finding that the builder needs.
@@ -178,6 +181,7 @@ impl Finding {
             actions: Vec::new(),
             category: draft.category,
             impact: draft.impact,
+            identity: draft.identity.iter().map(|&part| part.to_owned()).collect(),
         }
     }
 

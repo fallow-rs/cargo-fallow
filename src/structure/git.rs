@@ -69,6 +69,9 @@ const DIFF_ARGS: [&str; 6] = [
     "--no-ext-diff",
 ];
 
+/// The filter for the working tree. It also has a link that becomes a file.
+const WORK_TREE_FILTER: &str = "--diff-filter=AMRT";
+
 /// The merge base of HEAD and `base`, as a full commit id. A shallow clone
 /// gets a help text that names the fetch depth.
 pub fn merge_base(root: &Path, base: &str) -> Result<String, CliError> {
@@ -103,6 +106,7 @@ pub fn since_base(root: &Path, base: &str, work_tree: bool) -> Result<Changes, C
     let mut args = DIFF_ARGS.to_vec();
     args.extend(["--relative", merge_base.as_str()]);
     let index = if work_tree {
+        args.push(WORK_TREE_FILTER);
         WorkIndex::new(root).map_err(|detail| cannot_read("the untracked files", &detail))?
     } else {
         args.push("HEAD");

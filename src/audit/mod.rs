@@ -42,7 +42,7 @@ use crate::hooks::base::Export;
 use crate::policy::GatePolicy;
 use crate::report::RustGateName;
 use crate::runner::AnalysisKind;
-use crate::scope::ScopeArgs;
+use crate::scope::{Packages, ScopeArgs};
 use crate::workspace::{self, Workspace};
 
 use base::{BaseRef, Clones, Side};
@@ -142,6 +142,8 @@ struct Head<'a> {
     base: BaseRef,
     changed: ChangedFiles,
     diff: Diff,
+    /// The packages of `--package`.
+    packages: Option<Packages>,
 }
 
 /// Runs `audit`, writes the document and returns the exit code.
@@ -183,14 +185,20 @@ impl<'a> Head<'a> {
         let workspace = workspace::load(options.manifest_path.as_deref(), &options.cargo_flags)?;
         let root = workspace.root.as_std_path();
         let base = BaseRef::resolve(root, options.base.as_deref())?;
-        let changed = ChangedFiles::load(&workspace, base.flag, &base.reference)?;
-        let diff = Diff::load(root, &changed)?;
+        let mut changed = ChangedFiles::load(&workspace, base.flag, &base.reference)?;
+        let mut diff = Diff::load(root, &changed)?;
+        // This list does not depend on the files that are staged.
+        changed.files = std::mem::take(&mut diff.files);
+        let packages = (!options.packages.is_empty())
+            .then(|| Packages::new(&workspace, &options.packages))
+            .transpose()?;
         Ok(Self {
             options,
             workspace,
             base,
             changed,
             diff,
+            packages,
         })
     }
 
@@ -284,9 +292,18 @@ impl<'a> Head<'a> {
         })
     }
 
-    /// True when a place of the finding is in a changed file.
+    /// True when a place of the finding is in a changed file of the selected
+    /// packages.
     fn touches(&self, finding: &Finding) -> bool {
-        base::places(finding).any(|place| self.changed.files.contains(&place.path))
+        base::places(finding)
+            .any(|place| self.changed.files.contains(&place.path) && self.selects(&place.path))
+    }
+
+    /// True when `--package` keeps the path.
+    fn selects(&self, path: &str) -> bool {
+        self.packages
+            .as_ref()
+            .is_none_or(|packages| packages.keeps(path))
     }
 
     /// True for a finding that a change of another file can cause.
@@ -298,9 +315,11 @@ impl<'a> Head<'a> {
     fn adds_clone_line(&self, finding: &Finding) -> bool {
         base::places(finding).any(|place| {
             let start = place.line.unwrap_or(1);
-            self.diff
-                .first_added(&place.path, start, place.end_line.unwrap_or(start))
-                .is_some()
+            self.selects(&place.path)
+                && self
+                    .diff
+                    .first_added(&place.path, start, place.end_line.unwrap_or(start))
+                    .is_some()
         })
     }
 

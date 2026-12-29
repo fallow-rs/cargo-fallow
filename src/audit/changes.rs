@@ -1,6 +1,6 @@
 //! The lines and the renames of the change.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::diff::{ChangedFiles, WorkIndex, git_on_index};
@@ -11,6 +11,8 @@ use crate::structure::git::parse_name_status;
 /// The diff between the base commit and the working tree.
 #[derive(Debug, Default)]
 pub(super) struct Diff {
+    /// The changed files, also the removed ones and the old path of a rename.
+    pub files: BTreeSet<String>,
     /// The base path of each renamed file, by its new path.
     pub renames: BTreeMap<String, String>,
     /// The ranges of added lines of each file, in line order.
@@ -38,9 +40,15 @@ impl Diff {
             all.extend([changed.base.as_str(), "--"]);
             git_on_index(root, index.as_ref().map(WorkIndex::path), &all).map_err(failed)
         };
-        let (listed, _) = parse_name_status(&read(&["--name-status", "-z"])?);
-        let patch = read(&["--unified=0", "--no-prefix"])?;
+        let (listed, skipped) = parse_name_status(&read(&["--name-status", "-z"])?);
+        let patch = read(&["--unified=0", "--inter-hunk-context=0", "--no-prefix"])?;
         let mut diff = Self::parse(&String::from_utf8_lossy(&patch));
+        diff.files = listed
+            .iter()
+            .flat_map(|(path, old)| [path, old])
+            .chain(&skipped)
+            .cloned()
+            .collect();
         diff.renames = listed
             .into_iter()
             .filter(|(path, old)| path != old)

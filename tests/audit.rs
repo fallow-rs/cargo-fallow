@@ -206,8 +206,8 @@ fn a_renamed_file_keeps_its_inherited_findings() {
 }
 
 /// The line and the mark of each violation of the rule `no-print`, after a
-/// change of a file from `old` to `new`.
-fn prints(old: (&str, &str), new: (&str, &str)) -> Vec<(u64, bool)> {
+/// change of a file from `old` to `new`. `message` is a line of the rule.
+fn prints(message: &str, old: (&str, &str), new: (&str, &str)) -> Vec<(u64, bool)> {
     let dir = repo();
     let root = dir.path();
     git(root, &["checkout", "-q", "main"]);
@@ -216,7 +216,7 @@ fn prints(old: (&str, &str), new: (&str, &str)) -> Vec<(u64, bool)> {
         let text = format!(
             "[workspace]\nmembers = [\"app\", \"engine\"]\nresolver = \"3\"\n\n\
              [[workspace.metadata.fallow.boundaries.sources]]\nrule = \"no-print\"\n\
-             paths = [\"engine\"]\ndeny = [\"println!\", \"eprintln!\"]\nmessage = \"Use the log.\"\n\
+             paths = [\"engine\"]\ndeny = [\"println!\", \"eprintln!\"]\n{message}\n\
              allow = [{{ path = \"{path}\", max = 0 }}]\n"
         );
         write(root, "Cargo.toml", &text);
@@ -248,18 +248,33 @@ fn prints(old: (&str, &str), new: (&str, &str)) -> Vec<(u64, bool)> {
 #[test]
 fn one_base_violation_makes_one_violation_inherited() {
     const FILE: &str = "engine/src/print.rs";
+    const MESSAGE: &str = "message = \"Use the log.\"";
     let old = "pub fn show() {\n    println!(\"old\");\n}\n";
     let twice = "pub fn show() {\n    println!(\"new\");\n    println!(\"old\");\n}\n";
-    assert_eq!(prints((FILE, old), (FILE, twice)), [(2, true), (3, false)]);
+    assert_eq!(
+        prints(MESSAGE, (FILE, old), (FILE, twice)),
+        [(2, true), (3, false)]
+    );
+    // The default message has the place of the call among the calls.
+    assert_eq!(
+        prints("", (FILE, old), (FILE, twice)),
+        [(2, true), (3, false)]
+    );
     let moved = "engine/src/moved.rs";
-    assert_eq!(prints((FILE, old), (moved, twice)), [(2, true), (3, false)]);
+    assert_eq!(
+        prints(MESSAGE, (FILE, old), (moved, twice)),
+        [(2, true), (3, false)]
+    );
     // Two violations on one line have one id.
     let line = "pub fn show() {\n    println!(\"old\"); println!(\"new\");\n}\n";
-    assert_eq!(prints((FILE, old), (FILE, line)), [(2, false), (2, true)]);
+    assert_eq!(
+        prints(MESSAGE, (FILE, old), (FILE, line)),
+        [(2, false), (2, true)]
+    );
     // One message for both macros does not make them one violation.
     let other = old.replace("println!", "eprintln!");
-    assert_eq!(prints((FILE, old), (FILE, &other)), [(2, true)]);
-    assert_eq!(prints((FILE, old), (moved, &other)), [(2, true)]);
+    assert_eq!(prints(MESSAGE, (FILE, old), (FILE, &other)), [(2, true)]);
+    assert_eq!(prints(MESSAGE, (FILE, old), (moved, &other)), [(2, true)]);
 }
 
 #[test]
@@ -280,6 +295,47 @@ fn an_unmoved_or_moved_stale_suppression_stays_inherited() {
             "{report:#}"
         );
         assert_eq!(code, Some(0));
+    }
+}
+
+#[test]
+fn an_item_that_moves_to_a_file_of_its_module_stays_inherited() {
+    let dir = repo();
+    let root = dir.path();
+    let item = "pub fn dead() {}\n";
+    git(root, &["checkout", "-q", "main"]);
+    write(
+        root,
+        "engine/src/lib.rs",
+        &format!("{ENGINE}pub mod nested {{\n{item}}}\n"),
+    );
+    commit(root);
+    git(root, &["checkout", "-q", "-B", "feature"]);
+    write(
+        root,
+        "engine/src/lib.rs",
+        &format!("{ENGINE}pub mod nested;\n"),
+    );
+    write(root, "engine/src/nested.rs", item);
+    let (report, code) = json(root, &["--base", "main"]);
+    let found = marks(&report, "dead-public");
+    // `old_dead`, the module and its item.
+    assert_eq!(found.len(), 3, "{report:#}");
+    for (message, introduced) in found {
+        assert_eq!(introduced, false, "{message}");
+    }
+    assert_eq!(code, Some(0));
+}
+
+#[test]
+fn a_package_filter_leaves_out_the_change_of_another_package() {
+    let dir = repo();
+    let root = dir.path();
+    write(root, "engine/src/lib.rs", "pub fn (\n");
+    for (package, expected) in [("app", 0), ("engine", 1)] {
+        let args = ["--base", "main", "--only-analyses", "health", "-p", package];
+        let (report, code) = json(root, &[&args[..], &["--fail-on-parse-error"]].concat());
+        assert_eq!(code, Some(expected), "{package}: {report:#}");
     }
 }
 

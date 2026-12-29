@@ -185,12 +185,13 @@ pub(super) type Kept = (AuditFinding, Option<String>);
 /// The number of findings of an analysis that `keep` accepts. The findings of
 /// one clone group count once.
 fn count(kept: &[Kept], kind: AnalysisKind, keep: impl Fn(&AuditFinding) -> bool) -> usize {
-    let ids: BTreeSet<&str> = kept
+    let counted = kept
         .iter()
-        .filter(|(found, _)| analysis(found.finding.check) == Some(kind) && keep(found))
-        .map(|(found, group)| group.as_deref().unwrap_or(&found.finding.id))
-        .collect();
-    ids.len()
+        .filter(|(found, _)| analysis(found.finding.check) == Some(kind) && keep(found));
+    let mut groups = BTreeSet::new();
+    counted
+        .filter(|(_, group)| group.as_ref().is_none_or(|group| groups.insert(group)))
+        .count()
 }
 
 /// The verdict of the findings. `promotes` is true with `--fail-on-findings`.

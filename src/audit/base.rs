@@ -286,18 +286,35 @@ fn is_clone(finding: &Finding) -> bool {
 
 /// What the match of two findings compares.
 struct Traits<'a> {
-    id: &'a str,
-    /// The check, the rule and the base path.
-    scope: (&'a str, &'a str, &'a str),
-    /// The message, with the base path of each renamed file.
-    message: String,
-    /// The trimmed source line.
-    line: Option<String>,
-    /// The name at the column. Two rules of one custom message differ here.
-    name: String,
-    /// True when the id can differ for the same finding: a file of the finding
-    /// has a new path, or the id has a line number.
+    finding: &'a Finding,
+    /// The identity with the base path of each renamed file. It has no part
+    /// that is a number: a line or an ordinal changes with an edit above it.
+    identity: Vec<String>,
+    /// The base path.
+    path: &'a str,
+    /// True when the file has a new path.
     moved: bool,
+    /// The trimmed source line, and its text from the column on.
+    line: Option<(String, String)>,
+}
+
+impl Traits<'_> {
+    /// True when both findings have the same rule and the same identity. The
+    /// identity of a parse error is only its file, so its reason counts too.
+    fn same(&self, other: &Self) -> bool {
+        let (one, two) = (self.finding, other.finding);
+        self.same_rule(other)
+            && self.identity == other.identity
+            && (one.check != PARSE || one.message == two.message)
+    }
+
+    fn same_rule(&self, other: &Self) -> bool {
+        self.finding.check == other.finding.check && self.finding.rule == other.finding.rule
+    }
+
+    fn same_source(&self, other: &Self) -> bool {
+        self.line.is_some() && self.line == other.line
+    }
 }
 
 /// The files of one version, read once.
@@ -329,37 +346,37 @@ impl<'a> Sources<'a> {
         finding: &'f Finding,
         renames: &'f BTreeMap<String, String>,
     ) -> Traits<'f> {
-        let mut message = finding.message.clone();
-        let mut moved = finding.rule == STALE_RULE || finding.check == PARSE;
+        let mut identity: Vec<String> = finding
+            .identity
+            .iter()
+            .filter(|part| part.is_empty() || part.contains(|c: char| !c.is_ascii_digit()))
+            .cloned()
+            .collect();
         for place in places(finding) {
             if let Some(old) = renames.get(&place.path) {
-                message = message.replace(&place.path, old);
-                moved = true;
+                for part in &mut identity {
+                    *part = part.replace(&place.path, old);
+                }
             }
         }
         let place = &finding.location;
-        let line = self.line(place).unwrap_or_default();
-        let path = renames.get(&place.path).unwrap_or(&place.path);
+        let old = renames.get(&place.path);
+        let skipped = place.column.map_or(0, |column| column.saturating_sub(1));
+        let line = self.line(place).map(|line| {
+            let rest = line.chars().skip(usize::try_from(skipped).unwrap_or(0));
+            (
+                line.trim().to_owned(),
+                rest.collect::<String>().trim_end().to_owned(),
+            )
+        });
         Traits {
-            id: &finding.id,
-            scope: (finding.check, &finding.rule, path),
-            message,
-            name: name_at(line, place.column),
-            line: Some(line.trim().to_owned()).filter(|line| !line.is_empty()),
-            moved,
+            finding,
+            identity,
+            path: old.unwrap_or(&place.path),
+            moved: old.is_some(),
+            line: line.filter(|(line, _)| !line.is_empty()),
         }
     }
-}
-
-/// The path, the name or the macro at a column of a line.
-fn name_at(line: &str, column: Option<u32>) -> String {
-    let start = column
-        .and_then(|column| usize::try_from(column).ok()?.checked_sub(1))
-        .unwrap_or(usize::MAX);
-    line.chars()
-        .skip(start)
-        .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '!'))
-        .collect()
 }
 
 /// For each finding of `now`, true when it has a base finding. One base finding
@@ -367,16 +384,11 @@ fn name_at(line: &str, column: Option<u32>) -> String {
 /// to an old one does not take its place.
 fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Vec<bool> {
     type Test = fn(&Traits<'_>, &Traits<'_>) -> bool;
-    const TESTS: [Test; 4] = [
-        |old, new| old.scope == new.scope && old.message == new.message && same_line(old, new),
-        |old, new| old.id == new.id,
-        |old, new| new.moved && old.scope == new.scope && same_line(old, new),
-        |old, new| {
-            new.moved
-                && old.scope == new.scope
-                && old.message == new.message
-                && old.name == new.name
-        },
+    const TESTS: [Test; 3] = [
+        |old, new| old.same(new) && old.same_source(new),
+        |old, new| old.same(new),
+        // A new path can change the name of a module, and so the identity.
+        |old, new| new.moved && old.path == new.path && old.same_rule(new) && old.same_source(new),
     ];
     let unchanged = BTreeMap::new();
     let mut sources = Sources::new(head.workspace.root.as_std_path());
@@ -384,28 +396,28 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
         .iter()
         .map(|finding| sources.traits(finding, &head.diff.renames))
         .collect();
-    let paths: BTreeSet<&str> = now.iter().map(|new| new.scope.2).collect();
+    let paths: BTreeSet<&str> = now.iter().map(|new| new.path).collect();
+    let ids: BTreeSet<&str> = now.iter().map(|new| new.finding.id.as_str()).collect();
     let mut sources = Sources::new(root);
     let mut open: Vec<Traits<'_>> = base
         .iter()
-        .filter(|finding| !is_clone(finding) && paths.contains(finding.location.path.as_str()))
+        .filter(|finding| !is_clone(finding))
+        // An item can move to another file and keep its id.
+        .filter(|finding| {
+            paths.contains(finding.location.path.as_str()) || ids.contains(finding.id.as_str())
+        })
         .map(|finding| sources.traits(finding, &unchanged))
         .collect();
     let mut paired = vec![false; now.len()];
     for test in TESTS {
         for (new, paired) in now.iter().zip(&mut paired).filter(|(_, paired)| !**paired) {
             if let Some(index) = open.iter().position(|old| test(old, new)) {
-                open.swap_remove(index);
+                open.remove(index);
                 *paired = true;
             }
         }
     }
     paired
-}
-
-/// True when both findings have the same source line.
-fn same_line(old: &Traits<'_>, new: &Traits<'_>) -> bool {
-    old.line.is_some() && old.line == new.line
 }
 
 #[cfg(test)]

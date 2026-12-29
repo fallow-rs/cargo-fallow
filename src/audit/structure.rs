@@ -16,6 +16,7 @@ use crate::graph;
 use crate::hooks::base::Export;
 use crate::policy::GatePolicy;
 use crate::scope::ScopeArgs;
+use crate::suppress::STALE_RULE;
 use crate::workspace::{self, Link, LinkKind, Member, Workspace};
 
 /// The most affected files in the brief.
@@ -235,7 +236,10 @@ fn boundaries(report: &AuditReport, uses: &Uses<'_>, deltas: &mut ReviewDeltas) 
     let mut found: BTreeMap<String, Signal> = BTreeMap::new();
     for entry in &report.findings {
         let finding = &entry.finding;
-        if finding.check != "boundaries" || entry.introduced != Some(true) {
+        if finding.check != "boundaries"
+            || finding.rule == STALE_RULE
+            || entry.introduced != Some(true)
+        {
             continue;
         }
         let path = &finding.location.path;
@@ -384,7 +388,13 @@ fn public_api(
         all_published: false,
     };
     let commit = head.changed.base.clone();
-    let (_, checked) = api::compare_workspaces(&options, &head.workspace, before, commit)?;
+    let (_, checked) = api::compare_workspaces(
+        &options,
+        &head.workspace,
+        before,
+        commit,
+        options.plan(&head.workspace)?,
+    );
     let report = checked.report;
     deltas.public_api_added = report.summary.added;
     deltas.public_api_removed = report.summary.removed;

@@ -94,6 +94,15 @@ pub struct ApiOptions {
 impl ApiOptions {
     /// The libraries of HEAD that the run reads, before the base tree loads:
     /// a bad table or pattern stops the run early.
+    /// Reads the scope and the libraries. An error of a flag comes before the
+    /// read of the base.
+    pub fn plan(&self, head: &Workspace) -> Result<Plan, CliError> {
+        let scope = Scope::load(head, &self.scope, false)?
+            .with_fail_on_findings(self.gate_policy.promotes_warnings())
+            .with_report_only(!self.gate_policy.enforces_explicit());
+        Ok((scope, self.head_selection(head)?))
+    }
+
     fn head_selection(&self, head: &workspace::Workspace) -> Result<surface::Selection, CliError> {
         if self.all_published {
             return Ok(surface::Selection::published());
@@ -234,6 +243,9 @@ pub struct Summary {
     pub skipped_packages: Vec<SkippedPackage>,
 }
 
+/// The scope of a run and the libraries that it reads.
+pub type Plan = (Scope, surface::Selection);
+
 /// Runs `api` and gives its report, with the scope for the policy pass.
 pub fn run(args: &ApiOptions) -> Result<(Scope, Checked<Report<Summary, Finding>>), CliError> {
     let progress = Progress::new(args.quiet);
@@ -242,10 +254,17 @@ pub fn run(args: &ApiOptions) -> Result<(Scope, Checked<Report<Summary, Finding>
     let head = workspace::load(args.manifest_path.as_deref(), &args.cargo_flags)?;
     let root = head.root.as_std_path();
     let merge_base = crate::structure::git::merge_base(root, &args.base)?;
+    let plan = args.plan(&head)?;
     progress.step("Reading the tree of the merge base");
     let tree = tree::checkout(root, &merge_base)?;
     let base = workspace::load(Some(&tree.root.join("Cargo.toml")), &args.cargo_flags)?;
-    compare_workspaces(args, &head, Some(&base), merge_base)
+    Ok(compare_workspaces(
+        args,
+        &head,
+        Some(&base),
+        merge_base,
+        plan,
+    ))
 }
 
 /// Compares the API of two versions of a workspace. Without `base`, each
@@ -255,12 +274,9 @@ pub fn compare_workspaces(
     head: &Workspace,
     base: Option<&Workspace>,
     merge_base: String,
-) -> Result<(Scope, Checked<Report<Summary, Finding>>), CliError> {
+    (scope, mut selection): Plan,
+) -> (Scope, Checked<Report<Summary, Finding>>) {
     let progress = Progress::new(args.quiet);
-    let scope = Scope::load(head, &args.scope, false)?
-        .with_fail_on_findings(args.gate_policy.promotes_warnings())
-        .with_report_only(!args.gate_policy.enforces_explicit());
-    let mut selection = args.head_selection(head)?;
     // One selection reads both trees, so a change of the lists gives no
     // crate finding. The table of the base adds its names: a library that a
     // change removes together with its name still gives `crate-removed`.
@@ -315,7 +331,7 @@ pub fn compare_workspaces(
     };
     let enforced = scope.enforces(args.gate_policy.enforces_findings());
     let checked = section(summary, findings, enforced, &scope);
-    Ok((scope, checked))
+    (scope, checked)
 }
 
 /// The libraries that have an unread file in one of the trees, with the reason.

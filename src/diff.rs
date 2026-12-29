@@ -331,7 +331,9 @@ impl WorkIndex {
             entries.push(0);
         }
         let mut child = git_command_on_index(root, Some(&path))
-            .args(["update-index", "-z", "--replace", "--index-info"])
+            // A split index writes a second file to the folder of the repository.
+            .args(["-c", "core.splitIndex=false", "update-index"])
+            .args(["-z", "--replace", "--index-info"])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

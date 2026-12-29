@@ -25,13 +25,16 @@ cargo fallow audit --brief
      the last use of an item, the item becomes unused in a file that the diff
      does not show.
 
-The match uses the message with the source line, then the stable finding id. An
-edit above a finding does not make it new. One finding of the base commit makes
-one finding inherited. These cases have their own rules:
+The match uses the parts of the stable finding id, without line numbers. An edit
+above a finding does not make it new, and an item can move to another file of its
+module. One finding of the base commit makes one finding inherited. When there
+are more findings than before, one with an unchanged source line is inherited
+first. These cases have their own rules:
 
-- **Renamed file**: a finding stays inherited when its source line is the same
-  as in the old file, or when its message and the name at its column are. The
-  result is the same before and after `git add`.
+- **Renamed file**: the match uses the old path. A finding also stays inherited
+  when only the name of its module changes and its source line stays the same.
+  The result is the same before and after `git add`.
+- **Parse error**: a file with another reason than before is introduced.
 - **Clone group**: a group matches after an edit of its copies, the same as
   with [`--baseline`](adoption.md). A group with one more copy is introduced.
   A group is inherited when the change adds no line of a copy.
@@ -101,7 +104,9 @@ The command runs `dead-code`, `architecture`, `duplication` and `health`.
 `--only-analyses <LIST>` runs only the named ones, and `--skip-analyses <LIST>`
 leaves the named ones out. `dead-code` in a list also names `architecture`, the
 same as in fallow for JavaScript, where one analysis holds both.
-`-p <PACKAGE>` keeps only the findings of a package.
+`-p <PACKAGE>` keeps only the findings with a place in a changed file of the
+package, and the dead code of the package in other files. This also applies to
+parse errors.
 
 ## Baselines
 

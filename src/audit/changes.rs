@@ -33,15 +33,19 @@ impl Diff {
             )
         };
         let index = WorkIndex::new(root).map_err(failed)?;
-        let read = |args: &[&str]| {
+        let read = |args: &[&str], paths: &str| {
             let mut all = vec!["-c", "core.quotePath=false", "diff", "--find-renames"];
             all.extend(["--no-ext-diff", "--no-textconv", "--no-color", "--relative"]);
             all.extend(args);
-            all.extend([changed.base.as_str(), "--"]);
+            all.extend([changed.base.as_str(), "--", paths]);
             git_on_index(root, index.as_ref().map(WorkIndex::path), &all).map_err(failed)
         };
-        let (listed, skipped) = parse_name_status(&read(&["--name-status", "-z"])?);
-        let patch = read(&["--unified=0", "--inter-hunk-context=0", "--no-prefix"])?;
+        let (listed, skipped) = parse_name_status(&read(&["--name-status", "-z"], ".")?);
+        let lines = ["--unified=0", "--inter-hunk-context=0", "--no-prefix"];
+        let mut patch = read(&lines, ":(exclude)*.rs")?;
+        // An attribute can hide the lines of a file from a diff. The checks
+        // still read each Rust file.
+        patch.extend(read(&[&lines[..], &["--text"]].concat(), "*.rs")?);
         let mut diff = Self::parse(&String::from_utf8_lossy(&patch));
         diff.files = listed
             .iter()

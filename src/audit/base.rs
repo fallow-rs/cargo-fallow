@@ -287,13 +287,16 @@ fn is_clone(finding: &Finding) -> bool {
 /// What the match of two findings compares.
 struct Traits<'a> {
     finding: &'a Finding,
-    /// The identity with the base path of each renamed file. It has no part
-    /// that is a number: a line or an ordinal changes with an edit above it.
+    /// The identity with the base path of each renamed file, and without the
+    /// part of [`position`].
     identity: Vec<String>,
     /// The base path.
     path: &'a str,
     /// True when the file has a new path.
     moved: bool,
+    /// The base path of the manifest that owns the file. Two packages can have
+    /// libraries with one name, and so items with one identity.
+    package: String,
     /// The trimmed source line, and its text from the column on.
     line: Option<(String, String)>,
 }
@@ -305,6 +308,7 @@ impl Traits<'_> {
         let (one, two) = (self.finding, other.finding);
         self.same_rule(other)
             && self.identity == other.identity
+            && (self.path == other.path || self.package == other.package)
             && (one.check != PARSE || one.message == two.message)
     }
 
@@ -314,6 +318,37 @@ impl Traits<'_> {
 
     fn same_source(&self, other: &Self) -> bool {
         self.line.is_some() && self.line == other.line
+    }
+
+    /// The name of an item without its modules, and its kind.
+    fn item(&self) -> Option<(&str, &str)> {
+        match self.identity.as_slice() {
+            [_, item, kind] if self.finding.check == "visibility" => {
+                Some((item.rsplit("::").next().unwrap_or(item), kind))
+            }
+            _ => None,
+        }
+    }
+
+    /// True when only the new path of the file gives an item another module.
+    fn same_moved_item(&self, new: &Self) -> bool {
+        new.moved
+            && self.path == new.path
+            && self.same_rule(new)
+            && self.item().is_some()
+            && self.item() == new.item()
+            && self.same_source(new)
+    }
+}
+
+/// The index of the identity part that an edit above the finding changes: a
+/// line, or the place among the findings with the same other parts.
+fn position(finding: &Finding) -> Option<usize> {
+    match finding.check {
+        _ if finding.rule == STALE_RULE => Some(2),
+        "complexity" => Some(2),
+        "boundaries" => Some(3),
+        _ => None,
     }
 }
 
@@ -341,17 +376,26 @@ impl<'a> Sources<'a> {
         text.lines().nth(index)
     }
 
+    /// The base path of the nearest manifest above a file.
+    fn package(&self, path: &str, renames: &BTreeMap<String, String>) -> String {
+        Path::new(path)
+            .ancestors()
+            .skip(1)
+            .map(|folder| folder.join("Cargo.toml"))
+            .find(|manifest| self.root.join(manifest).is_file())
+            .map(|manifest| manifest.to_string_lossy().replace('\\', "/"))
+            .map_or_default(|manifest| renames.get(&manifest).cloned().unwrap_or(manifest))
+    }
+
     fn traits<'f>(
         &mut self,
         finding: &'f Finding,
         renames: &'f BTreeMap<String, String>,
     ) -> Traits<'f> {
-        let mut identity: Vec<String> = finding
-            .identity
-            .iter()
-            .filter(|part| part.is_empty() || part.contains(|c: char| !c.is_ascii_digit()))
-            .cloned()
-            .collect();
+        let mut identity = finding.identity.clone();
+        if let Some(index) = position(finding).filter(|index| *index < identity.len()) {
+            identity.remove(index);
+        }
         for place in places(finding) {
             if let Some(old) = renames.get(&place.path) {
                 for part in &mut identity {
@@ -374,6 +418,7 @@ impl<'a> Sources<'a> {
             identity,
             path: old.unwrap_or(&place.path),
             moved: old.is_some(),
+            package: self.package(&place.path, renames),
             line: line.filter(|(line, _)| !line.is_empty()),
         }
     }
@@ -387,8 +432,7 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
     const TESTS: [Test; 3] = [
         |old, new| old.same(new) && old.same_source(new),
         |old, new| old.same(new),
-        // A new path can change the name of a module, and so the identity.
-        |old, new| new.moved && old.path == new.path && old.same_rule(new) && old.same_source(new),
+        |old, new| old.same_moved_item(new),
     ];
     let unchanged = BTreeMap::new();
     let mut sources = Sources::new(head.workspace.root.as_std_path());

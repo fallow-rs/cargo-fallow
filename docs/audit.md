@@ -27,12 +27,13 @@ cargo fallow audit --brief
 
 The match uses the parts of the stable finding id, without line numbers. An edit
 above a finding does not make it new, and an item can move to another file of its
-module. One finding of the base commit makes one finding inherited. When there
+module in the same package. One finding of the base commit makes one finding inherited. When there
 are more findings than before, one with an unchanged source line is inherited
 first. These cases have their own rules:
 
-- **Renamed file**: the match uses the old path. A finding also stays inherited
-  when only the name of its module changes and its source line stays the same.
+- **Renamed file**: the match uses the old path. A visibility
+  finding also stays inherited when only the module of its item gets another name
+  and its source line stays the same.
   The result is the same before and after `git add`.
 - **Parse error**: a file with another reason than before is introduced.
 - **Clone group**: a group matches after an edit of its copies, the same as

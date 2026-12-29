@@ -302,28 +302,27 @@ fn an_unmoved_or_moved_stale_suppression_stays_inherited() {
 fn an_item_that_moves_to_a_file_of_its_module_stays_inherited() {
     let dir = repo();
     let root = dir.path();
-    let item = "pub fn dead() {}\n";
+    let items = "pub fn used() {}\npub fn dead() {}\n";
     git(root, &["checkout", "-q", "main"]);
+    // No finding stays in the old file.
     write(
         root,
         "engine/src/lib.rs",
-        &format!("{ENGINE}pub mod nested {{\n{item}}}\n"),
+        &format!("pub mod nested {{\n{items}}}\n"),
+    );
+    write(
+        root,
+        "app/src/main.rs",
+        "fn main() {\n    engine::nested::used();\n}\n",
     );
     commit(root);
     git(root, &["checkout", "-q", "-B", "feature"]);
-    write(
-        root,
-        "engine/src/lib.rs",
-        &format!("{ENGINE}pub mod nested;\n"),
-    );
-    write(root, "engine/src/nested.rs", item);
+    write(root, "engine/src/lib.rs", "pub mod nested;\n");
+    write(root, "engine/src/nested.rs", items);
     let (report, code) = json(root, &["--base", "main"]);
     let found = marks(&report, "dead-public");
-    // `old_dead`, the module and its item.
-    assert_eq!(found.len(), 3, "{report:#}");
-    for (message, introduced) in found {
-        assert_eq!(introduced, false, "{message}");
-    }
+    assert_eq!(found.len(), 1, "{report:#}");
+    assert_eq!(found[0].1, false);
     assert_eq!(code, Some(0));
 }
 

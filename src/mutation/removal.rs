@@ -412,21 +412,28 @@ where
         failed: &Build,
         rendered: &[Rendered],
     ) -> io::Result<Selection> {
+        let mut groups = Vec::new();
         if self.by_function {
-            let suspects = self.suspects_by_function(enabled, failed, rendered);
-            if !suspects.is_empty() {
-                if let Some(selected) = self.bisect_functions(enabled, suspects)? {
-                    return Ok(selected);
-                }
-                self.by_function = false;
-            }
+            groups = self.suspects_by_function(enabled, failed, rendered);
         }
+        if groups.len() > 1 {
+            if let Some(selected) = self.bisect_functions(enabled, std::mem::take(&mut groups))? {
+                return Ok(selected);
+            }
+            self.by_function = false;
+        }
+        let function = groups.pop().map(|group| group.ids).unwrap_or_default();
         let suspects: Vec<u64> = order
             .iter()
             .copied()
             .filter(|id| enabled.contains(id) && !self.compiled.contains(id))
+            .filter(|id| !function.contains(id))
             .collect();
-        self.bisect(suspects, failed)
+        if function.is_empty() {
+            self.bisect(Vec::new(), suspects, failed)
+        } else {
+            self.bisect(suspects, function, failed)
+        }
     }
 
     /// Finds one mutant that breaks the build. The proof is a set that compiles and
@@ -435,22 +442,35 @@ where
     /// An error span in a trial is no proof, because a mutant outside the trial can
     /// change the place of the error. The search sets such a mutant aside and goes on
     /// without it. A later full round then removes all mutants that still have a span.
-    fn bisect(&mut self, suspects: Vec<u64>, failed: &Build) -> io::Result<Selection> {
+    ///
+    /// The first trial has all mutants of `unlikely`. When it passes, the cause is in
+    /// `suspects`.
+    fn bisect(
+        &mut self,
+        mut unlikely: Vec<u64>,
+        suspects: Vec<u64>,
+        failed: &Build,
+    ) -> io::Result<Selection> {
         let mut last_error = failed.errors.first().cloned().unwrap_or_default();
         let (mut aside, mut suspects): (Vec<u64>, Vec<u64>) =
             suspects.into_iter().partition(|id| self.aside.contains(id));
+        aside.extend(unlikely.extract_if(.., |id| self.aside.contains(id)));
+        let mut first = unlikely.len();
+        suspects.splice(..0, unlikely);
         let mut use_spans = true;
         // Mutants of one expression often fail for the same reason, so the next mutant
-        // of the last cause gets a trial of its own.
+        // of the last cause gets a trial of its own. The same is true when no mutant
+        // before the last cause compiled.
         let mut single = matches!(
             (self.last_cause, suspects.first()),
-            (Some(last), Some(&next)) if self.overlap(last, next)
+            (Some(last), Some(&next)) if self.compiled.is_empty() || self.overlap(last, next)
         );
         // True when the compiled set is known to fail with all suspects.
         let mut fails = aside.is_empty();
         while suspects.len() > 1 || !fails {
             let count = match suspects.len() {
                 rest @ (0 | 1) => rest,
+                _ if first > 0 => std::mem::take(&mut first),
                 _ if std::mem::take(&mut single) => 1,
                 many => many / 2,
             };
@@ -646,32 +666,26 @@ where
             }
             groups.iter_mut().for_each(Suspects::halve);
         }
-        // With one function and no mutant aside, the last build that failed has only the
-        // candidate more.
-        let proven = groups.len() == 1 && self.aside.is_disjoint(enabled);
-        let selected = self.confirm(groups, proven)?;
+        let selected = self.confirm(groups)?;
         Ok((!selected.is_empty()).then_some(selected))
     }
 
     /// Adds each candidate to the compiled set and keeps the ones that break the build.
-    fn confirm(&mut self, groups: Vec<Suspects>, proven: bool) -> io::Result<Selection> {
+    fn confirm(&mut self, groups: Vec<Suspects>) -> io::Result<Selection> {
         let mut selected = Vec::new();
         for group in groups {
             let id = group.ids[group.low];
-            let mut error = group.error;
-            if !proven {
-                let mut trial = self.compiled.clone();
-                trial.insert(id);
-                let Some((build, _)) = self.compile(&trial, "bisection")? else {
-                    break;
-                };
-                if build.success {
-                    self.compiled = trial;
-                    continue;
-                }
-                // The error in the function can come from another candidate.
-                error = build.errors.into_iter().next().unwrap_or(error);
+            let mut trial = self.compiled.clone();
+            trial.insert(id);
+            let Some((build, _)) = self.compile(&trial, "bisection")? else {
+                break;
+            };
+            if build.success {
+                self.compiled = trial;
+                continue;
             }
+            // The error in the function can come from another candidate.
+            let error = build.errors.into_iter().next().unwrap_or(group.error);
             selected.push((id, Via::Bisection, error));
         }
         Ok(selected)
@@ -1034,9 +1048,10 @@ mod tests {
 
     #[test]
     fn unmapped_failures_stop_at_the_total_cap() {
-        let files = comparisons(64);
+        let files = comparisons(256);
+        let odd: Vec<String> = (1..256).step_by(2).map(|n| format!("a != {n})")).collect();
         let result = run_loop(&files, |rendered| {
-            if rendered[0].text.contains("a != ") {
+            if odd.iter().any(|arm| rendered[0].text.contains(arm)) {
                 fail(vec![CompilerError::default()])
             } else {
                 pass()

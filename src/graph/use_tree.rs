@@ -1,10 +1,11 @@
-//! The flat imports of a use tree.
+//! The flat imports of a use tree, and the conditions of a path.
 
-use ra_ap_syntax::AstNode;
 use ra_ap_syntax::ast::{self, HasName};
+use ra_ap_syntax::{AstNode, SyntaxKind, SyntaxNode};
 
 use crate::attrs::plain_name;
-use crate::graph::extract::{Binding, path_segments};
+use crate::graph::extract::{Binding, UNKNOWN_CFG, path_segments};
+use crate::graph::shared_list::SharedList;
 
 /// The offset of the name that a leaf of a use tree binds: the name after
 /// `as`, else the last segment of the path.
@@ -67,4 +68,23 @@ pub fn flatten_use(
     };
     path.shrink_to_fit();
     out.push((path, global, binding, tree.clone()));
+}
+
+/// The conditions of a path at `node`, inside code with `conditions`. The graph
+/// has no module for a `mod` in a block, so `self` and `super` in such a module
+/// add [`UNKNOWN_CFG`].
+pub fn path_conditions(conditions: &SharedList, node: &SyntaxNode, path: &[String]) -> SharedList {
+    let relative = path
+        .first()
+        .is_some_and(|name| name == "self" || name == "super");
+    let in_block_module = || {
+        node.ancestors()
+            .skip_while(|outer| outer.kind() != SyntaxKind::MODULE)
+            .any(|outer| outer.kind() == SyntaxKind::STMT_LIST)
+    };
+    if relative && in_block_module() {
+        conditions.extended(&[UNKNOWN_CFG.to_owned()])
+    } else {
+        conditions.clone()
+    }
 }

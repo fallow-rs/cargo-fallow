@@ -159,6 +159,10 @@ pub struct PathResolution {
     pub through: Vec<ItemId>,
     /// The first import that supplies a segment of the written path.
     pub via: Option<usize>,
+    /// Each module that the path looks a name up in, with that name.
+    pub lookups: Vec<(ModuleId, String)>,
+    /// True when the path can name an item outside the workspace.
+    pub outside: bool,
     /// True when the path resolved to its end.
     pub exact: bool,
     /// True when the first name is not in scope, so the resolver guessed it.
@@ -583,13 +587,9 @@ impl<'g> Resolver<'g> {
     /// The modules and the enums that a glob import reads.
     pub fn glob_sources(&self, index: usize) -> (Vec<ModuleId>, Vec<ItemId>) {
         let import = &self.graph.imports[index];
-        let (targets, _, _) = self.resolve_path(
-            import.krate,
-            import.module,
-            &names(&import.path),
-            import.global,
-            false,
-        );
+        let path = self.edition_path(import.krate, import.global, &import.path);
+        let (targets, _, _) =
+            self.resolve_path(import.krate, import.module, &path, import.global, false);
         let mut modules = Vec::new();
         let mut items = Vec::new();
         for target in targets {
@@ -630,6 +630,11 @@ impl<'g> Resolver<'g> {
                 .lookups
                 .iter()
                 .find_map(|&(module, name)| self.import_of(module, name)),
+            lookups: trail
+                .lookups
+                .iter()
+                .map(|&(module, name)| (module, name.to_owned()))
+                .collect(),
             exact: class == Class::Exact,
             guessed,
             ..PathResolution::default()
@@ -638,7 +643,7 @@ impl<'g> Resolver<'g> {
             match target {
                 Target::Item(item) => found.items.push(item),
                 Target::Module(module) => found.modules.push(module),
-                Target::Outside => {}
+                Target::Outside => found.outside = true,
             }
         }
         found

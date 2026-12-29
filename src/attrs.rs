@@ -392,6 +392,16 @@ pub fn module_files(module: &ast::Module) -> Vec<ModuleFile> {
     files
 }
 
+/// True for a `mod name;` item whose file depends on a `cfg_attr` path, on the
+/// item or on an inline module around it.
+pub fn selects_file(node: &SyntaxNode) -> bool {
+    ast::Module::cast(node.clone()).is_some_and(|module| module.item_list().is_none())
+        && node
+            .ancestors()
+            .filter_map(ast::Module::cast)
+            .any(|module| module_files(&module).len() > 1)
+}
+
 /// Collects each `path` value of a `cfg_attr` meta with its condition, without
 /// whitespace. A nested `cfg_attr` joins its condition to `outer`.
 fn cfg_attr_paths(meta: &ast::Meta, outer: Option<&str>, into: &mut Vec<(String, String)>) {

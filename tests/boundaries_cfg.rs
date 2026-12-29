@@ -370,3 +370,202 @@ fn t() {
     };
     assert_eq!(cfg_places(&without_items), cfg_places(&with_items));
 }
+
+#[test]
+fn a_module_gives_credit_only_to_a_path_that_names_it() {
+    // `crate::spawn` names the module and the function. `crate::spawn::spawn`
+    // only goes through the module.
+    let lib = "mod spawn {\n    #[cfg(not(test))]\n    pub fn spawn() {}\n    pub fn other() {}\n}\n#[cfg(not(test))]\npub use spawn::spawn;\n#[cfg(test)]\nmod user {\n    use super::*;\n    use crate::spawn;\n    fn uses() {\n        spawn::other();\n        crate::spawn::spawn();\n    }\n}\n";
+    let dir = workspace(TWO_BUILDS, &[("src/lib.rs", lib)]);
+    let (_, report) = boundaries(&dir);
+    let line = line_of(lib, "crate::spawn::spawn");
+    assert_eq!(
+        places(&report),
+        [format!("src/lib.rs:{line}")],
+        "{report:#}"
+    );
+}
+
+#[test]
+fn a_name_without_an_item_gives_credit() {
+    // An `extern` block gives `id`, and an import that is not `pub` gives `copy`.
+    let lib = "mod ffi {\n    #[cfg(test)]\n    unsafe extern \"C\" {\n        pub safe fn copy(n: &mut i32);\n    }\n}\nmod sys {\n    #[cfg(test)]\n    pub(crate) use crate::ffi::copy;\n    #[cfg(not(test))]\n    pub fn copy() {}\n    #[cfg(not(test))]\n    pub fn id() {}\n    #[cfg(not(test))]\n    pub fn other() {}\n    #[cfg(test)]\n    unsafe extern \"C\" {\n        pub safe fn id();\n    }\n}\n#[cfg(test)]\nfn uses() {\n    crate::sys::id();\n    crate::sys::copy(&mut 1);\n    crate::sys::other();\n}\n";
+    let dir = workspace(TWO_BUILDS, &[("src/lib.rs", lib)]);
+    let (_, report) = boundaries(&dir);
+    let line = line_of(lib, "crate::sys::other");
+    assert_eq!(
+        places(&report),
+        [format!("src/lib.rs:{line}")],
+        "{report:#}"
+    );
+}
+
+/// Asserts that the rule reports each line with the comment `// finding`, and
+/// no other line of the library.
+fn assert_marked_findings(lib: &str, files: &[(&str, &str)]) {
+    let mut all = vec![("src/lib.rs", lib)];
+    all.extend(files);
+    let (_, report) = boundaries(&workspace(TWO_BUILDS, &all));
+    let marked: Vec<String> = lib
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains("// finding"))
+        .map(|(index, _)| format!("src/lib.rs:{}", index + 1))
+        .collect();
+    assert_eq!(places(&report), marked, "{lib}\n{report:#}");
+}
+
+#[test]
+fn a_step_of_a_path_and_a_name_of_another_scope_give_no_credit() {
+    let steps = "\
+pub mod m {
+    #[cfg(not(test))]
+    pub fn f() {}
+}
+pub use crate::m as alias;
+pub use crate::m::f; // finding
+mod outer {
+    mod inner {
+        fn uses() {
+            super::super::m::f(); // finding
+        }
+    }
+}
+fn uses() {
+    crate::alias::f(); // finding
+}
+";
+    // The import of a block gives its name only in the block.
+    let block = "\
+#[cfg(not(test))]
+fn f() {}
+fn uses() {
+    use crate::f; // finding
+    f();
+}
+";
+    // The glob gives `f` in the root, and the path looks up `m` there.
+    let other_name = "\
+#[cfg(not(test))]
+mod m {
+    pub fn f() {}
+}
+mod other {
+    pub(crate) use std::hint::spin_loop as f;
+}
+use crate::other::*;
+fn uses() {
+    crate::m::f(); // finding
+}
+";
+    // A glob does not import a private name.
+    let private = "\
+#[cfg(not(test))]
+fn f() {}
+mod n {
+    unsafe extern \"C\" {
+        safe fn f();
+    }
+}
+use crate::n::*;
+fn uses() {
+    crate::f(); // finding
+}
+";
+    // `pub(self)` is private too.
+    let own = private.replace("safe fn f", "pub(self) safe fn f");
+    // The build does not compile the import either.
+    let import = "\
+#[cfg(not(test))]
+use crate::m as alias;
+#[cfg(not(test))]
+mod m {
+    pub fn f() {}
+}
+fn uses() {
+    crate::alias::f(); // finding
+}
+";
+    // The build does not compile the glob import.
+    let glob = "\
+#[cfg(not(test))]
+mod m {
+    pub use core::hint::*;
+    pub fn f() {}
+}
+fn uses() {
+    crate::m::f(); // finding
+}
+";
+    for lib in [steps, block, other_name, private, &own, import, glob] {
+        assert_marked_findings(lib, &[]);
+    }
+}
+
+#[test]
+fn code_and_names_that_the_graph_cannot_place_give_credit() {
+    let lib = "\
+mod m {
+    #[cfg(not(test))]
+    pub fn f() {}
+}
+mod hint {
+    #[cfg(not(test))]
+    pub fn spin_loop() {}
+    #[cfg(test)]
+    pub use core::hint::*;
+}
+mod back {
+    pub use core::*;
+}
+#[cfg(test)]
+pub use crate::back::ptr;
+#[cfg(not(test))]
+pub mod ptr {
+    pub fn null() {}
+}
+#[cfg(not(test))]
+mod text {
+    pub fn new() -> String {
+        String::new()
+    }
+}
+#[cfg(test)]
+type text = String;
+mod either {
+    #[cfg(not(test))]
+    mod src {}
+    #[cfg(test)]
+    use core::hint as src;
+    pub use self::src::*;
+    #[cfg(not(test))]
+    pub fn spin_loop() {}
+}
+#[cfg_attr(test, path /* mock */ = \"mock.rs\")]
+mod backend;
+#[cfg_attr(test, path = \"other\")]
+mod inline {
+    fn run() {
+        crate::m::f(); // finding
+    }
+}
+fn uses() {
+    mod local {
+        mod m {
+            pub fn f() {}
+        }
+        fn go() {
+            self::m::f();
+            use self::m::f;
+        }
+    }
+    crate::hint::spin_loop();
+    crate::either::spin_loop();
+    let _ = crate::text::new();
+    let _ = crate::ptr::null();
+    crate::m::f(); // finding
+}
+";
+    let backend = "pub fn run() {\n    crate::m::f();\n}\n";
+    assert_marked_findings(lib, &[("src/backend.rs", backend), ("src/mock.rs", "")]);
+}

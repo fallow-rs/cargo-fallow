@@ -196,8 +196,8 @@ can be unknown, and then the rule gives credit. The rule counts the `cfg` of
 the item, of each node around the code, and of each module declaration on the
 way to the file. `#[test]`, also with a path, and the built-in `#[bench]`
 count as `cfg(test)`. A crate macro such as `#[gpui::bench]` is not a test
-attribute. Another test attribute and a `cfg_attr` that can add a `cfg` or a
-test attribute are unknown.
+attribute. Another test attribute and a `cfg_attr` that can add a `cfg`, a
+test attribute or the `path` of a module file are unknown.
 
 The rule reports a path only when the syntax can decide. It gives credit in
 these cases:
@@ -209,16 +209,23 @@ these cases:
 - a module of an item, or a module around it, has a macro call or an
   `include!` call at the level of the items, because the graph does not see
   the items that such a call makes,
+- an `extern` block or an import that is not `pub` can give the same name in
+  that build in a module of the lookup, because the graph has no item for such
+  a name,
 - a bare name, because a local item or a binding can shadow it,
 - a glob import of the workspace in a module of the lookup can give the same
   name, because an item hides a name of a glob only in the builds that
   compile the item,
+- a module of the lookup re-exports in that build a glob of a crate outside the workspace,
+  for example `pub use rayon::prelude::*`, because the syntax cannot read that
+  crate,
+- a path that starts with `self` or `super` in a module of a block, because the
+  graph does not see such a module,
 - two `mod` declarations share one module, for example under two exclusive
   `cfg`s.
 
-The rule takes a glob import of a crate outside the workspace, for example
-`use rayon::prelude::*`, as a glob that gives no name of the workspace. The
-syntax cannot read that crate. The rule finds the error of
+The rule takes a glob import of an outside crate that is not a re-export, for
+example `use rayon::prelude::*`, as a glob that gives no name of the workspace. The rule finds the error of
 `scripts/check-miri-cfg.mjs` in fallow when the rule has the builds `["test"]`
 and `["test", "miri"]`.
 

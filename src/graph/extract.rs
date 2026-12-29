@@ -12,12 +12,13 @@ use crate::attrs::{
     AttrClass, applied_bodies, attr_body, attributes_of, plain_name, start_after_comments,
 };
 use crate::graph::ImportScope;
+use crate::graph::extern_names::{ExternName, declared_names};
 use crate::graph::item_attrs::{UnknownAttrs, allows_dead, is_builtin_attribute, read_attribute};
 use crate::graph::shared_list::SharedList;
 use crate::graph::tokens::{
     OUTPUT_MACROS, TokenPath, paths_in_code, paths_in_tree, rust_code_blocks_at,
 };
-use crate::graph::use_tree::{flatten_use, leaf_name_offset};
+use crate::graph::use_tree::{flatten_use, leaf_name_offset, path_conditions};
 use crate::macro_modules::{
     DefinedModules, automod_visibility, folders, token_declarations, token_modules, token_uses,
 };
@@ -396,6 +397,9 @@ pub struct FileFacts {
     /// The module files that a block declares, each with a reference at its
     /// place. The modules are no items of the graph.
     pub block_modules: Vec<(ModuleDecl, RawRef)>,
+    /// The names that `extern` blocks declare, each with the inline modules
+    /// around it. They are no items of the graph.
+    pub extern_names: Vec<(SharedList, ExternName)>,
 }
 
 /// The path of a documentation file in an `include_str!` call.
@@ -689,6 +693,7 @@ impl<'a> Walker<'a> {
             SyntaxKind::RECORD_EXPR_FIELD_LIST => self.record_spread(node),
             SyntaxKind::MACRO_CALL => self.macro_call(node),
             SyntaxKind::MACRO_RULES | SyntaxKind::MACRO_DEF => self.macro_def(node),
+            SyntaxKind::EXTERN_ITEM_LIST => self.extern_names(node),
             _ => self.plain_item(node),
         }
     }
@@ -1017,22 +1022,26 @@ impl<'a> Walker<'a> {
         flags
     }
 
+    /// The names that an `extern` block declares.
+    fn extern_names(&mut self, list: &SyntaxNode) {
+        if self.in_local_scope() {
+            return;
+        }
+        for declared in declared_names(list, &self.conditions) {
+            let inline = self.inline.clone();
+            self.facts.extern_names.push((inline, declared));
+        }
+    }
+
     fn plain_item(&mut self, node: &SyntaxNode) {
         if self.in_local_scope() {
             return;
         }
-        let in_block = node.parent().is_some_and(|parent| {
-            matches!(
-                parent.kind(),
-                SyntaxKind::SOURCE_FILE | SyntaxKind::ITEM_LIST | SyntaxKind::ASSOC_ITEM_LIST
-            )
-        });
-        if !in_block {
-            return;
-        }
-        let in_assoc = node
-            .parent()
-            .is_some_and(|parent| parent.kind() == SyntaxKind::ASSOC_ITEM_LIST);
+        let in_assoc = match node.parent().map(|parent| parent.kind()) {
+            Some(SyntaxKind::SOURCE_FILE | SyntaxKind::ITEM_LIST) => false,
+            Some(SyntaxKind::ASSOC_ITEM_LIST) => true,
+            _ => return,
+        };
         let kind = match node.kind() {
             SyntaxKind::FN if in_assoc => ItemKind::Method,
             SyntaxKind::FN => ItemKind::Function,
@@ -1169,6 +1178,7 @@ impl<'a> Walker<'a> {
         let mut flat = Vec::new();
         flatten_use(&tree, &[], false, &mut flat);
         for (path, global, binding, leaf) in flat {
+            let cfg = path_conditions(&self.conditions, node, &path);
             let reexport = matches!(vis, Vis::Public) && !local;
             let item_index = match (&binding, reexport) {
                 (Binding::Name(name), true) => Some(self.add_item_at(
@@ -1188,7 +1198,7 @@ impl<'a> Walker<'a> {
                 binding,
                 item: item_index,
                 line: self.line_at(self.cursor),
-                cfg: self.conditions.clone(),
+                cfg,
                 macro_use: false,
                 scope: if local {
                     ImportScope::Block
@@ -1285,7 +1295,11 @@ impl<'a> Walker<'a> {
         }
         let (segments, global) = self.segments_of(&path);
         if !segments.is_empty() {
+            let cfg = path_conditions(&self.conditions, node, &segments);
             self.add_ref(RefKind::Path { segments, global }, Origin::Body);
+            if let Some(added) = self.facts.refs.last_mut() {
+                added.cfg = cfg;
+            }
         }
     }
 
@@ -1717,8 +1731,8 @@ pub const UNKNOWN_CFG: &str = "?";
 /// whitespace: `test` for `#[cfg(test)]`. `#[test]`, also with a path such as
 /// `#[tokio::test]`, and the built-in `#[bench]` give `test`, because only a
 /// test build compiles them. Another test attribute, for example
-/// `#[test_case(1)]`, and a `cfg_attr` that can add a `cfg` or a test
-/// attribute give [`UNKNOWN_CFG`].
+/// `#[test_case(1)]`, a `cfg_attr` that can add a `cfg` or a test attribute, and
+/// a module with more than one candidate file give [`UNKNOWN_CFG`].
 pub fn cfg_conditions(owner: &ast::AnyHasAttrs) -> Vec<String> {
     owner
         .attrs()
@@ -1744,6 +1758,7 @@ pub fn cfg_conditions(owner: &ast::AnyHasAttrs) -> Vec<String> {
                 })
                 .map(|_| UNKNOWN_CFG.to_owned())
         })
+        .chain(crate::attrs::selects_file(owner.syntax()).then(|| UNKNOWN_CFG.to_owned()))
         .collect()
 }
 
@@ -1918,7 +1933,7 @@ fn writes_pub(tree: &SyntaxNode) -> bool {
     false
 }
 
-fn vis_of(node: &SyntaxNode) -> Vis {
+pub fn vis_of(node: &SyntaxNode) -> Vis {
     let Some(vis) = ast::AnyHasVisibility::cast(node.clone()).and_then(|owner| owner.visibility())
     else {
         return Vis::Private;

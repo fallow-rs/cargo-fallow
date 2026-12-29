@@ -31,7 +31,6 @@ health compact 1
 health markdown 1
 health github-annotations 1
 health github-summary 1
-health badge 0
 duplication human 1
 duplication json 1
 duplication sarif 1

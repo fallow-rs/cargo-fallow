@@ -561,9 +561,10 @@ where
                 if build.success {
                     self.compiled = trial;
                 } else {
-                    let selected = select(self.files, &rendered, &trial, &build.errors);
-                    if !selected.is_empty() {
-                        return Ok(Some(selected));
+                    // A trial leaves out mutants in many places, so a new error in a
+                    // switch is no proof against its mutant.
+                    if !select(self.files, &rendered, &trial, &build.errors).is_empty() {
+                        return Ok(None);
                     }
                     for error in &build.errors {
                         let function = self.function_of(&rendered, error);
@@ -598,6 +599,7 @@ where
         let mut selected = Vec::new();
         for group in groups {
             let id = group.ids[group.low];
+            let mut error = group.error;
             if !proven {
                 let mut trial = self.compiled.clone();
                 trial.insert(id);
@@ -608,8 +610,10 @@ where
                     self.compiled = trial;
                     continue;
                 }
+                // The error in the function can come from another candidate.
+                error = build.errors.into_iter().next().unwrap_or(error);
             }
-            selected.push((id, Via::Bisection, group.error));
+            selected.push((id, Via::Bisection, error));
         }
         Ok(selected)
     }
@@ -1087,6 +1091,26 @@ mod tests {
         let removed: BTreeSet<u64> = result.removed.iter().map(|removal| removal.id).collect();
         assert_eq!(removed, broken.map(|n| mutant_of(&files, n)).into());
         assert!(result.rounds.is_some());
+    }
+
+    #[test]
+    fn a_span_in_a_trial_does_not_remove_a_valid_mutant() {
+        let files = functions();
+        let result = run_loop(&files, |rendered| {
+            let text = &rendered[0].text;
+            if !text.contains("a != 40)") {
+                pass()
+            } else if text.contains("a != 7)") {
+                fail(vec![borrow_error(text, 0)])
+            } else {
+                // Without `a != 7`, the same cause gives an error in another switch.
+                fail(vec![error_at(text, "a != 16)")])
+            }
+        });
+        // Each prefix with `a != 40` also has `a != 7`, so the search over all mutants
+        // finds the cause.
+        let removed: Vec<u64> = result.removed.iter().map(|removal| removal.id).collect();
+        assert_eq!(removed, [mutant_of(&files, 40)]);
     }
 
     #[test]

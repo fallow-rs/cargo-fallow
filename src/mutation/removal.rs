@@ -23,16 +23,6 @@ pub const MAX_ROUNDS: u32 = 15;
 /// Bound the cost of repeated searches when no prefix compiles.
 const MAX_TOTAL_ROUNDS: u32 = 64;
 
-/// The errors of the borrow checker that a switch can cause. rustc finds them from
-/// the body of one function and the signatures of the others, so a mutant in another
-/// function cannot cause them. That is not true for each error: for example, a
-/// constant can read a source file, and a type can have the auto traits of the body
-/// of another function.
-const LOCAL_ERRORS: [&str; 14] = [
-    "E0381", "E0382", "E0384", "E0499", "E0502", "E0503", "E0505", "E0506", "E0507", "E0515",
-    "E0594", "E0596", "E0597", "E0716",
-];
-
 /// One compiler error.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CompilerError {
@@ -484,7 +474,7 @@ where
     }
 
     /// Groups the possible causes of the errors by function. The result is empty when
-    /// an error is not in [`LOCAL_ERRORS`], or when its function has no mutant that can
+    /// an error is outside each function, or when its function has no mutant that can
     /// be the cause.
     fn suspects_by_function(
         &mut self,
@@ -525,12 +515,8 @@ where
         groups
     }
 
-    /// The outermost function that holds the first primary span of an error in
-    /// [`LOCAL_ERRORS`].
+    /// The outermost function that holds the first primary span of the error.
     fn function_of(&mut self, rendered: &[Rendered], error: &CompilerError) -> Option<Function> {
-        if !LOCAL_ERRORS.contains(&error.code.as_deref()?) {
-            return None;
-        }
         let (index, span) = generated_span(self.files, error.spans.first()?)?;
         let file = &self.files[index];
         let offset = rendered[index].original_offset(&file.found.sites, span.start);
@@ -543,14 +529,13 @@ where
         Some((index, range.clone()))
     }
 
-    /// Searches in all functions with one build for each step, and finds one mutant
-    /// for each function. The mutants outside these functions stay enabled.
+    /// Searches in all functions with one build for each step, and finds at most one
+    /// mutant for each function. The mutants outside these functions stay enabled.
     ///
-    /// Only a mutant of the function can cause an error of [`LOCAL_ERRORS`] in it, so
-    /// the error shows that its prefix is broken. A build without such an error does
-    /// not show the opposite, because another error can hide it. So a result needs a
-    /// build that passes with the largest good prefix of each function. The result is
-    /// `None` without that proof.
+    /// An error in a function can have its cause in another function, and one error
+    /// can hide another. So the steps only find candidates. The proof is a build that
+    /// passes with the largest good prefix of each function, and then a build that
+    /// fails when it gets one candidate more. The result is `None` without that proof.
     fn bisect_functions(
         &mut self,
         enabled: &BTreeSet<u64>,
@@ -602,12 +587,31 @@ where
             }
             groups.iter_mut().for_each(Suspects::halve);
         }
-        Ok(Some(
-            groups
-                .into_iter()
-                .map(|group| (group.ids[group.low], Via::Bisection, group.error))
-                .collect(),
-        ))
+        let selected = self.confirm(groups)?;
+        Ok((!selected.is_empty()).then_some(selected))
+    }
+
+    /// Adds each candidate to the compiled set and keeps the ones that break the build.
+    fn confirm(&mut self, groups: Vec<Suspects>) -> io::Result<Selection> {
+        // With one function, the last build that failed has only this mutant more.
+        let proven = groups.len() == 1;
+        let mut selected = Vec::new();
+        for group in groups {
+            let id = group.ids[group.low];
+            if !proven {
+                let mut trial = self.compiled.clone();
+                trial.insert(id);
+                let Some((build, _)) = self.compile(&trial, "bisection")? else {
+                    break;
+                };
+                if build.success {
+                    self.compiled = trial;
+                    continue;
+                }
+            }
+            selected.push((id, Via::Bisection, group.error));
+        }
+        Ok(selected)
     }
 
     fn remove(&mut self, selected: Selection) {
@@ -1060,8 +1064,8 @@ mod tests {
         let removed: BTreeSet<u64> = result.removed.iter().map(|removal| removal.id).collect();
         assert_eq!(removed, broken.map(|n| mutant_of(&files, n)).into());
         assert_eq!(result.kept.len(), 56);
-        // Two full rounds, three halves and the build that proves the result.
-        assert_eq!(result.rounds, Some(6));
+        // Two full rounds, three halves, the good prefixes and eight candidates.
+        assert_eq!(result.rounds, Some(14));
     }
 
     #[test]
@@ -1091,7 +1095,7 @@ mod tests {
         let result = run_loop(&files, |rendered| {
             let text = &rendered[0].text;
             if text.contains("a != 40)") {
-                fail(vec![error_at(text, "fn f1"), error_at(text, "fn f5")])
+                fail(vec![borrow_error(text, 1), borrow_error(text, 5)])
             } else {
                 pass()
             }

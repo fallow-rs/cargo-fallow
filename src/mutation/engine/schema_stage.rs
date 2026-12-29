@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
-use super::{BUILD_LIMIT, Engine, SchemaStage, summarize};
+use super::{Engine, SchemaStage, summarize};
 use crate::mutation::id::id_text;
 use crate::mutation::removal::{
     LoopResult, Removal, RoundRecord, render_all, run_loop, site_mutants,
@@ -221,7 +221,7 @@ impl Engine<'_> {
         let result = run_loop(self.files, start, |rendered| {
             round += 1;
             size = writer.write(rendered)?;
-            self.compile_within(tree, &format!("{label}-{round:02}"), BUILD_LIMIT, &[])
+            self.compile_each_target(tree, &format!("{label}-{round:02}"))
         })?;
         Ok((result, size))
     }

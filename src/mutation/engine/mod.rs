@@ -106,6 +106,21 @@ fn mutant_limit(timeout: Option<Duration>, baseline_ms: u64) -> Duration {
 fn build_command(tree: TestTree<'_>, jobs: usize) -> Command {
     let mut command = cargo(tree.dir, tree.target_dir, jobs);
     command.args(["test", "--no-run", "--message-format=json"]);
+    finish_command(command, tree)
+}
+
+/// The build of the unit tests and the integration tests that does not stop at the
+/// first target with an error. `cargo test` has no `--keep-going`. This build makes a
+/// part of the targets of [`build_command`] with the same profile, so that command
+/// uses its results again.
+fn keep_going_command(tree: TestTree<'_>, jobs: usize) -> Command {
+    let mut command = cargo(tree.dir, tree.target_dir, jobs);
+    command.args(["build", "--tests", "--profile=test", "--keep-going"]);
+    command.arg("--message-format=json");
+    finish_command(command, tree)
+}
+
+fn finish_command(mut command: Command, tree: TestTree<'_>) -> Command {
     command.args(tree.cargo_flags);
     command.args(tree.select);
     if offline(tree.cargo_flags) {
@@ -848,12 +863,28 @@ impl Engine<'_> {
             let left = all.difference(&total.read).copied().collect();
             let probed = read_by_build(&left, |left| {
                 write(left)?;
-                self.compile_within(tree, label, BUILD_LIMIT, &[])
+                self.compile_each_target(tree, label)
             })?;
             total.verified &= probed.verified;
             total.read.extend(probed.read);
         }
         Ok(total)
+    }
+
+    /// Builds `tree` and collects the errors of as many targets as possible.
+    ///
+    /// The first build goes on after a target with an error, but it leaves out some
+    /// targets, for example the examples. So only [`build_command`] can report success.
+    /// It also runs when cargo refuses `--keep-going`, which needs cargo 1.74.
+    fn compile_each_target(&self, tree: TestTree<'_>, label: &str) -> io::Result<Build> {
+        let start = Instant::now();
+        let command = keep_going_command(tree, tree.build_jobs);
+        let (build, ran) = self.compile(command, label, BUILD_LIMIT)?;
+        if ran && !build.success {
+            return Ok(build);
+        }
+        let limit = BUILD_LIMIT.saturating_sub(start.elapsed());
+        self.compile_within(tree, label, limit, &[])
     }
 
     /// Builds `tree`. `targets` selects the binaries, and an empty list builds each
@@ -865,15 +896,22 @@ impl Engine<'_> {
         limit: Duration,
         targets: &[String],
     ) -> io::Result<Build> {
-        let out = self.dirs.logs.join(format!("{label}.json"));
-        let err = self.dirs.logs.join(format!("{label}.err"));
         let mut command = build_command(tree, tree.build_jobs);
         command.args(targets);
+        Ok(self.compile(command, label, limit)?.0)
+    }
+
+    /// Runs one build. The flag is false when cargo ended before it started the build.
+    fn compile(&self, command: Command, label: &str, limit: Duration) -> io::Result<(Build, bool)> {
+        let out = self.dirs.logs.join(format!("{label}.json"));
+        let err = self.dirs.logs.join(format!("{label}.err"));
         let exit = run_to_files(command, &out, &err, limit, self.guard, Scope::Build)?;
         if let Exit::Killed(reason) = &exit {
             return Err(io::Error::other(reason.to_string()));
         }
-        let mut build = parse_build(&fs::read_to_string(out)?);
+        let stdout = fs::read_to_string(out)?;
+        let ran = !stdout.is_empty() || exit == Exit::TimedOut;
+        let mut build = parse_build(&stdout);
         build.success = build.success && exit == Exit::Code(Some(0));
         if exit == Exit::TimedOut {
             build.errors.insert(
@@ -884,7 +922,7 @@ impl Engine<'_> {
                 },
             );
         }
-        Ok(build)
+        Ok((build, ran))
     }
 
     /// Prepares the schema tier: the build, the baseline and the time limits.

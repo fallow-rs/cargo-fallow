@@ -272,16 +272,19 @@ fn repeated_bisections_keep_the_valid_schema_mutants() {
 }
 
 #[test]
-fn a_schema_that_never_compiles_reports_the_last_failure_at_the_total_cap() {
+fn a_helper_that_never_compiles_stops_the_search_and_blames_no_mutant() {
     let mut lib = comparisons(64);
-    // Each nonempty schema defines a second module with this name.
+    // The helper of the schema defines a second module with this name.
     lib.push_str("mod __fallow_schema { pub fn active() -> u64 { 0 } }\n");
     let stage = stage(&[("src/lib.rs", &lib)]);
     let report = &stage.report;
     assert_eq!(report["status"], "never_compiled", "{report}");
     assert_eq!(report["rounds"], -1);
     let log = report["round_log"].as_array().expect("round log");
-    assert_eq!(log.len(), 64);
+    // One full round, six or seven halves and the helper with no mutant.
+    assert!((8..=9).contains(&log.len()), "{report}");
+    assert_eq!(log.last().expect("the last round")["mutants"], 0);
+    assert_eq!(report["removed"], serde_json::json!([]));
     assert_eq!(log.last().expect("the last round")["success"], false);
     assert_eq!(report["last_errors"][0]["code"], "E0428");
     assert!(stage.full["baseline"]["schema"].is_null());

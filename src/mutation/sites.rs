@@ -148,6 +148,24 @@ pub fn find_sites(
     })
 }
 
+/// The range of each outermost function in the original source, sorted. A source
+/// that does not parse gives no range.
+pub fn function_ranges(source: &str, edition: Edition) -> Vec<Range<usize>> {
+    let offsets = OffsetMap::new(source);
+    with_parsed(source, edition, |file, _| {
+        let mut ranges: Vec<Range<usize>> = Vec::new();
+        for function in file.syntax().descendants().filter_map(ast::Fn::cast) {
+            let range = range_of(function.syntax());
+            let range = offsets.original(range.start)..offsets.original(range.end);
+            if ranges.last().is_none_or(|last| last.end <= range.start) {
+                ranges.push(range);
+            }
+        }
+        ranges
+    })
+    .unwrap_or_default()
+}
+
 /// Maps an offset in the normalized text to an offset in the original source.
 /// The normalized text has no byte order mark and has LF line endings.
 pub struct OffsetMap {

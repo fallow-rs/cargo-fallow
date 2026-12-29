@@ -14,6 +14,26 @@ use crate::section::{Checked, Facts, Section};
 use crate::visibility::precise::PreciseSummary;
 use crate::visibility::{Analysis, Finding, FindingKind};
 
+/// Applies the run scope and the configured kinds to a fast analysis.
+pub(super) fn fast(
+    graph: &Graph,
+    options: &super::config::VisibilityOptions,
+    scope: &crate::scope::Scope,
+    mut analysis: Analysis,
+) -> VisibilityReport {
+    super::skip_generated(graph, &mut analysis);
+    analysis.retain_kinds(&options.kinds);
+    analysis.retain_scope(graph, scope);
+    let mut report = VisibilityReport::new(Inputs {
+        graph,
+        analysis: &analysis,
+        precise: None,
+        enforced: options.fail_on_issues,
+    });
+    report.regate(scope);
+    report
+}
+
 /// The version of the report shape. A change that removes a member or changes
 /// its type increments it.
 pub const SCHEMA_VERSION: u32 = 1;

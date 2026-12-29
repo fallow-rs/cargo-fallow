@@ -46,6 +46,21 @@ pub struct ArchitectureArgs {
 pub struct DuplicationArgs {
     #[command(flatten)]
     pub rules: RuleFilterArgs,
+    #[command(flatten)]
+    pub search: CloneArgs,
+    /// Fail if duplication exceeds this percentage (0 to 100). Zero permits no
+    /// duplication.
+    #[arg(long, value_name = "PERCENT", value_parser = parse_threshold)]
+    pub threshold: Option<f64>,
+    /// Show the instances of one clone group instead of the report. Give the
+    /// fingerprint of the group, for example `dup:1a2b3c4d`.
+    #[arg(long, value_name = "FINGERPRINT")]
+    pub trace: Option<String>,
+}
+
+/// Options that select clone groups.
+#[derive(Debug, Clone, Args)]
+pub struct CloneArgs {
     /// Match exact tokens (default), consistent local renames (`structural`),
     /// or all identifiers and literals (`loose`).
     #[arg(long, value_name = "MODE")]
@@ -69,14 +84,6 @@ pub struct DuplicationArgs {
     /// Include `use` and `extern crate` items in token streams.
     #[arg(long, conflicts_with = "ignore_imports")]
     pub no_ignore_imports: bool,
-    /// Fail if duplication exceeds this percentage (0 to 100). Zero permits no
-    /// duplication.
-    #[arg(long, value_name = "PERCENT", value_parser = parse_threshold)]
-    pub threshold: Option<f64>,
-    /// Show the instances of one clone group instead of the report. Give the
-    /// fingerprint of the group, for example `dup:1a2b3c4d`.
-    #[arg(long, value_name = "FINGERPRINT")]
-    pub trace: Option<String>,
 }
 
 /// Parses a `--threshold` percentage: a finite number between 0 and 100.

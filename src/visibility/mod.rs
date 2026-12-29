@@ -231,18 +231,7 @@ pub fn fast_report(
     scope: &crate::scope::Scope,
 ) -> report::VisibilityReport {
     let check_options = check_options(options, workspace.root.clone().into_std_path_buf());
-    let mut analysis = analyze(graph, &check_options);
-    skip_generated(graph, &mut analysis);
-    analysis.retain_kinds(&options.kinds);
-    analysis.retain_scope(graph, scope);
-    let mut report = report::VisibilityReport::new(report::Inputs {
-        graph,
-        analysis: &analysis,
-        precise: None,
-        enforced: options.fail_on_issues,
-    });
-    report.regate(scope);
-    report
+    report::fast(graph, options, scope, analyze(graph, &check_options))
 }
 
 /// Runs the check.

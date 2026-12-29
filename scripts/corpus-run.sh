@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Clone each corpus workspace of the verdict file at its pinned commit, and
-# write the output of `cargo fallow check --format json` to
+# write the output of `cargo fallow --format json --report-only` to
 # <folder>/results/<workspace>.json. A second run with `public-crates = []`
 # makes each library internal and writes <workspace>.internal.json. In the
 # first run, the API of a library that a registry can publish is an entry
@@ -34,12 +34,11 @@ while read -r name repository commit; do
   echo "Checking ${name} at ${commit}"
   status=0
   # `--locked` keeps the resolve of the pinned Cargo.lock.
-  (cd "$workspace" && "$BINARY" check --format json --quiet --locked < /dev/null) \
+  (cd "$workspace" && "$BINARY" --format json --quiet --locked --report-only < /dev/null) \
     > "$FOLDER/results/$name.json" || status=$?
-  # Exit 1 only follows an enforced gate. The run has no gate flag, so only
-  # exit 2, an execution error, stops the job.
+  # Only exit 2 (an execution error) stops the job.
   if [ "$status" -gt 1 ]; then
-    echo "::error::cargo fallow check failed on ${name} with exit code ${status}"
+    echo "::error::cargo fallow failed on ${name} with exit code ${status}"
     cat "$FOLDER/results/$name.json"
     exit 1
   fi
@@ -53,11 +52,11 @@ while read -r name repository commit; do
   fi
   printf '\n[workspace.metadata.fallow.visibility]\npublic-crates = []\n' >> "$manifest"
   status=0
-  (cd "$workspace" && "$BINARY" check --format json --quiet --locked < /dev/null) \
+  (cd "$workspace" && "$BINARY" --format json --quiet --locked --report-only < /dev/null) \
     > "$FOLDER/results/$name.internal.json" || status=$?
   git -C "$workspace" checkout --quiet -- Cargo.toml < /dev/null
   if [ "$status" -gt 1 ]; then
-    echo "::error::cargo fallow check with each library internal failed on ${name} with exit code ${status}"
+    echo "::error::cargo fallow with each library internal failed on ${name} with exit code ${status}"
     cat "$FOLDER/results/$name.internal.json"
     exit 1
   fi

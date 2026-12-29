@@ -16,7 +16,14 @@ pub fn method_call_files() -> Vec<(&'static str, &'static str)> {
 pub fn precise_run(dir: &TempDir, extra: &[&str], env: &[(&str, &str)]) -> (Option<i32>, String) {
     let mut command = Command::cargo_bin("cargo-fallow").expect("find the binary");
     command
-        .args(["visibility", "--quiet", "--precise", "--manifest-path"])
+        .args([
+            "dead-code",
+            "--only-rules",
+            "visibility",
+            "--quiet",
+            "--precise",
+            "--manifest-path",
+        ])
         .arg(dir.path().join("Cargo.toml"))
         .args(extra)
         .env_remove("CARGO_TARGET_DIR");
@@ -35,6 +42,8 @@ pub fn precise_run(dir: &TempDir, extra: &[&str], env: &[(&str, &str)]) -> (Opti
 pub const FAULT: &str = "CARGO_FALLOW_PRECISE_TEST_FAULT";
 
 /// Runs a worker with a known process id and checks that the guard reaps it.
+///
+/// Unix only: the memory guard has no probe on Windows.
 #[cfg(unix)]
 pub fn stopped_worker(fault: &str, args: &[&str], max_seconds: u64) -> (Option<i32>, Value) {
     let dir = workspace(&method_call_files());
@@ -83,18 +92,28 @@ fn a_name_in_a_file_over_the_limit_keeps_its_item() {
         let (code, text) = precise_run(&dir, args, &[]);
         assert_eq!(code, Some(0), "{text}");
         let report: Value = serde_json::from_str(&text).expect("the output is JSON");
-        let summary = &report["precise"];
+        let vis = vis_section(&report);
+        let summary = &vis["precise"];
         assert_eq!(summary["status"], "complete", "{summary}");
         assert_eq!(summary["large_files"], large, "{summary}");
         // Both A and B have a public method named `helper`.
         assert_eq!(summary["kept_large_file"], 2 * large, "{summary}");
         findings_from_report(&report).0
     };
-    let limited = check(&["--format", "json", "--precise-file-limit", "1"], 1);
+    let limited = check(
+        &[
+            "--format",
+            "json",
+            "--report-only",
+            "--precise-file-limit",
+            "1",
+        ],
+        1,
+    );
     assert!(
         !limited.iter().any(|row| row.ends_with(" A::helper")),
         "{limited:?}"
     );
-    let default = check(&["--format", "json"], 0);
+    let default = check(&["--format", "json", "--report-only"], 0);
     assert!(default.contains("dead-public A::helper"), "{default:?}");
 }

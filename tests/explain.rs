@@ -94,7 +94,15 @@ fn explain_flag_adds_the_rules_of_the_findings() {
     write("src/orphan.rs", "");
     let (_, report) = run(
         dir.path(),
-        &["files", "--format", "json", "--quiet", "--explain"],
+        &[
+            "dead-code",
+            "--only-rules",
+            "files",
+            "--format",
+            "json",
+            "--quiet",
+            "--explain",
+        ],
     );
     assert_eq!(
         report["_meta"]["rules"]["unused-file"]["check"], "files",
@@ -103,12 +111,11 @@ fn explain_flag_adds_the_rules_of_the_findings() {
     let (_, check) = run(
         dir.path(),
         &[
-            "check",
+            "--only-analyses",
+            "dead-code",
             "--format",
             "json",
             "--quiet",
-            "--only",
-            "files",
             "--explain",
         ],
     );
@@ -116,6 +123,16 @@ fn explain_flag_adds_the_rules_of_the_findings() {
         check["_meta"]["rules"]["unused-file"]["fix"].is_string(),
         "{check}"
     );
-    let (_, plain) = run(dir.path(), &["files", "--format", "json", "--quiet"]);
+    let (_, plain) = run(
+        dir.path(),
+        &[
+            "dead-code",
+            "--only-rules",
+            "files",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    );
     assert!(plain.get("_meta").is_none());
 }

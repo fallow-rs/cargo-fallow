@@ -279,9 +279,9 @@ jobs:
             echo "::error::The binary reports '${reported}', not 'cargo-fallow ${version}'."
             exit 1
           fi
-          "$binary" fallow check --quiet --offline --format json \
+          "$binary" fallow --report-only --quiet --offline --format json \
             --manifest-path tests/fixtures/ws-ok/Cargo.toml > "${RUNNER_TEMP}/smoke.json"
-          grep -q '"kind": "check"' "${RUNNER_TEMP}/smoke.json"
+          grep -q '"kind": "combined"' "${RUNNER_TEMP}/smoke.json"
           grep -q "\"version\": \"${version}\"" "${RUNNER_TEMP}/smoke.json"
           echo "The binary runs: ${reported}"
 

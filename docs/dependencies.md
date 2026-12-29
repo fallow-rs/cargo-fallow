@@ -1,8 +1,8 @@
 # Unused dependencies
 
-`cargo fallow deps` reports the dependencies in `Cargo.toml` that no code of
-the package uses. For each target, the command reads the first segment of
-these names:
+`cargo fallow dead-code --only-rules deps` reports the dependencies in
+`Cargo.toml` that no code of the package uses. For each target, the command
+reads the first segment of these names:
 
 - paths, `use` items and `extern crate` items,
 - macro paths and attribute paths.
@@ -36,30 +36,31 @@ hosts when the file with the `\` in its name does not exist. A dependency of a
 Windows file then counts on each host.
 
 ```bash
-cargo fallow deps
-cargo fallow deps --fail-on-issues --format sarif --quiet
+cargo fallow dead-code --only-rules deps
+cargo fallow dead-code --only-rules unused-deps --format sarif --quiet
 ```
 
 | Flag | Meaning |
 | --- | --- |
 | `--manifest-path <PATH>` | The `Cargo.toml` of the workspace. |
-| `--format human\|json\|sarif\|codeclimate\|compact\|markdown\|github-annotations\|github-summary` | The output format. The default is `human`. |
-| `--quiet` | Hide the progress lines on stderr. |
-| `--fail-on-issues` | Exit 1 when a finding has the `error` severity. |
-| `--changed-since <REF>` | Report only the findings in the files that changed since the fork point of `REF`. See [Changed files](adoption.md#changed-files). |
-| `--save-baseline <PATH>`, `--baseline <PATH>`, `--fail-on-stale-baseline` | Save the findings, or leave out the saved findings. See [Baselines](adoption.md#baselines). |
+| `-f, --format human\|json\|sarif\|codeclimate\|compact\|markdown\|github-annotations\|github-summary` | The output format. The default is `human`. |
+| `-q, --quiet` | Hide the progress lines on stderr. |
+| `--only-rules <RULE>,...`, `--skip-rules <RULE>,...` | Select rule groups (`deps`, `unused-deps`, `misplaced-deps`, `files`, `visibility`) or individual rules. |
+| `--report-only`, `--no-findings-gate`, `--fail-on-findings`, `--ci` | Control gate enforcement. By default, error-severity findings exit 1. |
+| `--changed-since <REF>`, `--base <REF>` | Report only the findings in the files that changed since the fork point of `REF`. See [Changed files](adoption.md#changed-files). |
+| `--save-baseline <PATH>`, `--baseline <PATH>`, `--no-baseline`, `--fail-on-stale-baseline` | Save findings, leave out saved findings, or bypass a configured baseline. See [Baselines](adoption.md#baselines). |
 | `--package <NAME>`, `-p <NAME>` | Report only the findings of this workspace member. The flag can repeat. See [Packages](adoption.md#packages). |
 | `--locked` | Give `--locked` to `cargo metadata`. |
 | `--offline` | Give `--offline` to `cargo metadata`. |
 | `--frozen` | Give `--frozen` to `cargo metadata`. |
-| `--trace <DEPENDENCY>` | Show each declaration and each use site of one dependency, instead of the report. See [Trace](trace.md). |
+| `--trace-dependency <DEPENDENCY>` | Show each declaration and each use site of one dependency, instead of the report. See [Trace](trace.md). |
 
 To resolve the dependencies, the command runs `cargo metadata` with all
 features and without `--no-deps`. The resolve gives the library name and the
 `links` key of each dependency. Cargo can use the network for the resolve. To
 prevent network access, use `--offline` or `--frozen`. Each command that
-analyzes the workspace accepts the three flags, but only `deps`, `check`, `fix`
-and `init` resolve the dependencies.
+analyzes the workspace accepts the three flags, but only `dead-code` (when
+`deps` runs), bare `cargo fallow`, `fix` and `init` resolve the dependencies.
 
 The graph uses the package ID that Cargo selects for each dependency.
 A registry package and a workspace member can have the same name and version.
@@ -99,7 +100,8 @@ actions of each rule with the severity `warn` in this table. A level in
 `[workspace.metadata.fallow.rules]` does not change `auto_fixable`.
 
 The `error-severity-findings` gate counts the `error` findings only. The gate
-fails the run only when you give `--fail-on-issues`.
+fails the run with exit code 1 by default unless `--report-only` or
+`--no-findings-gate` is set.
 
 Code can use a dependency without its name in the source. In these cases the
 command counts the dependency as used, or does not report it:

@@ -281,23 +281,23 @@ assert_equals "$OUT" "my%20app/src/%C3%A9%F0%9F%A6%80%20%231%2050%25.rs" "the pr
 # --- analyze.sh --------------------------------------------------------------
 
 echo "analyze.sh"
-run_analyze INPUT_COMMAND=check STUB_JSON="$FIXTURES/check-clean.json" STUB_SARIF="$FIXTURES/check-clean.sarif"
-assert_equals "$CODE" "0" "check: the step passes"
-assert_equals "$(call_args 1)" "check --fail-on-issues --format json " "check: the JSON run has the gate flag"
-assert_equals "$(call_args 2)" "check --fail-on-issues --format sarif --quiet " "check: the SARIF run"
-assert_equals "$(call_args 3)" "check --fail-on-issues --format human --quiet " "check: the human run for format human"
+run_analyze INPUT_COMMAND= STUB_JSON="$FIXTURES/check-clean.json" STUB_SARIF="$FIXTURES/check-clean.sarif"
+assert_equals "$CODE" "0" "combined: the step passes"
+assert_equals "$(call_args 1)" "--format json " "combined: default runs bare cargo fallow"
+assert_equals "$(call_args 2)" "--format sarif --quiet " "combined: the SARIF run"
+assert_equals "$(call_args 3)" "--format human --quiet " "combined: the human run for format human"
 assert_contains "$OUT" "stub progress line" "the log shows the stderr of the JSON run"
 assert_contains "$OUT" "stub human report" "the log shows the human report"
-assert_equals "$(output_of exit-code)" "0" "check: exit-code output"
-assert_equals "$(output_of issues)" "0" "check: issues output"
-assert_equals "$(output_of results)" "$(cd "$CASE_DIR/artifacts" && pwd -P)/cargo-fallow-results.json" "check: results output is the absolute path"
-assert_equals "$(output_of report)" "$(cd "$CASE_DIR/artifacts" && pwd -P)/cargo-fallow-report.txt" "check: report output is the human report"
-assert_equals "$(output_of path-prefix)" "" "check: no cargo, so no prefix"
+assert_equals "$(output_of exit-code)" "0" "combined: exit-code output"
+assert_equals "$(output_of issues)" "0" "combined: issues output"
+assert_equals "$(output_of results)" "$(cd "$CASE_DIR/artifacts" && pwd -P)/cargo-fallow-results.json" "combined: results output is the absolute path"
+assert_equals "$(output_of report)" "$(cd "$CASE_DIR/artifacts" && pwd -P)/cargo-fallow-report.txt" "combined: report output is the human report"
+assert_equals "$(output_of path-prefix)" "" "combined: no cargo, so no prefix"
 
-run_analyze INPUT_COMMAND=check INPUT_FORMAT=json INPUT_SARIF_OUTPUT=when-needed \
+run_analyze INPUT_COMMAND=combined INPUT_FORMAT=json INPUT_SARIF_OUTPUT=when-needed \
   INPUT_ANNOTATIONS=false INPUT_UPLOAD_SARIF=false \
   STUB_JSON="$FIXTURES/check-clean.json" STUB_SARIF="$FIXTURES/check-clean.sarif"
-assert_equals "$(calls_made)" "1" "clean JSON check with no SARIF consumer runs once"
+assert_equals "$(calls_made)" "1" "clean JSON combined run with no SARIF consumer runs once"
 assert_equals "$(output_of sarif)" "" "unused clean SARIF has no output path"
 assert_equals "$(output_of report)" "$(output_of results)" "JSON remains the selected report"
 assert_equals "$(summary "$(output_of results)" "" 0 50)" \
@@ -305,10 +305,10 @@ assert_equals "$(summary "$(output_of results)" "" 0 50)" \
   "omitting clean SARIF preserves the job summary and comment text"
 
 for consumer in INPUT_FORMAT=sarif INPUT_ANNOTATIONS=true INPUT_UPLOAD_SARIF=true; do
-  run_analyze INPUT_COMMAND=check INPUT_FORMAT=json INPUT_SARIF_OUTPUT=when-needed \
+  run_analyze INPUT_COMMAND=combined INPUT_FORMAT=json INPUT_SARIF_OUTPUT=when-needed \
     INPUT_ANNOTATIONS=false INPUT_UPLOAD_SARIF=false "$consumer" \
     STUB_JSON="$FIXTURES/check-clean.json" STUB_SARIF="$FIXTURES/check-clean.sarif"
-  assert_equals "$(calls_made)" "2" "$consumer retains SARIF on a clean check"
+  assert_equals "$(calls_made)" "2" "$consumer retains SARIF on a clean combined run"
   assert_equals "$(cat "$(output_of sarif)")" "$(cat "$FIXTURES/check-clean.sarif")" \
     "$consumer receives the SARIF report"
 done
@@ -327,113 +327,113 @@ for diagnostic in \
   '.gate_outcomes["parse-error"].status = "unknown"'; do
   json="$WORK/diagnostic.json"
   jq "$diagnostic" "$FIXTURES/check-clean.json" > "$json"
-  run_analyze INPUT_COMMAND=check INPUT_FORMAT=json INPUT_SARIF_OUTPUT=when-needed \
+  run_analyze INPUT_COMMAND=combined INPUT_FORMAT=json INPUT_SARIF_OUTPUT=when-needed \
     INPUT_ANNOTATIONS=false STUB_JSON="$json"
   assert_equals "$(calls_made)" "2" "$diagnostic retains diagnostics or unknown reports"
   assert_contains "$(summary "$(output_of results)" "$(output_of sarif)" 0 50)" \
     'src/deps/manifest.rs' "$diagnostic keeps SARIF finding locations in the summary"
 done
 
-run_analyze INPUT_COMMAND=check INPUT_FORMAT=json INPUT_SARIF_OUTPUT=when-needed \
+run_analyze INPUT_COMMAND=combined INPUT_FORMAT=json INPUT_SARIF_OUTPUT=when-needed \
   INPUT_ANNOTATIONS=false STUB_JSON="$FIXTURES/check-clean.json" STUB_EXIT=1
 assert_equals "$(calls_made)" "2" "a nonzero exit retains SARIF even with no counted issues"
 assert_equals "$(output_of exit-code)" "1" "the JSON gate verdict is unchanged"
-run_analyze INPUT_COMMAND=deps INPUT_FORMAT=json INPUT_SARIF_OUTPUT=when-needed \
+run_analyze INPUT_COMMAND=dead-code INPUT_FORMAT=json INPUT_SARIF_OUTPUT=when-needed \
   INPUT_ANNOTATIONS=false STUB_JSON="$FIXTURES/check-clean.json"
 assert_equals "$(calls_made)" "2" "other commands retain their SARIF output"
-run_analyze INPUT_COMMAND=check INPUT_FORMAT=json STUB_JSON="$FIXTURES/check-clean.json"
+run_analyze INPUT_COMMAND=combined INPUT_FORMAT=json STUB_JSON="$FIXTURES/check-clean.json"
 assert_equals "$(calls_made)" "2" "the default JSON consumer still receives SARIF"
 for invalid in INPUT_SARIF_OUTPUT=never INPUT_ANNOTATIONS=yes INPUT_UPLOAD_SARIF=yes; do
-  run_analyze INPUT_COMMAND=check "$invalid"
+  run_analyze INPUT_COMMAND=combined "$invalid"
   assert_equals "$CODE" "1" "$invalid is rejected"
   assert_equals "$(calls_made)" "0" "$invalid runs no analysis"
 done
 
-for command in check deps files visibility boundaries size complexity dupes mutants; do
+for command in dead-code duplication architecture health mutation; do
   run_analyze INPUT_COMMAND="$command" INPUT_FORMAT=json
-  assert_equals "$(call_args 1)" "$command --fail-on-issues --format json " "$command: the gate flag is --fail-on-issues"
+  assert_equals "$(call_args 1)" "$command --format json " "$command: default enforces error gates without extra flags"
 done
 
 run_analyze INPUT_COMMAND=api INPUT_BASE=main INPUT_FORMAT=json
-assert_equals "$(call_args 1)" "api --fail-on-issues --base main --format json " "api: the gate flag and the base"
+assert_equals "$(call_args 1)" "api --base main --format json " "api: default gate and base"
 run_analyze INPUT_COMMAND=api INPUT_FORMAT=json
 assert_equals "$CODE" "1" "api: no base stops the step"
 assert_contains "$OUT" "command: api needs the base input" "api: the error names the base input"
 
-run_analyze INPUT_COMMAND=complexity INPUT_FAIL_ON_ISSUES=false INPUT_FORMAT=sarif
-assert_equals "$(call_args 1)" "complexity --format json " "fail-on-issues false: no gate flag"
+run_analyze INPUT_COMMAND=health INPUT_REPORT_ONLY=true INPUT_FORMAT=sarif
+assert_equals "$(call_args 1)" "health --report-only --format json " "report-only true passes --report-only"
 assert_equals "$(calls_made)" "2" "format sarif: no human run"
 assert_equals "$(output_of report)" "$(output_of sarif)" "format sarif: report is the SARIF log"
 assert_equals "$(output_of gates-failed)" "health-findings" "gates-failed output"
 
-run_analyze INPUT_COMMAND=complexity INPUT_ARGS="--fail-on-issues --max-cyclomatic 10"
-assert_equals "$(call_args 1)" "complexity --fail-on-issues --max-cyclomatic 10 --format json " "a gate flag in args is not given twice"
-run_analyze INPUT_COMMAND=complexity INPUT_ARGS="--fail-on-complexity --max-cyclomatic 10"
-assert_equals "$(call_args 1)" "complexity --fail-on-complexity --max-cyclomatic 10 --format json " "an older gate flag in args gives no second gate flag"
-run_analyze INPUT_COMMAND=size INPUT_ARGS="--fail-on-clones"
-assert_equals "$(call_args 1)" "size --fail-on-issues --fail-on-clones --format json " "the older flag of another command does not count"
+run_analyze INPUT_COMMAND=health INPUT_FINDINGS_GATE=false INPUT_FORMAT=json
+assert_equals "$(call_args 1)" "health --no-findings-gate --format json " "findings-gate false passes --no-findings-gate"
+run_analyze INPUT_COMMAND=health INPUT_FAIL_ON_FINDINGS=true INPUT_FORMAT=json
+assert_equals "$(call_args 1)" "health --fail-on-findings --format json " "fail-on-findings true passes --fail-on-findings"
+run_analyze INPUT_COMMAND=health INPUT_FAIL_ON_FINDINGS=true INPUT_ARGS="--report-only --max-cyclomatic 10"
+assert_equals "$(call_args 1)" "health --report-only --max-cyclomatic 10 --format json " "a gate flag in args is not overridden"
 
 MARKER="$WORK/pwned"
-run_analyze INPUT_COMMAND=dupes INPUT_FORMAT=json INPUT_ARGS="--min-tokens 40 \$(touch $MARKER) ;touch $MARKER \`touch $MARKER\` *
+run_analyze INPUT_COMMAND=duplication INPUT_FORMAT=json INPUT_ARGS="--min-tokens 40 \$(touch $MARKER) ;touch $MARKER \`touch $MARKER\` *
 --skip-local"
-assert_equals "$(call_args 1)" "dupes --fail-on-issues --min-tokens 40 \$(touch $MARKER) ;touch $MARKER \`touch $MARKER\` * --skip-local --format json " "args stay literal, also after a line break"
+assert_equals "$(call_args 1)" "duplication --min-tokens 40 \$(touch $MARKER) ;touch $MARKER \`touch $MARKER\` * --skip-local --format json " "args stay literal, also after a line break"
 if [ -e "$MARKER" ]; then fail "args run no command" "the marker file exists"; else pass "args run no command"; fi
 
-for bad in "--format json" "--format=sarif" "--quiet"; do
-  run_analyze INPUT_COMMAND=check INPUT_ARGS="$bad"
+for bad in "--format json" "--format=sarif" "-f json" "--quiet" "-q"; do
+  run_analyze INPUT_COMMAND=combined INPUT_ARGS="$bad"
   assert_equals "$CODE" "1" "args '$bad' stops the step"
   assert_contains "$OUT" "::error::The 'args' input cannot hold" "args '$bad' explains the failure"
   assert_equals "$(calls_made)" "0" "args '$bad' runs nothing"
 done
 
-run_analyze INPUT_COMMAND="check; touch $MARKER"
+run_analyze INPUT_COMMAND="combined; touch $MARKER"
 assert_equals "$CODE" "1" "an unknown command stops the step"
 assert_contains "$OUT" "Invalid 'command' input" "an unknown command explains the failure"
-run_analyze INPUT_COMMAND=check INPUT_FORMAT=xml
+run_analyze INPUT_COMMAND=combined INPUT_FORMAT=xml
 assert_contains "$OUT" "Invalid 'format' input" "an unknown format stops the step"
-run_analyze INPUT_COMMAND=check INPUT_FAIL_ON_ISSUES=yes
-assert_contains "$OUT" "Invalid 'fail-on-issues' input" "a bad boolean stops the step"
-run_analyze INPUT_COMMAND=mutants INPUT_JOBS=0
+run_analyze INPUT_COMMAND=combined INPUT_REPORT_ONLY=yes
+assert_contains "$OUT" "Invalid 'report-only' input" "a bad boolean stops the step"
+run_analyze INPUT_COMMAND=mutation INPUT_JOBS=0
 assert_contains "$OUT" "Invalid 'jobs' input" "jobs 0 stops the step"
-run_analyze INPUT_COMMAND=mutants INPUT_TIMEOUT="5; id"
+run_analyze INPUT_COMMAND=mutation INPUT_TIMEOUT="5; id"
 assert_contains "$OUT" "Invalid 'timeout' input" "a number with text stops the step"
 
-run_analyze INPUT_COMMAND=mutants STUB_JSON="$FIXTURES/mutants.json" STUB_SARIF=/dev/null \
+run_analyze INPUT_COMMAND=mutation STUB_JSON="$FIXTURES/mutants.json" STUB_SARIF=/dev/null \
   INPUT_PACKAGE=my-crate INPUT_MAX_MUTANTS=10 INPUT_TIME_BUDGET=600 INPUT_JOBS=2 INPUT_TIMEOUT=30 \
   INPUT_BASE=auto PR_BASE_SHA=0123abc00123abc00123abc00123abc00123abc0
-assert_equals "$(calls_made)" "1" "mutants: one run"
-assert_equals "$(call_args 1)" "mutants --fail-on-issues --in-diff 0123abc00123abc00123abc00123abc00123abc0 --package my-crate --max-mutants 10 --time-budget 600 --jobs 2 --timeout 30 --format json " "mutants: the inputs become flags"
+assert_equals "$(calls_made)" "1" "mutation: one run"
+assert_equals "$(call_args 1)" "mutation --in-diff 0123abc00123abc00123abc00123abc00123abc0 --package my-crate --max-mutants 10 --time-budget 600 --jobs 2 --timeout 30 --format json " "mutation: the inputs become flags"
 if diff <(jq -S . "$(output_of sarif)") <(jq -S . "$FIXTURES/mutants.sarif") > /dev/null; then
-  pass "mutants: the SARIF log comes from the JSON report"
+  pass "mutation: the SARIF log comes from the JSON report"
 else
-  fail "mutants: the SARIF log comes from the JSON report" "the logs differ"
+  fail "mutation: the SARIF log comes from the JSON report" "the logs differ"
 fi
-assert_equals "$(output_of mutation-score)" "66.7" "mutants: mutation-score output"
-assert_contains "$OUT" "The mutants run has no second human run" "mutants: format human explains the log"
+assert_equals "$(output_of mutation-score)" "66.7" "mutation: mutation-score output"
+assert_contains "$OUT" "The mutation run has no second human run" "mutation: format human explains the log"
 
 SHA_A=4567def04567def04567def04567def04567def0
 SHA_B=0123abc00123abc00123abc00123abc00123abc0
-run_analyze INPUT_COMMAND=mutants INPUT_BASE=auto STUB_JSON="$FIXTURES/mutants.json"
-assert_equals "$(call_args 1)" "mutants --fail-on-issues --format json " "base auto with no pull request and no push gives no flag"
+run_analyze INPUT_COMMAND=mutation INPUT_BASE=auto STUB_JSON="$FIXTURES/mutants.json"
+assert_equals "$(call_args 1)" "mutation --format json " "base auto with no pull request and no push gives no flag"
 assert_contains "$OUT" "found no pull request base and no push" "base auto with no base explains it"
-run_analyze INPUT_COMMAND=size INPUT_BASE=auto INPUT_FORMAT=json PUSH_BEFORE_SHA="$SHA_A"
-assert_equals "$(call_args 1)" "size --fail-on-issues --base $SHA_A --format json " "base auto on a push takes the commit before the push"
-run_analyze INPUT_COMMAND=mutants INPUT_BASE=auto STUB_JSON="$FIXTURES/mutants.json" PUSH_BEFORE_SHA="$SHA_A"
-assert_equals "$(call_args 1)" "mutants --fail-on-issues --in-diff $SHA_A --format json " "base auto on a push gives mutants the commit before the push"
-run_analyze INPUT_COMMAND=size INPUT_BASE=auto INPUT_FORMAT=json PR_BASE_SHA="$SHA_B" PUSH_BEFORE_SHA="$SHA_A"
-assert_equals "$(call_args 1)" "size --fail-on-issues --base $SHA_B --format json " "base auto prefers the pull request base"
-run_analyze INPUT_COMMAND=size INPUT_BASE=auto INPUT_FORMAT=json PUSH_BEFORE_SHA=0000000000000000000000000000000000000000
-assert_equals "$(call_args 1)" "size --fail-on-issues --format json " "base auto on the push of a new branch gives no base"
+run_analyze INPUT_COMMAND=health INPUT_BASE=auto INPUT_FORMAT=json PUSH_BEFORE_SHA="$SHA_A"
+assert_equals "$(call_args 1)" "health --base $SHA_A --format json " "base auto on a push takes the commit before the push"
+run_analyze INPUT_COMMAND=mutation INPUT_BASE=auto STUB_JSON="$FIXTURES/mutants.json" PUSH_BEFORE_SHA="$SHA_A"
+assert_equals "$(call_args 1)" "mutation --in-diff $SHA_A --format json " "base auto on a push gives mutation the commit before the push"
+run_analyze INPUT_COMMAND=health INPUT_BASE=auto INPUT_FORMAT=json PR_BASE_SHA="$SHA_B" PUSH_BEFORE_SHA="$SHA_A"
+assert_equals "$(call_args 1)" "health --base $SHA_B --format json " "base auto prefers the pull request base"
+run_analyze INPUT_COMMAND=health INPUT_BASE=auto INPUT_FORMAT=json PUSH_BEFORE_SHA=0000000000000000000000000000000000000000
+assert_equals "$(call_args 1)" "health --format json " "base auto on the push of a new branch gives no base"
 assert_contains "$OUT" "a new branch or tag" "base auto on a new branch explains it"
-run_analyze INPUT_COMMAND=size INPUT_BASE=auto INPUT_FORMAT=json PUSH_BEFORE_SHA="--upload-pack=x"
-assert_equals "$CODE" "1" "base auto with a value that is not a commit SHA fails the size step"
+run_analyze INPUT_COMMAND=health INPUT_BASE=auto INPUT_FORMAT=json PUSH_BEFORE_SHA="--upload-pack=x"
+assert_equals "$CODE" "1" "base auto with a value that is not a commit SHA fails the health step"
 assert_equals "$(calls_made)" "0" "base auto with a value that is not a commit SHA runs nothing"
 assert_contains "$OUT" "::error::base: auto got '--upload-pack=x'" "base auto names the value that is not a commit SHA"
-run_analyze INPUT_COMMAND=complexity INPUT_BASE=auto INPUT_FORMAT=json PUSH_BEFORE_SHA="--upload-pack=x"
+run_analyze INPUT_COMMAND=architecture INPUT_BASE=auto INPUT_FORMAT=json PUSH_BEFORE_SHA="--upload-pack=x"
 assert_equals "$CODE" "0" "base auto with a bad value stays a notice for a command without a base gate"
 assert_contains "$OUT" "::notice::base: auto got" "base auto with a bad value gives a notice for a command without a base gate"
-run_analyze INPUT_COMMAND=check INPUT_BASE=auto INPUT_FORMAT=json PUSH_BEFORE_SHA="$SHA_A"
-assert_equals "$(call_args 1)" "check --fail-on-issues --base $SHA_A --format json " "check: base auto becomes --base"
+run_analyze INPUT_COMMAND=combined INPUT_BASE=auto INPUT_FORMAT=json PUSH_BEFORE_SHA="$SHA_A"
+assert_equals "$(call_args 1)" "--base $SHA_A --format json " "combined: base auto becomes --base"
 # A repository with a remote: the commit that the checkout lacks comes from
 # the remote, a commit that no remote has gives no base.
 GIT_ID=(-c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false)
@@ -445,62 +445,62 @@ git -C "$REMOTE" config uploadpack.allowReachableSHA1InWant true
 SHALLOW="$WORK/shallow-repo"
 git init -q "$SHALLOW"
 git -C "$SHALLOW" remote add origin "$REMOTE"
-run_analyze INPUT_COMMAND=size INPUT_BASE=auto INPUT_FORMAT=json INPUT_WORKING_DIRECTORY="$SHALLOW" \
+run_analyze INPUT_COMMAND=health INPUT_BASE=auto INPUT_FORMAT=json INPUT_WORKING_DIRECTORY="$SHALLOW" \
   PUSH_BEFORE_SHA="$REMOTE_SHA"
-assert_equals "$(call_args 1)" "size --fail-on-issues --base $REMOTE_SHA --format json " "base auto fetches a commit that the checkout lacks"
-run_analyze INPUT_COMMAND=size INPUT_BASE=auto INPUT_FORMAT=json INPUT_WORKING_DIRECTORY="$SHALLOW" \
+assert_equals "$(call_args 1)" "health --base $REMOTE_SHA --format json " "base auto fetches a commit that the checkout lacks"
+run_analyze INPUT_COMMAND=health INPUT_BASE=auto INPUT_FORMAT=json INPUT_WORKING_DIRECTORY="$SHALLOW" \
   PUSH_BEFORE_SHA="$REMOTE_SHA"
-assert_equals "$(call_args 1)" "size --fail-on-issues --base $REMOTE_SHA --format json " "base auto uses a commit that the checkout has"
-run_analyze INPUT_COMMAND=size INPUT_BASE=auto INPUT_FORMAT=json INPUT_WORKING_DIRECTORY="$SHALLOW" \
+assert_equals "$(call_args 1)" "health --base $REMOTE_SHA --format json " "base auto uses a commit that the checkout has"
+run_analyze INPUT_COMMAND=health INPUT_BASE=auto INPUT_FORMAT=json INPUT_WORKING_DIRECTORY="$SHALLOW" \
   PUSH_BEFORE_SHA=89abcdef0123456789abcdef0123456789abcdef
-assert_equals "$CODE" "1" "base auto with a commit that no remote has fails the size step"
+assert_equals "$CODE" "1" "base auto with a commit that no remote has fails the health step"
 assert_equals "$(calls_made)" "0" "base auto with a missing commit runs nothing"
 assert_contains "$OUT" "::error::base: auto cannot read the commit" "base auto with a missing commit is an error"
 assert_contains "$OUT" "fetch-depth: 0" "base auto with a missing commit names the checkout fix"
-run_analyze INPUT_COMMAND=mutants INPUT_BASE=auto STUB_JSON="$FIXTURES/mutants.json" INPUT_WORKING_DIRECTORY="$SHALLOW" \
+run_analyze INPUT_COMMAND=mutation INPUT_BASE=auto STUB_JSON="$FIXTURES/mutants.json" INPUT_WORKING_DIRECTORY="$SHALLOW" \
   PUSH_BEFORE_SHA=89abcdef0123456789abcdef0123456789abcdef
-assert_equals "$CODE" "1" "base auto with a missing commit fails the mutants step"
+assert_equals "$CODE" "1" "base auto with a missing commit fails the mutation step"
 assert_equals "$(calls_made)" "0" "base auto with a missing commit runs no mutant"
-run_analyze INPUT_COMMAND=check INPUT_BASE=auto INPUT_FORMAT=json INPUT_WORKING_DIRECTORY="$SHALLOW" \
-  INPUT_FAIL_ON_ISSUES=false PR_BASE_SHA=89abcdef0123456789abcdef0123456789abcdef
-assert_equals "$CODE" "1" "base auto with a missing commit fails the check step, also with fail-on-issues false"
+run_analyze INPUT_COMMAND=combined INPUT_BASE=auto INPUT_FORMAT=json INPUT_WORKING_DIRECTORY="$SHALLOW" \
+  INPUT_REPORT_ONLY=true PR_BASE_SHA=89abcdef0123456789abcdef0123456789abcdef
+assert_equals "$CODE" "1" "base auto with a missing commit fails the combined step, also with report-only true"
 assert_contains "$OUT" "set base to a ref" "base auto with a missing commit names the force push fix"
-run_analyze INPUT_COMMAND=check INPUT_BASE=auto INPUT_FORMAT=json
-assert_equals "$CODE" "0" "check: base auto with no pull request and no push stays a notice"
-assert_equals "$(call_args 1)" "check --fail-on-issues --format json " "check: base auto with no base gives no flag"
-run_analyze INPUT_COMMAND=check INPUT_BASE=auto INPUT_FORMAT=json PUSH_BEFORE_SHA=0000000000000000000000000000000000000000
-assert_equals "$CODE" "0" "check: base auto on a new branch stays a notice"
-run_analyze INPUT_COMMAND=size INPUT_FORMAT=json INPUT_WORKING_DIRECTORY="$SHALLOW" \
+run_analyze INPUT_COMMAND=combined INPUT_BASE=auto INPUT_FORMAT=json
+assert_equals "$CODE" "0" "combined: base auto with no pull request and no push stays a notice"
+assert_equals "$(call_args 1)" "--format json " "combined: base auto with no base gives no flag"
+run_analyze INPUT_COMMAND=combined INPUT_BASE=auto INPUT_FORMAT=json PUSH_BEFORE_SHA=0000000000000000000000000000000000000000
+assert_equals "$CODE" "0" "combined: base auto on a new branch stays a notice"
+run_analyze INPUT_COMMAND=health INPUT_FORMAT=json INPUT_WORKING_DIRECTORY="$SHALLOW" \
   INPUT_AUTO_CHANGED_SINCE=true PR_BASE_SHA=89abcdef0123456789abcdef0123456789abcdef
 assert_equals "$CODE" "0" "auto-changed-since with a missing commit stays a notice"
 assert_contains "$OUT" "::notice::base: auto cannot read the commit" "auto-changed-since with a missing commit gives a notice"
-run_analyze INPUT_COMMAND=size INPUT_BASE=auto INPUT_FORMAT=json INPUT_WORKING_DIRECTORY="$SHALLOW" \
+run_analyze INPUT_COMMAND=health INPUT_BASE=auto INPUT_FORMAT=json INPUT_WORKING_DIRECTORY="$SHALLOW" \
   PR_BASE_SHA=89abcdef0123456789abcdef0123456789abcdef
 assert_equals "$CODE" "1" "base auto checks the pull request base too"
-run_analyze INPUT_COMMAND=size INPUT_BASE=origin/main INPUT_FORMAT=json
-assert_equals "$(call_args 1)" "size --fail-on-issues --base origin/main --format json " "size: base becomes --base"
-run_analyze INPUT_COMMAND=complexity INPUT_BASE=origin/main INPUT_PACKAGE=x INPUT_FORMAT=json
-assert_equals "$(call_args 1)" "complexity --fail-on-issues --format json " "complexity: base and mutants inputs give no flags"
-assert_contains "$OUT" "The 'base' input applies only to check, size, api and mutants" "complexity: base gives a warning"
-assert_contains "$OUT" "The mutants-* inputs apply only to command: mutants" "complexity: mutants inputs give a warning"
+run_analyze INPUT_COMMAND=health INPUT_BASE=origin/main INPUT_FORMAT=json
+assert_equals "$(call_args 1)" "health --base origin/main --format json " "health: base becomes --base"
+run_analyze INPUT_COMMAND=architecture INPUT_BASE=origin/main INPUT_PACKAGE=x INPUT_FORMAT=json
+assert_equals "$(call_args 1)" "architecture --format json " "architecture: base and mutation inputs give no flags"
+assert_contains "$OUT" "The 'base' input applies only to combined, health, api and mutation" "architecture: base gives a warning"
+assert_contains "$OUT" "The mutation-* inputs apply only to command: mutation" "architecture: mutation inputs give a warning"
 
-run_analyze INPUT_COMMAND=check INPUT_MANIFEST_PATH="crates/a b/Cargo.toml" INPUT_FORMAT=json
-assert_equals "$(call_args 1)" "check --manifest-path crates/a b/Cargo.toml --fail-on-issues --format json " "a manifest path with a space stays one argument"
+run_analyze INPUT_COMMAND=combined INPUT_MANIFEST_PATH="crates/a b/Cargo.toml" INPUT_FORMAT=json
+assert_equals "$(call_args 1)" "--manifest-path crates/a b/Cargo.toml --format json " "a manifest path with a space stays one argument"
 
-run_analyze INPUT_COMMAND=check STUB_JSON="$FIXTURES/error.json" STUB_EXIT=2
+run_analyze INPUT_COMMAND=combined STUB_JSON="$FIXTURES/error.json" STUB_EXIT=2
 assert_equals "$CODE" "0" "exit code 2: the step itself passes"
 assert_equals "$(output_of exit-code)" "2" "exit code 2: exit-code output"
 assert_equals "$(output_of error-code)" "CARGO_FALLOW_MANIFEST_NOT_FOUND" "exit code 2: error-code output"
 assert_equals "$(output_of sarif)" "" "exit code 2: no SARIF log"
 assert_equals "$(calls_made)" "1" "exit code 2: no other run"
-assert_contains "$OUT" "::error::cargo fallow check: the manifest" "exit code 2: the log shows the message"
+assert_contains "$OUT" "::error::cargo fallow combined: the manifest" "exit code 2: the log shows the message"
 
 printf 'not json' > "$WORK/garbage"
-run_analyze INPUT_COMMAND=check STUB_JSON="$WORK/garbage" STUB_EXIT=0
+run_analyze INPUT_COMMAND=combined STUB_JSON="$WORK/garbage" STUB_EXIT=0
 assert_equals "$(output_of exit-code)" "2" "no JSON report: exit code 2"
 assert_equals "$(output_of error-code)" "ACTION_NO_REPORT" "no JSON report: error code"
 
-run_analyze INPUT_COMMAND=complexity STUB_EXIT=1 INPUT_FORMAT=json
+run_analyze INPUT_COMMAND=health STUB_EXIT=1 INPUT_FORMAT=json
 assert_equals "$(output_of exit-code)" "1" "exit code 1 goes to the output"
 assert_equals "$(output_of sarif)" "$(cd "$CASE_DIR/artifacts" && pwd -P)/cargo-fallow-results.sarif" "exit code 1 still gives the SARIF log"
 
@@ -508,9 +508,9 @@ assert_equals "$(output_of sarif)" "$(cd "$CASE_DIR/artifacts" && pwd -P)/cargo-
 # must get its own folder, so the outputs of the first step stay valid.
 SHARED="$WORK/shared-temp"
 mkdir -p "$SHARED"
-run_analyze INPUT_COMMAND=deps INPUT_FORMAT=json INPUT_ARTIFACTS_DIR="" RUNNER_TEMP="$SHARED" STUB_JSON="$FIXTURES/check-clean.json"
+run_analyze INPUT_COMMAND=dead-code INPUT_FORMAT=json INPUT_ARTIFACTS_DIR="" RUNNER_TEMP="$SHARED" STUB_JSON="$FIXTURES/check-clean.json"
 FIRST_RESULTS="$(output_of results)"
-run_analyze INPUT_COMMAND=check INPUT_FORMAT=json INPUT_ARTIFACTS_DIR="" RUNNER_TEMP="$SHARED" STUB_JSON="$FIXTURES/error.json" STUB_EXIT=2
+run_analyze INPUT_COMMAND=combined INPUT_FORMAT=json INPUT_ARTIFACTS_DIR="" RUNNER_TEMP="$SHARED" STUB_JSON="$FIXTURES/error.json" STUB_EXIT=2
 if [ "$FIRST_RESULTS" != "$(output_of results)" ] && [ "$(jq -r .kind "$FIRST_RESULTS")" = "check" ]; then
   pass "each step without artifacts-dir gets its own folder"
 else
@@ -523,13 +523,13 @@ CYGPATH_STUB="$WORK/cygpath-stub"
 mkdir -p "$CYGPATH_STUB"
 printf '#!/usr/bin/env bash\nprintf "W:%%s\\n" "$2"\n' > "$CYGPATH_STUB/cygpath"
 chmod +x "$CYGPATH_STUB/cygpath"
-run_analyze INPUT_COMMAND=complexity INPUT_FORMAT=sarif PATH="$STUB_DIR:$CYGPATH_STUB:$BASE_PATH"
+run_analyze INPUT_COMMAND=health INPUT_FORMAT=sarif PATH="$STUB_DIR:$CYGPATH_STUB:$BASE_PATH"
 assert_contains "$(output_of results)" "W:/" "Windows: results is a native path"
 assert_contains "$(output_of sarif)" "W:/" "Windows: sarif is a native path"
 assert_contains "$(output_of report)" "W:/" "Windows: report is a native path"
 assert_equals "$(output_of exit-code)" "0" "Windows: the run still reads its own files"
 
-run_analyze INPUT_COMMAND=check STUB_JSON="$FIXTURES/error.json" STUB_EXIT=0
+run_analyze INPUT_COMMAND=combined STUB_JSON="$FIXTURES/error.json" STUB_EXIT=0
 assert_equals "$(output_of exit-code)" "2" "an error document with exit code 0 gives exit code 2"
 
 # A stub cargo for `cargo locate-project`: the workspace is in a subfolder.
@@ -541,7 +541,7 @@ mkdir -p "$GITHUB_WORKSPACE/rust/ws"
 echo "$GITHUB_WORKSPACE/rust/ws/Cargo.toml"
 STUB
 chmod +x "$CARGO_STUB/cargo"
-run_analyze INPUT_COMMAND=complexity INPUT_FORMAT=json PATH="$STUB_DIR:$CARGO_STUB:$BASE_PATH"
+run_analyze INPUT_COMMAND=health INPUT_FORMAT=json PATH="$STUB_DIR:$CARGO_STUB:$BASE_PATH"
 assert_equals "$(output_of path-prefix)" "rust/ws/" "a workspace in a subfolder gives a prefix"
 assert_equals "$(jq -r '.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri' "$(output_of sarif)")" "rust/ws/src/deps/manifest.rs" "the SARIF paths get the prefix"
 cat > "$CARGO_STUB/cargo" << 'STUB'
@@ -549,7 +549,7 @@ cat > "$CARGO_STUB/cargo" << 'STUB'
 mkdir -p "$GITHUB_WORKSPACE/rust/ws"
 printf '%s\\rust\\ws\\Cargo.toml\n' "$GITHUB_WORKSPACE"
 STUB
-run_analyze INPUT_COMMAND=complexity INPUT_FORMAT=json PATH="$STUB_DIR:$CARGO_STUB:$BASE_PATH"
+run_analyze INPUT_COMMAND=health INPUT_FORMAT=json PATH="$STUB_DIR:$CARGO_STUB:$BASE_PATH"
 assert_equals "$(output_of path-prefix)" "rust/ws/" "a manifest path with backslashes gives the same prefix"
 
 # --- install.sh --------------------------------------------------------------
@@ -922,20 +922,26 @@ assert_contains "$OUT" "pull-requests: write" "comment: malformed comment JSON n
 # --- the scope inputs of analyze.sh -------------------------------------------
 
 echo "analyze.sh scope inputs"
-run_analyze INPUT_COMMAND=check INPUT_FORMAT=json INPUT_CHANGED_SINCE=origin/main INPUT_BASELINE=b.json
-assert_equals "$(call_args 1)" "check --fail-on-issues --changed-since origin/main --baseline b.json --format json " "scope: changed-since and baseline become flags"
-run_analyze INPUT_COMMAND=deps INPUT_FORMAT=json INPUT_SAVE_BASELINE=b.json
-assert_equals "$(call_args 1)" "deps --fail-on-issues --save-baseline b.json --format json " "scope: save-baseline becomes a flag"
-run_analyze INPUT_COMMAND=check INPUT_FORMAT=json INPUT_AUTO_CHANGED_SINCE=true PR_BASE_SHA=0123abc00123abc00123abc00123abc00123abc0
-assert_equals "$(call_args 1)" "check --fail-on-issues --changed-since 0123abc00123abc00123abc00123abc00123abc0 --format json " "scope: auto-changed-since takes the pull request base"
-run_analyze INPUT_COMMAND=check INPUT_FORMAT=json INPUT_AUTO_CHANGED_SINCE=true
-assert_equals "$(call_args 1)" "check --fail-on-issues --format json " "scope: auto-changed-since without a pull request gives no flag"
+run_analyze INPUT_COMMAND=combined INPUT_FORMAT=json INPUT_CHANGED_SINCE=origin/main INPUT_BASELINE=b.json
+assert_equals "$(call_args 1)" "--changed-since origin/main --baseline b.json --format json " "scope: changed-since and baseline become flags"
+run_analyze INPUT_COMMAND=dead-code INPUT_FORMAT=json INPUT_SAVE_BASELINE=b.json
+assert_equals "$(call_args 1)" "dead-code --save-baseline b.json --format json " "scope: save-baseline becomes a flag"
+run_analyze INPUT_COMMAND=combined INPUT_FORMAT=json INPUT_AUTO_CHANGED_SINCE=true PR_BASE_SHA=0123abc00123abc00123abc00123abc00123abc0
+assert_equals "$(call_args 1)" "--changed-since 0123abc00123abc00123abc00123abc00123abc0 --format json " "scope: auto-changed-since takes the pull request base"
+run_analyze INPUT_COMMAND=combined INPUT_FORMAT=json INPUT_AUTO_CHANGED_SINCE=true
+assert_equals "$(call_args 1)" "--format json " "scope: auto-changed-since without a pull request gives no flag"
 assert_contains "$OUT" "auto-changed-since applies to pull requests" "scope: auto-changed-since without a pull request explains it"
-run_analyze INPUT_COMMAND=check INPUT_FORMAT=json INPUT_AUTO_CHANGED_SINCE=yes
+run_analyze INPUT_COMMAND=combined INPUT_FORMAT=json INPUT_AUTO_CHANGED_SINCE=yes
 assert_contains "$OUT" "Invalid 'auto-changed-since' input" "scope: a bad boolean stops the step"
-run_analyze INPUT_COMMAND=mutants STUB_JSON="$FIXTURES/mutants.json" INPUT_CHANGED_SINCE=origin/main
-assert_equals "$(call_args 1)" "mutants --fail-on-issues --format json " "scope: mutants ignores changed-since"
-assert_contains "$OUT" "The mutants run ignores them" "scope: mutants explains the ignored input"
+run_analyze INPUT_COMMAND=mutation STUB_JSON="$FIXTURES/mutants.json" INPUT_CHANGED_SINCE=origin/main
+assert_equals "$(call_args 1)" "mutation --format json " "scope: mutation ignores changed-since"
+assert_contains "$OUT" "The mutation run ignores them" "scope: mutation explains the ignored input"
+run_analyze INPUT_COMMAND=combined INPUT_FORMAT=json INPUT_BASE=auto INPUT_AUTO_CHANGED_SINCE=true PR_BASE_SHA=0123abc00123abc00123abc00123abc00123abc0
+assert_equals "$CODE" "0" "scope: base=auto with auto-changed-since succeeds"
+assert_equals "$(call_args 1)" "--changed-since 0123abc00123abc00123abc00123abc00123abc0 --format json " "scope: base=auto with auto-changed-since passes ref once"
+run_analyze INPUT_COMMAND=combined INPUT_FORMAT=json INPUT_BASE=auto INPUT_SAVE_BASELINE=b.json PR_BASE_SHA=0123abc00123abc00123abc00123abc00123abc0
+assert_equals "$CODE" "0" "scope: base=auto with save-baseline skips auto base"
+assert_equals "$(call_args 1)" "--save-baseline b.json --format json " "scope: base=auto with save-baseline passes only save-baseline"
 
 # A second run gives each script a jq that writes CRLF, as jq on Windows does.
 CRLF_FAILED=0

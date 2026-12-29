@@ -699,6 +699,7 @@ mod tests {
         assert!(out.text.contains("extern crate std as fallow_std;"));
     }
 
+    /// Unix only: Windows gives the mutant in an environment variable, not in a record.
     #[cfg(unix)]
     #[test]
     fn the_record_has_the_size_that_the_helper_reads() {

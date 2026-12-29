@@ -130,6 +130,13 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
+fn section<'a>(report: &'a Value, name: &str) -> &'a Value {
+    report
+        .get("sections")
+        .and_then(|s| s.get(name))
+        .unwrap_or(report)
+}
+
 fn strings(value: &Value, key: &str) -> Vec<String> {
     value["findings"]
         .as_array()
@@ -140,11 +147,11 @@ fn strings(value: &Value, key: &str) -> Vec<String> {
 }
 
 #[test]
-fn boundaries_report_each_rule_kind_and_gate_only_with_the_flag() {
+fn boundaries_report_each_rule_kind_and_gate_by_default() {
     let fixture = Fixture::new();
-    let (code, report) = fixture.json(&["boundaries"]);
+    let (code, report) = fixture.json(&["architecture", "--report-only"]);
     assert_eq!(code, 0, "{report}");
-    assert_eq!(report["kind"], "boundaries");
+    assert_eq!(report["kind"], "architecture");
     assert_eq!(report["schema_version"], 1);
     let rules = strings(&report, "rule");
     assert_eq!(
@@ -176,7 +183,7 @@ fn boundaries_report_each_rule_kind_and_gate_only_with_the_flag() {
         (Some("fail"), Some(false))
     );
 
-    let (code, report) = fixture.json(&["boundaries", "--fail-on-violations"]);
+    let (code, report) = fixture.json(&["architecture"]);
     assert_eq!(code, 1);
     assert_eq!(
         report["gate_outcomes"]["boundary-violations"]["enforced"],
@@ -187,7 +194,7 @@ fn boundaries_report_each_rule_kind_and_gate_only_with_the_flag() {
 #[test]
 fn boundaries_sarif_has_one_result_per_finding_and_a_gate_notification() {
     let fixture = Fixture::new();
-    let run = fixture.run(&["boundaries", "--format", "sarif", "--fail-on-violations"]);
+    let run = fixture.run(&["architecture", "--format", "sarif"]);
     assert_eq!(run.code, 1);
     let log: Value = serde_json::from_str(&run.stdout).expect("SARIF is JSON");
     let results = log["runs"][0]["results"].as_array().expect("results");
@@ -202,7 +209,7 @@ fn a_rule_with_an_unknown_group_is_an_invalid_config_error() {
     let fixture = Fixture::new();
     let manifest = fs::read_to_string(fixture.manifest()).expect("read the manifest");
     fixture.write("Cargo.toml", &manifest.replace("\"@leaf\"", "\"@missing\""));
-    let (code, report) = fixture.json(&["boundaries"]);
+    let (code, report) = fixture.json(&["architecture"]);
     assert_eq!(code, 2);
     assert_eq!(report["code"], "CARGO_FALLOW_INVALID_CONFIG");
     assert!(
@@ -221,20 +228,21 @@ fn an_unknown_config_key_is_an_error_for_its_check_only() {
         "Cargo.toml",
         &manifest.replace("max-cyclomatic = 5", "max-cyclomatic = 5\nmax-halstead = 1"),
     );
-    let (code, report) = fixture.json(&["complexity"]);
+    let (code, report) = fixture.json(&["health", "--only-rules", "complexity"]);
     assert_eq!(code, 2);
     assert_eq!(report["code"], "CARGO_FALLOW_INVALID_CONFIG");
-    let (code, _) = fixture.json(&["boundaries"]);
+    let (code, _) = fixture.json(&["architecture", "--report-only"]);
     assert_eq!(code, 0);
 }
 
 #[test]
 fn complexity_reports_the_function_over_the_limits_and_honors_the_suppression() {
     let fixture = Fixture::new();
-    let (code, report) = fixture.json(&["complexity"]);
+    let (code, report) = fixture.json(&["health", "--only-rules", "complexity", "--report-only"]);
     assert_eq!(code, 0, "{report}");
-    assert_eq!(strings(&report, "name"), ["branchy"], "{report:#}");
-    let finding = &report["findings"][0];
+    let comp = section(&report, "complexity");
+    assert_eq!(strings(comp, "name"), ["branchy"], "{report:#}");
+    let finding = &comp["findings"][0];
     assert_eq!(finding["path"], "crates/core/src/lib.rs");
     assert_eq!(
         (finding["line"].as_u64(), finding["col"].as_u64()),
@@ -253,17 +261,18 @@ fn complexity_reports_the_function_over_the_limits_and_honors_the_suppression() 
         finding["actions"][1]["comment"],
         "// fallow-ignore-next-line complexity"
     );
-    assert_eq!(report["summary"]["suppressed"], 1);
+    assert_eq!(comp["summary"]["suppressed"], 1);
 
-    let (code, _) = fixture.json(&["complexity", "--fail-on-complexity"]);
+    let (code, _) = fixture.json(&["health", "--only-rules", "complexity"]);
     assert_eq!(code, 1);
     let (code, report) = fixture.json(&[
+        "health",
+        "--only-rules",
         "complexity",
         "--max-cyclomatic",
         "9",
         "--max-cognitive",
         "10",
-        "--fail-on-complexity",
     ]);
     assert_eq!(code, 0, "{report}");
 }
@@ -273,10 +282,10 @@ fn complexity_skips_a_file_whose_operator_chain_gives_a_deep_tree() {
     let fixture = Fixture::new();
     let chain = format!("pub fn deep() -> u32 {{ 1{} }}\n", " + 1".repeat(20_000));
     fixture.write("crates/process/src/lib.rs", &chain);
-    let (code, report) = fixture.json(&["complexity"]);
+    let (code, report) = fixture.json(&["health", "--only-rules", "complexity", "--report-only"]);
     assert_eq!(code, 0, "{report}");
     assert_eq!(
-        report["summary"]["skipped_files"],
+        section(&report, "complexity")["summary"]["skipped_files"],
         serde_json::json!([{
             "path": "crates/process/src/lib.rs",
             "reason": "the file nests too deep for the parser",
@@ -288,7 +297,7 @@ fn complexity_skips_a_file_whose_operator_chain_gives_a_deep_tree() {
 #[test]
 fn dupes_find_the_copied_function_across_packages_and_gate_on_the_flags() {
     let fixture = Fixture::new();
-    let (code, report) = fixture.json(&["dupes", "--min-tokens", "30", "--min-lines", "5"]);
+    let (code, report) = fixture.json(&["duplication", "--min-tokens", "30", "--min-lines", "5"]);
     assert_eq!(code, 0, "{report}");
     let across: Vec<&Value> = report["findings"]
         .as_array()
@@ -310,15 +319,15 @@ fn dupes_find_the_copied_function_across_packages_and_gate_on_the_flags() {
             > 1.0
     );
 
-    let (code, _) = fixture.json(&["dupes", "--min-tokens", "30", "--fail-on-clones"]);
+    let (code, _) = fixture.json(&["duplication", "--min-tokens", "30", "--fail-on-findings"]);
     assert_eq!(code, 1);
-    let (code, report) = fixture.json(&["dupes", "--min-tokens", "30", "--threshold", "99"]);
+    let (code, report) = fixture.json(&["duplication", "--min-tokens", "30", "--threshold", "99"]);
     assert_eq!(code, 0);
     assert_eq!(
         report["gate_outcomes"]["duplication-threshold"]["status"],
         "pass"
     );
-    let (code, _) = fixture.json(&["dupes", "--min-tokens", "30", "--threshold", "1"]);
+    let (code, _) = fixture.json(&["duplication", "--min-tokens", "30", "--threshold", "1"]);
     assert_eq!(code, 1);
 }
 
@@ -337,7 +346,7 @@ fn dupes_skip_a_large_data_file_without_a_generator_header_in_time() {
     );
     fixture.write("crates/process/src/table.rs", &table);
     let started = std::time::Instant::now();
-    let (code, report) = fixture.json(&["dupes", "--min-tokens", "30", "--min-lines", "5"]);
+    let (code, report) = fixture.json(&["duplication", "--min-tokens", "30", "--min-lines", "5"]);
     let elapsed = started.elapsed();
     assert_eq!(code, 0, "{report}");
     assert!(elapsed.as_secs() < 60, "the run took {elapsed:?}");
@@ -346,9 +355,6 @@ fn dupes_skip_a_large_data_file_without_a_generator_header_in_time() {
         skipped[0]["path"], "crates/process/src/table.rs",
         "{skipped}"
     );
-    // A release build skips the file for its token count. A debug build can
-    // need more parse stack than the system gives for this file size, and
-    // then skips the file as too deep. A unit test covers the token budget.
     assert!(
         skipped[0]["reason"].as_str().is_some_and(|reason| {
             reason.contains("tokens") || reason.contains("nests too deep")
@@ -362,39 +368,33 @@ fn dupes_skip_a_large_data_file_without_a_generator_header_in_time() {
 }
 
 #[test]
-fn a_config_threshold_reports_the_gate_but_fails_only_with_a_gate_flag() {
+fn a_config_threshold_enforces_by_default_and_report_only_reports_without_failing() {
     let fixture = Fixture::new();
     let manifest = fs::read_to_string(fixture.manifest()).expect("read the manifest");
     fixture.write(
         "Cargo.toml",
         &format!(
-            "{manifest}\n[workspace.metadata.fallow.dupes]\nmin-tokens = 30\nthreshold = 0.1\n"
+            "{manifest}\n[workspace.metadata.fallow.duplication]\nmin-tokens = 30\nthreshold = 0.1\n"
         ),
     );
-    let (code, report) = fixture.json(&["dupes"]);
+    let (code, report) = fixture.json(&["duplication", "--report-only"]);
     let gate = &report["gate_outcomes"]["duplication-threshold"];
     assert_eq!(code, 0, "{report}");
     assert_eq!(gate["status"], "fail", "{gate}");
     assert_eq!(gate["enforced"], false, "{gate}");
-    let (code, report) = fixture.json(&["dupes", "--fail-on-clones"]);
+    let (code, report) = fixture.json(&["duplication"]);
     assert_eq!(code, 1, "{report}");
     assert_eq!(
-        report["gate_outcomes"]["duplication-threshold"]["enforced"], false,
-        "--fail-on-clones enforces only the clone gate"
-    );
-    let (code, report) = fixture.json(&["dupes", "--threshold", "0.1"]);
-    assert_eq!(code, 1, "the flag is an explicit gate");
-    assert_eq!(
-        report["gate_outcomes"]["duplication-findings"]["enforced"], false,
-        "the exit comes from the threshold gate"
+        report["gate_outcomes"]["duplication-threshold"]["enforced"],
+        true
     );
 
-    let (code, report) = fixture.json(&["check", "--only", "dupes"]);
+    let (code, report) = fixture.json(&["--only-analyses", "duplication", "--report-only"]);
     let gate = &report["gate_outcomes"]["duplication-threshold"];
     assert_eq!(code, 0, "{report}");
     assert_eq!(gate["status"], "fail", "{gate}");
     assert_eq!(gate["enforced"], false, "{gate}");
-    let (code, report) = fixture.json(&["check", "--only", "dupes", "--fail-on-issues"]);
+    let (code, report) = fixture.json(&["--only-analyses", "duplication"]);
     assert_eq!(code, 1);
     assert_eq!(
         report["gate_outcomes"]["duplication-threshold"]["enforced"], true,
@@ -405,27 +405,21 @@ fn a_config_threshold_reports_the_gate_but_fails_only_with_a_gate_flag() {
 #[test]
 fn size_without_a_base_lists_hotspots_and_skips_the_growth_gate() {
     let fixture = Fixture::new();
-    let (code, report) = fixture.json(&["size"]);
+    let (code, report) = fixture.json(&["health", "--only-rules", "size"]);
     assert_eq!(code, 0, "{report}");
+    let size = section(&report, "size");
     assert_eq!(
-        report["summary"]["large_files"][0]["path"],
+        size["summary"]["large_files"][0]["path"],
         "crates/core/src/lib.rs"
     );
-    let names: Vec<&str> = report["summary"]["large_functions"]
+    let names: Vec<&str> = size["summary"]["large_functions"]
         .as_array()
         .map_or_default(|all| all.iter().filter_map(|f| f["name"].as_str()).collect());
     assert_eq!(names, ["branchy", "quiet"]);
-    // The doc comment and the attributes are not part of the function length.
-    assert_eq!(report["summary"]["large_functions"][0]["line_count"], 16);
+    assert_eq!(size["summary"]["large_functions"][0]["line_count"], 16);
     assert_eq!(report["gate_outcomes"]["file-growth"]["status"], "skipped");
-
-    let (code, report) = fixture.json(&["size", "--fail-on-growth"]);
-    assert_eq!(code, 2);
-    assert_eq!(report["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
 }
 
-/// `check` gives `--base` and `--staged` to the size check, so the
-/// `file-growth` gate runs and `--fail-on-issues` enforces it.
 #[test]
 fn check_runs_the_growth_gate_with_a_base_or_the_staged_files() {
     let fixture = Fixture::new();
@@ -435,7 +429,7 @@ fn check_runs_the_growth_gate_with_a_base_or_the_staged_files() {
     fixture.git(&["checkout", "--quiet", "-b", "topic"]);
     fixture.write("crates/app/src/big.rs", &"// x\n".repeat(41));
     fixture.git(&["add", "--all"]);
-    let only = ["check", "--only", "size", "--fail-on-issues"];
+    let only = ["health", "--only-rules", "size"];
     let (code, report) = fixture.json(&[&only[..], &["--staged"]].concat());
     assert_eq!(code, 1, "{report:#}");
     assert_eq!(
@@ -443,51 +437,40 @@ fn check_runs_the_growth_gate_with_a_base_or_the_staged_files() {
         "{report:#}"
     );
     fixture.git(&["commit", "--quiet", "-m", "grow"]);
-    let (code, report) = fixture.json(&[&only[..], &["--base", "main"]].concat());
+    let (code, report) = fixture.json(&[&only[..], &["--changed-since", "main"]].concat());
     assert_eq!(code, 1, "{report:#}");
     assert_eq!(
         report["gate_outcomes"]["file-growth"]["status"], "fail",
         "{report:#}"
     );
-    let (code, report) = fixture.json(&[&only[..], &["--base", "no-such-ref"]].concat());
+    let (code, report) = fixture.json(&[&only[..], &["--changed-since", "no-such-ref"]].concat());
     assert_eq!(code, 2, "{report:#}");
-    let (code, report) = fixture.json(&["check", "--only", "size"]);
+    let (code, report) = fixture.json(&only);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(
         report["gate_outcomes"]["file-growth"]["status"], "skipped",
         "{report:#}"
     );
-    // Without the size check, the flag has no effect, so it is an error.
-    let (code, report) = fixture.json(&["check", "--only", "parse", "--base", "main"]);
-    assert_eq!(code, 2, "{report:#}");
-    assert_eq!(
-        report["code"], "CARGO_FALLOW_INVALID_ARGUMENT",
-        "{report:#}"
-    );
-    // A baseline from another base is not stale.
     let baseline = fixture.root().join("growth-baseline.json");
     let path = baseline.to_str().expect("UTF-8");
-    let save = [
-        "check",
-        "--only",
+    let (code, _) = fixture.json(&[
+        "health",
+        "--only-rules",
         "size",
-        "--base",
-        "main",
+        "--staged",
         "--save-baseline",
         path,
-    ];
-    let (code, _) = fixture.json(&save);
+    ]);
     assert_eq!(code, 0);
     let (code, report) = fixture.json(&[
-        "check",
-        "--only",
+        "health",
+        "--only-rules",
         "size",
-        "--base",
+        "--changed-since",
         "HEAD",
         "--baseline",
         path,
         "--fail-on-stale-baseline",
-        "--fail-on-issues",
     ]);
     assert_eq!(code, 0, "{report:#}");
 }
@@ -510,9 +493,10 @@ fn size_against_a_base_fails_a_grown_large_file_and_a_new_large_file() {
     );
     fixture.write("crates/app/src/tests.rs", &"// x\n".repeat(80));
     fixture.git(&["commit", "--quiet", "--all", "-m", "grow"]);
-    let (code, report) = fixture.json(&["size", "--base", "main", "--fail-on-growth"]);
+    let (code, report) = fixture.json(&["health", "--only-rules", "size", "--base", "main"]);
     assert_eq!(code, 1, "{report:#}");
-    let messages = strings(&report, "message");
+    let size = section(&report, "size");
+    let messages = strings(size, "message");
     assert_eq!(messages.len(), 2, "{messages:?}");
     assert!(
         messages[0].starts_with("crates/app/src/engine.rs: 61 lines, merge base "),
@@ -527,7 +511,6 @@ fn size_against_a_base_fails_a_grown_large_file_and_a_new_large_file() {
         "{messages:?}"
     );
 
-    // A shrink passes. A new file over the limit fails.
     fixture.write("crates/core/src/lib.rs", &core);
     fixture.write(
         "crates/app/src/engine.rs",
@@ -535,10 +518,11 @@ fn size_against_a_base_fails_a_grown_large_file_and_a_new_large_file() {
     );
     fixture.write("crates/app/src/big.rs", &"// x\n".repeat(41));
     fixture.git(&["add", "--all"]);
-    let (code, report) = fixture.json(&["size", "--staged", "--fail-on-growth"]);
+    let (code, report) = fixture.json(&["health", "--only-rules", "size", "--staged"]);
     assert_eq!(code, 1, "{report:#}");
-    assert_eq!(strings(&report, "kind"), ["new-large-file"]);
-    assert_eq!(report["summary"]["compared_with"], "HEAD");
+    let size = section(&report, "size");
+    assert_eq!(strings(size, "kind"), ["new-large-file"]);
+    assert_eq!(size["summary"]["compared_with"], "HEAD");
 }
 
 #[test]
@@ -551,9 +535,9 @@ fn size_growth_skips_a_new_file_with_an_at_generated_comment() {
     );
     fixture.write("crates/app/src/big.rs", &body);
     fixture.git(&["add", "--all"]);
-    let (code, report) = fixture.json(&["size", "--staged", "--fail-on-growth"]);
+    let (code, report) = fixture.json(&["health", "--only-rules", "size", "--staged"]);
     assert_eq!(code, 1, "{report:#}");
-    let messages = strings(&report, "message");
+    let messages = strings(section(&report, "size"), "message");
     assert_eq!(messages.len(), 1, "{messages:?}");
     assert!(
         messages[0].starts_with("crates/app/src/big.rs: "),
@@ -578,7 +562,14 @@ fn size_ignores_git_variables_that_point_to_another_repository() {
     let other = committed();
     let other_index = other.root().join(".git/index");
     let run = fixture.run_with_env(
-        &["size", "--staged", "--fail-on-growth", "--format", "json"],
+        &[
+            "health",
+            "--only-rules",
+            "size",
+            "--staged",
+            "--format",
+            "json",
+        ],
         &[
             ("GIT_DIR", "/nonexistent/.git"),
             ("GIT_WORK_TREE", "/nonexistent"),
@@ -592,33 +583,32 @@ fn size_ignores_git_variables_that_point_to_another_repository() {
     );
     assert_eq!(run.code, 1, "{}", run.stdout);
     let report: Value = serde_json::from_str(&run.stdout).expect("the output is JSON");
-    assert_eq!(strings(&report, "kind"), ["new-large-file"], "{report:#}");
+    assert_eq!(
+        strings(section(&report, "size"), "kind"),
+        ["new-large-file"],
+        "{report:#}"
+    );
 }
 
-/// `git commit -a` and `git commit <path>` give the hook a temporary index. The
-/// default index then does not hold the change of the commit.
-#[cfg(unix)]
 #[test]
 fn size_staged_in_a_hook_reads_the_index_of_the_commit() {
-    use std::os::unix::fs::PermissionsExt;
-
     let fixture = committed();
     let report_path = fixture.root().join(".git/size-report.json");
     let hook = fixture.root().join(".git/hooks/pre-commit");
     fs::create_dir_all(hook.parent().expect("a parent folder")).expect("create the hooks folder");
     fs::write(
         &hook,
-        "#!/bin/sh\nexec \"$FALLOW_BIN\" fallow size --staged --fail-on-growth --format json --quiet > \"$FALLOW_REPORT\"\n",
+        "#!/bin/sh\nexec \"$FALLOW_BIN\" fallow health --only-rules size --staged --format json --quiet > \"$FALLOW_REPORT\"\n",
     )
     .expect("write the hook");
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("make the hook run");
+    #[cfg(unix)]
+    fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("chmod");
 
     let core = fs::read_to_string(fixture.root().join("crates/core/src/lib.rs")).expect("read");
     fixture.write(
         "crates/core/src/lib.rs",
         &format!("{core}\npub fn more() {{}}\n"),
     );
-    // The default index holds only this file. `git commit <path>` leaves it out.
     fixture.write("crates/app/src/big.rs", &"// x\n".repeat(41));
     fixture.git(&["add", "crates/app/src/big.rs"]);
 
@@ -642,12 +632,14 @@ fn size_staged_in_a_hook_reads_the_index_of_the_commit() {
         assert!(!output.status.success(), "{args:?}: the hook must fail");
         let report = fs::read_to_string(&report_path).expect("read the report");
         let report: Value = serde_json::from_str(&report).expect("the output is JSON");
-        assert_eq!(strings(&report, "path"), expected, "{args:?}: {report:#}");
+        assert_eq!(
+            strings(section(&report, "size"), "path"),
+            expected,
+            "{args:?}: {report:#}"
+        );
     }
 }
 
-/// The gate must read a custom index of this repository, also from a linked
-/// worktree, and leave out each index of another repository.
 #[test]
 fn size_staged_reads_only_an_index_of_its_repository() {
     let fixture = committed();
@@ -672,7 +664,6 @@ fn size_staged_reads_only_an_index_of_its_repository() {
         work.git(&["add", "crates/app/src/big.rs"]);
     }
 
-    // Each index file is a copy without the growth. A run that reads it passes.
     for (work, index, code) in [
         (&fixture, git_dir.join("custom"), 0),
         (&fixture, notes.join("custom"), 0),
@@ -681,16 +672,20 @@ fn size_staged_reads_only_an_index_of_its_repository() {
         (&other, git_dir.join("indexes/other"), 1),
     ] {
         let run = work.run_with_env(
-            &["size", "--staged", "--fail-on-growth", "--format", "json"],
+            &[
+                "health",
+                "--only-rules",
+                "size",
+                "--staged",
+                "--format",
+                "json",
+            ],
             &[("GIT_INDEX_FILE", index.to_str().expect("a UTF-8 path"))],
         );
         assert_eq!(run.code, code, "{}: {}", index.display(), run.stdout);
     }
 }
 
-/// `--changed-since` reads the working tree. A staged file that is equal to the
-/// ref in the working tree must not leave the growth gate. The findings of the
-/// working tree keep their scope.
 #[test]
 fn size_staged_growth_stays_in_the_scope_of_changed_since() {
     let fixture = committed();
@@ -728,49 +723,48 @@ fn size_staged_growth_stays_in_the_scope_of_changed_since() {
         assert_eq!(run.code, code, "{args:?} {index:?}: {}", run.stdout);
         serde_json::from_str(&run.stdout).expect("the output is JSON")
     };
-    let size = ["size", "--fail-on-growth"];
-    let check = ["check", "--only", "size", "--fail-on-issues"];
+    let size = ["health", "--only-rules", "size"];
     let grown = ["crates/app/src/new.rs", "crates/core/src/lib.rs"];
 
     let report = growth(&size, None, 1);
-    assert_eq!(strings(&report, "path"), grown, "{report:#}");
-    assert_eq!(report["findings"][0]["old_path"], "crates/app/src/old.rs");
-    // The working file is over the limit and did not change.
+    let sec = section(&report, "size");
+    assert_eq!(strings(sec, "path"), grown, "{report:#}");
+    assert_eq!(sec["findings"][0]["old_path"], "crates/app/src/old.rs");
     assert_eq!(
-        report["summary"]["large_files"],
+        sec["summary"]["large_files"],
         serde_json::json!([]),
         "{report:#}"
     );
-    growth(&check, None, 1);
     growth(&[&size[..], &["--package", "core"]].concat(), None, 1);
     let report = growth(&[&size[..], &["--package", "app"]].concat(), None, 1);
-    assert_eq!(strings(&report, "path"), grown[..1], "{report:#}");
+    assert_eq!(
+        strings(section(&report, "size"), "path"),
+        grown[..1],
+        "{report:#}"
+    );
 
-    // The index of a commit has the growth, and the default index does not.
     fs::rename(&default_index, &commit_index).expect("move the index");
     fs::rename(&clean_index, &default_index).expect("move the index");
     growth(&size, None, 0);
-    growth(&check, None, 0);
     let report = growth(&size, Some(&commit_index), 1);
-    assert_eq!(strings(&report, "path"), grown, "{report:#}");
-    growth(&check, Some(&commit_index), 1);
+    assert_eq!(
+        strings(section(&report, "size"), "path"),
+        grown,
+        "{report:#}"
+    );
 
-    // A change of the working tree only gives no growth finding, and the other
-    // size results still report it.
     fixture.write(
         "crates/core/src/lib.rs",
         &format!("{core}\npub fn more() {{}}\n"),
     );
     let report = growth(&size, None, 0);
     assert_eq!(
-        report["summary"]["large_files"][0]["path"], "crates/core/src/lib.rs",
+        section(&report, "size")["summary"]["large_files"][0]["path"],
+        "crates/core/src/lib.rs",
         "{report:#}"
     );
 }
 
-/// `--base` measures HEAD, and `--changed-since` reads the working tree. A
-/// commit that grew a file must not leave the growth gate when the working file
-/// is equal to the ref. The two flags can name different refs.
 #[test]
 fn size_base_growth_stays_in_the_scope_of_changed_since() {
     let fixture = committed();
@@ -783,48 +777,49 @@ fn size_base_growth_stays_in_the_scope_of_changed_since() {
     fixture.git(&["branch", "second"]);
     fixture.write(core_path, &format!("{core}\npub fn more() {{}}\n"));
     fixture.git(&["commit", "--quiet", "--all", "-m", "grow core"]);
-    // The working file of the core package loses the growth of the last commit.
     fixture.git(&["restore", "--source", "second", "--worktree", "."]);
 
     let app = "crates/app/src/big.rs";
-    let size = ["size", "--fail-on-growth"];
-    let check = ["check", "--only", "size", "--fail-on-issues"];
-    for (base, since, package, expected) in [
-        ("second", "second", None, &[core_path][..]),
-        ("first", "second", None, &[core_path]),
-        ("second", "first", None, &[core_path]),
-        ("first", "first", None, &[app, core_path]),
-        ("first", "second", Some("core"), &[core_path]),
-        ("first", "second", Some("app"), &[]),
-        ("first", "HEAD", Some("app"), &[]),
+    let size = ["health", "--only-rules", "size"];
+    for (since, package, expected) in [
+        ("second", None, &[core_path][..]),
+        ("first", None, &[app, core_path]),
+        ("second", Some("core"), &[core_path]),
+        ("second", Some("app"), &[]),
+        ("HEAD", Some("app"), &[]),
     ] {
-        let mut flags = vec!["--base", base, "--changed-since", since];
+        let mut flags = vec!["--changed-since", since];
         flags.extend(package.into_iter().flat_map(|name| ["--package", name]));
         let code = i32::from(!expected.is_empty());
         let (size_code, report) = fixture.json(&[&size[..], &flags].concat());
         assert_eq!(size_code, code, "{flags:?}: {report:#}");
-        assert_eq!(strings(&report, "path"), expected, "{flags:?}: {report:#}");
-        let (check_code, report) = fixture.json(&[&check[..], &flags].concat());
-        assert_eq!(check_code, code, "{flags:?}: {report:#}");
+        assert_eq!(
+            strings(section(&report, "size"), "path"),
+            expected,
+            "{flags:?}: {report:#}"
+        );
     }
 
-    // The other results keep the scope of the working tree.
-    let (_, report) = fixture.json(&["size", "--base", "second", "--changed-since", "second"]);
+    let (_, report) = fixture.json(&[
+        "health",
+        "--only-rules",
+        "size",
+        "--changed-since",
+        "second",
+        "--report-only",
+    ]);
     assert_eq!(
         report["changed_since"]["changed_files"],
         serde_json::json!([]),
         "{report:#}"
     );
     assert_eq!(
-        report["summary"]["large_files"],
+        section(&report, "size")["summary"]["large_files"],
         serde_json::json!([]),
         "{report:#}"
     );
 }
 
-/// The growth rule of `--staged` measures the index. A suppression comment that
-/// is only in the working file must not hide the growth, and a comment that is
-/// only in the index must hide it.
 #[test]
 fn size_staged_reads_the_suppression_comment_from_the_index() {
     let fixture = committed();
@@ -844,37 +839,42 @@ fn size_staged_reads_the_suppression_comment_from_the_index() {
         let commit = commit_index.to_str().expect("a UTF-8 path");
         for env in [&[][..], &[("GIT_INDEX_FILE", commit)]] {
             if !env.is_empty() {
-                // Only the index of the commit has the staged file.
                 fs::copy(&clean_index, &default_index).expect("copy the index");
             }
-            for command in [
-                &["size", "--fail-on-growth"][..],
-                &["check", "--only", "size", "--fail-on-issues"],
-            ] {
-                let args = [command, &["--staged", "--format", "json"]].concat();
-                let run = fixture.run_with_env(&args, env);
-                assert_eq!(run.code, code, "{args:?} {env:?}: {}", run.stdout);
-                let report: Value = serde_json::from_str(&run.stdout).expect("the output is JSON");
-                let section = if command[0] == "check" {
-                    &report["sections"]["size"]
-                } else {
-                    &report
-                };
-                assert_eq!(section["suppressed"], 1 - code, "{args:?}: {report:#}");
-            }
+            let args = [
+                "health",
+                "--only-rules",
+                "size",
+                "--staged",
+                "--format",
+                "json",
+            ];
+            let run = fixture.run_with_env(&args, env);
+            assert_eq!(run.code, code, "{args:?} {env:?}: {}", run.stdout);
+            let report: Value = serde_json::from_str(&run.stdout).expect("the output is JSON");
+            assert_eq!(
+                section(&report, "size")["suppressed"],
+                1 - code,
+                "{args:?}: {report:#}"
+            );
         }
     }
 }
 
-/// Git reads an index file that does not exist as an empty index, so the gate
-/// would pass.
 #[test]
 fn size_staged_fails_when_the_index_file_does_not_exist() {
     let fixture = committed();
     fs::remove_file(fixture.root().join(".git/index")).expect("remove the index");
     for index in ["missing-index", ".git/index"] {
         let run = fixture.run_with_env(
-            &["size", "--staged", "--fail-on-growth", "--format", "json"],
+            &[
+                "health",
+                "--only-rules",
+                "size",
+                "--staged",
+                "--format",
+                "json",
+            ],
             &[("GIT_INDEX_FILE", index)],
         );
         assert_eq!(run.code, 2, "{index}: {}", run.stdout);
@@ -887,8 +887,8 @@ fn a_run_without_staged_ignores_the_index_file_variable() {
     let fixture = committed();
     fixture.write("broken-index", "this is not an index");
     for args in [
-        &["size", "--base", "main"][..],
-        &["size", "--changed-since", "main"],
+        &["health", "--only-rules", "size", "--base", "main"][..],
+        &["health", "--only-rules", "size", "--changed-since", "main"],
     ] {
         let run = fixture.run_with_env(args, &[("GIT_INDEX_FILE", "broken-index")]);
         assert_eq!(run.code, 0, "{args:?}: {}", run.stdout);
@@ -899,7 +899,7 @@ fn a_run_without_staged_ignores_the_index_file_variable() {
 fn size_refuses_a_base_that_git_would_read_as_an_option() {
     let fixture = committed();
     for base in ["--base=--all", "--base=-p"] {
-        let (code, report) = fixture.json(&["size", base]);
+        let (code, report) = fixture.json(&["health", "--only-rules", "size", base]);
         assert_eq!(code, 2, "{report}");
         assert!(
             report["message"]
@@ -908,7 +908,7 @@ fn size_refuses_a_base_that_git_would_read_as_an_option() {
             "{report}"
         );
     }
-    let (code, report) = fixture.json(&["size", "--base", "main"]);
+    let (code, report) = fixture.json(&["health", "--only-rules", "size", "--base", "main"]);
     assert_eq!(code, 0, "{report}");
 }
 
@@ -922,7 +922,7 @@ fn size_fails_when_git_cannot_read_a_changed_blob() {
         "--cacheinfo",
         "100644,1234567890123456789012345678901234567890,crates/app/src/ghost.rs",
     ]);
-    let (code, report) = fixture.json(&["size", "--staged", "--fail-on-growth"]);
+    let (code, report) = fixture.json(&["health", "--only-rules", "size", "--staged"]);
     assert_eq!(code, 2, "{report}");
     assert!(
         report["message"]
@@ -936,7 +936,6 @@ fn size_fails_when_git_cannot_read_a_changed_blob() {
 fn size_fails_when_old_blob_object_is_missing() {
     let fixture = committed();
     fixture.git(&["checkout", "--quiet", "-b", "topic"]);
-    // Shrink an existing file that is still over the 40-line limit.
     let core = fs::read_to_string(fixture.root().join("crates/core/src/lib.rs")).expect("read");
     let mut shrunk = core
         .lines()
@@ -946,7 +945,6 @@ fn size_fails_when_old_blob_object_is_missing() {
     shrunk.push('\n');
     fixture.write("crates/core/src/lib.rs", &shrunk);
     fixture.git(&["commit", "--quiet", "--all", "-m", "shrink"]);
-    // Remove the loose object of the base blob so git cannot read the old version.
     let oid = StdCommand::new("git")
         .current_dir(fixture.root())
         .args(["rev-parse", "main:crates/core/src/lib.rs"])
@@ -961,7 +959,7 @@ fn size_fails_when_old_blob_object_is_missing() {
         .join(&oid[2..]);
     fs::remove_file(object_path).expect("remove base loose object");
 
-    let (code, report) = fixture.json(&["size", "--base", "main", "--fail-on-growth"]);
+    let (code, report) = fixture.json(&["health", "--only-rules", "size", "--base", "main"]);
     assert_eq!(code, 2, "{report}");
     assert!(
         report["message"]
@@ -1000,7 +998,7 @@ fn size_on_a_shallow_clone_names_the_fetch_in_the_help() {
         dir: tempfile::tempdir().expect("create a temporary directory"),
     };
     copy_dir(&clone.path().join("work"), work.root());
-    let (code, report) = work.json(&["size", "--base", "origin/topic"]);
+    let (code, report) = work.json(&["health", "--only-rules", "size", "--base", "origin/topic"]);
     assert_eq!(code, 2, "{report}");
     assert!(
         report["help"]
@@ -1010,6 +1008,7 @@ fn size_on_a_shallow_clone_names_the_fetch_in_the_help() {
     );
 }
 
+/// Unix only: a command argument on Windows cannot hold these bytes.
 #[cfg(unix)]
 #[test]
 fn size_skips_a_staged_path_that_is_not_utf8_and_checks_the_rest() {
@@ -1034,15 +1033,16 @@ fn size_skips_a_staged_path_that_is_not_utf8_and_checks_the_rest() {
         .status()
         .expect("run git");
     assert!(status.success());
-    let (code, report) = fixture.json(&["size", "--staged", "--fail-on-growth"]);
+    let (code, report) = fixture.json(&["health", "--only-rules", "size", "--staged"]);
     assert_eq!(code, 1, "{report}");
+    let size = section(&report, "size");
     assert_eq!(
-        strings(&report, "path"),
+        strings(size, "path"),
         ["crates/app/src/big.rs"],
         "{report:#}"
     );
     assert_eq!(
-        report["summary"]["skipped_files"][0]["path"], "crates/app/src/bad\u{fffd}.rs",
+        size["summary"]["skipped_files"][0]["path"], "crates/app/src/bad\u{fffd}.rs",
         "{report:#}"
     );
 }
@@ -1051,12 +1051,11 @@ fn size_skips_a_staged_path_that_is_not_utf8_and_checks_the_rest() {
 fn each_structure_command_writes_human_output_with_its_gate() {
     let fixture = Fixture::new();
     for (command, gate) in [
-        ("boundaries", "boundary-violations"),
-        ("size", "file-growth"),
-        ("complexity", "health-findings"),
-        ("dupes", "duplication-findings"),
+        ("architecture", "boundary-violations"),
+        ("health", "health-findings"),
+        ("duplication", "duplication-findings"),
     ] {
-        let run = fixture.run(&[command]);
+        let run = fixture.run(&[command, "--report-only"]);
         assert_eq!(run.code, 0, "{command}");
         assert!(
             run.stdout.starts_with(&format!("cargo fallow {command}:")),
@@ -1068,12 +1067,12 @@ fn each_structure_command_writes_human_output_with_its_gate() {
 }
 
 #[test]
-fn fail_on_issues_is_the_gate_flag_of_each_structure_command() {
+fn default_run_enforces_gates_of_each_structure_command() {
     let fixture = Fixture::new();
     for args in [
-        &["boundaries", "--fail-on-issues"][..],
-        &["complexity", "--fail-on-issues"],
-        &["dupes", "--min-tokens", "30", "--fail-on-issues"],
+        &["architecture"][..],
+        &["health"],
+        &["duplication", "--min-tokens", "30", "--fail-on-findings"],
     ] {
         let (code, report) = fixture.json(args);
         assert_eq!(code, 1, "{args:?}: {report:#}");
@@ -1084,27 +1083,12 @@ fn fail_on_issues_is_the_gate_flag_of_each_structure_command() {
             .any(|gate| gate["enforced"] == true);
         assert!(enforced, "{args:?}: {report:#}");
     }
-    // The old flag and the new flag together are one gate, not a usage error.
-    for args in [
-        &["boundaries", "--fail-on-violations", "--fail-on-issues"][..],
-        &["complexity", "--fail-on-complexity", "--fail-on-issues"],
-        &[
-            "dupes",
-            "--min-tokens",
-            "30",
-            "--fail-on-clones",
-            "--fail-on-issues",
-        ],
-    ] {
-        let (code, _) = fixture.json(args);
-        assert_eq!(code, 1, "{args:?}");
-    }
 }
 
 #[test]
-fn size_fail_on_issues_gates_growth_and_needs_no_base() {
+fn size_default_gate_checks_growth_when_base_or_staged_is_set() {
     let fixture = committed();
-    let (code, report) = fixture.json(&["size", "--fail-on-issues"]);
+    let (code, report) = fixture.json(&["health", "--only-rules", "size"]);
     assert_eq!(code, 0, "{report:#}");
     let gate = &report["gate_outcomes"]["file-growth"];
     assert_eq!(gate["status"], "skipped", "{report:#}");
@@ -1116,22 +1100,17 @@ fn size_fail_on_issues_gates_growth_and_needs_no_base() {
         &format!("{core}\npub fn more() {{}}\n"),
     );
     fixture.git(&["commit", "--quiet", "--all", "-m", "grow"]);
-    let (code, report) = fixture.json(&["size", "--base", "main", "--fail-on-issues"]);
+    let (code, report) = fixture.json(&["health", "--only-rules", "size", "--base", "main"]);
     assert_eq!(code, 1, "{report:#}");
     assert_eq!(report["gate_outcomes"]["file-growth"]["enforced"], true);
     fixture.write("crates/app/src/big.rs", &"// x\n".repeat(41));
     fixture.git(&["add", "--all"]);
-    let (code, report) = fixture.json(&["size", "--staged", "--fail-on-issues"]);
+    let (code, report) = fixture.json(&["health", "--only-rules", "size", "--staged"]);
     assert_eq!(code, 1, "{report:#}");
-    assert_eq!(strings(&report, "kind"), ["new-large-file"]);
-    let (code, _) = fixture.json(&[
-        "size",
-        "--base",
-        "main",
-        "--fail-on-growth",
-        "--fail-on-issues",
-    ]);
-    assert_eq!(code, 1);
+    assert_eq!(
+        strings(section(&report, "size"), "kind"),
+        ["new-large-file"]
+    );
 }
 
 /// The ids of the findings of a report.
@@ -1155,7 +1134,8 @@ fn changed_since_keeps_only_the_findings_in_changed_files() {
     );
     fixture.git(&["commit", "--quiet", "--all", "-m", "change render"]);
 
-    let (code, report) = fixture.json(&["boundaries", "--changed-since", "main"]);
+    let (code, report) =
+        fixture.json(&["architecture", "--changed-since", "main", "--report-only"]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(
         strings(&report, "rule"),
@@ -1173,29 +1153,47 @@ fn changed_since_keeps_only_the_findings_in_changed_files() {
         Some(40)
     );
 
-    // A complexity finding in an unchanged file is gone, so the gate passes.
-    let (code, report) =
-        fixture.json(&["complexity", "--changed-since", "main", "--fail-on-issues"]);
+    let (code, report) = fixture.json(&[
+        "health",
+        "--only-rules",
+        "complexity",
+        "--changed-since",
+        "main",
+    ]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(report["total_issues"], 0);
-    // The suppressed finding is in an unchanged file, so it does not count.
-    assert_eq!(report["summary"]["suppressed"], 0, "{report:#}");
+    assert_eq!(
+        section(&report, "complexity")["summary"]["suppressed"],
+        0,
+        "{report:#}"
+    );
 
-    // An uncommitted edit counts, and the finding keeps the id of a full run.
-    let (_, full) = fixture.json(&["complexity"]);
+    let (_, full) = fixture.json(&["health", "--only-rules", "complexity", "--report-only"]);
     let core = fs::read_to_string(fixture.root().join("crates/core/src/lib.rs")).expect("read");
     fixture.write("crates/core/src/lib.rs", &format!("{core}// A change.\n"));
-    let (code, report) =
-        fixture.json(&["complexity", "--changed-since", "main", "--fail-on-issues"]);
+    let (code, report) = fixture.json(&[
+        "health",
+        "--only-rules",
+        "complexity",
+        "--changed-since",
+        "main",
+    ]);
     assert_eq!(code, 1, "{report:#}");
-    assert_eq!(strings(&report, "name"), ["branchy"]);
+    assert_eq!(strings(section(&report, "complexity"), "name"), ["branchy"]);
     assert_eq!(ids_of(&report), ids_of(&full));
 
-    let human = fixture.run(&["complexity", "--changed-since", "main"]);
+    let human = fixture.run(&[
+        "health",
+        "--only-rules",
+        "complexity",
+        "--changed-since",
+        "main",
+        "--report-only",
+    ]);
     assert!(
         human
             .stdout
-            .starts_with("Scope: 2 files changed since `main` (fork point "),
+            .contains("Scope: 2 files changed since `main` (fork point "),
         "{}",
         human.stdout
     );
@@ -1204,10 +1202,10 @@ fn changed_since_keeps_only_the_findings_in_changed_files() {
 #[test]
 fn an_untracked_file_puts_the_manifest_findings_of_its_package_in_scope() {
     let fixture = committed();
-    let (_, report) = fixture.json(&["boundaries", "--changed-since", "main"]);
+    let (_, report) = fixture.json(&["architecture", "--changed-since", "main", "--report-only"]);
     assert_eq!(report["total_issues"], 0, "{report:#}");
     fixture.write("crates/process/notes.md", "A new file.\n");
-    let (_, report) = fixture.json(&["boundaries", "--changed-since", "main"]);
+    let (_, report) = fixture.json(&["architecture", "--changed-since", "main", "--report-only"]);
     assert_eq!(
         strings(&report, "rule"),
         ["process-stays-a-leaf"],
@@ -1218,7 +1216,6 @@ fn an_untracked_file_puts_the_manifest_findings_of_its_package_in_scope() {
 
 #[test]
 fn changed_since_keeps_a_clone_group_with_one_changed_copy_and_skips_the_threshold() {
-    // Another clone group in two files that do not change.
     let fixture = Fixture::new();
     let copy = "\npub fn tally(values: &[u32]) -> u32 {\n    let mut total = 0;\n    for value in values {\n        if *value > 3 {\n            total += value * 2;\n        } else {\n            total += value + 7;\n        }\n    }\n    total\n}\n";
     for path in ["crates/app/src/render.rs", "crates/app/src/engine.rs"] {
@@ -1234,9 +1231,9 @@ fn changed_since_keeps_a_clone_group_with_one_changed_copy_and_skips_the_thresho
         "crates/process/src/lib.rs",
         &format!("{process}// A change.\n"),
     );
-    let (_, full) = fixture.json(&["dupes", "--min-tokens", "30", "--threshold", "1"]);
+    let (_, full) = fixture.json(&["duplication", "--min-tokens", "30", "--threshold", "1"]);
     let (code, report) = fixture.json(&[
-        "dupes",
+        "duplication",
         "--min-tokens",
         "30",
         "--threshold",
@@ -1274,11 +1271,11 @@ fn changed_since_keeps_a_clone_group_with_one_changed_copy_and_skips_the_thresho
 #[test]
 fn check_with_changed_since_scopes_each_section_and_gives_no_score() {
     let fixture = committed();
-    let (_, full) = fixture.json(&["check", "--skip", "deps"]);
+    let (_, full) = fixture.json(&["--report-only"]);
     assert!(full["health"]["penalties"].is_object(), "{full:#}");
     let core = fs::read_to_string(fixture.root().join("crates/core/src/lib.rs")).expect("read");
     fixture.write("crates/core/src/lib.rs", &format!("{core}// A change.\n"));
-    let (code, report) = fixture.json(&["check", "--skip", "deps", "--changed-since", "main"]);
+    let (code, report) = fixture.json(&["--changed-since", "main", "--report-only"]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(report["health"]["scope"], "changed", "{report:#}");
     assert!(report["health"]["penalties"].is_null(), "{report:#}");
@@ -1293,11 +1290,10 @@ fn check_with_changed_since_scopes_each_section_and_gives_no_score() {
         .filter_map(|finding| finding["location"]["path"].as_str())
         .collect();
     assert!(!paths.is_empty(), "{report:#}");
-    // A clone group keeps each copy, so its other place can be outside the
-    // scope. Each other finding is in the changed file.
     for finding in report["findings"].as_array().expect("findings") {
-        let in_scope =
-            finding["location"]["path"] == "crates/core/src/lib.rs" || finding["check"] == "dupes";
+        let in_scope = finding["location"]["path"] == "crates/core/src/lib.rs"
+            || finding["location"]["path"] == "crates/core/Cargo.toml"
+            || finding["check"] == "duplication";
         assert!(in_scope, "{finding:#}");
     }
     assert_eq!(report["total_issues"], paths.len());
@@ -1306,33 +1302,19 @@ fn check_with_changed_since_scopes_each_section_and_gives_no_score() {
             .as_array()
             .is_some_and(Vec::is_empty)
     );
-    let (code, _) = fixture.json(&[
-        "check",
-        "--skip",
-        "deps",
-        "--changed-since",
-        "main",
-        "--fail-on-issues",
-    ]);
+    let (code, _) = fixture.json(&["--changed-since", "main"]);
     assert_eq!(code, 1);
 }
 
 #[test]
 fn changed_since_with_a_bad_ref_or_outside_git_exits_2() {
     let outside = Fixture::new();
-    let (code, report) = outside.json(&["complexity", "--changed-since", "main"]);
+    let (code, report) = outside.json(&["health", "--changed-since", "main"]);
     assert_eq!(code, 2, "{report:#}");
     assert_eq!(report["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
 
     let fixture = committed();
-    for command in [
-        "boundaries",
-        "size",
-        "complexity",
-        "dupes",
-        "check",
-        "visibility",
-    ] {
+    for command in ["architecture", "health", "duplication", "dead-code"] {
         let (code, report) = fixture.json(&[command, "--changed-since", "no-such-ref"]);
         assert_eq!(code, 2, "{command}: {report:#}");
         assert_eq!(report["code"], "CARGO_FALLOW_INVALID_ARGUMENT", "{command}");
@@ -1343,7 +1325,9 @@ fn changed_since_with_a_bad_ref_or_outside_git_exits_2() {
             "{command}: {report:#}"
         );
     }
-    let (code, report) = fixture.json(&["complexity", "--changed-since=--output=x"]);
+    let (code, report) = fixture.json(&["--changed-since", "no-such-ref"]);
+    assert_eq!(code, 2, "{report:#}");
+    let (code, report) = fixture.json(&["health", "--changed-since=--output=x"]);
     assert_eq!(code, 2, "{report:#}");
     assert!(
         report["message"]
@@ -1363,9 +1347,16 @@ fn deps_and_visibility_with_changed_since_keep_the_findings_of_the_changed_packa
         &format!("{process}// A change.\n"),
     );
 
-    let (code, report) = fixture.json(&["visibility", "--changed-since", "main"]);
+    let (code, report) = fixture.json(&[
+        "dead-code",
+        "--only-rules",
+        "visibility",
+        "--changed-since",
+        "main",
+        "--report-only",
+    ]);
     assert_eq!(code, 0, "{report:#}");
-    let files: Vec<&str> = report["findings"]
+    let files: Vec<&str> = section(&report, "visibility")["findings"]
         .as_array()
         .expect("findings")
         .iter()
@@ -1374,10 +1365,15 @@ fn deps_and_visibility_with_changed_since_keep_the_findings_of_the_changed_packa
     assert_eq!(files, ["crates/process/src/lib.rs"], "{report:#}");
     assert_eq!(report["changed_since"]["ref"], "main");
 
-    // The source file of the package puts the findings of its manifest in scope.
-    let (code, report) = fixture.json(&["deps", "--changed-since", "main", "--fail-on-issues"]);
+    let (code, report) = fixture.json(&[
+        "dead-code",
+        "--only-rules",
+        "deps",
+        "--changed-since",
+        "main",
+    ]);
     assert_eq!(code, 1, "{report:#}");
-    let manifests: Vec<&str> = report["findings"]
+    let manifests: Vec<&str> = section(&report, "deps")["findings"]
         .as_array()
         .expect("findings")
         .iter()
@@ -1392,41 +1388,26 @@ fn a_saved_baseline_hides_its_findings_and_a_new_finding_stays() {
     let fixture = Fixture::new();
     let path = fixture.root().join("baseline.json");
     let path = path.to_str().expect("UTF-8 path");
-    let (code, saved) = fixture.json(&[
-        "check",
-        "--skip",
-        "deps",
-        "--fail-on-issues",
-        "--save-baseline",
-        path,
-    ]);
+    let (code, saved) = fixture.json(&["--save-baseline", path]);
     assert_eq!(code, 0, "a run that saves a baseline exits 0: {saved:#}");
     let file: Value =
         serde_json::from_str(&fs::read_to_string(path).expect("read the baseline")).expect("JSON");
-    assert_eq!(file["kind"], "check");
+    assert_eq!(file["kind"], "combined");
     assert_eq!(file["schema_version"], 1);
     let entries = file["findings"].as_array().expect("entries");
     assert!(!entries.is_empty(), "{file:#}");
     assert!(
-        entries.iter().any(|entry| entry["check"] == "dupes"),
+        entries.iter().any(|entry| entry["check"] == "duplication"),
         "{file:#}"
     );
 
-    let (code, report) = fixture.json(&[
-        "check",
-        "--skip",
-        "deps",
-        "--fail-on-issues",
-        "--baseline",
-        path,
-    ]);
+    let (code, report) = fixture.json(&["--baseline", path]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(report["total_issues"], 0, "{report:#}");
     assert_eq!(report["baseline"]["matched"], entries.len());
     assert_eq!(report["baseline"]["stale"], serde_json::json!([]));
     assert_eq!(report["gate_outcomes"]["stale-baseline"]["status"], "pass");
 
-    // A blank line above each finding keeps each id.
     for file in [
         "crates/core/src/lib.rs",
         "crates/app/src/lib.rs",
@@ -1437,26 +1418,23 @@ fn a_saved_baseline_hides_its_findings_and_a_new_finding_stays() {
         let text = fs::read_to_string(fixture.root().join(file)).expect("read");
         fixture.write(file, &format!("\n{text}"));
     }
-    let (code, report) = fixture.json(&[
-        "check",
-        "--skip",
-        "deps",
-        "--fail-on-issues",
-        "--baseline",
-        path,
-    ]);
+    let (code, report) = fixture.json(&["--baseline", path]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(report["total_issues"], 0, "{report:#}");
 
-    // A new finding stays, and the run fails on it.
     let core = fs::read_to_string(fixture.root().join("crates/core/src/lib.rs")).expect("read");
     fixture.write(
         "crates/core/src/lib.rs",
         &format!("{core}\npub fn twisty(a: u8) -> u8 {{ if a > 1 {{ if a > 2 {{ if a > 3 {{ if a > 4 {{ if a > 5 {{ 1 }} else {{ 2 }} }} else {{ 3 }} }} else {{ 4 }} }} else {{ 5 }} }} else {{ 6 }} }}\n"),
     );
-    let (code, report) = fixture.json(&["complexity", "--fail-on-issues", "--baseline", path]);
+    let (code, report) =
+        fixture.json(&["health", "--only-rules", "complexity", "--baseline", path]);
     assert_eq!(code, 1, "{report:#}");
-    assert_eq!(strings(&report, "name"), ["twisty"], "{report:#}");
+    assert_eq!(
+        strings(section(&report, "complexity"), "name"),
+        ["twisty"],
+        "{report:#}"
+    );
     assert_eq!(report["baseline"]["path"], path);
 }
 
@@ -1465,7 +1443,13 @@ fn a_removed_finding_gives_a_stale_entry_and_the_flag_fails_on_it() {
     let fixture = Fixture::new();
     let path = fixture.root().join("baseline.json");
     let path = path.to_str().expect("UTF-8 path");
-    let (code, _) = fixture.json(&["complexity", "--save-baseline", path]);
+    let (code, _) = fixture.json(&[
+        "health",
+        "--only-rules",
+        "complexity",
+        "--save-baseline",
+        path,
+    ]);
     assert_eq!(code, 0);
     let core = fs::read_to_string(fixture.root().join("crates/core/src/lib.rs")).expect("read");
     let start = core.find("pub fn branchy").expect("the function");
@@ -1475,7 +1459,8 @@ fn a_removed_finding_gives_a_stale_entry_and_the_flag_fails_on_it() {
         &format!("{}{}", &core[..start], &core[end..]),
     );
 
-    let (code, report) = fixture.json(&["complexity", "--baseline", path]);
+    let (code, report) =
+        fixture.json(&["health", "--only-rules", "complexity", "--baseline", path]);
     assert_eq!(code, 0, "{report:#}");
     let stale = report["baseline"]["stale"].as_array().expect("stale");
     assert_eq!(stale.len(), 1, "{report:#}");
@@ -1483,15 +1468,32 @@ fn a_removed_finding_gives_a_stale_entry_and_the_flag_fails_on_it() {
     assert_eq!(report["gate_outcomes"]["stale-baseline"]["status"], "fail");
     assert_eq!(report["gate_outcomes"]["stale-baseline"]["enforced"], false);
 
-    let (code, report) =
-        fixture.json(&["complexity", "--baseline", path, "--fail-on-stale-baseline"]);
+    let (code, report) = fixture.json(&[
+        "health",
+        "--only-rules",
+        "complexity",
+        "--baseline",
+        path,
+        "--fail-on-stale-baseline",
+    ]);
     assert_eq!(code, 1, "{report:#}");
-    let human = fixture.run(&["complexity", "--baseline", path, "--fail-on-stale-baseline"]);
+    let human = fixture.run(&[
+        "health",
+        "--only-rules",
+        "complexity",
+        "--baseline",
+        path,
+        "--fail-on-stale-baseline",
+    ]);
     assert_eq!(human.code, 1);
     assert!(human.stdout.contains("1 stale"), "{}", human.stdout);
 
-    // A check that did not run does not judge its entries.
-    let (code, report) = fixture.json(&["dupes", "--baseline", path, "--fail-on-stale-baseline"]);
+    let (code, report) = fixture.json(&[
+        "duplication",
+        "--baseline",
+        path,
+        "--fail-on-stale-baseline",
+    ]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(report["baseline"]["stale"], serde_json::json!([]));
 }
@@ -1503,26 +1505,25 @@ fn a_corrupt_or_missing_baseline_exits_2() {
     for text in [
         "not json",
         "{\"schema_version\": 1}",
-        "{\"schema_version\": 9, \"kind\": \"check\", \"language\": \"rust\", \"identity\": \"x\", \"findings\": []}",
+        "{\"schema_version\": 9, \"kind\": \"combined\", \"language\": \"rust\", \"identity\": \"x\", \"findings\": []}",
     ] {
         fs::write(&path, text).expect("write");
-        let (code, report) = fixture.json(&["size", "--baseline", path.to_str().expect("UTF-8")]);
+        let (code, report) = fixture.json(&["health", "--baseline", path.to_str().expect("UTF-8")]);
         assert_eq!(code, 2, "{text}: {report:#}");
         assert_eq!(report["code"], "CARGO_FALLOW_INVALID_ARGUMENT", "{text}");
     }
     let missing = fixture.root().join("missing.json");
-    let (code, _) = fixture.json(&["size", "--baseline", missing.to_str().expect("UTF-8")]);
+    let (code, _) = fixture.json(&["health", "--baseline", missing.to_str().expect("UTF-8")]);
     assert_eq!(code, 2);
-    // A scoped save would hide the old findings outside the scope.
     let (code, _) = fixture.json(&[
-        "size",
+        "health",
         "--save-baseline",
         "x.json",
         "--changed-since",
         "main",
     ]);
     assert_eq!(code, 2);
-    let (code, _) = fixture.json(&["size", "--fail-on-stale-baseline"]);
+    let (code, _) = fixture.json(&["health", "--fail-on-stale-baseline"]);
     assert_eq!(code, 2);
 }
 
@@ -1531,19 +1532,17 @@ fn deps_and_visibility_read_a_baseline() {
     let fixture = Fixture::new();
     let path = fixture.root().join("baseline.json");
     let path = path.to_str().expect("UTF-8 path");
-    for command in ["deps", "visibility"] {
-        let (code, full) = fixture.json(&[command, "--fail-on-issues", "--save-baseline", path]);
-        assert_eq!(code, 0, "{command}: {full:#}");
-        assert!(
-            full["total_issues"].as_u64() > Some(0),
-            "{command}: {full:#}"
-        );
-        let (code, report) = fixture.json(&[command, "--fail-on-issues", "--baseline", path]);
-        assert_eq!(code, 0, "{command}: {report:#}");
-        assert_eq!(report["total_issues"], 0, "{command}: {report:#}");
+    for rule in ["deps", "visibility"] {
+        let (code, full) =
+            fixture.json(&["dead-code", "--only-rules", rule, "--save-baseline", path]);
+        assert_eq!(code, 0, "{rule}: {full:#}");
+        assert!(full["total_issues"].as_u64() > Some(0), "{rule}: {full:#}");
+        let (code, report) = fixture.json(&["dead-code", "--only-rules", rule, "--baseline", path]);
+        assert_eq!(code, 0, "{rule}: {report:#}");
+        assert_eq!(report["total_issues"], 0, "{rule}: {report:#}");
         assert_eq!(
             report["baseline"]["matched"], full["total_issues"],
-            "{command}"
+            "{rule}"
         );
     }
 }
@@ -1553,9 +1552,17 @@ fn a_baseline_with_changed_since_does_not_judge_stale_entries() {
     let fixture = committed();
     let path = fixture.root().join("../baseline.json");
     let path = path.to_str().expect("UTF-8 path");
-    let (code, _) = fixture.json(&["complexity", "--save-baseline", path]);
+    let (code, _) = fixture.json(&[
+        "health",
+        "--only-rules",
+        "complexity",
+        "--save-baseline",
+        path,
+    ]);
     assert_eq!(code, 0);
     let (code, report) = fixture.json(&[
+        "health",
+        "--only-rules",
         "complexity",
         "--baseline",
         path,
@@ -1574,7 +1581,7 @@ fn a_baseline_with_changed_since_does_not_judge_stale_entries() {
 fn a_clone_fingerprint_stays_when_another_file_gets_new_tokens() {
     let fixture = Fixture::new();
     let fingerprints = |fixture: &Fixture| -> Vec<String> {
-        let (_, report) = fixture.json(&["dupes", "--min-tokens", "30"]);
+        let (_, report) = fixture.json(&["duplication", "--min-tokens", "30"]);
         strings(&report, "fingerprint")
     };
     let before = fingerprints(&fixture);
@@ -1592,12 +1599,16 @@ fn a_narrowing_flag_or_a_save_does_not_judge_or_enforce_the_baseline() {
     let fixture = Fixture::new();
     let path = fixture.root().join("baseline.json");
     let path = path.to_str().expect("UTF-8 path");
-    let (_, _) = fixture.json(&["visibility", "--save-baseline", path]);
-    // Each saved entry is `dead_public`, so a run on another kind sees none of
-    // them, and none is stale.
-    let (code, report) = fixture.json(&[
+    let (_, _) = fixture.json(&[
+        "dead-code",
+        "--only-rules",
         "visibility",
-        "--kind",
+        "--save-baseline",
+        path,
+    ]);
+    let (code, report) = fixture.json(&[
+        "dead-code",
+        "--only-rules",
         "unnecessary-public",
         "--baseline",
         path,
@@ -1605,9 +1616,9 @@ fn a_narrowing_flag_or_a_save_does_not_judge_or_enforce_the_baseline() {
     ]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(report["gate_outcomes"]["stale-baseline"]["status"], "pass");
-    let (_, _) = fixture.json(&["dupes", "--min-tokens", "30", "--save-baseline", path]);
+    let (_, _) = fixture.json(&["duplication", "--min-tokens", "30", "--save-baseline", path]);
     let (code, report) = fixture.json(&[
-        "dupes",
+        "duplication",
         "--min-tokens",
         "100",
         "--baseline",
@@ -1616,10 +1627,15 @@ fn a_narrowing_flag_or_a_save_does_not_judge_or_enforce_the_baseline() {
     ]);
     assert_eq!(code, 0, "{report:#}");
 
-    // The stale gate is in the gate block and in the SARIF log.
-    let (_, _) = fixture.json(&["complexity", "--save-baseline", path]);
+    let (_, _) = fixture.json(&[
+        "health",
+        "--only-rules",
+        "complexity",
+        "--save-baseline",
+        path,
+    ]);
     fixture.write("crates/core/src/lib.rs", "pub fn small() {}\n");
-    let human = fixture.run(&["complexity", "--baseline", path]);
+    let human = fixture.run(&["health", "--only-rules", "complexity", "--baseline", path]);
     assert!(
         human
             .stdout
@@ -1627,28 +1643,27 @@ fn a_narrowing_flag_or_a_save_does_not_judge_or_enforce_the_baseline() {
         "{}",
         human.stdout
     );
-    let sarif = fixture.run(&["complexity", "--baseline", path, "--format", "sarif"]);
+    let sarif = fixture.run(&[
+        "health",
+        "--only-rules",
+        "complexity",
+        "--baseline",
+        path,
+        "--format",
+        "sarif",
+    ]);
     assert!(
         sarif.stdout.contains("The `stale-baseline` gate failed"),
         "{}",
         sarif.stdout
     );
 
-    // A save run reports no enforced gate, also in the sections of `check`.
-    let (code, report) = fixture.json(&[
-        "check",
-        "--skip",
-        "deps",
-        "--fail-on-issues",
-        "--save-baseline",
-        path,
-    ]);
+    let (code, report) = fixture.json(&["--save-baseline", path]);
     assert_eq!(code, 0);
     let text = report.to_string();
     assert!(!text.contains("\"enforced\":true"), "{report:#}");
 
-    // A run with a baseline gives no health score.
-    let (_, report) = fixture.json(&["check", "--skip", "deps", "--baseline", path]);
+    let (_, report) = fixture.json(&["--baseline", path]);
     assert_eq!(report["health"]["scope"], "baseline", "{report:#}");
     assert!(report["health"]["penalties"].is_null());
 }
@@ -1658,12 +1673,17 @@ fn check_sarif_reports_the_stale_baseline_gate() {
     let fixture = Fixture::new();
     let path = fixture.root().join("baseline.json");
     let path = path.to_str().expect("UTF-8 path");
-    let (_, _) = fixture.json(&["complexity", "--save-baseline", path]);
+    let (_, _) = fixture.json(&[
+        "health",
+        "--only-rules",
+        "complexity",
+        "--save-baseline",
+        path,
+    ]);
 
-    // A passing baseline emits no `stale-baseline` notification.
     let pass_sarif = fixture.run(&[
-        "check",
-        "--only",
+        "health",
+        "--only-rules",
         "complexity",
         "--baseline",
         path,
@@ -1681,8 +1701,8 @@ fn check_sarif_reports_the_stale_baseline_gate() {
     fixture.write("crates/core/src/lib.rs", "pub fn small() {}\n");
 
     let enforced = fixture.run(&[
-        "check",
-        "--only",
+        "health",
+        "--only-rules",
         "complexity",
         "--baseline",
         path,
@@ -1694,7 +1714,7 @@ fn check_sarif_reports_the_stale_baseline_gate() {
     let enforced_log: Value = serde_json::from_str(&enforced.stdout).expect("valid SARIF JSON");
     let enforced_notes = enforced_log["runs"][0]["invocations"][0]["toolExecutionNotifications"]
         .as_array()
-        .expect("check SARIF includes toolExecutionNotifications");
+        .expect("SARIF includes toolExecutionNotifications");
     let stale_enforced: Vec<&Value> = enforced_notes
         .iter()
         .filter(|note| note["descriptor"]["id"] == "stale-baseline")
@@ -1707,8 +1727,8 @@ fn check_sarif_reports_the_stale_baseline_gate() {
     );
 
     let warn = fixture.run(&[
-        "check",
-        "--only",
+        "health",
+        "--only-rules",
         "complexity",
         "--baseline",
         path,
@@ -1719,7 +1739,7 @@ fn check_sarif_reports_the_stale_baseline_gate() {
     let warn_log: Value = serde_json::from_str(&warn.stdout).expect("valid SARIF JSON");
     let warn_notes = warn_log["runs"][0]["invocations"][0]["toolExecutionNotifications"]
         .as_array()
-        .expect("check SARIF includes toolExecutionNotifications");
+        .expect("SARIF includes toolExecutionNotifications");
     let stale_warn: Vec<&Value> = warn_notes
         .iter()
         .filter(|note| note["descriptor"]["id"] == "stale-baseline")
@@ -1739,8 +1759,9 @@ fn save_baseline_reports_gates_as_not_enforced_in_human_and_sarif() {
     let path = path.to_str().expect("UTF-8 path");
 
     let human = fixture.run(&[
+        "health",
+        "--only-rules",
         "complexity",
-        "--fail-on-complexity",
         "--save-baseline",
         path,
     ]);
@@ -1752,8 +1773,9 @@ fn save_baseline_reports_gates_as_not_enforced_in_human_and_sarif() {
     );
 
     let sarif = fixture.run(&[
+        "health",
+        "--only-rules",
         "complexity",
-        "--fail-on-complexity",
         "--save-baseline",
         path,
         "--format",
@@ -1762,34 +1784,21 @@ fn save_baseline_reports_gates_as_not_enforced_in_human_and_sarif() {
     assert_eq!(sarif.code, 0, "{}", sarif.stdout);
     assert!(sarif.stdout.contains("(not enforced)"), "{}", sarif.stdout);
     assert!(!sarif.stdout.contains("(enforced)"), "{}", sarif.stdout);
-
-    let check_sarif = fixture.run(&[
-        "check",
-        "--only",
-        "complexity",
-        "--fail-on-issues",
-        "--save-baseline",
-        path,
-        "--format",
-        "sarif",
-    ]);
-    assert_eq!(check_sarif.code, 0, "{}", check_sarif.stdout);
-    assert!(
-        check_sarif.stdout.contains("(not enforced)"),
-        "{}",
-        check_sarif.stdout
-    );
-    assert!(
-        !check_sarif.stdout.contains("(enforced)"),
-        "{}",
-        check_sarif.stdout
-    );
 }
 
 #[test]
 fn single_command_markdown_includes_scope_notes() {
     let fixture = Fixture::new();
-    let markdown = fixture.run(&["complexity", "--package", "core", "--format", "markdown"]);
+    let markdown = fixture.run(&[
+        "health",
+        "--only-rules",
+        "complexity",
+        "--package",
+        "core",
+        "--report-only",
+        "--format",
+        "markdown",
+    ]);
     assert_eq!(markdown.code, 0, "{}", markdown.stdout);
     assert!(
         markdown.stdout.contains("Scope: package core"),
@@ -1830,7 +1839,6 @@ fn a_run_judges_only_the_baseline_entries_of_the_rules_that_it_looks_for() {
     let path = fixture.root().join("baseline.json");
     let path_str = path.to_str().expect("UTF-8 path");
 
-    // Part 1: visibility respects `kinds` in both `visibility` and `check`.
     fixture.write(
         "baseline.json",
         &baseline_json(
@@ -1839,21 +1847,13 @@ fn a_run_judges_only_the_baseline_entries_of_the_rules_that_it_looks_for() {
         ),
     );
     let manifest = fs::read_to_string(fixture.root().join("Cargo.toml")).expect("read Cargo.toml");
-    let commands: [&[&str]; 2] = [
-        &[
-            "visibility",
-            "--baseline",
-            path_str,
-            "--fail-on-stale-baseline",
-        ],
-        &[
-            "check",
-            "--only",
-            "visibility",
-            "--baseline",
-            path_str,
-            "--fail-on-stale-baseline",
-        ],
+    let args = [
+        "dead-code",
+        "--only-rules",
+        "visibility",
+        "--baseline",
+        path_str,
+        "--fail-on-stale-baseline",
     ];
     fixture.write(
         "Cargo.toml",
@@ -1861,31 +1861,26 @@ fn a_run_judges_only_the_baseline_entries_of_the_rules_that_it_looks_for() {
             "{manifest}\n[workspace.metadata.fallow.visibility]\nkinds = [\"unnecessary-public\"]\n"
         ),
     );
-    for args in commands {
-        let (code, report) = fixture.json(args);
-        assert_eq!(code, 0, "{report:#}");
-        assert_eq!(report["gate_outcomes"]["stale-baseline"]["status"], "pass");
-        assert_eq!(report["baseline"]["stale"], serde_json::json!([]));
-    }
+    let (code, report) = fixture.json(&args);
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(report["gate_outcomes"]["stale-baseline"]["status"], "pass");
+    assert_eq!(report["baseline"]["stale"], serde_json::json!([]));
 
     fixture.write(
         "Cargo.toml",
         &format!("{manifest}\n[workspace.metadata.fallow.visibility]\nkinds = [\"dead-public\"]\n"),
     );
-    for args in commands {
-        let (code, report) = fixture.json(args);
-        assert_eq!(code, 1, "{report:#}");
-        assert_eq!(report["gate_outcomes"]["stale-baseline"]["status"], "fail");
-    }
+    let (code, report) = fixture.json(&args);
+    assert_eq!(code, 1, "{report:#}");
+    assert_eq!(report["gate_outcomes"]["stale-baseline"]["status"], "fail");
 
-    // Part 2: `size` without `--base`/`--staged` and `complexity-crap` without `--coverage`.
     let fixture = Fixture::new();
     let path = fixture.root().join("baseline.json");
     let path_str = path.to_str().expect("UTF-8 path");
     fixture.write(
         "baseline.json",
         &baseline_json(
-            "check",
+            "combined",
             &[
                 ("complexity", "complexity", "stale-complexity"),
                 ("complexity", "complexity-crap", "stale-crap"),
@@ -1893,8 +1888,7 @@ fn a_run_judges_only_the_baseline_entries_of_the_rules_that_it_looks_for() {
             ],
         ),
     );
-    let (_, without_coverage) =
-        fixture.json(&["check", "--only", "size,complexity", "--baseline", path_str]);
+    let (_, without_coverage) = fixture.json(&["health", "--baseline", path_str, "--report-only"]);
     assert_eq!(
         stale_rules(&without_coverage),
         ["complexity"],
@@ -1908,13 +1902,12 @@ fn a_run_judges_only_the_baseline_entries_of_the_rules_that_it_looks_for() {
         "SF:crates/core/src/lib.rs\nDA:1,1\nend_of_record\n",
     );
     let (_, with_coverage) = fixture.json(&[
-        "check",
-        "--only",
-        "size,complexity",
+        "health",
         "--baseline",
         path_str,
         "--coverage",
         lcov_str,
+        "--report-only",
     ]);
     assert_eq!(
         stale_rules(&with_coverage),
@@ -1926,7 +1919,7 @@ fn a_run_judges_only_the_baseline_entries_of_the_rules_that_it_looks_for() {
 #[test]
 fn package_keeps_only_the_findings_of_the_named_members() {
     let fixture = Fixture::new();
-    let (code, report) = fixture.json(&["boundaries", "-p", "process", "--fail-on-issues"]);
+    let (code, report) = fixture.json(&["architecture", "-p", "process"]);
     assert_eq!(code, 1, "{report:#}");
     assert_eq!(
         strings(&report, "rule"),
@@ -1935,7 +1928,7 @@ fn package_keeps_only_the_findings_of_the_named_members() {
     );
     assert_eq!(report["packages"], serde_json::json!(["process"]));
 
-    let (_, report) = fixture.json(&["boundaries", "--package", "app"]);
+    let (_, report) = fixture.json(&["architecture", "--package", "app", "--report-only"]);
     assert_eq!(
         strings(&report, "rule"),
         [
@@ -1947,18 +1940,26 @@ fn package_keeps_only_the_findings_of_the_named_members() {
     );
 
     let (code, report) = fixture.json(&[
+        "health",
+        "--only-rules",
         "complexity",
         "-p",
         "app",
         "-p",
         "process",
-        "--fail-on-issues",
     ]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(report["packages"], serde_json::json!(["app", "process"]));
 
-    let (_, report) = fixture.json(&["deps", "-p", "process"]);
-    let manifests: Vec<&str> = report["findings"]
+    let (_, report) = fixture.json(&[
+        "dead-code",
+        "--only-rules",
+        "deps",
+        "-p",
+        "process",
+        "--report-only",
+    ]);
+    let manifests: Vec<&str> = section(&report, "deps")["findings"]
         .as_array()
         .expect("findings")
         .iter()
@@ -1966,12 +1967,11 @@ fn package_keeps_only_the_findings_of_the_named_members() {
         .collect();
     assert_eq!(manifests, ["crates/process/Cargo.toml"], "{report:#}");
 
-    // A clone group stays when one copy is in a named member.
-    let (_, report) = fixture.json(&["dupes", "--min-tokens", "30", "-p", "process"]);
+    let (_, report) = fixture.json(&["duplication", "--min-tokens", "30", "-p", "process"]);
     assert_eq!(report["total_issues"], 1, "{report:#}");
 
-    let (_, full) = fixture.json(&["check", "--skip", "deps"]);
-    let (_, report) = fixture.json(&["check", "--skip", "deps", "-p", "core"]);
+    let (_, full) = fixture.json(&["--report-only"]);
+    let (_, report) = fixture.json(&["-p", "core", "--report-only"]);
     assert_eq!(report["health"]["scope"], "package", "{report:#}");
     assert_eq!(report["packages"], serde_json::json!(["core"]));
     let expected: Vec<&str> = full["findings"]
@@ -1982,7 +1982,7 @@ fn package_keeps_only_the_findings_of_the_named_members() {
             finding["location"]["path"]
                 .as_str()
                 .is_some_and(|path| path.starts_with("crates/core/"))
-                || finding["check"] == "dupes"
+                || finding["check"] == "duplication"
         })
         .filter_map(|finding| finding["id"].as_str())
         .collect();
@@ -1993,7 +1993,7 @@ fn package_keeps_only_the_findings_of_the_named_members() {
         .filter_map(|finding| finding["id"].as_str())
         .collect();
     assert_eq!(scoped, expected, "{report:#}");
-    let human = fixture.run(&["check", "--skip", "deps", "-p", "core"]);
+    let human = fixture.run(&["-p", "core", "--report-only"]);
     assert!(
         human.stdout.contains("Scope: package core"),
         "{}",
@@ -2004,27 +2004,24 @@ fn package_keeps_only_the_findings_of_the_named_members() {
 #[test]
 fn an_unknown_package_exits_2_and_names_the_members() {
     let fixture = Fixture::new();
-    for command in [
-        "check",
-        "deps",
-        "visibility",
-        "files",
-        "boundaries",
-        "size",
-        "complexity",
-        "dupes",
+    for args in [
+        &["-p", "nope"][..],
+        &["dead-code", "-p", "nope"],
+        &["architecture", "-p", "nope"],
+        &["health", "-p", "nope"],
+        &["duplication", "-p", "nope"],
     ] {
-        let (code, report) = fixture.json(&[command, "-p", "nope"]);
-        assert_eq!(code, 2, "{command}: {report:#}");
-        assert_eq!(report["code"], "CARGO_FALLOW_INVALID_ARGUMENT", "{command}");
+        let (code, report) = fixture.json(args);
+        assert_eq!(code, 2, "{args:?}: {report:#}");
+        assert_eq!(report["code"], "CARGO_FALLOW_INVALID_ARGUMENT", "{args:?}");
         assert!(
             report["help"]
                 .as_str()
                 .is_some_and(|help| help.contains("app, core, process")),
-            "{command}: {report:#}"
+            "{args:?}: {report:#}"
         );
     }
-    let (code, _) = fixture.json(&["size", "-p", "core", "--save-baseline", "x.json"]);
+    let (code, _) = fixture.json(&["health", "-p", "core", "--save-baseline", "x.json"]);
     assert_eq!(code, 2);
 }
 
@@ -2037,9 +2034,8 @@ fn a_clone_group_needs_one_copy_that_passes_each_filter() {
         "crates/process/src/lib.rs",
         &format!("{process}// A change.\n"),
     );
-    // The copy in `core` did not change, and the changed copy is not in `core`.
     let (_, report) = fixture.json(&[
-        "dupes",
+        "duplication",
         "--min-tokens",
         "30",
         "--changed-since",
@@ -2049,7 +2045,7 @@ fn a_clone_group_needs_one_copy_that_passes_each_filter() {
     ]);
     assert_eq!(report["total_issues"], 0, "{report:#}");
     let (_, report) = fixture.json(&[
-        "dupes",
+        "duplication",
         "--min-tokens",
         "30",
         "--changed-since",
@@ -2063,7 +2059,7 @@ fn a_clone_group_needs_one_copy_that_passes_each_filter() {
 #[test]
 fn compact_writes_one_line_for_each_finding() {
     let fixture = Fixture::new();
-    let run = fixture.run(&["boundaries", "--format", "compact"]);
+    let run = fixture.run(&["architecture", "--format", "compact", "--report-only"]);
     assert_eq!(run.code, 0);
     assert_eq!(
         run.stdout,
@@ -2072,26 +2068,22 @@ fn compact_writes_one_line_for_each_finding() {
          crates/app/src/render.rs:1:5: render-does-not-run: crate::render must not use crate::engine::run\n\
          crates/app/src/render.rs:6:5: render-does-not-run: crate::render must not use crate::engine::stop\n"
     );
-    let gated = fixture.run(&["boundaries", "--format", "compact", "--fail-on-issues"]);
+    let gated = fixture.run(&["architecture", "--format", "compact"]);
     assert_eq!(gated.code, 1);
-    // A run with no finding writes nothing.
-    let empty = fixture.run(&["size", "--format", "compact"]);
+    let empty = fixture.run(&["health", "--only-rules", "size", "--format", "compact"]);
     assert_eq!((empty.code, empty.stdout.as_str()), (0, ""));
-    // Each command has the format. An unreferenced file gives `files` a finding.
     fixture.write("crates/app/src/orphan.rs", "pub fn orphan() {}\n");
-    for command in [
-        "check",
-        "deps",
-        "visibility",
-        "files",
-        "complexity",
-        "dupes",
+    for args in [
+        &["--format", "compact", "--report-only"][..],
+        &["dead-code", "--format", "compact", "--report-only"],
+        &["health", "--format", "compact", "--report-only"],
+        &["duplication", "--format", "compact", "--report-only"],
     ] {
-        let run = fixture.run(&[command, "--format", "compact"]);
-        assert_eq!(run.code, 0, "{command}");
-        assert!(!run.stdout.trim().is_empty(), "{command}");
+        let run = fixture.run(args);
+        assert_eq!(run.code, 0, "{args:?}");
+        assert!(!run.stdout.trim().is_empty(), "{args:?}");
         for line in run.stdout.lines() {
-            assert!(line.contains(": "), "{command}: {line}");
+            assert!(line.contains(": "), "{args:?}: {line}");
         }
     }
 }
@@ -2099,17 +2091,10 @@ fn compact_writes_one_line_for_each_finding() {
 #[test]
 fn markdown_has_a_gate_table_and_a_table_for_each_check() {
     let fixture = Fixture::new();
-    let run = fixture.run(&[
-        "check",
-        "--skip",
-        "deps",
-        "--format",
-        "markdown",
-        "--fail-on-issues",
-    ]);
+    let run = fixture.run(&["--format", "markdown"]);
     assert_eq!(run.code, 1);
     let text = &run.stdout;
-    assert!(text.starts_with("## cargo fallow check: "), "{text}");
+    assert!(text.starts_with("## cargo fallow combined: "), "{text}");
     assert!(text.contains("\n| Gate | Status | Enforced |\n"), "{text}");
     assert!(
         text.contains("| `boundary-violations` | **fail** | yes |"),
@@ -2122,29 +2107,20 @@ fn markdown_has_a_gate_table_and_a_table_for_each_check() {
         text.contains("| `crates/app/src/render.rs:1` | `render-does-not-run` | crate::render must not use crate::engine::run |"),
         "{text}"
     );
-    let single = fixture.run(&["deps", "--format", "markdown"]);
-    assert!(
-        single
-            .stdout
-            .starts_with("## cargo fallow deps: 3 issues\n"),
-        "{}",
-        single.stdout
-    );
-    for command in ["visibility", "files", "boundaries", "complexity", "dupes"] {
-        let run = fixture.run(&[command, "--format", "markdown"]);
+    for command in ["dead-code", "architecture", "health", "duplication"] {
+        let run = fixture.run(&[command, "--format", "markdown", "--report-only"]);
         assert!(
             run.stdout
-                .starts_with(&format!("## cargo fallow {command}: "))
-                && run.stdout.contains(&format!("\n### {command} (")),
+                .starts_with(&format!("## cargo fallow {command}: ")),
             "{command}: {}",
             run.stdout
         );
     }
-    let empty = fixture.run(&["size", "--format", "markdown"]);
+    let empty = fixture.run(&["health", "--only-rules", "size", "--format", "markdown"]);
     assert!(
         empty
             .stdout
-            .starts_with("## cargo fallow size: no issues found\n"),
+            .starts_with("## cargo fallow health: no issues found\n"),
         "{}",
         empty.stdout
     );
@@ -2169,7 +2145,8 @@ fn fix_has_no_compact_or_markdown_output() {
             .expect("run cargo-fallow");
         assert_eq!(explain.status.code(), Some(2), "{format}");
         assert!(
-            String::from_utf8_lossy(&explain.stderr).contains("[possible values: human, json]"),
+            String::from_utf8_lossy(&explain.stderr)
+                .contains("supports only `--format human` and `--format json`"),
             "{format}: {explain:?}"
         );
     }
@@ -2208,23 +2185,28 @@ fn action_jq(filter: &str, input: &str, args: &[(&str, &str)]) -> Option<String>
 #[test]
 fn github_annotations_equal_the_filter_of_the_action() {
     let fixture = committed();
-    for command in ["check", "boundaries", "complexity", "dupes", "visibility"] {
-        let sarif = fixture.run(&[command, "--format", "sarif"]);
-        assert_eq!(sarif.code, 0, "{command}");
+    for args in [
+        &["--report-only"][..],
+        &["architecture", "--report-only"],
+        &["health", "--report-only"],
+        &["duplication", "--report-only"],
+        &["dead-code", "--report-only"],
+    ] {
+        let sarif = fixture.run(&[args, &["--format", "sarif"]].concat());
+        assert_eq!(sarif.code, 0, "{args:?}");
         let path = fixture.root().join("../log.sarif");
         fs::write(&path, &sarif.stdout).expect("write the log");
-        let annotations = fixture.run(&[command, "--format", "github-annotations"]);
-        assert_eq!(annotations.code, 0, "{command}");
-        assert!(!annotations.stdout.is_empty(), "{command}");
+        let annotations = fixture.run(&[args, &["--format", "github-annotations"]].concat());
+        assert_eq!(annotations.code, 0, "{args:?}");
+        assert!(!annotations.stdout.is_empty(), "{args:?}");
         let Some(expected) = action_jq(
             "annotations.jq",
             path.to_str().expect("UTF-8"),
             &[("max", "50"), ("prefix", "")],
         ) else {
-            // A machine without jq cannot run the filter. The CI runners have it.
             continue;
         };
-        assert_eq!(annotations.stdout, expected, "{command}");
+        assert_eq!(annotations.stdout, expected, "{args:?}");
     }
 }
 
@@ -2232,7 +2214,6 @@ fn github_annotations_equal_the_filter_of_the_action() {
 fn github_annotations_start_at_the_repository_root() {
     let fixture = Fixture::new();
     let repo = fixture.root().join("../repo");
-    // The workspace is a folder of a larger repository.
     copy_dir(fixture.root(), &repo.join("tools/ws"));
     git_in(&repo, &["init", "--quiet"]);
     let output = Command::cargo_bin("cargo-fallow")
@@ -2242,7 +2223,8 @@ fn github_annotations_start_at_the_repository_root() {
         .env_remove("GIT_WORK_TREE")
         .args([
             "fallow",
-            "boundaries",
+            "architecture",
+            "--report-only",
             "--format",
             "github-annotations",
             "--quiet",
@@ -2261,13 +2243,19 @@ fn github_annotations_start_at_the_repository_root() {
             .all(|line| line.contains("file=tools/ws/crates/")),
         "{text}"
     );
-    // The same lines as the filter of the action with the prefix.
     let sarif = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
         .current_dir(repo.join("tools/ws"))
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
-        .args(["fallow", "boundaries", "--format", "sarif", "--quiet"])
+        .args([
+            "fallow",
+            "architecture",
+            "--report-only",
+            "--format",
+            "sarif",
+            "--quiet",
+        ])
         .output()
         .expect("run cargo-fallow");
     assert!(
@@ -2289,16 +2277,11 @@ fn github_annotations_start_at_the_repository_root() {
 #[test]
 fn github_summary_has_the_gates_and_the_findings() {
     let fixture = Fixture::new();
-    let run = fixture.run(&[
-        "boundaries",
-        "--format",
-        "github-summary",
-        "--fail-on-issues",
-    ]);
+    let run = fixture.run(&["architecture", "--format", "github-summary"]);
     assert_eq!(run.code, 1);
     assert!(
         run.stdout
-            .starts_with("### cargo fallow boundaries\n\n4 issues, exit code 1.\n"),
+            .starts_with("### cargo fallow architecture\n\n4 issues, exit code 1.\n"),
         "{}",
         run.stdout
     );
@@ -2309,9 +2292,8 @@ fn github_summary_has_the_gates_and_the_findings() {
         run.stdout
     );
     assert!(run.stdout.contains("\n#### Findings\n"), "{}", run.stdout);
-    // An error is an annotation on stdout with the code in the title.
     let error = fixture.run(&[
-        "size",
+        "health",
         "--base",
         "no-such-ref",
         "--format",
@@ -2325,8 +2307,7 @@ fn github_summary_has_the_gates_and_the_findings() {
         "{}",
         error.stdout
     );
-    // A usage error stops before a command runs. It has the same form.
-    let usage = fixture.run(&["size", "--no-such-flag", "--format", "github-annotations"]);
+    let usage = fixture.run(&["health", "--no-such-flag", "--format", "github-annotations"]);
     assert_eq!(usage.code, 2);
     assert!(
         usage
@@ -2336,7 +2317,7 @@ fn github_summary_has_the_gates_and_the_findings() {
         usage.stdout
     );
     let summary = fixture.run(&[
-        "size",
+        "health",
         "--base",
         "no-such-ref",
         "--format",
@@ -2366,24 +2347,25 @@ impl Fixture {
 #[test]
 fn a_finding_that_counts_for_a_gate_is_an_error_and_a_warn_rule_is_not() {
     let fixture = Fixture::new();
-    let (_, report) = fixture.json(&["check", "--only", "visibility,complexity,dupes,boundaries"]);
+    let (_, report) = fixture.json(&["--report-only"]);
     let findings = report["findings"].as_array().expect("findings");
     assert!(!findings.is_empty(), "{report:#}");
     for finding in findings {
-        assert_eq!(finding["severity"], "error", "{finding:#}");
+        let expected = if finding["rule"] == "code-duplication" {
+            "warn"
+        } else {
+            "error"
+        };
+        assert_eq!(finding["severity"], expected, "{finding:#}");
     }
     let fixture = Fixture::new();
     fixture.rules(
-        "dead-public = \"warn\"\nunnecessary-public = \"warn\"\n\
+        "unused-dependency = \"warn\"\nunused-dev-dependency = \"warn\"\n\
+         dead-public = \"warn\"\nunnecessary-public = \"warn\"\n\
          unnecessary-restricted-visibility = \"warn\"\ncomplexity = \"warn\"\n\
          code-duplication = \"warn\"\nboundaries = \"warn\"",
     );
-    let (code, report) = fixture.json(&[
-        "check",
-        "--only",
-        "visibility,complexity,dupes,boundaries",
-        "--fail-on-issues",
-    ]);
+    let (code, report) = fixture.json(&[]);
     let findings = report["findings"].as_array().expect("findings");
     assert!(!findings.is_empty(), "{report:#}");
     for finding in findings {
@@ -2394,44 +2376,40 @@ fn a_finding_that_counts_for_a_gate_is_an_error_and_a_warn_rule_is_not() {
 
 #[test]
 fn a_rule_level_turns_a_rule_off_or_changes_its_gate() {
-    // `off` removes the findings of the rule.
     let fixture = Fixture::new();
     fixture.rules("complexity = \"off\"");
-    let (code, report) = fixture.json(&["complexity", "--fail-on-issues"]);
+    let (code, report) = fixture.json(&["health", "--only-rules", "complexity"]);
     assert_eq!(
         (code, report["total_issues"].as_u64()),
         (0, Some(0)),
         "{report:#}"
     );
 
-    // `warn` keeps the findings, and the gate does not count them.
     let fixture = Fixture::new();
     fixture.rules("complexity = \"warning\"\nprocess-stays-a-leaf = \"warn\"");
-    let (code, report) = fixture.json(&["complexity", "--fail-on-issues"]);
+    let (code, report) = fixture.json(&["health", "--only-rules", "complexity"]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(report["total_issues"], 1);
     assert_eq!(report["gate_outcomes"]["health-findings"]["status"], "pass");
-    let (code, report) = fixture.json(&["boundaries", "--fail-on-issues"]);
+    let (code, report) = fixture.json(&["architecture"]);
     assert_eq!(code, 1, "the other rules still count: {report:#}");
     assert_eq!(
         report["gate_outcomes"]["boundary-violations"]["observed"],
         3.0
     );
 
-    // A boundary kind names each rule of the kind.
     let fixture = Fixture::new();
     fixture.rules("module-path = \"off\"");
-    let (_, report) = fixture.json(&["boundaries"]);
+    let (_, report) = fixture.json(&["architecture", "--report-only"]);
     assert_eq!(
         strings(&report, "rule"),
         ["process-stays-a-leaf", "process-tree-in-process"],
         "{report:#}"
     );
 
-    // `error` gives the error severity in the shared shape and in SARIF.
     let fixture = Fixture::new();
     fixture.rules("dead-public = \"error\"\nunused-dev-dependency = \"warn\"");
-    let (_, report) = fixture.json(&["check", "--only", "visibility,deps"]);
+    let (_, report) = fixture.json(&["dead-code", "--report-only"]);
     let severities: BTreeSet<(String, String)> = report["findings"]
         .as_array()
         .expect("findings")
@@ -2451,12 +2429,18 @@ fn a_rule_level_turns_a_rule_off_or_changes_its_gate() {
         severities.contains(&("unused-dev-dependency".to_owned(), "warn".to_owned())),
         "{severities:?}"
     );
-    // The deps gate counts the errors: the dev-dependency is a warning now.
     assert_eq!(
         report["gate_outcomes"]["error-severity-findings"]["observed"],
         2.0
     );
-    let sarif = fixture.run(&["visibility", "--format", "sarif"]);
+    let sarif = fixture.run(&[
+        "dead-code",
+        "--only-rules",
+        "visibility",
+        "--report-only",
+        "--format",
+        "sarif",
+    ]);
     assert_eq!(sarif.code, 0, "{}", sarif.stdout);
     let log: Value = serde_json::from_str(&sarif.stdout).expect("SARIF");
     let results = log["runs"][0]["results"].as_array().expect("results");
@@ -2476,14 +2460,13 @@ fn an_unknown_rule_or_level_is_an_invalid_config_error() {
     ] {
         let fixture = Fixture::new();
         fixture.rules(table);
-        let (code, report) = fixture.json(&["complexity"]);
+        let (code, report) = fixture.json(&["health"]);
         assert_eq!(code, 2, "{table}: {report:#}");
         assert_eq!(report["code"], "CARGO_FALLOW_INVALID_CONFIG", "{table}");
     }
-    // A boundary rule name from the configuration is a rule.
     let fixture = Fixture::new();
     fixture.rules("render-does-not-run = \"off\"");
-    let (code, report) = fixture.json(&["boundaries"]);
+    let (code, report) = fixture.json(&["architecture", "--report-only"]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(report["total_issues"], 2);
 }
@@ -2492,7 +2475,7 @@ fn an_unknown_rule_or_level_is_an_invalid_config_error() {
 fn a_boundary_kind_level_sets_the_severity_the_sarif_level_and_the_baseline() {
     let fixture = Fixture::new();
     fixture.rules("source-pattern = \"error\"\nmodule-path = \"off\"");
-    let (_, report) = fixture.json(&["check", "--only", "boundaries"]);
+    let (_, report) = fixture.json(&["--only-analyses", "architecture", "--report-only"]);
     let pattern = report["findings"]
         .as_array()
         .expect("findings")
@@ -2500,7 +2483,7 @@ fn a_boundary_kind_level_sets_the_severity_the_sarif_level_and_the_baseline() {
         .find(|finding| finding["rule"] == "process-tree-in-process")
         .expect("the source rule finding");
     assert_eq!(pattern["severity"], "error", "{report:#}");
-    let sarif = fixture.run(&["boundaries", "--format", "sarif"]);
+    let sarif = fixture.run(&["architecture", "--report-only", "--format", "sarif"]);
     let log: Value = serde_json::from_str(&sarif.stdout).expect("SARIF");
     let levels: Vec<(&str, &str)> = log["runs"][0]["results"]
         .as_array()
@@ -2513,7 +2496,6 @@ fn a_boundary_kind_level_sets_the_severity_the_sarif_level_and_the_baseline() {
             )
         })
         .collect();
-    // The crate rule keeps its default error severity, so its level is `error`.
     assert_eq!(
         levels,
         [
@@ -2521,20 +2503,18 @@ fn a_boundary_kind_level_sets_the_severity_the_sarif_level_and_the_baseline() {
             ("process-tree-in-process", "error")
         ]
     );
-    // The baseline of a run has no entry of a rule that is off.
     let path = fixture.root().join("baseline.json");
     let (_, _) = fixture.json(&[
-        "boundaries",
+        "architecture",
         "--save-baseline",
         path.to_str().expect("UTF-8"),
     ]);
     let saved = fs::read_to_string(&path).expect("read the baseline");
     assert!(!saved.contains("render-does-not-run"), "{saved}");
 
-    // `boundaries` names each boundary rule.
     let fixture = Fixture::new();
     fixture.rules("boundaries = \"off\"");
-    let (_, report) = fixture.json(&["boundaries"]);
+    let (_, report) = fixture.json(&["architecture"]);
     assert_eq!(report["total_issues"], 0, "{report:#}");
 }
 
@@ -2542,7 +2522,7 @@ fn a_boundary_kind_level_sets_the_severity_the_sarif_level_and_the_baseline() {
 fn a_warn_rule_is_a_sarif_warning_also_with_an_enforced_gate() {
     let fixture = Fixture::new();
     fixture.rules("crate-dependency = \"warn\"\nmodule-path = \"off\"");
-    let run = fixture.run(&["boundaries", "--format", "sarif", "--fail-on-violations"]);
+    let run = fixture.run(&["architecture", "--format", "sarif"]);
     assert_eq!(run.code, 1, "{}", run.stdout);
     let log: Value = serde_json::from_str(&run.stdout).expect("SARIF");
     let mut levels: Vec<(&str, &str)> = log["runs"][0]["results"]
@@ -2566,18 +2546,18 @@ fn a_warn_rule_is_a_sarif_warning_also_with_an_enforced_gate() {
     );
 }
 
-/// An `off` rule hides each clone group, and the percentage gate still runs,
-/// so a workspace can gate the percentage without a finding for each group.
 #[test]
 fn an_off_duplication_rule_keeps_the_threshold_gate_and_hides_the_groups() {
     let fixture = Fixture::new();
     let manifest = fs::read_to_string(fixture.manifest()).expect("read the manifest");
     fixture.write(
         "Cargo.toml",
-        &format!("{manifest}\n[workspace.metadata.fallow.dupes]\nmin-tokens = 30\nthreshold = 1\n"),
+        &format!(
+            "{manifest}\n[workspace.metadata.fallow.duplication]\nmin-tokens = 30\nthreshold = 1\n"
+        ),
     );
     fixture.rules("code-duplication = \"off\"");
-    let (code, report) = fixture.json(&["dupes", "--threshold", "1"]);
+    let (code, report) = fixture.json(&["duplication", "--threshold", "1"]);
     assert_eq!(code, 1, "{report:#}");
     assert_eq!(
         report["gate_outcomes"]["duplication-threshold"]["status"], "fail",
@@ -2588,11 +2568,17 @@ fn an_off_duplication_rule_keeps_the_threshold_gate_and_hides_the_groups() {
         Some(0),
         "{report:#}"
     );
-    let (code, report) = fixture.json(&["dupes", "--threshold", "99"]);
+    let (code, report) = fixture.json(&["duplication", "--threshold", "99"]);
     assert_eq!(code, 0, "{report:#}");
-    let compact = fixture.run(&["dupes", "--quiet", "--format", "compact"]);
+    let compact = fixture.run(&[
+        "duplication",
+        "--quiet",
+        "--report-only",
+        "--format",
+        "compact",
+    ]);
     assert_eq!(compact.stdout.trim(), "", "{}", compact.stdout);
-    let (code, report) = fixture.json(&["check", "--only", "dupes", "--fail-on-issues"]);
+    let (code, report) = fixture.json(&["--only-analyses", "duplication"]);
     assert_eq!(
         report["gate_outcomes"]["duplication-threshold"]["status"], "fail",
         "{report:#}"
@@ -2603,7 +2589,7 @@ fn an_off_duplication_rule_keeps_the_threshold_gate_and_hides_the_groups() {
 #[test]
 fn the_error_severity_gate_counts_only_the_errors_of_deps() {
     let fixture = Fixture::new();
-    let (_, report) = fixture.json(&["check"]);
+    let (_, report) = fixture.json(&["--report-only"]);
     let errors: Vec<(String, String)> = report["findings"]
         .as_array()
         .expect("findings")
@@ -2633,10 +2619,10 @@ fn the_error_severity_gate_counts_only_the_errors_of_deps() {
 fn dupes_rejects_non_finite_and_negative_threshold_values() {
     let fixture = Fixture::new();
     for args in [
-        &["dupes", "--threshold", "NaN"][..],
-        &["dupes", "--threshold", "inf"],
-        &["dupes", "--threshold=-inf"],
-        &["dupes", "--threshold=-1"],
+        &["duplication", "--threshold", "NaN"][..],
+        &["duplication", "--threshold", "inf"],
+        &["duplication", "--threshold=-inf"],
+        &["duplication", "--threshold=-1"],
     ] {
         let (code, report) = fixture.json(args);
         assert_eq!(code, 2, "{args:?}: {report:#}");
@@ -2649,9 +2635,9 @@ fn dupes_rejects_non_finite_and_negative_threshold_values() {
     let manifest = fs::read_to_string(fixture.manifest()).expect("read the manifest");
     fixture.write(
         "Cargo.toml",
-        &format!("{manifest}\n[workspace.metadata.fallow.dupes]\nthreshold = -1\n"),
+        &format!("{manifest}\n[workspace.metadata.fallow.duplication]\nthreshold = -1\n"),
     );
-    for args in [&["dupes"][..], &["check", "--only", "dupes"]] {
+    for args in [&["duplication"][..], &["--only-analyses", "duplication"]] {
         let (code, report) = fixture.json(args);
         assert_eq!(code, 2, "{args:?}: {report:#}");
         assert_eq!(

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
+use crate::fsio;
 use crate::mutation::coverage::{CoverageMap, LineTests};
 use crate::mutation::diff::Changed;
 use crate::mutation::engine::{Coverage, Engine, Stages};
@@ -504,11 +505,9 @@ impl<'a> Run<'a> {
 /// the map in the cache comes from this copy.
 fn copy_scratch(workspace: &Workspace, dirs: &WorkDirs) -> Result<(), CliError> {
     let root = workspace.root.as_std_path();
-    let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let canonical_root = fsio::canonical(root).unwrap_or_else(|_| root.to_path_buf());
     let target_dir = workspace.target_dir.as_std_path();
-    let canonical_target = target_dir
-        .canonicalize()
-        .unwrap_or_else(|_| target_dir.to_path_buf());
+    let canonical_target = fsio::canonical(target_dir).unwrap_or_else(|_| target_dir.to_path_buf());
     let mut skip = vec![canonical_target.as_path()];
     if let Some(cache) = dirs.shared_target() {
         skip.push(cache);
@@ -525,7 +524,7 @@ fn inspect_command(options: &Options, package: &str) -> String {
         .map_or_else(String::new, |path| {
             format!(" --manifest-path {}", shell_word(&path.to_string_lossy()))
         });
-    format!("cargo fallow mutants --package {package}{manifest} --inspect")
+    format!("cargo fallow mutation --package {package}{manifest} --inspect")
 }
 
 /// One word for a POSIX shell.
@@ -555,7 +554,7 @@ pub fn inspect(options: &Options, id: &str) -> Result<InspectReport, CliError> {
             ErrorCode::InvalidArgument,
             format!("`{id}` is not a mutant id: an id has {ID_DIGITS} hexadecimal digits"),
         )
-        .with_help("The `id` field of a `cargo fallow mutants` report has the value."));
+        .with_help("The `id` field of a `cargo fallow mutation` report has the value."));
     }
     let workspace = workspace::load(options.manifest_path.as_deref(), &options.cargo_flags)?;
     let (member, files, planned) = locate(&workspace, options.package.as_deref(), id)?;
@@ -694,7 +693,7 @@ fn locate<'a>(
         format!("the source has no mutant `{id}`"),
     )
     .with_help(
-        "An id changes when the text of its code changes. Run `cargo fallow mutants` again.",
+        "An id changes when the text of its code changes. Run `cargo fallow mutation` again.",
     ))
 }
 
@@ -996,6 +995,7 @@ mod tests {
             assert!(check_work_folder(Some(&path), &ws, &build).is_ok(), "{rel}");
         }
 
+        // Unix only: a symlink on Windows needs a privilege.
         #[cfg(unix)]
         {
             let outside = base.path().join("outside");

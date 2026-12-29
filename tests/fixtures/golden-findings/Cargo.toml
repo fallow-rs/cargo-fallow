@@ -29,10 +29,8 @@ from = ["crate::render"]
 deny = ["crate::engine"]
 allow = ["crate::engine::shared"]
 
-[workspace.metadata.fallow.size]
+[workspace.metadata.fallow.health]
 max-file-lines = 40
 max-function-lines = 10
-
-[workspace.metadata.fallow.complexity]
 max-cyclomatic = 5
 max-cognitive = 5

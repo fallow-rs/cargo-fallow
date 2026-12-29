@@ -1,0 +1,12 @@
+## cargo fallow architecture: no issues found
+
+Baseline: `fallow-baseline.json`, 4 findings left out, 0 stale
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `boundary-violations` | pass | yes |
+| `stale-baseline` | pass | yes |
+
+### architecture (0)
+
+No issues.

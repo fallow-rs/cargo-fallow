@@ -359,8 +359,8 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         id: "code-duplication",
-        check: "dupes",
-        level: DefaultLevel::Error,
+        check: "duplication",
+        level: DefaultLevel::Warn,
         fixed: false,
         suppress_kind: true,
         legacy_id: None,
@@ -409,7 +409,7 @@ pub const RULES: &[Rule] = &[
     },
     Rule {
         id: "surviving-mutant",
-        check: "mutants",
+        check: "mutation",
         level: DefaultLevel::Error,
         fixed: true,
         suppress_kind: false,
@@ -437,7 +437,7 @@ pub const SUPPRESSIBLE_CHECKS: [&str; 8] = [
     "boundaries",
     "size",
     "complexity",
-    "dupes",
+    "duplication",
     "test-integrity",
 ];
 

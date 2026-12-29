@@ -50,21 +50,19 @@ compile the workspace first.
 
 | Question | Check | Command |
 |---|---|---|
-| Which dependencies does no code use? | [Unused, misplaced and feature-only dependencies, and unused features](docs/dependencies.md), with an [auto-fix](docs/fix.md) that keeps the format of `Cargo.toml` | `cargo fallow deps`, `cargo fallow fix` |
-| Which `pub` items are too visible? | [Dead public items and items that only their own crate uses](docs/visibility.md), with an optional rust-analyzer pass for method calls and macro output | `cargo fallow visibility` |
-| Which `.rs` files does no target compile? | [`.rs` files outside the module tree of each target](docs/unused-files.md) | `cargo fallow files` |
-| What is copied? | [Clone groups](docs/structure.md) on normalized token streams, in four modes from `strict` to `semantic` | `cargo fallow dupes` |
-| Where is the code hard to change? | [Functions over the cyclomatic or the cognitive limit](docs/structure.md), a [CRAP score from LCOV coverage](docs/structure.md#crap-score), and a [0 to 100 health score](docs/check.md#health-score) | `cargo fallow complexity` |
-| Do crates and modules follow your dependency rules? | [Crate, module, source, item, glob re-export and `cfg` rules](docs/structure.md#item-rules-and-glob-re-export-rules) in `Cargo.toml` | `cargo fallow boundaries` |
-| Do large files grow? | [Line limits for files and functions](docs/structure.md), and a growth gate against a base ref | `cargo fallow size` |
+| Which dependencies, `pub` items or `.rs` files are unused? | [Unused dependencies](docs/dependencies.md), [visibility leaks](docs/visibility.md), and [unused `.rs` files](docs/unused-files.md), with an [auto-fix](docs/fix.md) that keeps `Cargo.toml` formatting | `cargo fallow dead-code`, `cargo fallow fix` |
+| What is copied? | [Clone groups](docs/structure.md) on normalized token streams, in three modes (`exact`, `structural`, `loose`) | `cargo fallow duplication` |
+| Where is the code hard to change or growing too large? | [Functions over cyclomatic or cognitive limits](docs/structure.md), [CRAP score from LCOV](docs/structure.md#crap-score), [file and function line limits](docs/structure.md), and a [0 to 100 health score](docs/check.md#health-score) | `cargo fallow health` |
+| Do crates and modules follow your dependency rules? | [Crate, module, source, item, glob re-export and `cfg` rules](docs/structure.md#item-rules-and-glob-re-export-rules) in `Cargo.toml` | `cargo fallow architecture` |
 | Which public API does a change remove? | [Added, removed and changed items of each published library](docs/api.md) against a base ref | `cargo fallow api --base <REF>` |
-| Do the tests detect a code change? | [Mutation testing](docs/mutation-testing.md) with test selection from a coverage map (opt-in, runs the tests) | `cargo fallow mutants` |
+| Do the tests detect a code change? | [Mutation testing](docs/mutation-testing.md) with test selection from a coverage map (opt-in, runs the tests) | `cargo fallow mutation` |
 | Which tests can a change affect? | [A map from each function to the tests that run it](docs/test-selection.md), and a nextest filter for the changes since the map (opt-in, runs the tests) | `cargo fallow tests select` |
-| Which tests have empty bodies, missing assertions, discarded results, or zero production reach? | [Graph-decidable test-integrity rules](docs/test-integrity.md) (opt-in preview) | `cargo fallow check --preview` |
+| Which tests have empty bodies, missing assertions, discarded results, or zero production reach? | [Graph-decidable test-integrity rules](docs/test-integrity.md) (opt-in preview) | `cargo fallow --preview` |
 
-`cargo fallow check` runs all the static checks and writes one report with a
-health score. It reads `cargo metadata` one time and parses each file one time
-for all the checks. To see what a rule means and how to fix a finding, run
+Bare `cargo fallow` runs all the static analyses (`dead-code`, `duplication`,
+`health` and `architecture`) and writes one combined report with a health
+score. It reads `cargo metadata` one time and parses each file one time for all
+the checks. To see what a rule means and how to fix a finding, run
 `cargo fallow explain <rule>`.
 
 ## Install
@@ -88,30 +86,31 @@ you run it as `cargo fallow`.
 > [fallow for TypeScript and JavaScript](https://github.com/fallow-rs/fallow).
 > The cargo-fallow package does not install a binary named `fallow`.
 
-`mutants` and `visibility --precise` need more tools:
+`mutation` and `dead-code --precise` need more tools:
 
-- `cargo fallow mutants` needs [`cargo-nextest`](https://nexte.st) and the
+- `cargo fallow mutation` needs [`cargo-nextest`](https://nexte.st) and the
   `llvm-tools` component (`rustup component add llvm-tools`).
-- `cargo fallow visibility --precise` needs a build with the `precise` feature
+- `cargo fallow dead-code --precise` needs a build with the `precise` feature
   and the `rust-src` component. See [Precise mode](docs/visibility.md#precise-mode).
 
 ## In your terminal
 
 ```bash
-cargo fallow                                         # each static check, one report
-cargo fallow check --changed-since origin/main       # only the findings in changed files
-cargo fallow check -p my-core --only deps,visibility # one member, two checks
-cargo fallow fix --dry-run                           # show the edits, then run `fix --yes`
-cargo fallow explain unused-dependency               # the meaning and the fix of a rule
-cargo fallow doctor                                  # check setup and sequential CI calls
+cargo fallow                                          # each static analysis, one report
+cargo fallow --changed-since origin/main              # only the findings in changed files
+cargo fallow -p my-core --only-analyses dead-code     # one member, one analysis
+cargo fallow dead-code --only-rules unused-deps       # only unused dependency rules
+cargo fallow fix --dry-run                            # show the edits, then run `fix --yes`
+cargo fallow explain unused-dependency                # the meaning and the fix of a rule
+cargo fallow doctor                                   # check setup and sequential CI calls
 ```
 
 The report shows the health score first, then the findings of each check, and
 then the gates. Here is part of the report for the cargo-fallow repository:
 
 ```text
-cargo fallow check: 1 member, 19 targets
-Checks: parse, deps, files, visibility, boundaries, size, complexity, dupes
+cargo fallow: 1 member, 19 targets
+Checks: parse, deps, files, visibility, boundaries, size, complexity, duplication
 Health (rust): 97.6 (A), formula version 2
 
 == deps ==
@@ -130,14 +129,16 @@ cargo fallow complexity: 108 files, 3811 functions, limits cyclomatic 20 and cog
   src/visibility/mod.rs:532 decide cyclomatic 28 cognitive 31 (high, 91 lines)
 
 Gates:
-  error-severity-findings: pass, not enforced
-  visibility-findings: fail (5 files), not enforced
+  error-severity-findings: pass
+  visibility-findings: fail (5 files)
   ...
 ```
 
-Each report lists the gates. A failed gate changes the exit code only when
-you enforce it. `--fail-on-issues` enforces most gates, and some gates have
-their own flag. All commands use the same exit codes:
+Each report lists the gates. By default, error-severity findings fail the run
+with exit code `1` in every output format. Use `--report-only` to report
+findings and verdicts without failing, `--fail-on-findings` to promote
+warning-severity findings to errors, or `--ci` for `--format sarif
+--fail-on-findings --quiet`. All commands use the same exit codes:
 
 | Exit code | Meaning |
 |---|---|
@@ -174,7 +175,6 @@ jobs:
           toolchain: stable
       - uses: fallow-rs/cargo-fallow@<sha>
         with:
-          command: check
           auto-changed-since: 'true'
 ```
 
@@ -188,7 +188,7 @@ action to a full commit SHA.
 | Sticky pull request comment | `comment: 'true'` | `pull-requests: write` |
 | Code scanning | `sarif: 'true'` | `security-events: write` |
 
-To get a starting workflow, run `cargo fallow init --ci github`. The
+To get a starting workflow, run `cargo fallow setup ci-template github`. The
 [action guide](action/README.md) lists all inputs and outputs. If you do not
 use the action, `--format github-annotations` and `--format github-summary`
 write the same annotations and summary. For GitLab, the
@@ -204,7 +204,7 @@ You do not have to fix each finding before you turn on the gates.
    a file.
 2. Run `cargo fallow init --write`. The command adds the tables to the root
    `Cargo.toml` and saves the current findings as a baseline. After this,
-   `cargo fallow check --fail-on-issues` passes, and only new findings fail it.
+   `cargo fallow` passes, and only new findings fail it.
 3. In pull requests, add `--changed-since <ref>`. The report then has only the
    findings in the changed files, and you do not need a baseline.
 4. Lower the limits over time. To remove unused dependencies and narrow the
@@ -217,7 +217,7 @@ configuration file:
 [workspace.metadata.fallow]
 baseline = "fallow-baseline.json"
 
-[workspace.metadata.fallow.complexity]
+[workspace.metadata.fallow.health]
 max-cyclomatic = 20
 max-cognitive = 15
 
@@ -239,18 +239,18 @@ suppression kinds.
 
 ## Mutation testing
 
-`cargo fallow mutants` makes small changes (mutants) in the source of one
+`cargo fallow mutation` makes small changes (mutants) in the source of one
 package and runs the tests against each mutant. The report lists each mutant
 that no test detects.
 
 ```bash
-cargo fallow mutants --package my-crate
-cargo fallow mutants --in-diff origin/main --fail-on-survivors
-cargo fallow mutants --inspect 3f6c1d2a9b804e57
+cargo fallow mutation --package my-crate
+cargo fallow mutation --in-diff origin/main
+cargo fallow mutation --inspect 3f6c1d2a9b804e57
 ```
 
 ```text
-cargo fallow mutants: my-crate 0.1.0
+cargo fallow mutation: my-crate 0.1.0
 6 mutants, score 50.0%: 2 killed, 2 survived, 2 no coverage
 
 Survived (2)
@@ -281,7 +281,7 @@ the test selection and the limits.
 - When cargo-fallow cannot tell from the syntax if code uses an item, it
   counts the item as used. Examples are a method call on an unknown type, a
   name in macro tokens, and an `include!` from `OUT_DIR`.
-- `check` restores `Cargo.lock` after it resolves dependencies. If the file
+- `cargo fallow` restores `Cargo.lock` after it resolves dependencies. If the file
   system prevents the restore, [the command reports an error](docs/dependencies.md).
 - cargo-fallow parses each file on a thread with a stack sized for that file,
   so a deeply nested file cannot crash the run. A target root file that does
@@ -293,24 +293,26 @@ the test selection and the limits.
 
 ## With scripts and coding agents
 
-In a script or a coding agent, add `--format json`. The command then writes one
-JSON document to stdout. Also add `--quiet` to a command that has the flag, for
-example `check`. It hides only the progress lines on stderr. `init --ci github`
-always prints YAML. In the JSON document:
+In a script or a coding agent, add `--format json` (or `-f json`). The command
+then writes one JSON document to stdout. Also add `--quiet` (`-q`) to hide
+progress lines on stderr. `setup ci-template github` always prints YAML. In the
+JSON document:
 
 - `kind` is the name of the document, and `schema_version` is the version of
   the document shape. `explain` and the error document have no `kind`.
 - `protocol_version`, `schema_version` and `type_aware` are in each report.
-  `type_aware.enabled` is true only when `visibility --precise` used
+  `type_aware.enabled` is true only when `dead-code --precise` used
   rust-analyzer.
-- Each finding of `check` has `id`, `check`, `rule`, `severity`, `location` and
-  an `actions[]` array. A single command has its own finding fields.
-  `cargo fallow fix` considers only actions with `auto_fixable: true`.
+- Each finding of bare `cargo fallow`, `dead-code` and `health` has `id`,
+  `check`, `rule`, `severity`, `location` and an `actions[]` array. Standalone
+  commands (`architecture`, `duplication`, `mutation`, `api`) use their own
+  finding fields. `cargo fallow fix` considers only actions with
+  `auto_fixable: true`.
 - With `--explain`, the document has a `_meta.rules` object. It gives the
   meaning and the fix of each rule that has a finding.
 - `cargo fallow doctor` checks `[workspace.metadata.fallow]`, hook and agent
   setup, and CI workflows or scripts that run multiple `cargo fallow` analysis
-  commands in sequence instead of one `cargo fallow check` pass.
+  commands in sequence instead of one `cargo fallow` pass.
 - `cargo fallow schema` prints the JSON Schema of each document.
 
 For grep, use `--format compact`. It writes one `path:line:col: rule: message`
@@ -319,17 +321,17 @@ line for each finding. [Output formats](docs/output.md) describes all formats.
 To set up a repository for coding agents in one step, run:
 
 ```bash
-cargo fallow agent install --dry-run   # show the files first
-cargo fallow agent install             # the same as `cargo fallow init --agents`
-cargo fallow agent status
+cargo fallow setup agent install --dry-run   # show the files first
+cargo fallow setup agent install             # the same as `cargo fallow init --agents`
+cargo fallow setup agent status
 ```
 
-`agent install` writes a short guide in `AGENTS.md`, the `cargo-fallow` skill
-for Claude Code and Codex, and the commit gate. To install only the gate, run
-`cargo fallow hooks install --target agent`.
+`setup agent install` writes a short guide in `AGENTS.md`, the `cargo-fallow`
+skill for Claude Code and Codex, and the commit gate. To install only the gate,
+run `cargo fallow setup hooks install --target agent`.
 
 The gate runs before each `git commit` and `git push` of Claude Code or
-Codex. It blocks when `cargo fallow check` finds a new finding in the changed
+Codex. It blocks when `cargo fallow` finds a new finding in the changed
 files, and it lists each finding. A finding that the base commit already has
 does not block. `--target git` installs the same check as a git pre-commit
 hook. [Hooks](docs/hooks.md) has the details.
@@ -344,17 +346,17 @@ skill against `cargo fallow --help`.
 
 | Page | Contents |
 |---|---|
-| [The check command](docs/check.md) | Flags of `check`, and the health score |
+| [Combined analysis](docs/check.md) | Flags of bare `cargo fallow`, and the health score |
 | [Adoption](docs/adoption.md) | Changed files, packages, rule severity, baselines, `init` and suppressions |
-| [Unused dependencies](docs/dependencies.md) | Rules of `deps`, and the cases where it counts a dependency as used |
+| [Unused dependencies](docs/dependencies.md) | Dependency rules of `dead-code`, and the cases where it counts a dependency as used |
 | [Fix](docs/fix.md) | What `cargo fallow fix` changes, and how it checks the result |
-| [Unused files](docs/unused-files.md) | How `files` finds the files that no target compiles |
-| [Visibility](docs/visibility.md) | Kinds of `visibility`, and precise mode |
-| [Structure checks](docs/structure.md) | `boundaries`, `size`, `complexity` and `dupes` |
+| [Unused files](docs/unused-files.md) | How `dead-code` finds `.rs` files that no target compiles |
+| [Visibility](docs/visibility.md) | Visibility rules of `dead-code`, and precise mode |
+| [Structure checks](docs/structure.md) | `architecture`, `health` and `duplication` |
 | [API changes](docs/api.md) | `api --base <REF>` |
-| [Mutation testing](docs/mutation-testing.md) | `mutants`: tiers, status, test selection and safety |
+| [Mutation testing](docs/mutation-testing.md) | `mutation`: tiers, status, test selection and safety |
 | [Test selection](docs/test-selection.md) | `tests map` and `tests select`: run only the tests that a change can affect |
-| [Trace](docs/trace.md) | `--trace` of `visibility`, `deps` and `dupes`, to see why a check reports one item or does not |
+| [Trace](docs/trace.md) | `--trace` and `--trace-dependency` on `dead-code` and `duplication` |
 | [Output formats](docs/output.md) | Each format, the JSON Schema, `explain` and the exit codes |
 | [Hooks](docs/hooks.md) | The agent gate of Claude Code and Codex, and the git pre-commit hook |
 | [GitHub Action](action/README.md) | Inputs, outputs and install methods of the action |

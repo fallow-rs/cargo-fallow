@@ -892,7 +892,7 @@ mod tests {
     use std::sync::atomic::AtomicU32;
 
     use super::*;
-    #[cfg(unix)]
+    use crate::mutation::process::shell;
     use crate::mutation::process::{Exit, run_to_files};
 
     const LIMITS: Limits = Limits::new(100, 25);
@@ -1003,7 +1003,6 @@ mod tests {
             })
         }
 
-        #[cfg(unix)]
         fn with_rows(
             rss_kib: u64,
             footprint: Result<u64, ()>,
@@ -1069,13 +1068,11 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     fn sleep_under(guard: &Guard, scope: Scope, limit: Duration) -> Exit {
         let Ok(dir) = tempfile::tempdir() else {
             panic!("a temporary directory");
         };
-        let mut command = new_command("sh");
-        command.args(["-c", "sleep 30 & wait"]);
+        let command = shell("sleep 30 & wait", "ping -n 30 127.0.0.1");
         let Ok(exit) = run_to_files(
             command,
             &dir.path().join("out"),
@@ -1084,15 +1081,13 @@ mod tests {
             guard,
             scope,
         ) else {
-            panic!("sh must start");
+            panic!("the shell must start");
         };
         exit
     }
 
-    #[cfg(unix)]
     const LONG: Duration = Duration::from_secs(25);
 
-    #[cfg(unix)]
     #[test]
     fn the_thread_kills_a_tree_over_the_limit() {
         let guard = Guard::with_probe(LIMITS, FakeProbe::new(OVER, Ok(OVER), 80));
@@ -1109,6 +1104,9 @@ mod tests {
     /// A read of `top` takes about 0.7 s, and a test process without a sleep can
     /// grow by GiBs in that time. The RSS thread stops the process at the first
     /// table over the limit, before the slow read of the footprint ends.
+    ///
+    /// Unix only: Windows has no stop signal, and the RSS thread finds the process in
+    /// the process table of the system, which has no reader there.
     #[cfg(unix)]
     #[test]
     fn the_rss_thread_stops_a_process_before_a_slow_read_of_top_ends() {
@@ -1157,7 +1155,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_thread_fails_closed_when_it_cannot_read_a_footprint() {
         let guard = Guard::with_probe(LIMITS, FakeProbe::new(OVER, Err(()), 80));
@@ -1166,6 +1163,8 @@ mod tests {
     }
 
     /// A child that outlives its test can grow during the rest of the run.
+    ///
+    /// Unix only: the guard stops and kills through POSIX signals.
     #[cfg(unix)]
     #[test]
     fn the_thread_kills_an_orphan_during_a_run() {
@@ -1207,7 +1206,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_small_tree_stays_without_a_read_of_top_until_the_period_ends() {
         let pid = std::process::id();
@@ -1257,7 +1255,6 @@ mod tests {
         assert_eq!(guard.shared.fresh_free(probe.as_ref()), Some(10));
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_threads_share_the_reads_of_the_table() {
         let pid = std::process::id();
@@ -1287,7 +1284,6 @@ mod tests {
         assert_eq!(probe.free_reads.load(Ordering::SeqCst), 1);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_build_with_free_memory_gets_no_read_of_top() {
         let pid = std::process::id();
@@ -1318,7 +1314,6 @@ mod tests {
         assert_eq!(probe.table_reads.load(Ordering::SeqCst), 0);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_tree_under_low_memory_is_killed() {
         let guard = Guard::with_probe(LIMITS, FakeProbe::new(1, Ok(1), 10));
@@ -1332,7 +1327,6 @@ mod tests {
     /// `top` reports nothing for a process that is gone, and a fast test run
     /// ends before `top` does. That says nothing about the guard, and a kill of
     /// the old process id can hit another process.
-    #[cfg(unix)]
     #[test]
     fn a_tree_that_ends_during_a_read_is_no_reason_to_kill() {
         let guard = Guard::disabled();
@@ -1368,7 +1362,6 @@ mod tests {
         assert_eq!(guard.kills(), 0);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_read_with_no_row_for_a_live_tree_is_blind() {
         let mut fake = FakeProbe::new(OVER, Ok(1), 80);
@@ -1376,8 +1369,8 @@ mod tests {
             panic!("the fake has one owner");
         };
         probe.empty = true;
-        let Ok(mut child) = new_command("sh").args(["-c", "sleep 30"]).spawn() else {
-            panic!("sh must start");
+        let Ok(mut child) = shell("sleep 30", "ping -n 30 127.0.0.1").spawn() else {
+            panic!("the shell must start");
         };
         let guard = Guard::disabled();
         let watch = guard.watch(child.id(), Scope::Tests);
@@ -1409,6 +1402,8 @@ mod tests {
     /// The resume can come directly after the entry in the list of the stopped
     /// processes. The stop must then be the first signal, else the process stays
     /// stopped.
+    ///
+    /// Unix only: the guard stops and kills through POSIX signals.
     #[cfg(unix)]
     #[test]
     fn a_resume_after_the_entry_in_the_list_comes_after_the_stop() {
@@ -1458,6 +1453,8 @@ mod tests {
 
     /// A tool that a test starts can run on after the test. The threads end before
     /// their next tick, so the end of the guard does the last resume.
+    ///
+    /// Unix only: the guard stops and kills through POSIX signals.
     #[cfg(unix)]
     #[test]
     fn the_end_of_the_guard_resumes_a_stopped_process() {
@@ -1484,7 +1481,6 @@ mod tests {
     }
 
     /// The read of the process table takes time, so a tree can end before the stop.
-    #[cfg(unix)]
     #[test]
     fn a_tree_that_ended_gets_no_stop() {
         // No system gives a process an id that is this large.
@@ -1506,6 +1502,8 @@ mod tests {
 
     /// A large file mapping counts in RSS and not in the footprint. RSS stops the
     /// process only until `top` has the footprint.
+    ///
+    /// Unix only: the guard stops and kills through POSIX signals.
     #[cfg(unix)]
     #[test]
     fn a_process_with_a_large_rss_and_a_small_footprint_runs_on() {

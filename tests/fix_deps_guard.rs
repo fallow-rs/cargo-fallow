@@ -18,6 +18,10 @@ use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[path = "support/sh_program.rs"]
+mod sh_program;
+use sh_program::sh_program;
+
 /// The workspace members that `app` can depend on.
 const LIBS: &[&str] = &["gamma", "delta"];
 
@@ -86,7 +90,7 @@ fn fix(dir: &TempDir, env: &[(&str, &str)]) -> (i32, Value, String) {
         &[
             "fix",
             "--yes",
-            "--only",
+            "--only-rules",
             "deps",
             "--offline",
             "--format",
@@ -214,26 +218,19 @@ fn a_workspace_that_does_not_build_before_keeps_only_the_guarded_edits() {
 
 /// A fake cargo: `check` writes a marker file and fails, each other command
 /// runs the real cargo. Returns the path of the script.
-#[cfg(unix)]
 fn marking_cargo(dir: &TempDir) -> String {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let real = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
-    let script = dir.path().join("fake-cargo");
     let marker = dir.path().join("checked");
-    fs::write(
-        &script,
-        format!(
+    let script = sh_program(
+        &dir.path().join("fake-cargo"),
+        &format!(
             "#!/bin/sh\nif [ \"$1\" = check ] || [ \"$2\" = check ]; then\n  touch '{}'\n  exit 1\nfi\nexec '{real}' \"$@\"\n",
             marker.display()
         ),
-    )
-    .expect("write the script");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("make it executable");
+    );
     script.to_str().expect("the path is UTF-8").to_owned()
 }
 
-#[cfg(unix)]
 #[test]
 fn a_run_without_a_guarded_edit_runs_no_check() {
     let manifest = format!(
@@ -350,7 +347,7 @@ fn the_human_line_of_a_guarded_edit_holds_in_a_dry_run() {
     let dir = workspace("", &manifest, "mac::plain!();\n");
     let (code, stdout, stderr) = run(
         &dir,
-        &["fix", "--dry-run", "--only", "deps", "--quiet"],
+        &["fix", "--dry-run", "--only-rules", "deps", "--quiet"],
         &[],
     );
     assert_eq!(code, 0, "{stderr}");

@@ -21,8 +21,12 @@ const SHEBANG_PREFIX_BYTES: usize = 256;
 /// Cap on tracked shell branch paths so deeply nested scripts stay bounded.
 const MAX_BRANCH_PATHS: usize = 16;
 
-/// Static analysis subcommands that `cargo fallow check` runs in one pass.
-const MERGEABLE_SUBCOMMANDS: [&str; 8] = [
+/// Static analysis subcommands that bare `cargo fallow` runs in one pass.
+const MERGEABLE_SUBCOMMANDS: [&str; 12] = [
+    "dead-code",
+    "duplication",
+    "health",
+    "architecture",
     "check",
     "deps",
     "files",
@@ -34,8 +38,11 @@ const MERGEABLE_SUBCOMMANDS: [&str; 8] = [
 ];
 
 /// Flags whose value is the next shell token, not a positional subcommand.
-const OTHER_VALUE_FLAGS: [&str; 11] = [
+const OTHER_VALUE_FLAGS: [&str; 17] = [
     "--skip",
+    "--skip-analyses",
+    "--only-rules",
+    "--skip-rules",
     "--since",
     "--min-commits",
     "--trend-from",
@@ -43,9 +50,12 @@ const OTHER_VALUE_FLAGS: [&str; 11] = [
     "--mode",
     "--min-tokens",
     "--min-lines",
+    "--min-occurrences",
     "--threshold",
     "--coverage",
     "--coverage-root",
+    "--max-cyclomatic",
+    "--max-cognitive",
 ];
 
 /// Compatibility key for merging two `cargo fallow` invocations into one pass.
@@ -308,10 +318,9 @@ fn emit_sequential_warning(
                 commands.join(", ")
             ),
             commands,
-            suggestion: "Replace sequential subcommands with one `cargo fallow check \
-                         --fail-on-issues` (or `cargo fallow check --changed-since <ref> \
-                         --fail-on-issues` for pull requests) so workspace metadata and source \
-                         files are parsed once."
+            suggestion: "Replace sequential subcommands with one `cargo fallow` \
+                         (or `cargo fallow --changed-since <ref>` for pull requests) \
+                         so workspace metadata and source files are parsed once."
                 .to_owned(),
         });
     }
@@ -1439,12 +1448,15 @@ fn is_non_mergeable_flag(arg: &str) -> bool {
         "--help"
             | "-h"
             | "--version"
+            | "-v"
             | "-V"
             | "--trace"
+            | "--trace-dependency"
             | "--precise"
             | "--save-baseline"
             | "--save-snapshot"
     ) || arg.starts_with("--trace=")
+        || arg.starts_with("--trace-dependency=")
         || arg.starts_with("--save-baseline=")
         || arg.starts_with("--save-snapshot=")
 }
@@ -1462,10 +1474,9 @@ fn consume_key_flag(args: &[String], pos: usize, key: &mut MergeKey) -> Option<u
     match flag {
         "--manifest-path" => key.manifest_path = Some(val.to_owned()),
         "-p" | "--package" => key.packages.push(val.to_owned()),
-        "--changed-since" => key.changed_since = Some(val.to_owned()),
-        "--base" => key.base = Some(val.to_owned()),
+        "--changed-since" | "--base" => key.changed_since = Some(val.to_owned()),
         "--baseline" => key.baseline = Some(val.to_owned()),
-        "--format" => key.format = Some(val.to_owned()),
+        "-f" | "--format" => key.format = Some(val.to_owned()),
         _ => return None,
     }
     Some(extra)
@@ -1483,9 +1494,12 @@ fn classify_fallow_args(args: &[String]) -> Option<(String, MergeKey)> {
 
     while pos < args.len() {
         let arg = args[pos].as_str();
-        if let Some(rest) = arg.strip_prefix("--only=") {
+        if let Some(rest) = arg
+            .strip_prefix("--only-analyses=")
+            .or_else(|| arg.strip_prefix("--only="))
+        {
             only_val = Some(rest);
-        } else if arg == "--only" {
+        } else if matches!(arg, "--only-analyses" | "--only") {
             only_val = args.get(pos + 1).map(String::as_str);
             pos += 1;
         } else if let Some(extra) = consume_key_flag(args, pos, &mut key) {
@@ -1499,14 +1513,14 @@ fn classify_fallow_args(args: &[String]) -> Option<(String, MergeKey)> {
     }
 
     key.packages.sort();
-    let sub = subcommand.unwrap_or("check");
-    if !MERGEABLE_SUBCOMMANDS.contains(&sub) {
+    let sub = subcommand.unwrap_or("combined");
+    if sub != "combined" && !MERGEABLE_SUBCOMMANDS.contains(&sub) {
         return None;
     }
-    let label = if sub == "check"
+    let label = if matches!(sub, "combined" | "check")
         && let Some(only) = only_val
     {
-        format!("check --only {only}")
+        format!("{sub} --only-analyses {only}")
     } else {
         sub.to_owned()
     };
@@ -1525,24 +1539,26 @@ mod tests {
                 .filter_map(|t| classify_tokens(t).map(|(label, _)| label))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(parse("cargo fallow"), vec!["check"]);
+        assert_eq!(parse("cargo fallow"), vec!["combined"]);
         assert_eq!(parse("cargo fallow check --fail-on-issues"), vec!["check"]);
         for line in [
             "cargo fallow --trend-from old.json",
-            "cargo fallow --skip deps",
+            "cargo fallow --skip-analyses duplication",
             "cargo fallow --hotspots --since 90d",
             "cargo fallow --hotspots --min-commits 4",
             "cargo fallow --coverage file.lcov --coverage-root src",
         ] {
-            assert_eq!(parse(line), vec!["check"], "{line}");
+            assert_eq!(parse(line), vec!["combined"], "{line}");
         }
         assert_eq!(
-            parse("cargo fallow check --only deps,files"),
-            vec!["check --only deps,files"]
+            parse("cargo fallow --only-analyses dead-code,health"),
+            vec!["combined --only-analyses dead-code,health"]
         );
         assert_eq!(
-            parse("cargo fallow deps && cargo fallow visibility && cargo fallow dupes"),
-            vec!["deps", "visibility", "dupes"]
+            parse(
+                "cargo fallow dead-code && cargo fallow architecture && cargo fallow duplication"
+            ),
+            vec!["dead-code", "architecture", "duplication"]
         );
         assert_eq!(
             parse("RUSTFLAGS=-Dwarnings nice cargo fallow boundaries"),

@@ -1,82 +1,84 @@
-# The check command
+# Combined analysis
 
-`cargo fallow check` runs all static checks and writes one report with a
-health score. When you give no command, `cargo fallow` runs `check`.
+Bare `cargo fallow` runs all static analyses and writes one combined report
+with a health score.
 
 ```bash
-cargo fallow                      # same as `cargo fallow check`
-cargo fallow check --format json --quiet
-cargo fallow check --manifest-path path/to/Cargo.toml
-cargo fallow check --fail-on-issues
-cargo fallow check --only deps,visibility
-cargo fallow check --skip dupes --format codeclimate > gl-code-quality.json
+cargo fallow
+cargo fallow --format json --quiet
+cargo fallow --manifest-path path/to/Cargo.toml
+cargo fallow --report-only
+cargo fallow --only-analyses dead-code,health
+cargo fallow --skip-analyses duplication --format codeclimate > gl-code-quality.json
 ```
 
-You can also run the binary directly: `cargo-fallow check`.
+You can also run the binary directly: `cargo-fallow`.
 
-The command runs these static checks: `parse`, `deps`, `files`, `visibility`
-(fast mode), `boundaries`, `size`, `complexity` and `dupes`. It reads
-`cargo metadata` and builds the module graph one time for all of them. For
-the structure checks, it parses each source file one time. Each check has
+The command runs four static analyses by default: `dead-code` (`deps`, `files`
+and `visibility` in fast mode), `duplication`, `health` (`size` and
+`complexity`) and `architecture` (`boundaries`), plus the `parse` check. It
+reads `cargo metadata` and builds the module graph one time for all of them.
+For the structure checks, it parses each source file one time. Each check has
 its own gate.
 
 The checks run in parallel threads. Each phase writes a start line to stderr,
 and a second line with its time when it ends, for example
 `Finding clones: 2.4 s`. In a CI log, these lines show which phase takes the
-time. `--quiet` hides them.
+time. `--quiet` (`-q`) hides them.
 
-`check` does not run `mutants` or `visibility --precise`. These commands build
-and run the tests or rust-analyzer, and they take minutes. Run them as
-separate commands.
+Bare `cargo fallow` does not run `mutation` or `dead-code --precise`. Those
+commands build and run tests or rust-analyzer, and they take minutes. Run them
+as separate commands.
 
 | Flag | Meaning |
 | --- | --- |
 | `--manifest-path <PATH>` | The `Cargo.toml` of the workspace. The default is the manifest that Cargo finds from the current directory. |
-| `--format human\|json\|sarif\|codeclimate\|compact\|markdown\|github-annotations\|github-summary\|badge` | The output format. The default is `human`. `badge` is an SVG badge with the health grade (see [Output formats](output.md#output-formats)). |
-| `--quiet` | Hide the progress lines on stderr. |
-| `--only <CHECK>,...` | Run only these checks. |
-| `--skip <CHECK>,...` | Do not run these checks. |
-| `--fail-on-issues` | Enforce the gate of each check that ran. |
-| `--fail-on-parse-error` | Enforce only the `parse-error` gate. |
-| `--base <REF>` | Run the `file-growth` gate of `size`: compare each `.rs` file that HEAD changes with its version at the merge base of HEAD and `REF`. A ref that git cannot read exits 2. |
-| `--staged` | Run the `file-growth` gate of `size` on the staged `.rs` files, compared with HEAD. |
-| `--changed-since <REF>` | Report only the findings in the files that changed since the fork point of `REF`. See [Changed files](adoption.md#changed-files). |
-| `--save-baseline <PATH>`, `--baseline <PATH>`, `--fail-on-stale-baseline` | Save the findings to a file, or leave out the findings that a saved file lists. See [Baselines](adoption.md#baselines). |
+| `-f, --format human\|json\|sarif\|codeclimate\|compact\|markdown\|github-annotations\|github-summary\|badge` | The output format. The default is `human`. `badge` is an SVG badge with the health grade (see [Output formats](output.md#output-formats)). |
+| `-q, --quiet` | Hide the progress lines on stderr. |
+| `--only-analyses <ANALYSIS>,...` | Run only these analyses: `dead-code`, `duplication`, `health`, `architecture`, `test-integrity`. |
+| `--skip-analyses <ANALYSIS>,...` | Do not run these analyses. |
+| `--report-only` | Report findings and gate verdicts without failing the run. |
+| `--no-findings-gate` | Disable findings gates while keeping explicit gates active. |
+| `--fail-on-findings` | Promote warning-severity findings to enforced gate failures. |
+| `--ci` | Preset equivalent to `--format sarif --fail-on-findings --quiet`. |
+| `--fail-on-parse-error` | Enforce the `parse-error` gate. |
+| `--changed-since <REF>`, `--base <REF>` | Report only findings in files changed since the fork point of `REF`, and enable the `file-growth` gate against `REF`. See [Changed files](adoption.md#changed-files). |
+| `--staged` | Run the `file-growth` gate on staged `.rs` files, compared with HEAD. |
+| `--save-baseline <PATH>`, `--baseline <PATH>`, `--no-baseline`, `--fail-on-stale-baseline` | Save findings, compare against a baseline, bypass a configured baseline, or fail on stale entries. See [Baselines](adoption.md#baselines). |
 | `--package <NAME>`, `-p <NAME>` | Report only the findings of this workspace member. You can repeat the flag. See [Packages](adoption.md#packages). |
-| `--locked`, `--offline`, `--frozen` | Give the flag to each `cargo metadata` call. Only the call of `deps` resolves the dependencies, so only that call can use the network. |
+| `--locked`, `--offline`, `--frozen` | Give the flag to each `cargo metadata` call. Only `deps` resolves dependencies, so only that check can use the network. |
 | `--file-scores` | Add `file_scores`. See [File scores and hotspots](#file-scores-and-hotspots). |
 | `--hotspots` | Add `hotspots` and `hotspot_summary`. See [File scores and hotspots](#file-scores-and-hotspots). |
-| `--since <DURATION>` | The git history window of `--hotspots`: `6m`, `90d`, `2w`, `1y` or a date such as `2025-06-01`. The default is `6m`. |
+| `--since <DURATION>` | The git history window of `--hotspots`: `12m`, `90d`, `2w`, `1y` or a date such as `2025-06-01`. The default is `12m`. |
 | `--min-commits <N>` | The least number of commits in the window for a hotspot. The default is 3. |
 | `--save-snapshot [PATH]` | Save a health snapshot. See [Snapshots and trend](#snapshots-and-trend). |
 | `--trend`, `--trend-from <PATH>` | Add `health_trend`: the change against a snapshot. |
-| `--coverage <LCOV>`, `--coverage-root <PATH>` | Give each function a CRAP score from an LCOV file. Needs the complexity check. See [CRAP score](structure.md#crap-score). |
+| `--coverage <LCOV>`, `--coverage-root <PATH>` | Give each function a CRAP score from an LCOV file. Needs the `health` analysis. See [CRAP score](structure.md#crap-score). |
 | `--preview` | Enable opt-in preview rules (such as `test-integrity`) at `warn` severity unless overridden in `[workspace.metadata.fallow.rules]`. See [Test integrity (preview)](test-integrity.md). |
 
 The `deps` check resolves the dependencies with `cargo metadata`, so Cargo can
 use the network. The command [restores `Cargo.lock`](dependencies.md) after
 the check. If you mount `Cargo.lock` as a separate file, use `--locked`.
 For a run without network access, use `--offline`. For a run that does not
-resolve the dependencies, use `--skip deps`.
+resolve the dependencies, use `--skip-analyses dead-code` (or
+`cargo fallow dead-code --skip-rules deps`).
 
 When `deps` runs, all checks use the package IDs that Cargo selects.
-Without `deps`, the graph uses the same rules as `api`, `visibility`,
-`boundaries`, `tests` and `mutants` use on their own.
+Without `deps`, the graph uses the same rules as `api`, `dead-code --only-rules visibility`,
+`architecture`, `tests` and `mutation` use on their own.
 The package name must match. A path must lead to the member folder.
 Without a path, the version requirement must permit the member version.
 A Git dependency without a version can also use a prerelease.
 These rules keep possible local patches. They can also include a member
 when Cargo would select a compatible registry package.
 
-Each check uses the same configuration as its command, in
-`[workspace.metadata.fallow.<check>]`. `check` has no flag that changes a
-limit. To change a limit, edit the table. Without `--base` or `--staged`, the
-`size` check has no old version to compare with, so its `file-growth` gate is
-`skipped`. With one of them, the gate runs, and `--fail-on-issues` enforces
-it. One `check` run then covers each gate. The flags need the size check: a
-run that leaves out `size` exits 2. A growth finding depends on the old
-version, so a run with one of the flags does not judge stale baseline
-entries, the same as `size`.
+Each check uses its configuration table under `[workspace.metadata.fallow]`
+(`deps`, `files`, `visibility`, `boundaries`, `health` and `duplication`).
+Without `--changed-since` (`--base`) or `--staged`, `size` has no old version
+to compare with, so its `file-growth` gate is `skipped`. With one of them, the
+gate runs and fails by default on growth. A growth finding depends on the old
+version, so a run with `--staged` or `--changed-since` does not judge stale
+baseline entries.
 
 ## Input files
 
@@ -111,7 +113,7 @@ compute one score over Rust and another language.
 | `unit_size` | `size` | functions over 60 lines, per 1000 functions | per mille x 0.2 | 10 |
 | `unused_deps` | `deps` | `error` findings, per dependency entry of the members, in percent | percent x 0.5 | 25 |
 | `boundary_violations` | `boundaries` | violations, per source file, in percent | percent x 0.5 | 25 |
-| `duplication` | `dupes` | duplicated lines, in percent | percent - 5 | 10 |
+| `duplication` | `duplication` | duplicated lines, in percent | percent - 5 | 10 |
 
 The JavaScript CLI counts unused dependencies per 1000 files. A Rust
 workspace has fewer and larger files. With the JavaScript rate, two unused
@@ -141,12 +143,12 @@ Some code does not count:
 weight, a cap or an input.
 
 The score and the grade need all six checks. A run without one of them has no
-`score` and no `grade`, for example a run with `--only deps,visibility`. In
+`score` and no `grade`, for example a run with `--only-analyses dead-code`. In
 that case, the `missing_checks` array names the checks that the run did not
 include, in the order of `checks`. The human output then says
 `Health (rust): no score.` The report still has the penalties of the checks
-that ran. When no check with a penalty runs, for example with `--only parse`,
-the report has no `health` object.
+that ran. When no check with a penalty runs, for example with
+`--only-analyses test-integrity`, the report has no `health` object.
 
 ## File scores and hotspots
 

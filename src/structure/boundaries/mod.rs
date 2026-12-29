@@ -377,14 +377,16 @@ pub fn finish(
         workspace_edges: edges,
         source_files,
     };
-    let mut report = Report::new("boundaries", summary, findings);
+    let mut report = Report::new("architecture", summary, findings);
     let mut findings = shared_findings(&report);
     let rules = scope.rules();
-    // A rule name, a kind or `boundaries` can turn a boundary finding off.
+    // A rule name, a kind or `boundaries` can turn a boundary finding off, and
+    // `--only-rules` / `--skip-rules` can narrow the reported rules.
     // The filter goes before the baseline, so a saved baseline does not hold
     // the finding.
     Scope::retain_where(&mut report.findings, &mut findings, |finding| {
-        !rules.is_off(&level_names(finding))
+        let names = level_names(finding);
+        scope.keeps_rule(&names) && !rules.is_off(&names)
     });
     report.retain_baseline(scope, &mut findings);
     for (finding, shared) in report.findings.iter().zip(findings.iter_mut()) {
@@ -393,7 +395,7 @@ pub fn finish(
     let counted = report
         .findings
         .iter()
-        .filter(|finding| rules.counts(&level_names(finding), true))
+        .filter(|finding| scope.counts_for_gate(&level_names(finding), true))
         .count();
     report
         .gate_outcomes
@@ -1878,7 +1880,7 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
         + summary.reexport_rules
         + summary.cfg_rules;
     let mut text = format!(
-        "cargo fallow boundaries: {rules} {}, {} workspace {}, {} source {}\n",
+        "cargo fallow architecture: {rules} {}, {} workspace {}, {} source {}\n",
         plural(rules, "rule", "rules"),
         summary.workspace_edges,
         plural(summary.workspace_edges, "edge", "edges"),

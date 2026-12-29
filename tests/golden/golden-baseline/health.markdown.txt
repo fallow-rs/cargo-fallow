@@ -1,0 +1,19 @@
+## cargo fallow health: no issues found
+
+Baseline: `fallow-baseline.json`, 1 finding left out, 0 stale
+
+Health (rust): no score. A run with `--baseline` sees only part of the findings.
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `file-growth` | skipped | no |
+| `health-findings` | pass | yes |
+| `stale-baseline` | pass | yes |
+
+### size (0)
+
+No issues.
+
+### complexity (0)
+
+No issues.

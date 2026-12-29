@@ -331,7 +331,7 @@ fn detects_missing_baseline_and_partial_hooks() {
          [workspace.metadata.fallow]\nbaseline = \"missing-baseline.json\"\n",
     );
     // Partial Claude hook: install agent hook, then remove the script.
-    let (code, stdout, stderr) = run(root, &["hooks", "install", "--target", "agent"]);
+    let (code, stdout, stderr) = run(root, &["setup", "hooks", "install", "--target", "agent"]);
     assert_eq!(code, 0, "hooks install failed: {stdout}\n{stderr}");
     fs::remove_file(root.join(".claude/hooks/cargo-fallow-gate.sh")).expect("remove gate script");
 
@@ -470,6 +470,7 @@ jobs:
     assert_eq!(report["healthy"], true, "{report:#}");
 }
 
+/// Unix only: Windows has no FIFO in the file system.
 #[cfg(unix)]
 #[test]
 fn special_fifo_in_scripts_does_not_hang_doctor() {
@@ -488,6 +489,7 @@ fn special_fifo_in_scripts_does_not_hang_doctor() {
     assert_eq!(report["healthy"], true, "{report:#}");
 }
 
+/// Unix only: a symlink on Windows needs a privilege.
 #[cfg(unix)]
 #[test]
 fn doctor_warns_about_a_baseline_behind_a_link() {

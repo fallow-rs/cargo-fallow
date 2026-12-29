@@ -18,7 +18,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
 
-use crate::cli::{self, Parsed, StructureCommand};
+use crate::cli::{self, Parsed};
 use crate::format::Format;
 use crate::runner::spec::RunSpec;
 use crate::{check, render, runner};
@@ -26,14 +26,11 @@ use crate::{check, render, runner};
 const UPDATE_ENV: &str = "CARGO_FALLOW_UPDATE_GOLDEN";
 
 const COMMANDS: &[&str] = &[
-    "check",
-    "deps",
-    "files",
-    "visibility",
-    "boundaries",
-    "size",
-    "complexity",
-    "dupes",
+    "combined",
+    "dead-code",
+    "architecture",
+    "health",
+    "duplication",
 ];
 
 const FORMATS: &[(&str, Format)] = &[
@@ -49,7 +46,7 @@ const FORMATS: &[(&str, Format)] = &[
 
 fn formats_for(command: &str) -> Vec<(&'static str, Format)> {
     let mut list = FORMATS.to_vec();
-    if command == "check" {
+    if command == "combined" {
         list.push(("badge", Format::Badge));
     }
     list
@@ -235,39 +232,51 @@ impl Rendered {
 }
 
 fn execute_command(work_dir: &Path, command: &str, extra_args: &[String]) -> Rendered {
-    let mut args: Vec<OsString> = vec![
-        OsString::from("cargo-fallow"),
-        OsString::from(command),
+    let mut args: Vec<OsString> = vec![OsString::from("cargo-fallow")];
+    if command != "combined" {
+        args.push(OsString::from(command));
+    }
+    args.extend([
         OsString::from("--format"),
         OsString::from("human"),
         OsString::from("--quiet"),
         OsString::from("--offline"),
-    ];
+    ]);
     args.extend(extra_args.iter().map(OsString::from));
     args.push(OsString::from("--manifest-path"));
     args.push(work_dir.join("Cargo.toml").into_os_string());
 
     let parsed = cli::parse(&args);
     match parsed {
-        Parsed::Run {
-            options,
-            preview: _,
-        } => {
+        Parsed::Run(options) => {
             let report = check::execute(&options).expect("run check");
             Rendered::Check(Box::new(report))
         }
-        Parsed::Deps(options) => run_single(&RunSpec::deps(&options)),
-        Parsed::Files(args) => run_single(&RunSpec::files(&args)),
-        Parsed::Visibility(options) => run_single(&RunSpec::visibility(&options)),
-        Parsed::Structure(cmd) => {
-            let spec = match *cmd {
-                StructureCommand::Boundaries(args) => RunSpec::boundaries(&args),
-                StructureCommand::Size(args) => RunSpec::size(&args).expect("build size spec"),
-                StructureCommand::Complexity(args) => RunSpec::complexity(&args),
-                StructureCommand::Dupes(args) => RunSpec::dupes(&args),
-                StructureCommand::Api(_) => panic!("unexpected api command in golden tests"),
-            };
-            run_single(&spec)
+        Parsed::Architecture { spec, .. } => run_single(&spec),
+        Parsed::Duplication {
+            manifest_path,
+            quiet,
+            scope,
+            cargo_flags,
+            rule_filter,
+            gate_policy,
+            clones,
+            ..
+        } => {
+            let checks = vec![runner::CheckName::Duplication];
+            let enforced = RunSpec::enforced_gates(&checks, gate_policy, false);
+            run_single(&RunSpec {
+                manifest_path,
+                cargo_flags,
+                quiet,
+                scope,
+                rule_filter,
+                gate_policy,
+                staleness: runner::spec::Staleness::unless(clones.narrows()),
+                enforced,
+                clones,
+                ..RunSpec::new("duplication", checks)
+            })
         }
         other => panic!("unexpected parsed command for `{command}`: {other:?}"),
     }
@@ -306,7 +315,7 @@ fn check_workspace(name: &str, extra_args: &[&str], stage_size: bool, baseline_f
             args.push("--baseline".to_owned());
             args.push(abs.clone());
         }
-        if stage_size && command == "size" {
+        if stage_size && matches!(command, "combined" | "health") {
             args.push("--staged".to_owned());
         }
         // `render::github::path_prefix()` caches one prefix per process; every
@@ -344,12 +353,12 @@ fn check_workspace(name: &str, extra_args: &[&str], stage_size: bool, baseline_f
 
 #[test]
 fn the_findings_workspace_gives_the_golden_output() {
-    check_workspace("golden-findings", &["--fail-on-issues"], true, None);
+    check_workspace("golden-findings", &["--fail-on-findings"], true, None);
 }
 
 #[test]
 fn the_clean_workspace_gives_the_golden_output() {
-    check_workspace("golden-clean", &["--fail-on-issues"], false, None);
+    check_workspace("golden-clean", &["--fail-on-findings"], false, None);
 }
 
 #[test]

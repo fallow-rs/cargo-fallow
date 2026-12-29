@@ -1,21 +1,20 @@
 //! Black-box test of `tests map`: real cargo, rustc, nextest and LLVM tools.
-//!
-//! The Windows job of the CI has no `llvm-tools` component, so the file is for
-//! Unix only.
-#![cfg(unix)]
 #![expect(
     clippy::expect_used,
     reason = "a test fails loudly when its setup does not work"
 )]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command as Process;
 use std::time::Duration;
 
 use assert_cmd::Command;
 use serde_json::{Value, json};
+
+#[path = "support/sh_program.rs"]
+mod sh_program;
+use sh_program::sh_program;
 
 /// The time limit of one map build.
 const RUN_TIMEOUT: Duration = Duration::from_secs(280);
@@ -54,14 +53,11 @@ fn build_map(root: &Path, expected_tests: usize, unmapped: usize) -> (Value, Str
     // The wrapper of the user records a call and starts the compiler.
     let tools = tempfile::tempdir().expect("create a temporary directory");
     let calls = tools.path().join("calls");
-    let wrapper = tools.path().join("wrap.sh");
     let script = format!(
         "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec \"$@\"\n",
         calls.display()
     );
-    fs::write(&wrapper, script).expect("write the wrapper");
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))
-        .expect("make the wrapper executable");
+    let wrapper = sh_program(&tools.path().join("wrap"), &script);
 
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")

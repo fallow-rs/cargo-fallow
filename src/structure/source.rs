@@ -29,9 +29,9 @@ use crate::workspace::parse_edition;
 pub struct Needs {
     /// The functions with their size and complexity.
     pub functions: bool,
-    /// The token stream for the duplication check, with this mode and the
-    /// import setting.
-    pub tokens: Option<(Mode, bool)>,
+    /// The token stream for the duplication check: mode, ignore-imports, and
+    /// ignore-string-values.
+    pub tokens: Option<(Mode, bool, bool)>,
 }
 
 /// One source file.
@@ -101,13 +101,17 @@ pub fn source_facts_of(
     } else {
         Vec::new()
     };
-    let (tokens, test_lines) =
-        needs
-            .tokens
-            .filter(|_| !skip_metrics)
-            .map_or_default(|(mode, ignore_imports)| {
-                tokens_and_test_lines(file.syntax(), &index, mode, ignore_imports)
-            });
+    let (tokens, test_lines) = needs.tokens.filter(|_| !skip_metrics).map_or_default(
+        |(mode, ignore_imports, ignore_string_values)| {
+            tokens_and_test_lines(
+                file.syntax(),
+                &index,
+                mode,
+                ignore_imports,
+                ignore_string_values,
+            )
+        },
+    );
     let test_item = is_test_item(file.syntax());
     let (modules, module_folders) = declarations(file, edition);
     (

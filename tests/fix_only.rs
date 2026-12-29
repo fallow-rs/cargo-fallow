@@ -4,7 +4,6 @@
 //! crate uses, so each check of `fix` has one edit. An unused optional
 //! dependency is a warning that `fix` does not change. A fake `cargo` runs the
 //! real `cargo metadata`, passes each `cargo check` and logs it.
-#![cfg(unix)]
 #![expect(
     clippy::expect_used,
     reason = "a test fails loudly when its setup does not work"
@@ -16,6 +15,10 @@ use std::path::Path;
 use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
+
+#[path = "support/sh_program.rs"]
+mod sh_program;
+use sh_program::sh_program;
 
 const CORE: &str = "pub fn used() { helper(); }\npub fn helper() {}\n";
 const APP: &str = "fn main() { core_lib::used(); }\n";
@@ -73,19 +76,14 @@ fn write(root: &Path, path: &str, text: &str) {
 /// A fake cargo: `check` passes and writes a line to [`CHECK_LOG`], each other
 /// command runs the real cargo.
 fn fake_cargo(dir: &TempDir) -> String {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let real = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
-    let script = dir.path().join("fake-cargo");
-    fs::write(
-        &script,
-        format!(
+    let script = sh_program(
+        &dir.path().join("fake-cargo"),
+        &format!(
             "#!/bin/sh\nif [ \"$1\" = check ]; then echo check >> '{log}'; exit 0; fi\nexec '{real}' \"$@\"\n",
             log = dir.path().join(CHECK_LOG).display()
         ),
-    )
-    .expect("write the script");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("make it executable");
+    );
     script.to_str().expect("the path is UTF-8").to_owned()
 }
 
@@ -152,7 +150,7 @@ fn without_a_filter_both_checks_plan_an_edit() {
 #[test]
 fn skip_visibility_plans_only_the_dependency_edit() {
     let dir = workspace();
-    let (code, report, output) = fix(&dir, &["--dry-run", "--skip", "visibility"]);
+    let (code, report, output) = fix(&dir, &["--dry-run", "--skip-rules", "visibility"]);
     assert_eq!(code, 0, "{output}");
     assert_eq!(types(&report), ["remove-dependency"], "{report}");
     assert_eq!(report["skipped"], 1, "{report}");
@@ -161,7 +159,7 @@ fn skip_visibility_plans_only_the_dependency_edit() {
 #[test]
 fn skip_deps_counts_no_dependency_warning() {
     let dir = workspace();
-    let (code, report, output) = fix(&dir, &["--dry-run", "--skip", "deps"]);
+    let (code, report, output) = fix(&dir, &["--dry-run", "--skip-rules", "deps"]);
     assert_eq!(code, 0, "{output}");
     assert_eq!(types(&report), ["change-visibility"], "{report}");
     assert_eq!(report["skipped"], 0, "{report}");
@@ -169,7 +167,7 @@ fn skip_deps_counts_no_dependency_warning() {
 
 #[test]
 fn skip_of_each_check_exits_2() {
-    let (code, output) = fix_args(&["--dry-run", "--skip", "deps,visibility"]);
+    let (code, output) = fix_args(&["--dry-run", "--skip-rules", "deps,visibility"]);
     assert_eq!(code, 2, "{output}");
     assert!(output.contains("CARGO_FALLOW_INVALID_ARGUMENT"), "{output}");
 }
@@ -177,7 +175,7 @@ fn skip_of_each_check_exits_2() {
 #[test]
 fn yes_with_only_visibility_checks_the_build_and_keeps_the_manifest() {
     let dir = workspace();
-    let (code, report, output) = fix(&dir, &["--yes", "--only", "visibility"]);
+    let (code, report, output) = fix(&dir, &["--yes", "--only-rules", "visibility"]);
     assert_eq!(code, 0, "{output}");
     assert_eq!(report["total_fixed"], 1, "{report}");
     assert_eq!(checks(&dir), 2, "one check before and one after the edits");
@@ -188,7 +186,7 @@ fn yes_with_only_visibility_checks_the_build_and_keeps_the_manifest() {
 #[test]
 fn yes_with_only_deps_keeps_the_visibility_keyword() {
     let dir = workspace();
-    let (code, report, output) = fix(&dir, &["--yes", "--only", "deps"]);
+    let (code, report, output) = fix(&dir, &["--yes", "--only-rules", "deps"]);
     assert_eq!(code, 0, "{output}");
     assert_eq!(report["total_fixed"], 1, "{report}");
     let core = fs::read_to_string(dir.path().join("core/src/lib.rs")).expect("read a file");
@@ -200,14 +198,20 @@ fn yes_with_only_deps_keeps_the_visibility_keyword() {
 
 #[test]
 fn only_and_skip_together_exit_2() {
-    let (code, output) = fix_args(&["--dry-run", "--only", "deps", "--skip", "visibility"]);
+    let (code, output) = fix_args(&[
+        "--dry-run",
+        "--only-rules",
+        "deps",
+        "--skip-rules",
+        "visibility",
+    ]);
     assert_eq!(code, 2, "{output}");
 }
 
 #[test]
 fn a_check_without_edits_is_not_a_value() {
-    let (code, output) = fix_args(&["--dry-run", "--only", "dupes"]);
+    let (code, output) = fix_args(&["--dry-run", "--only-rules", "duplication"]);
     assert_eq!(code, 2, "{output}");
     assert!(output.contains("CARGO_FALLOW_INVALID_ARGUMENT"), "{output}");
-    assert!(output.contains("dupes"), "{output}");
+    assert!(output.contains("duplication"), "{output}");
 }

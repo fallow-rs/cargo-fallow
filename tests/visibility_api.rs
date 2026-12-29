@@ -77,7 +77,10 @@ fn findings(dir: &TempDir, extra: &[&str]) -> (BTreeSet<String>, BTreeSet<String
     let output = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
         .args([
+            "dead-code",
+            "--only-rules",
             "visibility",
+            "--report-only",
             "--format",
             "json",
             "--quiet",
@@ -94,8 +97,9 @@ fn findings(dir: &TempDir, extra: &[&str]) -> (BTreeSet<String>, BTreeSet<String
         String::from_utf8_lossy(&output.stderr)
     );
     let report: Value = serde_json::from_slice(&output.stdout).expect("the output is JSON");
+    let vis = &report["sections"]["visibility"];
     let rows = |key: &str| -> BTreeSet<String> {
-        report[key]
+        vis[key]
             .as_array()
             .expect("an array of findings")
             .iter()
@@ -187,6 +191,8 @@ fn a_public_crate_that_matches_no_library_is_an_error() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
         .args([
+            "dead-code",
+            "--only-rules",
             "visibility",
             "--format",
             "json",

@@ -87,23 +87,32 @@ fn add_lib(dir: &TempDir, name: &str, tables: &str, code: &str) {
     write(dir.path(), &format!("libs/{name}/src/lib.rs"), code);
 }
 
-/// Runs `deps --format json` and returns the exit code and the report.
+/// Runs `dead-code --only-rules deps --format json` and returns the exit code
+/// and the `deps` section (or the top-level document for trace/error output).
 fn run(dir: &TempDir, extra: &[&str]) -> (i32, Value) {
-    let output = Command::cargo_bin("cargo-fallow")
-        .expect("the binary exists")
-        .current_dir(dir.path())
-        .args(["deps", "--format", "json", "--quiet", "--offline"])
+    let mut cmd = Command::cargo_bin("cargo-fallow").expect("the binary exists");
+    cmd.current_dir(dir.path()).arg("dead-code");
+    if !extra.contains(&"--trace-dependency") {
+        cmd.args(["--only-rules", "deps"]);
+    }
+    let output = cmd
+        .args(["--format", "json", "--quiet", "--offline"])
         .args(extra)
         .output()
         .expect("run the binary");
-    let report = serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
         panic!(
             "stdout is JSON ({err}): {}\nstderr: {}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         )
     });
-    (output.status.code().unwrap_or(-1), report)
+    let value = if report.get("sections").and_then(|s| s.get("deps")).is_some() {
+        report["sections"]["deps"].clone()
+    } else {
+        report
+    };
+    (output.status.code().unwrap_or(-1), value)
 }
 
 /// The findings as `rule package section key`.
@@ -144,7 +153,7 @@ fn unused_normal_dependency_is_reported_and_used_ones_are_not() {
             "use alpha::f;\npub fn g() { f(); beta::m!(); }\npub fn h() -> ::gamma::Unknown { todo!() }\n",
         )],
     );
-    let (code, report) = run(&dir, &[]);
+    let (code, report) = run(&dir, &["--report-only"]);
     assert_eq!(code, 0, "{report}");
     assert_eq!(
         findings(&report),
@@ -162,7 +171,7 @@ fn unused_normal_dependency_is_reported_and_used_ones_are_not() {
 #[test]
 fn fail_on_issues_enforces_the_gate() {
     let dir = workspace(&format!("[dependencies]\n{}", path_dep("alpha")), &[]);
-    let (code, report) = run(&dir, &["--fail-on-issues"]);
+    let (code, report) = run(&dir, &[]);
     assert_eq!(code, 1, "{report}");
     let gate = &report["gate_outcomes"]["error-severity-findings"];
     assert_eq!(gate["status"], "fail");
@@ -454,7 +463,7 @@ fn the_output_of_a_workspace_proc_macro_is_code_of_the_caller() {
         let expected: BTreeSet<String> = rows.iter().map(row).collect();
         assert_eq!(findings(&report), expected, "{code}");
         for dep in ["alpha", "delta"] {
-            let (_, trace) = run(&dir, &["--trace", dep]);
+            let (_, trace) = run(&dir, &["--trace-dependency", dep]);
             assert_eq!(
                 trace["is_used"],
                 !rows.contains(&format!("unused {dep}").as_str()),
@@ -508,7 +517,7 @@ fn a_crate_that_an_exported_macro_names_is_used_by_the_caller() {
         let mut expected: BTreeSet<String> = rows.iter().map(row).collect();
         expected.insert("unused-dependency delta dependencies alpha".to_owned());
         assert_eq!(findings(&report), expected, "{code}");
-        let (_, trace) = run(&dir, &["--trace", "alpha"]);
+        let (_, trace) = run(&dir, &["--trace-dependency", "alpha"]);
         assert_eq!(trace["is_used"], !rows.contains(&"unused alpha"), "{trace}");
     }
 }
@@ -620,7 +629,7 @@ fn optional_and_feature_only_dependencies_are_warnings() {
              publish = false\n\n[features]\nstd = []\n",
         )],
     );
-    let (code, report) = run(&dir, &["--fail-on-issues"]);
+    let (code, report) = run(&dir, &[]);
     assert_eq!(code, 0, "{report}");
     assert_eq!(
         findings(&report),
@@ -641,7 +650,15 @@ fn optional_and_feature_only_dependencies_are_warnings() {
     let sarif = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["deps", "--quiet", "--offline", "--format", "sarif"])
+        .args([
+            "dead-code",
+            "--only-rules",
+            "deps",
+            "--quiet",
+            "--offline",
+            "--format",
+            "sarif",
+        ])
         .output()
         .expect("run the binary");
     let log: Value = serde_json::from_slice(&sarif.stdout).expect("SARIF is JSON");
@@ -803,7 +820,7 @@ fn an_include_in_a_macro_counts_at_the_call() {
         let row = |name: &&str| format!("unused-dependency app dependencies {name}");
         let expected: BTreeSet<String> = unused.iter().map(row).collect();
         assert_eq!(findings(&report), expected, "{code}");
-        let (_, trace) = run(&dir, &["--trace", "alpha"]);
+        let (_, trace) = run(&dir, &["--trace-dependency", "alpha"]);
         assert_eq!(trace["is_used"], !unused.contains(&"alpha"), "{trace}");
     }
 }
@@ -993,7 +1010,7 @@ fn human_and_sarif_forms_name_the_finding() {
     let human = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["deps", "--quiet", "--offline"])
+        .args(["dead-code", "--only-rules", "deps", "--quiet", "--offline"])
         .output()
         .expect("run the binary");
     let text = String::from_utf8_lossy(&human.stdout);
@@ -1001,7 +1018,15 @@ fn human_and_sarif_forms_name_the_finding() {
     let sarif = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["deps", "--quiet", "--offline", "--format", "sarif"])
+        .args([
+            "dead-code",
+            "--only-rules",
+            "deps",
+            "--quiet",
+            "--offline",
+            "--format",
+            "sarif",
+        ])
         .output()
         .expect("run the binary");
     let log: Value = serde_json::from_slice(&sarif.stdout).expect("SARIF is JSON");
@@ -1161,7 +1186,7 @@ const STALE_LOCK: &str = "# stale\nversion = 4\n";
 #[test]
 fn run_does_not_create_a_lock_file() {
     let dir = workspace(&format!("[dependencies]\n{}", path_dep("alpha")), &[]);
-    let (code, _) = run(&dir, &[]);
+    let (code, _) = run(&dir, &["--report-only"]);
     assert_eq!(code, 0);
     assert!(!dir.path().join("Cargo.lock").exists());
 }
@@ -1170,7 +1195,7 @@ fn run_does_not_create_a_lock_file() {
 fn run_does_not_change_an_existing_lock_file() {
     let dir = workspace(&format!("[dependencies]\n{}", path_dep("alpha")), &[]);
     write(dir.path(), "Cargo.lock", STALE_LOCK);
-    let (code, _) = run(&dir, &[]);
+    let (code, _) = run(&dir, &["--report-only"]);
     assert_eq!(code, 0);
     let lock = fs::read_to_string(dir.path().join("Cargo.lock")).expect("read the lock file");
     assert_eq!(lock, STALE_LOCK);
@@ -1237,7 +1262,7 @@ fn each_cfg_attr_path_of_a_module_is_part_of_the_graph() {
             ("app/src/plat/nested.rs", "pub fn f() { gamma::f(); }\n"),
         ],
     );
-    let (code, report) = run(&dir, &[]);
+    let (code, report) = run(&dir, &["--report-only"]);
     assert_eq!(code, 0, "{report}");
     assert_eq!(
         findings(&report),

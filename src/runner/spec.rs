@@ -3,19 +3,31 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use crate::deps;
-use crate::error::{CliError, ErrorCode};
-use crate::files::FilesArgs;
 use crate::report::RustGateName;
+use crate::rules::RuleSurface;
 use crate::runner::CheckName;
 use crate::scope::ScopeArgs;
 use crate::structure::config::Mode;
 use crate::structure::crap::CoverageArgs;
-use crate::structure::{BoundariesArgs, CommonArgs, ComplexityArgs, DupesArgs, SizeArgs};
 use crate::visibility::config::VisibilityOptions;
 
+pub use crate::policy::GatePolicy;
+
+/// Unparsed `--only-rules` or `--skip-rules` request resolved against workspace
+/// rules during `runner::resolve`.
+#[derive(Debug, Clone)]
+pub struct RuleFilter {
+    /// The command surface owning the rules.
+    pub surface: RuleSurface,
+    /// Rules passed to `--only-rules`.
+    pub only: Vec<String>,
+    /// Rules passed to `--skip-rules`.
+    pub skip: Vec<String>,
+}
+
 /// What one static command wants from the runner. Each intended difference
-/// between `check` and a single command is a field.
+/// between combined runs and standalone commands is a field.
+#[derive(Debug)]
 pub struct RunSpec {
     /// The command. It is the `kind` of a saved baseline file.
     pub command: &'static str,
@@ -29,6 +41,10 @@ pub struct RunSpec {
     pub quiet: bool,
     /// The scope flags: `--changed-since` and the baseline flags.
     pub scope: ScopeArgs,
+    /// Optional `--only-rules` / `--skip-rules` filter.
+    pub rule_filter: Option<RuleFilter>,
+    /// Gate enforcement policy.
+    pub gate_policy: GatePolicy,
     /// True when `cargo metadata` also resolves the dependencies.
     pub resolves: bool,
     /// False only for `fix`. A baseline does not hide an edit, because `fix`
@@ -37,15 +53,15 @@ pub struct RunSpec {
     /// Tells if the run judges stale suppression comments and stale baseline
     /// entries.
     pub staleness: Staleness,
-    /// The gates that a flag enforces.
+    /// The gates that are enforced.
     pub enforced: BTreeSet<RustGateName>,
     /// The old version for the file-growth gate of `size`.
     pub growth: Growth,
     /// The LCOV flags of the CRAP score.
     pub coverage: CoverageArgs,
-    /// The limit flags of `complexity`.
+    /// The limit flags of `health`.
     pub limits: Limits,
-    /// The search flags of `dupes`.
+    /// The search flags of `duplication`.
     pub clones: CloneSearch,
     /// The flags of `visibility`.
     pub visibility: VisibilityOptions,
@@ -67,6 +83,8 @@ impl RunSpec {
             cargo_flags: Vec::new(),
             quiet: false,
             scope: ScopeArgs::default(),
+            rule_filter: None,
+            gate_policy: GatePolicy::Default,
             reads_baseline: true,
             staleness: Staleness::Judged,
             enforced: BTreeSet::new(),
@@ -80,135 +98,32 @@ impl RunSpec {
         }
     }
 
-    /// A run of one check with the flags that each structure command has.
-    fn common(command: &'static str, check: CheckName, args: &CommonArgs) -> Self {
-        Self {
-            manifest_path: args.manifest_path.clone(),
-            cargo_flags: args.cargo.flags(),
-            quiet: args.quiet,
-            scope: args.scope.clone(),
-            ..Self::new(command, vec![check])
+    /// Computes enforced gates for `checks` under `gate_policy` and
+    /// `fail_on_parse_error`.
+    pub fn enforced_gates(
+        checks: &[CheckName],
+        gate_policy: GatePolicy,
+        fail_on_parse_error: bool,
+    ) -> BTreeSet<RustGateName> {
+        let mut enforced = BTreeSet::new();
+        if gate_policy.enforces_findings() {
+            for &check in checks {
+                if check == CheckName::Parse {
+                    continue;
+                }
+                enforced.extend(check.gates().iter().copied());
+            }
+        } else if gate_policy.enforces_explicit() && checks.contains(&CheckName::Duplication) {
+            enforced.insert(RustGateName::DuplicationThreshold);
         }
-    }
-
-    /// The run of `files`.
-    pub fn files(args: &FilesArgs) -> Self {
-        Self {
-            enforced: gates([(args.fail_on_issues, RustGateName::UnusedFiles)]),
-            ..Self::common("files", CheckName::Files, &args.common)
+        if fail_on_parse_error
+            && gate_policy.enforces_explicit()
+            && checks.contains(&CheckName::Parse)
+        {
+            enforced.insert(RustGateName::ParseError);
         }
+        enforced
     }
-
-    /// The run of `deps`.
-    pub fn deps(options: &deps::Options) -> Self {
-        Self {
-            manifest_path: options.manifest_path.clone(),
-            cargo_flags: options.cargo_flags.clone(),
-            quiet: options.quiet,
-            scope: options.scope.clone(),
-            enforced: gates([(options.fail_on_issues, RustGateName::ErrorSeverityFindings)]),
-            ..Self::new("deps", vec![CheckName::Deps])
-        }
-    }
-
-    /// The run of `visibility`.
-    pub fn visibility(options: &VisibilityOptions) -> Self {
-        Self {
-            manifest_path: options.manifest_path.clone(),
-            cargo_flags: options.cargo_flags.clone(),
-            quiet: options.quiet,
-            scope: options.scope.clone(),
-            enforced: gates([(options.fail_on_issues, RustGateName::VisibilityFindings)]),
-            visibility: options.clone(),
-            ..Self::new("visibility", vec![CheckName::Visibility])
-        }
-    }
-
-    /// The run of `boundaries`.
-    pub fn boundaries(args: &BoundariesArgs) -> Self {
-        Self {
-            enforced: gates([(args.fail_on_violations, RustGateName::BoundaryViolations)]),
-            ..Self::common("boundaries", CheckName::Boundaries, &args.common)
-        }
-    }
-
-    /// The run of `size`. `--fail-on-growth` without an old version is an
-    /// input error.
-    pub fn size(args: &SizeArgs) -> Result<Self, CliError> {
-        let growth = Growth {
-            base: args.base.clone(),
-            staged: args.staged,
-        };
-        if args.fail_on_growth && !growth.compares() {
-            return Err(CliError::new(
-                ErrorCode::InvalidArgument,
-                "`--fail-on-growth` needs an old version to compare with",
-            )
-            .with_help("Add `--base <ref>` or `--staged`."));
-        }
-        Ok(Self {
-            enforced: gates([(
-                args.fail_on_growth || args.fail_on_issues,
-                RustGateName::FileGrowth,
-            )]),
-            growth,
-            // A growth finding depends on the old version of the run, so the
-            // run does not judge stale baseline entries.
-            staleness: Staleness::NotJudged,
-            ..Self::common("size", CheckName::Size, &args.common)
-        })
-    }
-
-    /// The run of `complexity`.
-    pub fn complexity(args: &ComplexityArgs) -> Self {
-        let limits = Limits {
-            max_cyclomatic: args.max_cyclomatic,
-            max_cognitive: args.max_cognitive,
-        };
-        Self {
-            enforced: gates([(args.fail_on_complexity, RustGateName::HealthFindings)]),
-            // A limit flag changes the findings, so a baseline entry can be
-            // stale with no change of the code.
-            staleness: Staleness::unless(
-                limits.max_cyclomatic.is_some() || limits.max_cognitive.is_some(),
-            ),
-            limits,
-            coverage: args.coverage.clone(),
-            ..Self::common("complexity", CheckName::Complexity, &args.common)
-        }
-    }
-
-    /// The run of `dupes`.
-    pub fn dupes(args: &DupesArgs) -> Self {
-        let clones = CloneSearch {
-            mode: args.mode,
-            min_tokens: args.min_tokens,
-            min_lines: args.min_lines,
-            threshold: args.threshold,
-            production: (args.production || args.no_production).then_some(args.production),
-        };
-        Self {
-            // `--threshold` is the flag of the threshold gate. A threshold from
-            // the table only reports the gate, the same as each other gate
-            // without its flag.
-            enforced: gates([
-                (args.fail_on_clones, RustGateName::DuplicationFindings),
-                (args.threshold.is_some(), RustGateName::DuplicationThreshold),
-            ]),
-            staleness: Staleness::unless(clones.narrows()),
-            clones,
-            ..Self::common("dupes", CheckName::Dupes, &args.common)
-        }
-    }
-}
-
-/// The gates whose flag is true.
-fn gates<const N: usize>(flags: [(bool, RustGateName); N]) -> BTreeSet<RustGateName> {
-    flags
-        .into_iter()
-        .filter(|(on, _)| *on)
-        .map(|(_, gate)| gate)
-        .collect()
 }
 
 /// Tells if a run judges stale suppression comments and stale baseline
@@ -236,7 +151,7 @@ impl Staleness {
 /// The old version for the file-growth gate of `size`.
 #[derive(Debug, Clone, Default)]
 pub struct Growth {
-    /// The ref of `--base`.
+    /// The ref of `--changed-since` / `--base`.
     pub base: Option<String>,
     /// True with `--staged`: the gate compares the index with HEAD.
     pub staged: bool,
@@ -249,16 +164,30 @@ impl Growth {
     }
 }
 
-/// The limits of `complexity` that a flag sets. They win over the table.
+/// The limits of `health` that a flag sets. They win over the table.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Limits {
     /// The value of `--max-cyclomatic`.
-    pub max_cyclomatic: Option<u32>,
+    pub cyclomatic: Option<u32>,
     /// The value of `--max-cognitive`.
-    pub max_cognitive: Option<u32>,
+    pub cognitive: Option<u32>,
+    /// The value of `--max-crap`.
+    pub crap: Option<f64>,
+    /// The value of `--max-file-lines`.
+    pub file_lines: Option<u32>,
 }
 
-/// The settings of `dupes` that a flag sets. They win over the table.
+impl Limits {
+    /// True when any threshold override flag is set.
+    pub const fn has_override(self) -> bool {
+        self.cyclomatic.is_some()
+            || self.cognitive.is_some()
+            || self.crap.is_some()
+            || self.file_lines.is_some()
+    }
+}
+
+/// The settings of `duplication` that a flag sets. They win over the table.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CloneSearch {
     /// The value of `--mode`.
@@ -267,6 +196,12 @@ pub struct CloneSearch {
     pub min_tokens: Option<u32>,
     /// The value of `--min-lines`.
     pub min_lines: Option<u32>,
+    /// The value of `--min-occurrences`.
+    pub min_occurrences: Option<u32>,
+    /// The value of `--skip-local`.
+    pub skip_local: bool,
+    /// True with `--ignore-imports`, false with `--no-ignore-imports`.
+    pub ignore_imports: Option<bool>,
     /// The value of `--threshold`.
     pub threshold: Option<f64>,
     /// True with `--production`, and false with `--no-production`.
@@ -276,10 +211,13 @@ pub struct CloneSearch {
 impl CloneSearch {
     /// True when a flag changes the clone groups. A threshold changes only its
     /// gate.
-    const fn narrows(&self) -> bool {
+    pub const fn narrows(&self) -> bool {
         self.mode.is_some()
             || self.min_tokens.is_some()
             || self.min_lines.is_some()
+            || self.min_occurrences.is_some()
+            || self.skip_local
+            || self.ignore_imports.is_some()
             || self.production.is_some()
     }
 }

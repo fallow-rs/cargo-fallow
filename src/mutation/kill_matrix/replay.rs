@@ -54,7 +54,7 @@ pub fn replay(text: &str, pins: &[String], weight: Option<Weight>) -> Result<Rep
         return Err("the report is not a JSON object".to_owned());
     }
     if let Some(kind) = report.get("kind")
-        && kind.as_str() != Some(KIND)
+        && !matches!(kind.as_str(), Some(KIND | "mutants"))
     {
         return match kind.as_str() {
             Some(name) => Err(format!(
@@ -284,8 +284,8 @@ mod tests {
         let other_kind_no_matrix = json!({ "kind": "deps" }).to_string();
         for (text, words) in [
             ("[1, 2]", "JSON object"),
-            (other_kind.as_str(), "not a `mutants` report"),
-            (other_kind_no_matrix.as_str(), "not a `mutants` report"),
+            (other_kind.as_str(), "not a `mutation` report"),
+            (other_kind_no_matrix.as_str(), "not a `mutation` report"),
         ] {
             let err = replay(text, &[], None).expect_err("the report is refused");
             assert!(err.contains(words), "{text}: {err}");

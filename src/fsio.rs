@@ -7,7 +7,26 @@
 
 use std::fs;
 use std::io::{self, Read, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The canonical form of `path`, in a form that other programs read.
+///
+/// On Windows, [`Path::canonicalize`] gives a path that starts with `\\?\`. Git
+/// refuses that form, and the LLVM tools do not match it with the paths in the
+/// coverage data. So the result has no such prefix when the plain path names the
+/// same file. A long path and a reserved name need the prefix and keep it.
+pub fn canonical(path: &Path) -> io::Result<PathBuf> {
+    let full = path.canonicalize()?;
+    #[cfg(windows)]
+    if let Some(plain) = full.to_str().and_then(|text| text.strip_prefix(r"\\?\"))
+        && Path::new(plain)
+            .canonicalize()
+            .is_ok_and(|same| same == full)
+    {
+        return Ok(PathBuf::from(plain));
+    }
+    Ok(full)
+}
 
 /// Reads a regular UTF-8 file of at most `limit` bytes.
 pub fn read_bounded(path: &Path, limit: u64) -> io::Result<String> {
@@ -222,6 +241,7 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
 
+    /// Unix only: Windows has no `/dev/zero`.
     #[test]
     #[cfg(unix)]
     fn a_device_is_refused() {
@@ -268,6 +288,7 @@ mod tests {
         assert!(!err.to_string().contains(".cargo-fallow-"), "{err}");
     }
 
+    /// Unix only: Windows has no file mode.
     #[cfg(unix)]
     #[test]
     fn the_old_mode_stays_and_a_new_file_gets_the_plain_mode() {
@@ -302,6 +323,7 @@ mod tests {
         assert_eq!(temp_mode, 0o600);
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[cfg(unix)]
     #[test]
     fn a_link_stays_and_its_target_gets_the_bytes() {
@@ -319,6 +341,7 @@ mod tests {
         assert_eq!(fs::read(&target).expect("read target"), b"after");
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[cfg(unix)]
     #[test]
     fn only_a_regular_file_gets_the_rename() {
@@ -341,6 +364,7 @@ mod tests {
         assert!(!in_place(Some(&link_meta), Link::Replace));
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[cfg(unix)]
     #[test]
     fn an_owned_file_takes_the_place_of_a_link() {
@@ -359,6 +383,7 @@ mod tests {
         assert_eq!(fs::read(&target).expect("read target"), b"keep");
     }
 
+    /// Unix only: Windows has no file mode.
     #[cfg(unix)]
     #[test]
     fn an_owned_script_gets_the_mode_755() {

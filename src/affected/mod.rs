@@ -33,7 +33,6 @@ use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
 use crate::mutation::run::shell_word;
 use crate::parse::Edition;
-use crate::workspace::CargoArgs;
 use crate::workspace::parse_edition;
 use crate::workspace::{LinkKind, Workspace};
 
@@ -72,7 +71,21 @@ pub enum Command {
     },
 }
 
-impl Command {
+/// Resolved `tests` action to execute.
+#[derive(Debug, Clone)]
+pub enum Action {
+    /// Run `tests map`.
+    Map(MapOptions),
+    /// Run `tests select`.
+    Select(SelectOptions),
+    /// Run the hidden `profile-runner`.
+    ProfileRunner {
+        /// The test binary and its arguments.
+        args: Vec<OsString>,
+    },
+}
+
+impl Action {
     /// The output format.
     pub const fn format(&self) -> Format {
         match self {
@@ -86,34 +99,44 @@ impl Command {
 /// The flags of `tests map`.
 #[derive(Debug, Clone, Args)]
 pub struct MapArgs {
-    /// Path to the Cargo.toml of the workspace.
-    #[arg(long, value_name = "PATH")]
-    manifest_path: Option<PathBuf>,
-    /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
-    format: Format,
-    /// Hide the progress lines.
-    #[arg(long)]
-    quiet: bool,
     /// Also write the map to this file, for example to share it as a CI
     /// artifact. `tests select --map` reads such a file.
     #[arg(long, value_name = "FILE")]
-    out: Option<PathBuf>,
-    #[command(flatten)]
-    cargo: CargoArgs,
+    pub out: Option<PathBuf>,
     /// Activate these features, as `cargo --features` does. A comma or a space
     /// separates two features.
     #[arg(long, value_name = "FEATURES")]
-    features: Vec<String>,
+    pub features: Vec<String>,
     /// Activate all features.
     #[arg(long)]
-    all_features: bool,
+    pub all_features: bool,
     /// Do not activate the `default` feature.
     #[arg(long)]
-    no_default_features: bool,
+    pub no_default_features: bool,
 }
 
-impl MapArgs {
+/// Resolved options for `tests map`.
+#[derive(Debug, Clone)]
+pub struct MapOptions {
+    /// Path to the Cargo.toml of the workspace.
+    pub manifest_path: Option<PathBuf>,
+    /// The output format (`human` or `json`).
+    pub format: Format,
+    /// Hide progress lines.
+    pub quiet: bool,
+    /// Also write the map to this file.
+    pub out: Option<PathBuf>,
+    /// Cargo flags (`--locked`, `--offline`, `--frozen`).
+    pub cargo_flags: Vec<String>,
+    /// Activated features.
+    pub features: Vec<String>,
+    /// Activate all features.
+    pub all_features: bool,
+    /// Do not activate the `default` feature.
+    pub no_default_features: bool,
+}
+
+impl MapOptions {
     /// The feature flags for each cargo call of the build.
     fn feature_flags(&self) -> Vec<String> {
         let mut flags: Vec<String> = self
@@ -140,20 +163,27 @@ fn normalize_features(value: &str) -> String {
 /// The flags of `tests select`.
 #[derive(Debug, Clone, Args)]
 pub struct SelectArgs {
-    /// Path to the Cargo.toml of the workspace.
-    #[arg(long, value_name = "PATH")]
-    manifest_path: Option<PathBuf>,
-    /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
-    format: Format,
     /// Read this map file, not the newest cached map.
     #[arg(long, value_name = "FILE")]
-    map: Option<PathBuf>,
+    pub map: Option<PathBuf>,
     /// Print only the nextest filter expression.
-    #[arg(long, conflicts_with = "format")]
-    print_filter: bool,
-    #[command(flatten)]
-    cargo: CargoArgs,
+    #[arg(long)]
+    pub print_filter: bool,
+}
+
+/// Resolved options for `tests select`.
+#[derive(Debug, Clone)]
+pub struct SelectOptions {
+    /// Path to the Cargo.toml of the workspace.
+    pub manifest_path: Option<PathBuf>,
+    /// The output format (`human` or `json`).
+    pub format: Format,
+    /// Read this map file, not the newest cached map.
+    pub map: Option<PathBuf>,
+    /// Print only the nextest filter expression.
+    pub print_filter: bool,
+    /// Cargo flags (`--locked`, `--offline`, `--frozen`).
+    pub cargo_flags: Vec<String>,
 }
 
 /// The report of `tests map`.
@@ -215,12 +245,12 @@ pub struct SelectReport {
     pub files: Vec<FileSelection>,
 }
 
-/// Runs one `tests` subcommand and returns its output.
-pub fn run(command: &Command) -> Result<Output, CliError> {
-    match command {
-        Command::Map(args) => run_map(args),
-        Command::Select(args) => run_select(args),
-        Command::ProfileRunner { args } => Ok(Output::Exit(runner::run(args))),
+/// Runs one `tests` action and returns its output.
+pub fn run(action: &Action) -> Result<Output, CliError> {
+    match action {
+        Action::Map(args) => run_map(args),
+        Action::Select(args) => run_select(args),
+        Action::ProfileRunner { args } => Ok(Output::Exit(runner::run(args))),
     }
 }
 
@@ -242,9 +272,9 @@ impl Output {
     }
 }
 
-fn run_map(args: &MapArgs) -> Result<Output, CliError> {
+fn run_map(args: &MapOptions) -> Result<Output, CliError> {
     let start = Instant::now();
-    let workspace = crate::workspace::load(args.manifest_path.as_deref(), &args.cargo.flags())?;
+    let workspace = crate::workspace::load(args.manifest_path.as_deref(), &args.cargo_flags)?;
     let root = workspace.root.as_std_path();
     let commit = git(root, &["rev-parse", "HEAD"])?;
     let dirty = git(
@@ -273,7 +303,7 @@ fn run_map(args: &MapArgs) -> Result<Output, CliError> {
         package_dirs: &package_dirs,
         dirs: &dirs,
         commit: &commit,
-        cargo_flags: &args.cargo.flags(),
+        cargo_flags: &args.cargo_flags,
         feature_flags: &args.feature_flags(),
     })?;
     if let Some(out) = &args.out {
@@ -321,8 +351,8 @@ fn run_map(args: &MapArgs) -> Result<Output, CliError> {
     )))
 }
 
-fn run_select(args: &SelectArgs) -> Result<Output, CliError> {
-    let workspace = crate::workspace::load(args.manifest_path.as_deref(), &args.cargo.flags())?;
+fn run_select(args: &SelectOptions) -> Result<Output, CliError> {
+    let workspace = crate::workspace::load(args.manifest_path.as_deref(), &args.cargo_flags)?;
     let root = workspace.root.as_std_path();
     let map = match &args.map {
         Some(path) => TestMap::read(path).map_err(|err| {
@@ -365,7 +395,7 @@ fn run_select(args: &SelectArgs) -> Result<Output, CliError> {
     }
 }
 
-fn human_select(args: &SelectArgs, report: &SelectReport) -> String {
+fn human_select(args: &SelectOptions, report: &SelectReport) -> String {
     let short = report.commit.get(..12).unwrap_or(&report.commit);
     let mut text = format!("cargo fallow tests select: changes since {short}\n");
     for file in &report.files {
@@ -401,7 +431,7 @@ fn human_select(args: &SelectArgs, report: &SelectReport) -> String {
 
 /// The command that runs the selected tests. It repeats the paths of this call, so
 /// its `tests select` reads the same map.
-fn run_line(args: &SelectArgs, feature_flags: &[String]) -> String {
+fn run_line(args: &SelectOptions, feature_flags: &[String]) -> String {
     let manifest = path_flag("--manifest-path", args.manifest_path.as_deref());
     let map = path_flag("--map", args.map.as_deref());
     let mut text = format!("run: cargo nextest run --workspace{manifest}");

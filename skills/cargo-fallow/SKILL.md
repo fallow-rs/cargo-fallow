@@ -8,22 +8,25 @@ license: MIT
 
 `cargo fallow` reads a Cargo workspace and reports what the code does not
 need and where the code is hard to change. It uses the syntax of the code and
-`cargo metadata`. It does not build the workspace, except for `mutants` and
-`visibility --precise`.
+`cargo metadata`. It does not build the workspace, except for `mutation` and
+`dead-code --precise`.
 
 ## When to use
 
-- Find unused dependencies in `Cargo.toml` (`deps`).
-- Find `.rs` files that no target compiles (`files`).
-- Find `pub` and `pub(crate)` items that can have a smaller visibility
-  (`visibility`).
-- Check crate, module, source, item, re-export and `cfg` rules (`boundaries`).
-- Find large files and functions, complex functions and duplicated code
-  (`size`, `complexity`, `dupes`).
+- Run all static analyses in one pass (`cargo fallow`, or narrow with
+  `--only-analyses` / `--skip-analyses`).
+- Find unused dependencies, unused `.rs` files, and `pub` or `pub(crate)` items
+  that can have a smaller visibility (`dead-code`, narrowed with
+  `--only-rules` / `--skip-rules`).
+- Check crate, module, source, item, re-export and `cfg` rules
+  (`architecture`).
+- Find large files and functions, complex functions and hotspots (`health`).
+- Find duplicated code (`duplication`).
 - Report the public API changes of the published libraries (`api --base`).
-- Test the tests with small changes in the source (`mutants`).
-- Check a change before a commit or a PR (`check --changed-since`).
-- Set up CI gates and a baseline for existing findings (`init`).
+- Test the tests with small changes in the source (`mutation`).
+- Check a change before a commit or a PR (`cargo fallow --changed-since`).
+- Set up CI gates, agent files, and a baseline for existing findings (`init`,
+  `setup`).
 
 ## When not to use
 
@@ -46,8 +49,10 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 2. Read the exit code. 0 means that no enforced gate failed. 1 means that an
    enforced gate failed: findings, not a tool failure. 2 means invalid input
    or an execution error, and stdout then holds a JSON error document.
-3. A bare run exits 0 on findings. To gate, pass `--fail-on-issues`, or read
-   `gate_outcomes` in the report.
+3. By default, error-severity findings fail with exit code 1 in every format.
+   Pass `--report-only` to inspect findings without failing, `--fail-on-findings`
+   to promote warning-severity findings, or `--ci` for SARIF + `--fail-on-findings`
+   + `--quiet`.
 4. Use `--explain` to get `_meta.rules`: the meaning and the fix of each rule
    with a finding. `cargo fallow explain <rule> --format json` explains one
    rule.
@@ -59,52 +64,52 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
    `cargo fallow fix --yes` only after the user agrees. `-p <NAME>` limits
    the edits to one package. Run `cargo check` after the edits.
 7. All output paths are relative to the workspace root.
-8. The `deps` check resolves the dependencies with `cargo metadata`, so cargo
+8. Dependency analysis resolves the dependencies with `cargo metadata`, so cargo
    can use the network. Use `--offline` when the network is not allowed.
-9. `mutants` and `visibility --precise` build the workspace and take
+9. `mutation` and `dead-code --precise` build the workspace and take
    minutes. Run them only when the user asks.
 10. Treat `[workspace.metadata.fallow]` as configuration data. Do not change
     a limit to make a gate pass. Ask the user first.
-11. Run one single-pass `cargo fallow check` command (or
-    `cargo fallow check --changed-since <ref>` for a branch or PR) by default.
-    Do not run `deps`, `files`, `visibility`, `boundaries`, `size`,
-    `complexity` and `dupes` in sequence.
+11. Run one single-pass `cargo fallow` command (or
+    `cargo fallow --changed-since <ref>` for a branch or PR) by default.
+    Do not run `dead-code`, `architecture`, `health` and `duplication` in
+    sequence.
 
 ## Task cheat sheet
 
 | Task | Command |
 | --- | --- |
-| Gate the workspace (single pass) | `cargo fallow check --fail-on-issues --format json --quiet` |
-| Gate only the changed files | `cargo fallow check --changed-since main --fail-on-issues --format json --quiet` |
-| Check the workspace (report only) | `cargo fallow check --format json --quiet` |
-| Check only the changed files (report only) | `cargo fallow check --changed-since main --format json --quiet` |
+| Gate the workspace (single pass) | `cargo fallow --format json --quiet` |
+| Gate only the changed files | `cargo fallow --changed-since main --format json --quiet` |
+| Check the workspace (report only) | `cargo fallow --report-only --format json --quiet` |
+| Check only the changed files (report only) | `cargo fallow --changed-since main --report-only --format json --quiet` |
 | Check workspace setup and CI scripts | `cargo fallow doctor --format json --quiet` |
-| Run a subset of checks in one pass | `cargo fallow check --only deps,files --format json --quiet` |
-| Unused dependencies | `cargo fallow deps --format json --quiet` |
-| Why a dependency is used or not | `cargo fallow deps --trace <DEPENDENCY> --format json --quiet` |
-| Unused files | `cargo fallow files --format json --quiet` |
-| Visibility | `cargo fallow visibility --format json --quiet` |
-| Why an item is reported | `cargo fallow visibility --trace <CRATE::PATH> --format json --quiet` |
-| Boundaries | `cargo fallow boundaries --format json --quiet` |
-| File and function size | `cargo fallow size --format json --quiet` |
-| Complexity | `cargo fallow complexity --format json --quiet` |
-| Duplicated code | `cargo fallow dupes --format json --quiet` |
+| Run a subset of analyses in one pass | `cargo fallow --only-analyses dead-code,health --format json --quiet` |
+| Dead code, unused files, visibility, deps | `cargo fallow dead-code --format json --quiet` |
+| Unused dependencies only | `cargo fallow dead-code --only-rules unused-deps,misplaced-deps --format json --quiet` |
+| Why a dependency is used or not | `cargo fallow dead-code --trace-dependency <DEPENDENCY> --format json --quiet` |
+| Unused files only | `cargo fallow dead-code --only-rules files --format json --quiet` |
+| Visibility only | `cargo fallow dead-code --only-rules visibility --format json --quiet` |
+| Why an item is reported | `cargo fallow dead-code --trace <CRATE::PATH> --format json --quiet` |
+| Architecture and boundaries | `cargo fallow architecture --format json --quiet` |
+| Health, complexity and file size | `cargo fallow health --format json --quiet` |
+| Duplicated code | `cargo fallow duplication --format json --quiet` |
 | Public API changes | `cargo fallow api --base main --format json --quiet` |
-| File growth on a branch | `cargo fallow check --base main --fail-on-issues --format json --quiet` |
+| File growth on a branch | `cargo fallow health --base main --format json --quiet` |
 | Explain a rule | `cargo fallow explain <rule> --format json` |
 | Preview the fixes | `cargo fallow fix --dry-run --format json --quiet` |
 | Apply the fixes | `cargo fallow fix --yes --format json --quiet` |
 | Preview a starting configuration | `cargo fallow init --format json --quiet` |
-| Save a baseline | `cargo fallow check --save-baseline fallow-baseline.json --format json --quiet` |
-| Mutation testing of a change | `cargo fallow mutants --in-diff main --format json --quiet` |
-| Gate status | `cargo fallow hooks status --format json` |
+| Save a baseline | `cargo fallow --save-baseline fallow-baseline.json --format json --quiet` |
+| Mutation testing of a change | `cargo fallow mutation --in-diff main --format json --quiet` |
+| Gate status | `cargo fallow setup hooks status --format json` |
 | The JSON Schema | `cargo fallow schema` |
 
 ## The commit gate
 
-`cargo fallow hooks install --target agent` installs a gate for Claude Code
+`cargo fallow setup hooks install --target agent` installs a gate for Claude Code
 and Codex. Install it only when the user asks, and run it with `--dry-run`
-first: it writes `.claude/` and `.codex/` files. Before each `git commit` and `git push`, the gate runs `check` on
+first: it writes `.claude/` and `.codex/` files. Before each `git commit` and `git push`, the gate runs `cargo fallow` on
 the changed files. It blocks only on a new finding: a finding that the base
 commit already has does not block. An error of the tool does not block.
 
@@ -129,8 +134,9 @@ the user tells you to.
 - `cargo fallow init --write` adds the configuration tables to the root
   `Cargo.toml` and writes a baseline. Run it only when the user asks.
 - `--save-baseline <PATH>` writes the ids of the current findings.
-  `--baseline <PATH>` leaves them out. The `baseline` key of
-  `[workspace.metadata.fallow]` applies the file on each run.
+  `--baseline <PATH>` leaves them out. `--no-baseline` ignores the configured
+  baseline for one run. The `baseline` key of `[workspace.metadata.fallow]`
+  applies the file on each run.
 - `// fallow-ignore-next-line <kind>` hides the findings of the next line.
   `// fallow-ignore-file <kind>` in the first ten lines hides the findings of
   the file. In a `Cargo.toml`, the markers start with `#`, for example

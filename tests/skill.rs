@@ -84,7 +84,7 @@ fn problems(command: &str, cache: &mut BTreeMap<Vec<String>, String>) -> Vec<Str
             seen_flag = true;
             let flag = word.split('=').next().unwrap_or(word);
             let named = text
-                .split(|c: char| c.is_whitespace() || c == ',')
+                .split(|c: char| c.is_whitespace() || c == ',' || c == ']')
                 .any(|token| token == flag);
             if !named {
                 problems.push(format!(
@@ -124,17 +124,17 @@ fn a_wrong_subcommand_or_flag_is_a_problem() {
     let mut cache = BTreeMap::new();
     for bad in [
         "cargo fallow chekk --format json",
-        "cargo fallow deps --no-such-flag",
-        "cargo fallow hooks instal --target agent",
-        "cargo fallow hooks install --no-such-flag",
+        "cargo fallow dead-code --no-such-flag",
+        "cargo fallow setup hooks instal --target agent",
+        "cargo fallow setup hooks install --no-such-flag",
     ] {
         assert!(!problems(bad, &mut cache).is_empty(), "{bad}");
     }
     for good in [
         "cargo fallow --version",
         "cargo fallow explain <rule> --format json",
-        "cargo fallow check -p app --base main",
-        "cargo fallow hooks install --target=agent",
+        "cargo fallow -p app --base main",
+        "cargo fallow setup hooks install --target=agent",
     ] {
         assert_eq!(problems(good, &mut cache), Vec::<String>::new(), "{good}");
     }

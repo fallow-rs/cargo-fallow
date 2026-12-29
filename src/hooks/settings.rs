@@ -428,6 +428,7 @@ mod tests {
         assert_eq!(entries[0]["hooks"][0], Harness::Claude.handler());
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[cfg(unix)]
     #[test]
     fn a_link_in_the_settings_path_is_refused() {

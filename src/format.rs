@@ -23,20 +23,7 @@ pub enum Format {
     GithubAnnotations,
     /// A GitHub job summary in markdown: the gate table and the findings.
     GithubSummary,
-    /// A flat SVG badge with the health grade. Only `check` gives it, and it
-    /// exits 0 also when a gate fails.
+    /// A flat SVG badge with the health grade. Only bare `cargo fallow` and
+    /// `health` give it, and it exits 0 also when a gate fails.
     Badge,
-}
-
-/// The value parser of `--format` for a command with only human and JSON
-/// output, so the help lists only these two values.
-pub fn human_or_json() -> impl clap::builder::TypedValueParser<Value = Format> {
-    use clap::builder::TypedValueParser as _;
-    clap::builder::PossibleValuesParser::new(["human", "json"]).map(|value| {
-        if value == "json" {
-            Format::Json
-        } else {
-            Format::Human
-        }
-    })
 }

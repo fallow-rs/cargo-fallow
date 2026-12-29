@@ -45,54 +45,62 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// The flags of `fix`.
 #[derive(Debug, Clone, Args)]
 pub struct FixArgs {
-    /// Path to the Cargo.toml of the workspace.
-    #[arg(long, value_name = "PATH")]
-    manifest_path: Option<PathBuf>,
-    /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
-    format: Format,
-    /// Hide the progress lines on stderr. Warnings stay, and the report on stdout does not change.
-    #[arg(long)]
-    quiet: bool,
     /// Show the edits and write nothing.
     #[arg(long)]
-    dry_run: bool,
+    pub dry_run: bool,
     /// Confirm the edits. A process without a terminal on stdin needs this
     /// flag. In a terminal, the command applies the edits also without it.
     #[arg(long, alias = "force")]
-    yes: bool,
-    // `fix` keeps its own flags, not `CargoArgs`: after the edits,
-    // `Cargo.lock` can change, so the later calls drop `--locked`.
-    /// Give `--locked` to the `cargo metadata` call of the analysis.
-    #[arg(long)]
-    locked: bool,
-    /// Give `--offline` to each cargo call.
-    #[arg(long)]
-    offline: bool,
-    /// Give `--frozen` to the `cargo metadata` call of the analysis.
-    #[arg(long)]
-    frozen: bool,
-    /// Apply only the edits in the files of this workspace member. The flag
-    /// can repeat. The analysis still reads the whole workspace.
-    #[arg(long = "package", short = 'p', value_name = "NAME")]
-    packages: Vec<String>,
-    /// Apply only the edits of these checks. The flag takes a list with
-    /// commas and can repeat.
+    pub yes: bool,
+    /// Apply only the edits of these fix groups (`deps`, `visibility`). The
+    /// flag takes a list with commas and can repeat.
     #[arg(
-        long,
+        long = "only-rules",
         value_enum,
-        value_name = "CHECK",
+        value_name = "GROUP",
         value_delimiter = ',',
-        conflicts_with = "skip"
+        conflicts_with = "skip_rules"
     )]
-    pub only: Vec<FixCheck>,
-    /// Apply no edits of these checks. The flag takes a list with commas and
-    /// can repeat.
-    #[arg(long, value_enum, value_name = "CHECK", value_delimiter = ',')]
-    skip: Vec<FixCheck>,
+    pub only_rules: Vec<FixCheck>,
+    /// Apply no edits of these fix groups (`deps`, `visibility`). The flag
+    /// takes a list with commas and can repeat.
+    #[arg(
+        long = "skip-rules",
+        value_enum,
+        value_name = "GROUP",
+        value_delimiter = ','
+    )]
+    pub skip_rules: Vec<FixCheck>,
 }
 
-/// A check that has edits: the values of `--only` and `--skip`.
+/// Resolved options for running `fix`.
+#[derive(Debug, Clone)]
+pub struct FixOptions {
+    /// Path to the Cargo.toml of the workspace.
+    pub manifest_path: Option<PathBuf>,
+    /// The output format (`human` or `json`).
+    pub format: Format,
+    /// Hide progress lines on stderr.
+    pub quiet: bool,
+    /// Show the edits and write nothing.
+    pub dry_run: bool,
+    /// Confirm the edits.
+    pub yes: bool,
+    /// Pass `--locked` to the initial metadata load.
+    pub locked: bool,
+    /// Pass `--offline` to each cargo call.
+    pub offline: bool,
+    /// Pass `--frozen` to the initial metadata load.
+    pub frozen: bool,
+    /// Workspace members to fix.
+    pub packages: Vec<String>,
+    /// Only apply edits for these fix groups.
+    pub only_rules: Vec<FixCheck>,
+    /// Skip edits for these fix groups.
+    pub skip_rules: Vec<FixCheck>,
+}
+
+/// A check that has edits: the values of `--only-rules` and `--skip-rules`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum FixCheck {
     /// The `Cargo.toml` edits of the `deps` check.
@@ -101,7 +109,7 @@ pub enum FixCheck {
     Visibility,
 }
 
-impl FixArgs {
+impl FixOptions {
     /// The output format.
     pub const fn format(&self) -> Format {
         self.format
@@ -121,9 +129,10 @@ impl FixArgs {
         .collect()
     }
 
-    /// True when `--only` and `--skip` select the check.
+    /// True when `--only-rules` and `--skip-rules` select the check.
     pub fn selects(&self, check: FixCheck) -> bool {
-        (self.only.is_empty() || self.only.contains(&check)) && !self.skip.contains(&check)
+        (self.only_rules.is_empty() || self.only_rules.contains(&check))
+            && !self.skip_rules.contains(&check)
     }
 
     /// The values that `fix` wants from the runner. `checks` tells which tables
@@ -219,7 +228,7 @@ struct Plan {
 }
 
 /// Runs `fix` and returns the process exit code.
-pub fn run(args: &FixArgs) -> Result<u8, CliError> {
+pub fn run(args: &FixOptions) -> Result<u8, CliError> {
     if !args.selects(FixCheck::Deps) && !args.selects(FixCheck::Visibility) {
         return Err(CliError::new(
             ErrorCode::InvalidArgument,
@@ -317,7 +326,7 @@ fn mark(fixes: &mut [Fix], applied: &Applied) {
 
 /// Runs the selected checks on the graphs of one session and plans their
 /// edits.
-fn plan(args: &FixArgs, run: &ResolvedRun<'_>, progress: Progress) -> Result<Plan, CliError> {
+fn plan(args: &FixOptions, run: &ResolvedRun<'_>, progress: Progress) -> Result<Plan, CliError> {
     let ResolvedRun {
         workspace,
         scope,
@@ -395,7 +404,7 @@ struct Applied {
 /// Writes the edits and checks the workspace. On a failure after the first
 /// write, writes back the old bytes of each file.
 fn apply_all(
-    args: &FixArgs,
+    args: &FixOptions,
     workspace: &Workspace,
     plan: &Plan,
     progress: Progress,
@@ -513,7 +522,7 @@ type Before = (
 /// dependency edit needs it. Without a visibility edit, a failed build leaves
 /// out only the guarded edits, and the other edits apply without a check.
 fn check_before(
-    args: &FixArgs,
+    args: &FixOptions,
     plan: &Plan,
     root: &Path,
     deps_kept: &mut Vec<deps::Edit>,
@@ -1489,6 +1498,8 @@ mod tests {
 
     /// Two members can each link to one file. The text of the first write is then
     /// not the work of another process.
+    ///
+    /// Unix only: a symlink on Windows needs a privilege.
     #[cfg(unix)]
     #[test]
     fn two_links_to_one_file_get_the_old_bytes_again() {

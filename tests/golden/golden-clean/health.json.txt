@@ -1,0 +1,155 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  },
+  "version": "[VERSION]",
+  "kind": "health",
+  "language": "rust",
+  "workspace": {
+    "members": [
+      {
+        "name": "alpha-lib",
+        "version": "0.1.0",
+        "manifest_path": "crates/alpha-lib/Cargo.toml",
+        "targets": [
+          {
+            "name": "alpha_lib",
+            "kind": [
+              "lib"
+            ],
+            "src_path": "crates/alpha-lib/src/lib.rs",
+            "edition": "2024"
+          }
+        ]
+      },
+      {
+        "name": "zeta-cli",
+        "version": "0.2.0",
+        "manifest_path": "crates/zeta-cli/Cargo.toml",
+        "targets": [
+          {
+            "name": "zeta-cli",
+            "kind": [
+              "bin"
+            ],
+            "src_path": "crates/zeta-cli/src/main.rs",
+            "edition": "2021"
+          },
+          {
+            "name": "smoke",
+            "kind": [
+              "test"
+            ],
+            "src_path": "crates/zeta-cli/tests/smoke.rs",
+            "edition": "2021"
+          }
+        ]
+      }
+    ]
+  },
+  "checks": [
+    "size",
+    "complexity"
+  ],
+  "total_issues": 0,
+  "health": {
+    "language": "rust",
+    "formula_version": 2,
+    "missing_checks": [
+      "deps",
+      "visibility",
+      "boundaries",
+      "duplication"
+    ],
+    "penalties": {
+      "complexity": 0.0,
+      "unit_size": 0.0
+    },
+    "metrics": {
+      "total_files": 3,
+      "complexity_functions": 3,
+      "critical_functions": 0,
+      "size_functions": 3,
+      "large_functions": 0
+    }
+  },
+  "findings": [],
+  "gate_outcomes": {
+    "file-growth": {
+      "status": "skipped",
+      "enforced": false
+    },
+    "health-findings": {
+      "status": "pass",
+      "enforced": true,
+      "observed": 0.0,
+      "threshold": 0.0
+    }
+  },
+  "sections": {
+    "size": {
+      "protocol_version": 1,
+      "schema_version": 1,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      },
+      "version": "[VERSION]",
+      "kind": "size",
+      "language": "rust",
+      "summary": {
+        "max_file_lines": 2000,
+        "max_function_lines": 60,
+        "compared_with": null,
+        "checked_changes": 0,
+        "files": 3,
+        "large_files": [],
+        "large_functions": [],
+        "skipped_files": []
+      },
+      "total_issues": 0,
+      "findings": [],
+      "gate_outcomes": {
+        "file-growth": {
+          "status": "skipped",
+          "enforced": false
+        }
+      },
+      "suppressed": 0
+    },
+    "complexity": {
+      "protocol_version": 1,
+      "schema_version": 1,
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      },
+      "version": "[VERSION]",
+      "kind": "complexity",
+      "language": "rust",
+      "summary": {
+        "files": 3,
+        "functions": 3,
+        "max_cyclomatic": 20,
+        "max_cognitive": 15,
+        "suppressed": 0,
+        "generated_files": 0,
+        "skipped_files": []
+      },
+      "total_issues": 0,
+      "findings": [],
+      "gate_outcomes": {
+        "health-findings": {
+          "status": "pass",
+          "enforced": true,
+          "observed": 0.0,
+          "threshold": 0.0
+        }
+      },
+      "suppressed": 0
+    }
+  }
+}

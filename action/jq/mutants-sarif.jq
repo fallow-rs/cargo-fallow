@@ -1,6 +1,6 @@
-# The SARIF log of a `cargo fallow mutants` JSON report.
+# The SARIF log of a `cargo fallow mutation` JSON report.
 #
-# The `mutants` command runs the tests of each mutant, so the action runs it
+# The `mutation` command runs the tests of each mutant, so the action runs it
 # once, with `--format json`. This filter writes the SARIF log that
 # `--format sarif` writes for the same report. src/render/mutants.rs holds the
 # original. action/tests/run.sh compares the two forms of one real run, so a

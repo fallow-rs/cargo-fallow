@@ -407,7 +407,7 @@ impl VisibilityTrace {
         let mut text = String::new();
         let _ = writeln!(
             text,
-            "cargo fallow visibility --trace {}",
+            "cargo fallow dead-code --trace {}",
             printable(&self.trace)
         );
         for item in &self.items {

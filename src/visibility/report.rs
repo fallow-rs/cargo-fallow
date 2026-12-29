@@ -554,10 +554,10 @@ pub fn message(finding: &FindingRow) -> String {
 
 /// The outcome of the `visibility-findings` gate.
 impl VisibilityReport {
-    /// The gate with the configured rule levels: a finding of a `warn` rule
-    /// does not count.
-    pub fn regate(&mut self, rules: &crate::rules::Rules) {
-        if rules.is_empty() {
+    /// The gate with the configured rule levels and `--fail-on-findings`: a
+    /// finding of a `warn` rule counts only when `--fail-on-findings` is on.
+    pub fn regate(&mut self, scope: &crate::scope::Scope) {
+        if scope.rules().is_empty() && !scope.fail_on_findings() {
             return;
         }
         let enforced = self
@@ -567,7 +567,7 @@ impl VisibilityReport {
         let counted: Vec<FindingRow> = self
             .findings
             .iter()
-            .filter(|finding| rules.counts(&[finding.kind], true))
+            .filter(|finding| scope.counts_for_gate(&[finding.kind], true))
             .cloned()
             .collect();
         self.gate_outcomes.insert(

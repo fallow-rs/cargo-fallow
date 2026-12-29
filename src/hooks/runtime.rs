@@ -347,7 +347,7 @@ fn audit_with_lazy_baseline(root: &Path, write: &GitWrite, reference: &str, comm
     let report = match check::execute_without_config_baseline(&options) {
         Ok(report) => report,
         Err(err) => {
-            return Audit::Skipped(format!("cargo fallow check stopped ({})", err.message));
+            return Audit::Skipped(format!("cargo fallow stopped ({})", err.message));
         }
     };
     if !report.fails_run() {
@@ -372,7 +372,7 @@ fn execute_audit(root: &Path, options: &check::Options) -> Audit {
     let report = match check::execute(options) {
         Ok(report) => report,
         Err(err) => {
-            return Audit::Skipped(format!("cargo fallow check stopped ({})", err.message));
+            return Audit::Skipped(format!("cargo fallow stopped ({})", err.message));
         }
     };
     if !report.fails_run() {
@@ -388,10 +388,10 @@ fn baseline_overlaps(path: &Path, report: &CheckReport) -> bool {
         return true;
     };
     let has_dupes = loaded.has_dupes();
-    report
-        .findings
-        .iter()
-        .any(|finding| loaded.contains_id(&finding.id) || (finding.check == "dupes" && has_dupes))
+    report.findings.iter().any(|finding| {
+        loaded.contains_id(&finding.id)
+            || (matches!(finding.check, "duplication" | "dupes") && has_dupes)
+    })
 }
 
 /// Returns `Some(true)` when at least one tracked or untracked file changed
@@ -531,19 +531,13 @@ fn check_options(root: &Path, write: &GitWrite, reference: &str) -> check::Optio
         manifest_path: Some(root.join(MANIFEST)),
         format: Format::Json,
         quiet: true,
-        only: Vec::new(),
-        skip: Vec::new(),
-        fail_on_issues: true,
-        fail_on_parse_error: false,
         base: push.then(|| reference.to_owned()),
-        staged: false,
         cargo_flags: cargo_flags(),
         scope: crate::scope::ScopeArgs {
             changed_since: Some(reference.to_owned()),
             ..crate::scope::ScopeArgs::default()
         },
-        health: crate::hotspots::HealthArgs::default(),
-        coverage: crate::structure::crap::CoverageArgs::default(),
+        ..check::Options::combined()
     }
 }
 

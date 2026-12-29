@@ -1,8 +1,6 @@
 //! Black-box tests of the verdict of a mutant: real cargo, rustc and nextest.
 //!
-//! Each fixture has a test that a broken engine reads wrong. The memory guard has
-//! no probe on Windows, so the file is for Unix only.
-#![cfg(unix)]
+//! Each fixture has a test that a broken engine reads wrong.
 #![expect(
     clippy::expect_used,
     reason = "a test fails loudly when its setup does not work"
@@ -16,6 +14,10 @@ use std::time::Duration;
 use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
+
+#[path = "support/memory_guard.rs"]
+mod memory_guard;
+use memory_guard::guard_flags;
 
 /// The time limit of one run of the binary.
 const RUN_TIMEOUT: Duration = Duration::from_secs(280);
@@ -106,9 +108,17 @@ fn run_in_with_env(
         // outer run gives a map from an earlier run.
         .env_remove("CARGO_TARGET_DIR")
         .current_dir(source.path().join(folder))
-        .args(["mutants", "--no-cache", "--format", "json", "--work-dir"])
+        .args([
+            "mutation",
+            "--report-only",
+            "--no-cache",
+            "--format",
+            "json",
+            "--work-dir",
+        ])
         .arg(work.path().join("run"))
         .args(flags)
+        .args(guard_flags(flags))
         .timeout(RUN_TIMEOUT);
     for (key, value) in envs {
         cmd.env(key, value);
@@ -135,6 +145,17 @@ fn run_with_env(files: &[(&str, &str)], flags: &[&str], envs: &[(&str, &str)]) -
     let mut all = vec![("Cargo.toml", MANIFEST)];
     all.extend_from_slice(files);
     run_in_with_env(".", &all, flags, envs)
+}
+
+/// Runs a crate whose tests need a switch that allocates nothing and reads no
+/// environment variable. The switch on Windows does both, so the run there uses
+/// `--no-schema`, as `docs/mutation-testing.md` says.
+fn run_switched(files: &[(&str, &str)], flags: &[&str]) -> Run {
+    let mut all = flags.to_vec();
+    if cfg!(windows) {
+        all.push("--no-schema");
+    }
+    run(files, &all)
 }
 
 /// A switch that allocates fails a test that counts allocations.
@@ -172,7 +193,7 @@ mod tests {
     }
 }
 ";
-    let run = run(
+    let run = run_switched(
         &[("src/lib.rs", lib)],
         &[
             "--tier",
@@ -219,7 +240,7 @@ fn big_counts() {
     assert!(BIG.load(Ordering::Relaxed) > before);
 }
 ";
-    let run = run(
+    let run = run_switched(
         &[("src/lib.rs", lib)],
         &[
             "--tier",
@@ -265,7 +286,7 @@ fn prints() {
 }
 "#;
     let files = [("src/main.rs", main), ("tests/cli.rs", test)];
-    run(&files, &["--tier", "schema", "--no-selection", "-j", "1"]).assert_all("killed");
+    run_switched(&files, &["--tier", "schema", "--no-selection", "-j", "1"]).assert_all("killed");
 }
 
 /// A parallel test that steals a default-name profile does not hide the binary test.
@@ -330,7 +351,7 @@ fn other() {
 }
 "#;
     let files = [("src/main.rs", main), ("tests/cli.rs", test)];
-    let got = run(&files, &["--tier", "schema", "-j", "2"]);
+    let got = run_switched(&files, &["--tier", "schema", "-j", "2"]);
     got.assert_all("killed");
     assert_eq!(got.report["selection"]["tests_mapped"], 1, "{}", got.report);
     assert_eq!(
@@ -356,7 +377,7 @@ fn isolated_env() {
     assert!(!f(2));
 }
 ";
-    let run = run(
+    let run = run_switched(
         &[("src/lib.rs", lib)],
         &["--tier", "schema", "--no-selection", "-j", "1"],
     );
@@ -1327,6 +1348,9 @@ fn extra_test() {
 
 /// A test can leave a child that runs on. No tree holds that child after the end of
 /// the test, so the runner must stop it.
+///
+/// Unix only: the search for such a process uses `pgrep` and `ps`.
+#[cfg(unix)]
 #[test]
 fn a_child_that_outlives_its_test_does_not_outlive_the_run() {
     let lib = r#"
@@ -1376,6 +1400,9 @@ fn leaves_a_child() {
 
 /// A signal ends the command with no cleanup code, so the watchdog removes the
 /// temporary folder.
+///
+/// Unix only: Windows has no `SIGTERM` and no watchdog process.
+#[cfg(unix)]
 #[test]
 fn a_signal_leaves_no_temporary_folder() {
     let _one_run = ONE_RUN.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1390,7 +1417,7 @@ fn a_signal_leaves_no_temporary_folder() {
     files.push(("src/lib.rs", &lib));
     write_files(source.path(), &files);
     let mut parent = std::process::Command::new(assert_cmd::cargo::cargo_bin("cargo-fallow"))
-        .args(["mutants", "--no-cache", "--quiet", "--tier", "schema"])
+        .args(["mutation", "--no-cache", "--quiet", "--tier", "schema"])
         .current_dir(source.path())
         .env("MBX_DISABLE", "1")
         // An outer nextest run names its own profile, and a fixture has no such profile.
@@ -1466,7 +1493,7 @@ fn a_time_limit_of_zero_is_a_usage_error() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .args([
-            "mutants",
+            "mutation",
             "--timeout",
             "0",
             "--manifest-path",

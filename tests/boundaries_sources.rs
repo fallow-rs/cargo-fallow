@@ -79,7 +79,14 @@ fn boundaries(dir: &TempDir) -> (i32, Value) {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["fallow", "boundaries", "--format", "json", "--quiet"])
+        .args([
+            "fallow",
+            "architecture",
+            "--report-only",
+            "--format",
+            "json",
+            "--quiet",
+        ])
         .output()
         .expect("run the binary");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -205,7 +212,14 @@ fn the_warnings_of_files_that_do_not_parse_keep_the_path_order() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["fallow", "boundaries", "--format", "json", "--quiet"])
+        .args([
+            "fallow",
+            "architecture",
+            "--report-only",
+            "--format",
+            "json",
+            "--quiet",
+        ])
         .output()
         .expect("run the binary");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -314,7 +328,7 @@ fn an_allowed_file_with_fewer_matches_than_its_count_is_a_finding() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["fallow", "boundaries", "--quiet", "--fail-on-issues"])
+        .args(["fallow", "architecture", "--quiet"])
         .output()
         .expect("run the binary");
     let code = output.status.code();
@@ -375,7 +389,7 @@ fn the_sarif_text_of_a_rule_with_two_kinds_is_the_source_pattern_text() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["fallow", "boundaries", "--format", "sarif", "--quiet"])
+        .args(["fallow", "architecture", "--format", "sarif", "--quiet"])
         .output()
         .expect("run the binary");
     let sarif: Value = serde_json::from_slice(&output.stdout).expect("SARIF is JSON");

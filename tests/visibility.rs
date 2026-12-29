@@ -72,12 +72,23 @@ fn write(root: &Path, path: &str, text: &str) {
     fs::write(path, text).expect("write a file");
 }
 
+/// The visibility section inside a `dead-code` report, or the report itself.
+fn vis_section(report: &Value) -> &Value {
+    report
+        .get("sections")
+        .and_then(|sections| sections.get("visibility"))
+        .unwrap_or(report)
+}
+
 /// The findings of the run, as `kind item` strings, and the undecided list.
 fn findings(dir: &TempDir, extra: &[&str]) -> (BTreeSet<String>, BTreeSet<String>) {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
         .args([
+            "dead-code",
+            "--only-rules",
             "visibility",
+            "--report-only",
             "--format",
             "json",
             "--quiet",
@@ -98,8 +109,9 @@ fn findings(dir: &TempDir, extra: &[&str]) -> (BTreeSet<String>, BTreeSet<String
 }
 
 fn findings_from_report(report: &Value) -> (BTreeSet<String>, BTreeSet<String>) {
+    let vis = vis_section(report);
     let rows = |key: &str| -> BTreeSet<String> {
-        report[key]
+        vis[key]
             .as_array()
             .expect("an array of findings")
             .iter()
@@ -224,7 +236,10 @@ fn a_reexport_finding_is_on_the_line_of_its_name() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
         .args([
+            "dead-code",
+            "--only-rules",
             "visibility",
+            "--report-only",
             "--format",
             "json",
             "--quiet",
@@ -234,7 +249,7 @@ fn a_reexport_finding_is_on_the_line_of_its_name() {
         .output()
         .expect("run the binary");
     let report: Value = serde_json::from_slice(&output.stdout).expect("the output is JSON");
-    let lines: BTreeSet<(String, u64)> = report["findings"]
+    let lines: BTreeSet<(String, u64)> = vis_section(&report)["findings"]
         .as_array()
         .expect("an array of findings")
         .iter()
@@ -303,7 +318,15 @@ fn each_format_names_the_rule_in_kebab_case_and_the_config_takes_the_snake_case_
     ] {
         let output = Command::cargo_bin("cargo-fallow")
             .expect("find the binary")
-            .args(["visibility", "--format", format, "--quiet"])
+            .args([
+                "dead-code",
+                "--only-rules",
+                "visibility",
+                "--report-only",
+                "--format",
+                format,
+                "--quiet",
+            ])
             .current_dir(dir.path())
             .output()
             .expect("run the binary");
@@ -320,6 +343,8 @@ fn a_saved_baseline_has_the_ids_of_the_report() {
     let saved = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
         .args([
+            "dead-code",
+            "--only-rules",
             "visibility",
             "--format",
             "json",
@@ -337,9 +362,10 @@ fn a_saved_baseline_has_the_ids_of_the_report() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
         .args([
-            "check",
-            "--only",
+            "dead-code",
+            "--only-rules",
             "visibility",
+            "--report-only",
             "--format",
             "json",
             "--quiet",
@@ -667,7 +693,10 @@ fn a_layered_glob_chain_resolves_without_a_walk_of_each_path() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
         .args([
+            "dead-code",
+            "--only-rules",
             "visibility",
+            "--report-only",
             "--format",
             "json",
             "--quiet",
@@ -683,7 +712,7 @@ fn a_layered_glob_chain_resolves_without_a_walk_of_each_path() {
         "the run did not finish in time"
     );
     let report: Value = serde_json::from_slice(&output.stdout).expect("the output is JSON");
-    let text = report["findings"].to_string();
+    let text = vis_section(&report)["findings"].to_string();
     assert!(!text.contains("dead-public\",\"item\":\"mid::l"), "{text}");
     assert!(!text.contains("leaf"), "{text}");
 }
@@ -702,7 +731,10 @@ fn a_glob_cycle_ends_and_resolves() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
         .args([
+            "dead-code",
+            "--only-rules",
             "visibility",
+            "--report-only",
             "--format",
             "json",
             "--quiet",
@@ -718,7 +750,7 @@ fn a_glob_cycle_ends_and_resolves() {
         "the run did not finish in time"
     );
     let report: Value = serde_json::from_slice(&output.stdout).expect("the output is JSON");
-    let text = report["findings"].to_string();
+    let text = vis_section(&report)["findings"].to_string();
     assert!(
         !text.contains("dead-public\",\"item\":\"mid::a::in_a"),
         "{text}"
@@ -778,7 +810,13 @@ fn an_inner_dead_code_allow_covers_the_items_of_its_module() {
 fn run(dir: &TempDir, extra: &[&str]) -> (Option<i32>, String) {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
-        .args(["visibility", "--quiet", "--manifest-path"])
+        .args([
+            "dead-code",
+            "--only-rules",
+            "visibility",
+            "--quiet",
+            "--manifest-path",
+        ])
         .arg(dir.path().join("Cargo.toml"))
         .args(extra)
         .output()
@@ -792,20 +830,31 @@ fn run(dir: &TempDir, extra: &[&str]) -> (Option<i32>, String) {
 #[test]
 fn a_finding_fails_the_run_only_with_the_gate_flag() {
     let dir = workspace(&[("mid/src/lib.rs", "pub fn unused() {}\n")]);
-    let (code, text) = run(&dir, &["--format", "json"]);
+    let (code, text) = run(&dir, &["--format", "json", "--report-only"]);
     assert_eq!(code, Some(0));
     let report: Value = serde_json::from_str(&text).expect("the output is JSON");
-    assert_eq!(report["kind"], "visibility");
+    assert_eq!(report["kind"], "dead-code");
     assert_eq!(report["total_issues"], 1);
     let gate = &report["gate_outcomes"]["visibility-findings"];
     assert_eq!(
         (gate["status"].as_str(), gate["enforced"].as_bool()),
         (Some("fail"), Some(false))
     );
-    let (code, _) = run(&dir, &["--format", "json", "--fail-on-issues"]);
+    let (code, _) = run(&dir, &["--format", "json"]);
     assert_eq!(code, Some(1));
-    let (code, _) = run(&dir, &["--fail-on-issues", "--kind", "unnecessary-public"]);
-    assert_eq!(code, Some(0));
+    let output = Command::cargo_bin("cargo-fallow")
+        .expect("find the binary")
+        .args([
+            "dead-code",
+            "--only-rules",
+            "unnecessary-public",
+            "--quiet",
+            "--manifest-path",
+        ])
+        .arg(dir.path().join("Cargo.toml"))
+        .output()
+        .expect("run the binary");
+    assert_eq!(output.status.code(), Some(0));
 }
 
 #[test]
@@ -814,9 +863,10 @@ fn each_finding_has_the_keyword_change_as_its_action() {
         "mid/src/lib.rs",
         "pub fn unused() {}\nmod inner {\n    pub(crate) fn here() {}\n    fn call() { here(); }\n}\n",
     )]);
-    let (_, text) = run(&dir, &["--format", "json"]);
+    let (_, text) = run(&dir, &["--format", "json", "--report-only"]);
     let report: Value = serde_json::from_str(&text).expect("the output is JSON");
-    let actions: Vec<String> = report["findings"]
+    let vis = vis_section(&report);
+    let actions: Vec<String> = vis["findings"]
         .as_array()
         .expect("findings")
         .iter()
@@ -842,9 +892,9 @@ fn each_finding_has_the_keyword_change_as_its_action() {
         ]
     );
     // A dead item gets the removal as its second step.
-    assert_eq!(report["findings"][0]["actions"][1]["type"], "remove-item");
+    assert_eq!(vis["findings"][0]["actions"][1]["type"], "remove-item");
     assert_eq!(
-        report["findings"][1]["actions"].as_array().map(Vec::len),
+        vis["findings"][1]["actions"].as_array().map(Vec::len),
         Some(1)
     );
 }
@@ -857,7 +907,7 @@ fn a_warn_rule_gives_a_sarif_warning() {
         ("Cargo.toml", &manifest),
         ("mid/src/lib.rs", "pub fn unused() {}\n"),
     ]);
-    let (_, text) = run(&dir, &["--format", "sarif", "--fail-on-issues"]);
+    let (_, text) = run(&dir, &["--format", "sarif"]);
     let log: Value = serde_json::from_str(&text).expect("the output is JSON");
     let results = log["runs"][0]["results"].as_array().expect("results");
     assert_eq!(results.len(), 1, "{log:#}");
@@ -868,7 +918,7 @@ fn a_warn_rule_gives_a_sarif_warning() {
 #[test]
 fn sarif_output_has_one_result_for_each_finding() {
     let dir = workspace(&[("mid/src/lib.rs", "pub fn unused() {}\n")]);
-    let (code, text) = run(&dir, &["--format", "sarif", "--fail-on-issues"]);
+    let (code, text) = run(&dir, &["--format", "sarif"]);
     assert_eq!(code, Some(1));
     let log: Value = serde_json::from_str(&text).expect("the output is JSON");
     let results = log["runs"][0]["results"].as_array().expect("results");
@@ -912,7 +962,7 @@ fn precise_mode_resolves_a_method_call_to_its_type() {
     let (fast, undecided) = findings(&dir, &[]);
     assert!(fast.contains("unnecessary-public A::helper"), "{fast:?}");
     assert!(undecided.contains("dead-public A::helper"), "{undecided:?}");
-    let (_, text) = run(&dir, &["--format", "json", "--precise"]);
+    let (_, text) = run(&dir, &["--format", "json", "--precise", "--report-only"]);
     let report: Value = serde_json::from_str(&text).expect("the output is JSON");
     let (precise, left) = findings_from_report(&report);
     assert!(precise.contains("dead-public A::helper"), "{precise:?}");
@@ -925,8 +975,9 @@ fn precise_mode_resolves_a_method_call_to_its_type() {
         "{precise:?}"
     );
     assert!(left.is_empty(), "{left:?}");
-    assert_eq!(report["type_aware"]["enabled"], true, "{report:#}");
-    assert!(report["type_aware"]["version"].is_string(), "{report:#}");
+    let vis = vis_section(&report);
+    assert_eq!(vis["type_aware"]["enabled"], true, "{report:#}");
+    assert!(vis["type_aware"]["version"].is_string(), "{report:#}");
 }
 
 /// Struct update syntax, `S { a: 1, ..Default::default() }`, needs each field
@@ -1322,11 +1373,12 @@ fn a_file_that_does_not_parse_holds_what_it_can_name() {
             "unnecessary-restricted-visibility api::helper",
         ])
     );
-    let (_, json) = run(&dir, &["--format", "json"]);
+    let (_, json) = run(&dir, &["--format", "json", "--report-only"]);
     let report: Value = serde_json::from_str(&json).expect("the output is JSON");
-    assert_eq!(report["summary"]["held"], 3, "{report}");
+    let vis = vis_section(&report);
+    assert_eq!(vis["summary"]["held"], 3, "{report}");
     assert_eq!(
-        report["graph"]["gaps"],
+        vis["graph"]["gaps"],
         serde_json::json!([{
             "kind": "unread-file",
             "package": "app",
@@ -1336,7 +1388,7 @@ fn a_file_that_does_not_parse_holds_what_it_can_name() {
             "reason": "the parse failed: TooDeep",
         }])
     );
-    let (_, text) = run(&dir, &["--format", "human"]);
+    let (_, text) = run(&dir, &["--format", "human", "--report-only"]);
     assert!(
         text.contains("3 candidates stay undecided, because"),
         "{text}"
@@ -1468,10 +1520,14 @@ fn precise_mode_leaves_an_item_that_generated_code_can_name_undecided() {
         "include!(concat!(env!(\"OUT_DIR\"), \"/g.rs\"));\nfn main() { generated(); base::run(); }\n",
     ));
     let dir = workspace(&files);
-    let (code, text) = run(&dir, &["--format", "json", "--precise"]);
+    let (code, text) = run(&dir, &["--format", "json", "--precise", "--report-only"]);
     assert_eq!(code, Some(0), "{text}");
     let report: Value = serde_json::from_str(&text).expect("the output is JSON");
-    assert_eq!(report["precise"]["status"], "complete", "{report}");
+    assert_eq!(
+        vis_section(&report)["precise"]["status"],
+        "complete",
+        "{report}"
+    );
     let (found, undecided) = findings_from_report(&report);
     assert!(
         !found
@@ -1561,32 +1617,40 @@ fn precise_mode_without_a_proc_macro_server_is_an_error() {
 #[test]
 fn precise_mode_builds_in_its_own_target_folder() {
     let dir = workspace(&method_call_files());
-    let (code, text) = precise_run(&dir, &["--format", "json"], &[]);
+    let (code, text) = precise_run(&dir, &["--format", "json", "--report-only"], &[]);
     assert_eq!(code, Some(0), "{text}");
     let target = dir.path().join("target");
     assert!(target.join("rust-analyzer").is_dir(), "{target:?}");
     assert!(!target.join("debug").exists(), "{target:?}");
 }
 
-/// A worker that fails makes the run fail with `--fail-on-issues`, and SARIF
+/// A worker that fails makes the run fail by default, and SARIF
 /// marks the run as not successful.
 #[cfg(feature = "precise")]
 #[test]
 fn a_failed_worker_is_visible_in_the_exit_code_and_in_sarif() {
     let dir = workspace(&method_call_files());
-    let (code, text) = precise_run(
-        &dir,
-        &["--format", "json", "--fail-on-issues"],
-        &[(FAULT, "abort")],
-    );
+    let (code, text) = precise_run(&dir, &["--format", "json"], &[(FAULT, "abort")]);
     assert_eq!(code, Some(2), "{text}");
     let error: Value = serde_json::from_str(&text).expect("the output is JSON");
     assert_eq!(error["code"], "CARGO_FALLOW_PRECISE_FAILED", "{error}");
-    let (code, text) = precise_run(&dir, &["--format", "json"], &[(FAULT, "abort")]);
+    let (code, text) = precise_run(
+        &dir,
+        &["--format", "json", "--report-only"],
+        &[(FAULT, "abort")],
+    );
     assert_eq!(code, Some(0), "{text}");
     let report: Value = serde_json::from_str(&text).expect("the output is JSON");
-    assert_eq!(report["precise"]["status"], "failed", "{report}");
-    let (_, text) = precise_run(&dir, &["--format", "sarif"], &[(FAULT, "abort")]);
+    assert_eq!(
+        vis_section(&report)["precise"]["status"],
+        "failed",
+        "{report}"
+    );
+    let (_, text) = precise_run(
+        &dir,
+        &["--format", "sarif", "--report-only"],
+        &[(FAULT, "abort")],
+    );
     let log: Value = serde_json::from_str(&text).expect("the output is JSON");
     let invocation = &log["runs"][0]["invocations"][0];
     assert_eq!(invocation["executionSuccessful"], false, "{invocation}");
@@ -1600,29 +1664,45 @@ fn a_failed_worker_is_visible_in_the_exit_code_and_in_sarif() {
     );
 }
 
+/// Unix only: the memory guard has no probe on Windows.
 #[cfg(all(feature = "precise", unix))]
 #[test]
 fn a_hung_worker_stops_at_the_time_limit_and_leaves_no_process() {
-    let (code, report) =
-        precise::stopped_worker("hang", &["--format", "json", "--precise-timeout", "1"], 15);
+    let (code, report) = precise::stopped_worker(
+        "hang",
+        &[
+            "--format",
+            "json",
+            "--report-only",
+            "--precise-timeout",
+            "1",
+        ],
+        15,
+    );
     assert_eq!(code, Some(0), "{report}");
-    assert_eq!(report["precise"]["status"], "time_limit", "{report}");
+    assert_eq!(
+        vis_section(&report)["precise"]["status"],
+        "time_limit",
+        "{report}"
+    );
 }
 
+/// Unix only: the memory guard has no probe on Windows.
 #[cfg(all(feature = "precise", unix))]
 #[test]
 fn a_worker_over_the_memory_limit_is_stopped_and_leaves_no_process() {
-    let mut args = vec![
+    let report_args = vec![
         "--format",
         "json",
+        "--report-only",
         "--precise-memory-limit",
         "64",
         "--precise-timeout",
         "60",
     ];
-    let (code, report) = precise::stopped_worker("grow", &args, 30);
+    let (code, report) = precise::stopped_worker("grow", &report_args, 30);
     assert_eq!(code, Some(0), "{report}");
-    let summary = &report["precise"];
+    let summary = &vis_section(&report)["precise"];
     assert_eq!(summary["status"], "memory_limit", "{summary}");
     assert!(
         summary["candidates"].as_u64().is_some_and(|n| n > 0),
@@ -1637,8 +1717,15 @@ fn a_worker_over_the_memory_limit_is_stopped_and_leaves_no_process() {
         "{summary}"
     );
 
-    args.push("--fail-on-issues");
-    let (code, error) = precise::stopped_worker("grow", &args, 30);
+    let enforced_args = vec![
+        "--format",
+        "json",
+        "--precise-memory-limit",
+        "64",
+        "--precise-timeout",
+        "60",
+    ];
+    let (code, error) = precise::stopped_worker("grow", &enforced_args, 30);
     assert_eq!(code, Some(2), "{error}");
     assert_eq!(error["code"], "CARGO_FALLOW_PRECISE_FAILED", "{error}");
 }
@@ -1649,16 +1736,20 @@ fn a_worker_over_the_memory_limit_is_stopped_and_leaves_no_process() {
 fn the_precise_report_is_the_same_in_each_run() {
     let dir = workspace(&method_call_files());
     let report = || -> Value {
-        let (code, text) = precise_run(&dir, &["--format", "json"], &[]);
+        let (code, text) = precise_run(&dir, &["--format", "json", "--report-only"], &[]);
         assert_eq!(code, Some(0), "{text}");
         let mut report: Value = serde_json::from_str(&text).expect("the output is JSON");
         for key in ["elapsed_ms", "load_ms", "search_ms"] {
-            report["precise"][key] = Value::Null;
+            report["sections"]["visibility"]["precise"][key] = Value::Null;
         }
         report
     };
     let first = report();
-    assert_eq!(first["precise"]["status"], "complete", "{first}");
+    assert_eq!(
+        vis_section(&first)["precise"]["status"],
+        "complete",
+        "{first}"
+    );
     assert_eq!(first, report());
 }
 
@@ -1676,19 +1767,21 @@ fn the_text_of_a_variant_finding_matches_its_action() {
             "pub enum Kind {\n    Used,\n    Unused,\n}\n",
         ),
     ]);
-    let (_, text) = run(&dir, &["--format", "json"]);
+    let (_, text) = run(&dir, &["--format", "json", "--report-only"]);
     let report: Value = serde_json::from_str(&text).expect("the output is JSON");
-    let rows = report["findings"].as_array().expect("findings");
+    let rows = vis_section(&report)["findings"]
+        .as_array()
+        .expect("findings");
     assert_eq!(rows.len(), 1, "{report}");
     assert_eq!(rows[0]["actions"][0]["type"], "remove-item");
-    let (_, human) = run(&dir, &[]);
+    let (_, human) = run(&dir, &["--report-only"]);
     let line = human
         .lines()
         .find(|line| line.contains("Kind::Unused"))
         .expect("a line for the variant");
     assert!(!line.contains("private"), "{line}");
     assert!(line.contains("remove"), "{line}");
-    let (_, text) = run(&dir, &["--format", "sarif"]);
+    let (_, text) = run(&dir, &["--format", "sarif", "--report-only"]);
     let log: Value = serde_json::from_str(&text).expect("the output is JSON");
     let message = log["runs"][0]["results"][0]["message"]["text"]
         .as_str()
@@ -1724,15 +1817,26 @@ fn the_visibility_table_sets_the_options() {
     ]);
     let (found, _) = findings(&dir, &[]);
     assert_eq!(found, set(&["dead-public in_base"]));
-    let (found, _) = findings(
-        &dir,
-        &[
+    let output = Command::cargo_bin("cargo-fallow")
+        .expect("find the binary")
+        .args([
+            "dead-code",
+            "--only-rules",
+            "unnecessary-restricted-visibility",
             "--exclude-crate",
             "base",
-            "--kind",
-            "unnecessary-restricted-visibility",
-        ],
-    );
+            "--report-only",
+            "--format",
+            "json",
+            "--quiet",
+            "--manifest-path",
+        ])
+        .arg(dir.path().join("Cargo.toml"))
+        .output()
+        .expect("run the binary");
+    assert_eq!(output.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&output.stdout).expect("the output is JSON");
+    let (found, _) = findings_from_report(&report);
     assert_eq!(found, set(&[]));
     let (found, _) = findings(&dir, &["--exclude-crate", "testing"]);
     assert!(found.contains("dead-public in_mid"), "{found:?}");
@@ -1774,10 +1878,14 @@ fn precise_mode_accepts_a_proc_macro_crate_that_the_build_does_not_need() {
         ),
     ]);
     let dir = workspace(&files);
-    let (code, text) = precise_run(&dir, &["--format", "json"], &[]);
+    let (code, text) = precise_run(&dir, &["--format", "json", "--report-only"], &[]);
     assert_eq!(code, Some(0), "{text}");
     let report: Value = serde_json::from_str(&text).expect("the output is JSON");
-    assert_eq!(report["precise"]["status"], "complete", "{report}");
+    assert_eq!(
+        vis_section(&report)["precise"]["status"],
+        "complete",
+        "{report}"
+    );
 }
 
 /// After a failed `cargo check`, a proc-macro crate that the build needs can
@@ -2077,9 +2185,9 @@ fn a_test_helper_gets_the_keyword_change_as_its_step() {
              #[cfg(test)]\nmod tests { #[test] fn t() { super::local(); } }\n",
         ),
     ]);
-    let (_, text) = run(&dir, &["--format", "json"]);
+    let (_, text) = run(&dir, &["--format", "json", "--report-only"]);
     let report: Value = serde_json::from_str(&text).expect("the output is JSON");
-    let row = report["findings"]
+    let row = vis_section(&report)["findings"]
         .as_array()
         .and_then(|rows| rows.iter().find(|row| row["item"] == "protocol::local"))
         .unwrap_or_else(|| panic!("a finding on protocol::local: {report:#}"));
@@ -2109,9 +2217,9 @@ fn a_public_test_helper_keeps_the_test_only_step() {
         ),
         ("mid/src/util.rs", "#[cfg(test)]\npub fn helper() {}\n"),
     ]);
-    let (_, text) = run(&dir, &["--format", "json"]);
+    let (_, text) = run(&dir, &["--format", "json", "--report-only"]);
     let report: Value = serde_json::from_str(&text).expect("the output is JSON");
-    let row = report["findings"]
+    let row = vis_section(&report)["findings"]
         .as_array()
         .and_then(|rows| rows.iter().find(|row| row["item"] == "util::helper"))
         .unwrap_or_else(|| panic!("a finding on util::helper: {report:#}"));

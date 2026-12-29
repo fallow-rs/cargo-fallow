@@ -246,20 +246,21 @@ impl Loaded {
                 (Some(key), ErrorKind::NotFound) => {
                     return CliError::new(
                         ErrorCode::InvalidConfig,
-                        format!("the baseline `{key}` of `[workspace.metadata.fallow]` does not exist"),
+                        format!(
+                            "the baseline `{key}` of `[workspace.metadata.fallow]` does not exist"
+                        ),
                     )
                     .with_help(format!(
-                        "Run `cargo fallow check --save-baseline {key}`, or remove the `baseline` key."
+                        "Run `cargo fallow --save-baseline {key}`, or remove the `baseline` key."
                     ));
                 }
-                (Some(_), ErrorKind::IsADirectory | ErrorKind::InvalidInput) => ErrorCode::InvalidConfig,
+                (Some(_), ErrorKind::IsADirectory | ErrorKind::InvalidInput) => {
+                    ErrorCode::InvalidConfig
+                }
                 _ => ErrorCode::InvalidArgument,
             };
-            CliError::new(
-                code,
-                format!("cannot read the baseline `{display}`: {err}"),
-            )
-            .with_help("Give the path of a file that `--save-baseline` wrote.")
+            CliError::new(code, format!("cannot read the baseline `{display}`: {err}"))
+                .with_help("Give the path of a file that `--save-baseline` wrote.")
         })?;
         let file: File = serde_json::from_str(&text).map_err(|err| {
             CliError::new(
@@ -292,11 +293,11 @@ impl Loaded {
         self.ids.contains_key(id)
     }
 
-    /// True when the baseline holds at least one `dupes` entry.
+    /// True when the baseline holds at least one duplication entry.
     pub fn has_dupes(&self) -> bool {
-        self.entries
-            .iter()
-            .any(|entry| !entry.instances.is_empty() || entry.check == "dupes")
+        self.entries.iter().any(|entry| {
+            !entry.instances.is_empty() || matches!(entry.check.as_str(), "duplication" | "dupes")
+        })
     }
 
     /// True when the baseline holds `id`. The id then counts as matched.

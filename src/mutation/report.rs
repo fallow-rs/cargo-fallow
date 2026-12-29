@@ -12,9 +12,9 @@ use crate::mutation::testrun::TestRun;
 use crate::report::RustGateName;
 
 /// The `kind` of a run report.
-pub const KIND: &str = "mutants";
+pub const KIND: &str = "mutation";
 /// The `kind` of an inspect report.
-pub const INSPECT_KIND: &str = "mutants-inspect";
+pub const INSPECT_KIND: &str = "mutation-inspect";
 /// The `language` of each report.
 pub const LANGUAGE: &str = "rust";
 
@@ -633,7 +633,7 @@ pub struct InspectReport {
     pub schema_version: u32,
     /// The version of cargo-fallow.
     pub version: &'static str,
-    /// Always `mutants-inspect`.
+    /// Always `mutation-inspect`.
     pub kind: &'static str,
     /// Always `rust`.
     pub language: &'static str,

@@ -236,6 +236,7 @@ mod tests {
         assert_eq!(left, right);
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[test]
     #[cfg(unix)]
     fn a_link_at_the_partial_name_does_not_redirect_the_coverage_map() -> io::Result<()> {

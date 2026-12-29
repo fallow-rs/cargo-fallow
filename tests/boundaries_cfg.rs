@@ -44,7 +44,14 @@ fn boundaries(dir: &TempDir) -> (i32, Value) {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["fallow", "boundaries", "--format", "json", "--quiet"])
+        .args([
+            "fallow",
+            "architecture",
+            "--report-only",
+            "--format",
+            "json",
+            "--quiet",
+        ])
         .output()
         .expect("run the binary");
     let stdout = String::from_utf8_lossy(&output.stdout);

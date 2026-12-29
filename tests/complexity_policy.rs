@@ -21,7 +21,7 @@ fn workspace(settings: &str, code: &str) -> TempDir {
         dir.path(),
         "Cargo.toml",
         &format!(
-            "[package]\nname = \"table\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[workspace.metadata.fallow.complexity]\nmax-cyclomatic = 3\n{settings}"
+            "[package]\nname = \"table\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[workspace.metadata.fallow.health]\nmax-cyclomatic = 3\n{settings}"
         ),
     );
     write(dir.path(), "src/lib.rs", code);
@@ -38,14 +38,31 @@ fn complexity(dir: &TempDir, args: &[&str]) -> (i32, Value) {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["fallow", "complexity", "--format", "json", "--quiet"])
+        .args([
+            "fallow",
+            "health",
+            "--only-rules",
+            "complexity",
+            "--format",
+            "json",
+            "--quiet",
+        ])
         .args(args)
         .output()
         .expect("run the binary");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let report = serde_json::from_str(&stdout)
+    let report: Value = serde_json::from_str(&stdout)
         .unwrap_or_else(|err| panic!("stdout is JSON ({err}): {stdout}"));
-    (output.status.code().unwrap_or(-1), report)
+    let value = if report
+        .get("sections")
+        .and_then(|s| s.get("complexity"))
+        .is_some()
+    {
+        report["sections"]["complexity"].clone()
+    } else {
+        report
+    };
+    (output.status.code().unwrap_or(-1), value)
 }
 
 /// The `(name, cyclomatic)` of each finding.
@@ -66,7 +83,7 @@ fn findings(report: &Value) -> Vec<(String, u64)> {
 #[test]
 fn the_default_policy_counts_each_arm() {
     let dir = workspace("", TABLE);
-    let (code, report) = complexity(&dir, &[]);
+    let (code, report) = complexity(&dir, &["--report-only"]);
     assert_eq!(code, 0, "{report}");
     assert_eq!(findings(&report), [("width".to_owned(), 5)], "{report}");
     assert!(report["findings"][0].get("standard_cyclomatic").is_none());
@@ -75,7 +92,7 @@ fn the_default_policy_counts_each_arm() {
 #[test]
 fn flat_match_counts_a_table_as_one_decision() {
     let dir = workspace("cyclomatic-policy = \"flat-match\"\n", TABLE);
-    let (code, report) = complexity(&dir, &["--fail-on-complexity"]);
+    let (code, report) = complexity(&dir, &[]);
     assert_eq!(code, 0, "{report}");
     assert_eq!(findings(&report), [], "{report}");
 }

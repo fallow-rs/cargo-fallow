@@ -4,7 +4,6 @@
 //! with the binary, and runs the generated script with bash and a payload in
 //! the shape of Claude Code and Codex: JSON on stdin with `cwd` and
 //! `tool_input.command`. Exit code 2 is a block.
-#![cfg(unix)]
 #![expect(
     clippy::expect_used,
     reason = "a test fails loudly when its setup does not work"
@@ -12,11 +11,14 @@
 
 use std::fs;
 use std::io::Write as _;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
+
+#[path = "support/sh_program.rs"]
+mod sh_program;
+use sh_program::sh_program;
 
 const BIN: &str = env!("CARGO_BIN_EXE_cargo-fallow");
 const SCRIPT: &str = ".claude/hooks/cargo-fallow-gate.sh";
@@ -96,14 +98,44 @@ fn cargo_fallow(dir: &Path, args: &[&str]) -> Output {
 }
 
 fn install(root: &Path) {
-    let output = cargo_fallow(root, &["hooks", "install", "--target", "agent"]);
+    let output = cargo_fallow(root, &["setup", "hooks", "install", "--target", "agent"]);
     assert!(output.status.success(), "{output:?}");
+}
+
+/// The bash that runs the gate script.
+#[cfg(not(windows))]
+fn bash() -> PathBuf {
+    PathBuf::from("bash")
+}
+
+/// The bash of Git for Windows. A plain `bash` can start WSL.
+#[cfg(windows)]
+fn bash() -> PathBuf {
+    sh_program::git_sh().with_file_name("bash.exe")
+}
+
+/// The `PATH` of this process with `folder` in front.
+fn path_with(folder: &Path) -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let folders = std::iter::once(folder.to_path_buf()).chain(std::env::split_paths(&path));
+    std::env::join_paths(folders).expect("a valid PATH")
+}
+
+/// A path as a word of a shell command, where a `\` is an escape character. On
+/// Windows, the word has `/` separators.
+fn shell_word(path: &Path) -> String {
+    let text = path.display().to_string();
+    if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text
+    }
 }
 
 /// Runs the gate script with a payload. `bin` is the binary that the script
 /// runs, and `env` holds more variables.
 fn gate_with(root: &Path, payload: &str, bin: &str, env: &[(&str, &str)]) -> (i32, String) {
-    let mut command = Command::new("bash");
+    let mut command = Command::new(bash());
     command
         .arg(root.join(SCRIPT))
         .current_dir(root)
@@ -163,7 +195,7 @@ fn a_commit_with_a_new_unused_dependency_is_blocked() {
     );
     let report: Value =
         serde_json::from_str(&fs::read_to_string(report).expect("read the report")).expect("JSON");
-    assert_eq!(report["kind"], "check");
+    assert_eq!(report["kind"], "combined");
     assert_eq!(
         fs::read_to_string(dir.path().join(".fallow/.gitignore"))
             .ok()
@@ -328,17 +360,13 @@ fn a_bad_payload_fails_open_with_one_line() {
 /// Writes a fake binary that answers the probe like the real one and runs
 /// `body` for each other call.
 fn fake_binary(dir: &Path, body: &str) -> PathBuf {
-    let path = dir.join("fake-cargo-fallow");
     let version = env!("CARGO_PKG_VERSION");
-    fs::write(
-        &path,
-        format!(
+    sh_program(
+        &dir.join("fake-cargo-fallow"),
+        &format!(
             "#!/bin/sh\nif [ \"$3\" = probe ]; then echo \"cargo-fallow-gate-v1 {version}\"; exit 0; fi\n{body}\n"
         ),
     )
-    .expect("write the fake binary");
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod");
-    path
 }
 
 #[test]
@@ -372,13 +400,10 @@ fn a_binary_without_the_runtime_is_below_the_floor() {
     let dir = repo();
     install(dir.path());
     let bins = tempfile::tempdir().expect("a folder");
-    let old = bins.path().join("old-cargo-fallow");
-    fs::write(
-        &old,
+    let old = sh_program(
+        &bins.path().join("old-cargo-fallow"),
         "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'cargo-fallow 0.1.0'; exit 0; fi\necho 'error: unrecognized subcommand' >&2\nexit 2\n",
-    )
-    .expect("write");
-    fs::set_permissions(&old, fs::Permissions::from_mode(0o755)).expect("chmod");
+    );
     let old = old.to_str().expect("UTF-8");
     let commit = payload(dir.path(), "git commit -m x");
     let (code, stderr) = gate_with(dir.path(), &commit, old, &[]);
@@ -395,6 +420,8 @@ fn a_binary_without_the_runtime_is_below_the_floor() {
     assert_eq!(stderr.lines().count(), 1, "{stderr}");
 }
 
+/// Unix only: a symlink on Windows needs a privilege.
+#[cfg(unix)]
 #[test]
 fn a_report_path_with_a_link_is_not_written_through() {
     let dir = repo();
@@ -425,13 +452,17 @@ fn an_edited_script_is_not_replaced_without_force() {
     let mut edited = fs::read_to_string(&script).expect("read");
     edited.push_str("# my change\n");
     fs::write(&script, &edited).expect("write");
-    let output = cargo_fallow(dir.path(), &["hooks", "install", "--target", "agent"]);
+    let output = cargo_fallow(
+        dir.path(),
+        &["setup", "hooks", "install", "--target", "agent"],
+    );
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert_eq!(fs::read_to_string(&script).ok().as_deref(), Some(&*edited));
 
     let output = cargo_fallow(
         dir.path(),
         &[
+            "setup",
             "hooks",
             "uninstall",
             "--target",
@@ -447,7 +478,7 @@ fn an_edited_script_is_not_replaced_without_force() {
 
     let output = cargo_fallow(
         dir.path(),
-        &["hooks", "install", "--target", "agent", "--force"],
+        &["setup", "hooks", "install", "--target", "agent", "--force"],
     );
     assert!(output.status.success(), "{output:?}");
     assert_ne!(fs::read_to_string(&script).ok().as_deref(), Some(&*edited));
@@ -467,7 +498,9 @@ fn install_and_uninstall_keep_the_other_hooks() {
     fs::create_dir_all(dir.path().join(".codex")).expect("a folder");
     let output = cargo_fallow(
         dir.path(),
-        &["hooks", "install", "--target", "agent", "--format", "json"],
+        &[
+            "setup", "hooks", "install", "--target", "agent", "--format", "json",
+        ],
     );
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).expect("JSON");
@@ -486,12 +519,18 @@ fn install_and_uninstall_keep_the_other_hooks() {
             ".codex/hooks.json"
         ]
     );
-    let status = cargo_fallow(dir.path(), &["hooks", "status", "--format", "json"]);
+    let status = cargo_fallow(
+        dir.path(),
+        &["setup", "hooks", "status", "--format", "json"],
+    );
     let status: Value = serde_json::from_slice(&status.stdout).expect("JSON");
     assert_eq!(status["surfaces"][0]["state"], "installed", "{status}");
     assert_eq!(status["surfaces"][1]["state"], "installed", "{status}");
 
-    let output = cargo_fallow(dir.path(), &["hooks", "uninstall", "--target", "agent"]);
+    let output = cargo_fallow(
+        dir.path(),
+        &["setup", "hooks", "uninstall", "--target", "agent"],
+    );
     assert!(output.status.success(), "{output:?}");
     let after: Value =
         serde_json::from_str(&fs::read_to_string(&settings).expect("read")).expect("JSON");
@@ -503,16 +542,15 @@ fn install_and_uninstall_keep_the_other_hooks() {
 #[test]
 fn the_git_hook_blocks_a_commit_with_a_new_finding() {
     let dir = repo();
-    let output = cargo_fallow(dir.path(), &["hooks", "install", "--target", "git"]);
+    let output = cargo_fallow(
+        dir.path(),
+        &["setup", "hooks", "install", "--target", "git"],
+    );
     assert!(output.status.success(), "{output:?}");
     let hook = dir.path().join(".git/hooks/pre-commit");
     assert!(hook.is_file());
     let bin_dir = Path::new(BIN).parent().expect("the binary folder");
-    let path = format!(
-        "{}:{}",
-        bin_dir.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
+    let path = path_with(bin_dir);
     let commit = |message: &str| {
         Command::new("git")
             .args([
@@ -547,7 +585,10 @@ fn the_git_hook_blocks_a_commit_with_a_new_finding() {
     let clean = commit("bump");
     assert!(clean.status.success(), "{clean:?}");
 
-    let output = cargo_fallow(dir.path(), &["hooks", "uninstall", "--target", "git"]);
+    let output = cargo_fallow(
+        dir.path(),
+        &["setup", "hooks", "uninstall", "--target", "git"],
+    );
     assert!(output.status.success(), "{output:?}");
     assert!(!hook.exists());
 }
@@ -558,7 +599,9 @@ fn a_hook_manager_gets_a_step_and_no_file() {
     write(dir.path(), "hk.pkl", "");
     let output = cargo_fallow(
         dir.path(),
-        &["hooks", "install", "--target", "git", "--format", "json"],
+        &[
+            "setup", "hooks", "install", "--target", "git", "--format", "json",
+        ],
     );
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).expect("JSON");
@@ -575,6 +618,7 @@ fn the_manager_command_checks_a_workspace_below_the_git_top_level() {
     let output = cargo_fallow(
         &top,
         &[
+            "setup",
             "hooks",
             "install",
             "--target",
@@ -592,12 +636,13 @@ fn the_manager_command_checks_a_workspace_below_the_git_top_level() {
         .expect("manager command");
     add_unused_dependency(&workspace);
     let bin_dir = Path::new(BIN).parent().expect("the binary folder");
-    let path = format!(
-        "{}:{}",
-        bin_dir.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
-    let run = Command::new("sh")
+    let path = path_with(bin_dir);
+    let sh = if cfg!(windows) {
+        bash().with_file_name("sh.exe")
+    } else {
+        PathBuf::from("sh")
+    };
+    let run = Command::new(sh)
         .args(["-c", command])
         .current_dir(&top)
         .env("PATH", &path)
@@ -652,6 +697,7 @@ fn a_workspace_below_the_git_top_level_is_checked_and_its_name_runs_nothing() {
     let output = cargo_fallow(
         &top,
         &[
+            "setup",
             "hooks",
             "install",
             "--target",
@@ -693,7 +739,7 @@ fn a_folder_of_another_repository_is_not_checked() {
     install(dir.path());
     let other = repo();
     add_unused_dependency(other.path());
-    let command = format!("git -C {} commit -am x", other.path().display());
+    let command = format!("git -C {} commit -am x", shell_word(other.path()));
     let (code, stderr) = gate(dir.path(), &command);
     assert_eq!(code, 0, "{stderr}");
 }
@@ -715,11 +761,18 @@ fn a_linked_worktree_of_the_same_repository_is_checked() {
         ],
     );
     add_unused_dependency(&linked);
-    let command = format!("git -C {} commit -am x", linked.display());
-    let (code, stderr) = gate(dir.path(), &command);
-    assert_eq!(code, 2, "{stderr}");
+    // The gate splits a command at each space, so an absolute path with a space
+    // is not a target.
+    let absolute = Some(shell_word(&linked)).filter(|path| !path.contains(' '));
+    for target in std::iter::once("wt".to_owned()).chain(absolute) {
+        let command = format!("git -C {target} commit -am x");
+        let (code, stderr) = gate(dir.path(), &command);
+        assert_eq!(code, 2, "{command}: {stderr}");
+    }
 }
 
+/// Unix only: a symlink on Windows needs a privilege.
+#[cfg(unix)]
 #[test]
 fn install_refuses_a_link_in_the_harness_folder() {
     let dir = repo();
@@ -738,6 +791,7 @@ fn the_recorded_manifest_does_not_apply_to_another_repository() {
     let output = cargo_fallow(
         &top,
         &[
+            "setup",
             "hooks",
             "install",
             "--target",
@@ -760,9 +814,7 @@ fn a_probe_that_fails_keeps_the_gate_open() {
     let dir = repo();
     install(dir.path());
     let bins = tempfile::tempdir().expect("a folder");
-    let broken = bins.path().join("broken");
-    fs::write(&broken, "#!/bin/sh\nexit 1\n").expect("write");
-    fs::set_permissions(&broken, fs::Permissions::from_mode(0o755)).expect("chmod");
+    let broken = sh_program(&bins.path().join("broken"), "#!/bin/sh\nexit 1\n");
     let (code, stderr) = gate_with(
         dir.path(),
         &payload(dir.path(), "git commit -m x"),
@@ -787,7 +839,7 @@ fn a_large_payload_is_fast_and_home_can_be_unset() {
     );
     assert_eq!(code, 0, "{stderr}");
     assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
-    let mut command = Command::new("bash");
+    let mut command = Command::new(bash());
     let output = command
         .arg(dir.path().join(SCRIPT))
         .env_clear()
@@ -943,16 +995,12 @@ fn min_version_uses_semver_and_does_not_depend_on_gnu_sort() {
     install(dir.path());
     let bins = tempfile::tempdir().expect("a folder");
     let make_bin = |name: &str, version: &str| {
-        let path = bins.path().join(name);
-        fs::write(
-            &path,
-            format!(
+        sh_program(
+            &bins.path().join(name),
+            &format!(
                 "#!/bin/sh\nif [ \"$3\" = probe ]; then echo \"cargo-fallow-gate-v1 {version}\"; exit 0; fi\nexit 0\n"
             ),
         )
-        .expect("write");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod");
-        path
     };
     let commit = payload(dir.path(), "git commit -m x");
 
@@ -1000,26 +1048,20 @@ fn min_version_uses_semver_and_does_not_depend_on_gnu_sort() {
     // A BSD sort that rejects -V must not break the floor check.
     let bsd_bin = bins.path().join("bsd-bin");
     fs::create_dir_all(&bsd_bin).expect("dir");
-    let fake_sort = bsd_bin.join("sort");
-    fs::write(
-        &fake_sort,
+    sh_program(
+        &bsd_bin.join("sort"),
         "#!/bin/sh\nfor a in \"$@\"; do if [ \"$a\" = -V ]; then echo 'sort: illegal option -- V' >&2; exit 2; fi; done\nexec /usr/bin/sort \"$@\"\n",
-    )
-    .expect("write");
-    fs::set_permissions(&fake_sort, fs::Permissions::from_mode(0o755)).expect("chmod");
-    let newer = make_bin("newer", "0.8.0");
-    let path_env = format!(
-        "{}:{}",
-        bsd_bin.display(),
-        std::env::var("PATH").unwrap_or_default()
     );
+    let newer = make_bin("newer", "0.8.0");
+    let path_env = path_with(&bsd_bin);
+    let path_env = path_env.to_str().expect("UTF-8");
     let (code, stderr) = gate_with(
         dir.path(),
         &commit,
         newer.to_str().expect("UTF-8"),
         &[
             ("CARGO_FALLOW_GATE_MIN_VERSION", "0.7.0"),
-            ("PATH", &path_env),
+            ("PATH", path_env),
         ],
     );
     assert_eq!(code, 0, "BSD sort rejected -V: {stderr}");

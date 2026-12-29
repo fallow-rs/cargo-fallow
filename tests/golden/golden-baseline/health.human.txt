@@ -1,0 +1,23 @@
+cargo fallow health: 3 members, 3 targets
+Checks: size, complexity
+Baseline: `fallow-baseline.json`, 1 finding left out, 0 stale
+Health (rust): no score. A run with `--baseline` sees only part of the findings.
+No issues found
+
+== size ==
+cargo fallow size: 5 files, limits 40 lines for a file and 10 for a function
+Growth rule: not run. Add `--changed-since <ref>` or `--staged` to `cargo fallow health` or `cargo fallow`.
+Files over the limit: 1
+  crates/core/src/lib.rs (48 lines)
+Functions over the limit: 2
+  crates/core/src/lib.rs:4 branchy (16 lines)
+  crates/core/src/lib.rs:22 quiet (16 lines)
+
+== complexity ==
+cargo fallow complexity: 5 files, 10 functions, limits cyclomatic 5 and cognitive 5
+No function is over a limit
+
+Gates:
+  file-growth: skipped, not enforced
+  health-findings: pass
+  stale-baseline: pass

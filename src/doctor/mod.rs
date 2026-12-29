@@ -30,40 +30,36 @@ use crate::workspace::Workspace;
 const EXIT_WARNINGS: u8 = 1;
 
 /// Known top-level keys under `[workspace.metadata.fallow]`.
-const KNOWN_FALLOW_KEYS: [&str; 9] = [
+const KNOWN_FALLOW_KEYS: [&str; 8] = [
     "baseline",
     "rules",
     "deps",
     "files",
     "visibility",
     "boundaries",
-    "size",
-    "complexity",
-    "dupes",
+    "health",
+    "duplication",
 ];
 
 /// The flags of `doctor`.
 #[derive(Debug, Clone, Args)]
 pub struct DoctorArgs {
-    /// Path to the Cargo.toml of the workspace.
-    #[arg(long, value_name = "PATH")]
-    pub manifest_path: Option<PathBuf>,
-    /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
-    pub format: Format,
-    /// Hide the progress lines on stderr. Warnings stay, and the report on stdout does not change.
-    #[arg(long)]
-    pub quiet: bool,
     /// Exit 1 when `doctor` reports a warning.
     #[arg(long)]
     pub fail_on_warnings: bool,
 }
 
-impl DoctorArgs {
-    /// The output format.
-    pub const fn format(&self) -> Format {
-        self.format
-    }
+/// Resolved options for running `doctor`.
+#[derive(Debug, Clone)]
+pub struct DoctorOptions {
+    /// Path to the Cargo.toml of the workspace.
+    pub manifest_path: Option<PathBuf>,
+    /// The output format (`human` or `json`).
+    pub format: Format,
+    /// Hide the progress lines on stderr.
+    pub quiet: bool,
+    /// Exit 1 when `doctor` reports a warning.
+    pub fail_on_warnings: bool,
 }
 
 /// The status of one doctor check.
@@ -139,7 +135,7 @@ pub struct DoctorReport {
 }
 
 /// Runs `doctor` and returns the process exit code.
-pub fn run(args: &DoctorArgs) -> Result<u8, CliError> {
+pub fn run(args: &DoctorOptions) -> Result<u8, CliError> {
     let progress = Progress::new(args.quiet);
     progress.step("Inspecting workspace setup and CI scripts");
     let workspace =
@@ -309,24 +305,10 @@ fn validate_workspace_sections(
     ) {
         push_config_error(manifest_rel, &err, warnings);
     }
-    if let Err(err) =
-        crate::structure::config::section::<crate::structure::config::Size>(workspace, "size")
-    {
+    if let Err(err) = crate::structure::config::health_section(workspace) {
         push_config_error(manifest_rel, &err, warnings);
     }
-    if let Err(err) = crate::structure::config::section::<crate::structure::config::Complexity>(
-        workspace,
-        "complexity",
-    )
-    .and_then(|s| s.validate())
-    {
-        push_config_error(manifest_rel, &err, warnings);
-    }
-    if let Err(err) = crate::structure::config::section::<crate::structure::config::Duplication>(
-        workspace, "dupes",
-    )
-    .and_then(|s| s.validate())
-    {
+    if let Err(err) = crate::structure::config::duplication_section(workspace) {
         push_config_error(manifest_rel, &err, warnings);
     }
 }
@@ -381,9 +363,7 @@ fn check_manifest_baseline(
             path.replace('\\', "/"),
             None,
             format!("configured baseline `{path}` does not exist"),
-            format!(
-                "Run `cargo fallow check --save-baseline {path}` or `cargo fallow init --write`."
-            ),
+            format!("Run `cargo fallow --save-baseline {path}` or `cargo fallow init --write`."),
         )),
         Err(err) => warnings.push(simple_warning(
             "invalid-config",
@@ -427,7 +407,7 @@ fn check_hooks_status(
                         "hook surface `{}` is partially installed (handler or script is missing)",
                         surface.surface
                     ),
-                    format!("Run `cargo fallow hooks install --target {target}`."),
+                    format!("Run `cargo fallow setup hooks install --target {target}`."),
                 ));
             }
             _ => any_other = true,
@@ -474,7 +454,7 @@ fn check_agent_status(
                 "managed cargo-fallow block in `{}` is outdated",
                 status.guide.path
             ),
-            "Run `cargo fallow agent install` to refresh the guide block.".to_owned(),
+            "Run `cargo fallow setup agent install` to refresh the guide block.".to_owned(),
         ));
     }
     for skill in &status.skills {
@@ -488,7 +468,7 @@ fn check_agent_status(
                     skill.path.clone(),
                     Some(format!("harness: {}", skill.harness)),
                     format!("installed skill `{}` is outdated", skill.path),
-                    "Run `cargo fallow agent install` to refresh the skill.".to_owned(),
+                    "Run `cargo fallow setup agent install` to refresh the skill.".to_owned(),
                 ));
             }
             _ => {}

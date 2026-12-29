@@ -846,6 +846,7 @@ mod tests {
         }
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[cfg(unix)]
     #[test]
     fn a_failed_probe_of_the_flat_file_does_not_select_mod_rs() {

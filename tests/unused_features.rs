@@ -60,18 +60,31 @@ fn run(dir: &TempDir, extra: &[&str]) -> (Option<i32>, Value) {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["deps", "--format", "json", "--quiet", "--offline"])
+        .args([
+            "dead-code",
+            "--only-rules",
+            "deps",
+            "--format",
+            "json",
+            "--quiet",
+            "--offline",
+        ])
         .args(extra)
         .output()
         .expect("run the binary");
-    let report = serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
         panic!(
             "the output is JSON: {err}\n{}\n{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         )
     });
-    (output.status.code(), report)
+    let value = if report.get("sections").and_then(|s| s.get("deps")).is_some() {
+        report["sections"]["deps"].clone()
+    } else {
+        report
+    };
+    (output.status.code(), value)
 }
 
 /// The `unused-feature` findings as `package feature`.
@@ -109,7 +122,7 @@ fn a_feature_that_enables_nothing_and_that_no_cfg_names_is_reported() {
             ),
         ],
     );
-    let (code, report) = run(&dir, &["--fail-on-issues"]);
+    let (code, report) = run(&dir, &[]);
     assert_eq!(
         unused_features(&report),
         BTreeSet::from(["app unused".to_owned()]),
@@ -414,10 +427,19 @@ fn a_file_above_the_workspace_root_in_the_repository_gives_credit() {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(&inner)
-        .args(["deps", "--format", "json", "--quiet", "--offline"])
+        .args([
+            "dead-code",
+            "--only-rules",
+            "deps",
+            "--format",
+            "json",
+            "--quiet",
+            "--offline",
+        ])
         .output()
         .expect("run the binary");
     let report: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let report = report["sections"]["deps"].clone();
     assert_eq!(
         unused_features(&report),
         BTreeSet::from(["app lonely".to_owned()]),
@@ -493,6 +515,7 @@ fn a_package_for_a_named_registry_gets_no_finding() {
     assert_eq!(unused_features(&report), BTreeSet::new(), "{report:#}");
 }
 
+/// Unix only: a symlink on Windows needs a privilege.
 #[cfg(unix)]
 #[test]
 fn a_symlink_out_of_the_repository_is_not_read() {
@@ -514,6 +537,7 @@ fn a_symlink_out_of_the_repository_is_not_read() {
     );
 }
 
+/// Unix only: the test takes the access away with a file mode.
 #[cfg(unix)]
 #[test]
 fn a_file_that_the_scan_cannot_read_stops_each_finding() {
@@ -539,6 +563,7 @@ fn a_file_that_the_scan_cannot_read_stops_each_finding() {
     assert_eq!(unused_features(&report), BTreeSet::new(), "{report:#}");
 }
 
+/// Unix only: Windows has no FIFO, and a symlink there needs a privilege.
 #[cfg(unix)]
 #[test]
 fn a_special_file_or_a_file_symlink_out_of_the_repository_is_not_read() {

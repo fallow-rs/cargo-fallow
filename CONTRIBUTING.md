@@ -102,7 +102,8 @@ These rules keep the `mutants` command safe and its output stable:
 
 - A mutated binary runs only through `process::run_to_files`, under a time limit and
   the memory guard. A test does not pass `--no-memory-guard`, except for a check of
-  that flag.
+  that flag. On Windows, the guard has no memory probe, so `guard_flags` in
+  `tests/support/memory_guard.rs` adds the flag there.
 - `tests/mutation.rs` and `tests/mutation_schema.rs` test the engine. `tests/mutants_cli.rs`
   tests the product surface: each exit code and each format, on a fixture with a known
   killed mutant and a known surviving mutant.
@@ -185,14 +186,15 @@ These fallow gates do not apply now:
 - The napi, VS Code, Zed, Docker and npm jobs: the crate has no such
   surface.
 - CodeQL and OpenSSF Scorecard: this repository has no workflow for them yet.
-- Benchmarks: no CI job runs benchmarks yet. Measure `check` locally with
+- Benchmarks: no CI job runs benchmarks yet. Measure the combined run locally with
   `cargo build --profile ci-release --locked` and
-  `perf stat -e instructions:u -- target/ci-release/cargo-fallow fallow check --format json --offline --quiet`.
+  `perf stat -e instructions:u -- target/ci-release/cargo-fallow fallow --format json --offline --quiet`.
   Set `CARGO_FALLOW_WORK_COUNTERS=1` to write `_meta.work` counters into the
   JSON report.
-- Mutation testing on this crate: `cargo fallow mutants` exists, but no CI job
+- Mutation testing on this crate: `cargo fallow mutation` exists, but no CI job
   runs it on this crate. `github-action.yml` runs it on a fixture crate only.
-  `--fail-on-survivors` is the gate flag for such a job.
+  Surviving mutants fail the gate by default; pass `--report-only` to inspect
+  without failing.
 
 ## Changelog
 

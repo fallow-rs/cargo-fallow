@@ -135,8 +135,19 @@ fn actions(dir: &TempDir) -> BTreeMap<String, Value> {
 /// The first action of each finding of `deps`, keyed by the values of
 /// `fields`, separated by a space.
 fn keyed_actions(dir: &TempDir, fields: &[&str]) -> BTreeMap<String, Value> {
-    let report = run(dir, &["deps", "--format", "json", "--quiet"]);
-    report["findings"]
+    let report = run(
+        dir,
+        &[
+            "dead-code",
+            "--only-rules",
+            "deps",
+            "--report-only",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    );
+    report["sections"]["deps"]["findings"]
         .as_array()
         .expect("findings is an array")
         .iter()
@@ -617,7 +628,7 @@ fn fix_dry_run_leaves_the_kept_entries_out_of_the_edits() {
         &[
             "fix",
             "--dry-run",
-            "--only",
+            "--only-rules",
             "deps",
             "--format",
             "json",

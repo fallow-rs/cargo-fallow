@@ -257,7 +257,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
         with:
-          components: clippy
+          # The `mutation` tests build a coverage map with `llvm-tools`.
+          components: clippy, llvm-tools
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest
@@ -600,7 +601,7 @@ jobs:
       # The human report shows an error message in the log, and the progress
       # lines show the time of each phase.
       - name: Run check on this repository
-        run: target/x86_64-unknown-linux-musl/ci-release/cargo-fallow fallow check
+        run: target/x86_64-unknown-linux-musl/ci-release/cargo-fallow fallow --report-only
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'

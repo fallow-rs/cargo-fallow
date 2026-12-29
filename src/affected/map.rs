@@ -436,6 +436,7 @@ mod tests {
         }
     }
 
+    /// Unix only: the test needs a symlink and a file mode.
     #[test]
     #[cfg(unix)]
     fn an_out_map_keeps_the_mode_and_the_link() -> io::Result<()> {
@@ -459,6 +460,7 @@ mod tests {
         Ok(())
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[test]
     #[cfg(unix)]
     fn a_cached_map_replaces_a_link() -> io::Result<()> {
@@ -476,6 +478,7 @@ mod tests {
         Ok(())
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[test]
     #[cfg(unix)]
     fn a_planted_link_at_the_partial_name_is_not_followed() -> io::Result<()> {

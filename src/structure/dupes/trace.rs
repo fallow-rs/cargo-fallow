@@ -9,7 +9,7 @@ use crate::console::printable;
 use crate::error::{CliError, ErrorCode};
 
 /// The `kind` of the trace document.
-pub const KIND: &str = "dupes-trace";
+pub const KIND: &str = "duplication-trace";
 
 /// The trace of one fingerprint. The field order is the wire order.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
@@ -20,7 +20,7 @@ pub struct DupesTrace {
     pub schema_version: u32,
     /// The version of cargo-fallow.
     pub version: &'static str,
-    /// Always `dupes-trace`.
+    /// Always `duplication-trace`.
     pub kind: &'static str,
     /// Always `rust`.
     pub language: &'static str,
@@ -45,7 +45,7 @@ pub fn trace(groups: &[CloneGroup], fingerprint: &str) -> Result<DupesTrace, Cli
             format!("no clone group has the fingerprint `{fingerprint}`"),
         )
         .with_help(
-            "Give the `fingerprint` of a clone group of `cargo fallow dupes --format json`, \
+            "Give the `fingerprint` of a clone group of `cargo fallow duplication --format json`, \
              with the same `--mode`, `--min-tokens` and `--min-lines`.",
         ));
     }
@@ -66,7 +66,7 @@ impl DupesTrace {
         let mut text = String::new();
         let _ = writeln!(
             text,
-            "cargo fallow dupes --trace {}",
+            "cargo fallow duplication --trace {}",
             printable(&self.fingerprint)
         );
         for group in &self.clone_groups {

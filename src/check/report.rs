@@ -140,9 +140,9 @@ struct Sections {
             crate::structure::complexity::Finding,
         >,
     >,
-    /// The report of `cargo fallow dupes`.
+    /// The report of `duplication`.
     #[schemars(skip_serializing_if = "Option::is_none")]
-    dupes: Option<
+    duplication: Option<
         crate::structure::report::Report<
             crate::structure::dupes::Summary,
             crate::structure::dupes::CloneGroup,
@@ -166,8 +166,10 @@ pub struct WorkspaceSummary {
 }
 
 impl CheckReport {
-    /// Joins the sections of one run.
+    /// Joins the sections of one run under `kind` (`"combined"`, `"dead-code"`
+    /// or `"health"`).
     pub fn new(
+        kind: &'static str,
         workspace: Workspace,
         parts: Vec<(CheckName, Part)>,
         health: Option<Health>,
@@ -190,7 +192,7 @@ impl CheckReport {
             protocol_version: PROTOCOL_VERSION,
             schema_version: SCHEMA_VERSION,
             version: TOOL_VERSION,
-            kind: "check",
+            kind,
             language: "rust",
             workspace: WorkspaceSummary {
                 members: workspace.members,
@@ -273,7 +275,7 @@ impl CheckReport {
             }
             Format::GithubSummary => render::github::summary(
                 &render::github::Summary {
-                    kind: "check",
+                    kind: self.kind,
                     total_issues: self.total_issues,
                     exit_code: if self.fails_run() {
                         EXIT_GATE_FAILED
@@ -324,7 +326,7 @@ impl CheckReport {
             })
             .collect();
         render::markdown::render(&render::markdown::Document {
-            command: "check",
+            command: self.kind,
             notes,
             gates: &self.gate_outcomes,
             groups,
@@ -371,8 +373,13 @@ impl CheckReport {
     pub fn human(&self) -> String {
         let members = self.workspace.members.len();
         let targets = self.target_count();
+        let heading = if self.kind == "combined" {
+            "cargo fallow".to_owned()
+        } else {
+            format!("cargo fallow {}", self.kind)
+        };
         let mut text = format!(
-            "cargo fallow check: {members} {}, {targets} {}\n",
+            "{heading}: {members} {}, {targets} {}\n",
             plural(members, "member", "members"),
             plural(targets, "target", "targets"),
         );
@@ -445,7 +452,7 @@ impl CheckReport {
         } else if loose > 0 {
             let _ = write!(
                 text,
-                "\n\n{loose} {} {}, not enforced. Add `--fail-on-issues` to fail the run on them.",
+                "\n\n{loose} {} {}, not enforced.",
                 plural(loose, "gate", "gates"),
                 plural(loose, "fails", "fail"),
             );

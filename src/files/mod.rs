@@ -28,7 +28,6 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
-use clap::Args;
 use serde::{Deserialize, Serialize};
 
 use crate::console::{Progress, printable};
@@ -46,7 +45,6 @@ use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
 use crate::source_set::Failure;
 use crate::source_set::{has_generated_marker, is_generated};
-use crate::structure::CommonArgs;
 use crate::structure::config;
 use crate::structure::report::{Action, Report, plural, shared_actions};
 use crate::structure::source::parse_reason;
@@ -55,23 +53,6 @@ use crate::workspace::{self, Workspace};
 
 /// The rule of each finding.
 pub const RULE: &str = "unused-file";
-
-/// The flags of `files`.
-#[derive(Debug, Clone, Args)]
-pub struct FilesArgs {
-    #[command(flatten)]
-    pub common: CommonArgs,
-    /// Exit 1 when the run finds an unused file.
-    #[arg(long)]
-    pub fail_on_issues: bool,
-}
-
-impl FilesArgs {
-    /// The output format.
-    pub const fn format(&self) -> crate::format::Format {
-        self.common.format
-    }
-}
 
 /// `[workspace.metadata.fallow.files]`.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -190,7 +171,7 @@ pub fn section(
     report.gate_outcomes.insert(
         Gate::UnusedFiles,
         count_gate(
-            if scope.rules().counts(&[RULE], true) {
+            if scope.counts_for_gate(&[RULE], true) {
                 report.findings.len()
             } else {
                 0

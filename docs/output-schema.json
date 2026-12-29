@@ -2,10 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/output-schema.json",
   "title": "cargo-fallow JSON output",
-  "description": "Each JSON document that cargo-fallow writes: the report of each command (also `fix`), the inspect report of `mutants --inspect`, the trace of `visibility --trace`, `deps --trace` and `dupes --trace`, the baseline file of `--save-baseline`, the snapshot of `check --save-snapshot`, the rule of `explain`, the report of `init` and `doctor`, the reports of `hooks install`, `hooks uninstall`, `hooks status`, `agent install`, `agent uninstall` and `agent status`, and the error document of exit code 2. The `document-<name>` definitions name each document.",
+  "description": "Each JSON document that cargo-fallow writes: the report of each command (also `fix`), the inspect report of `mutation --inspect`, the trace of `dead-code --trace`, `dead-code --trace-dependency` and `duplication --trace`, the baseline file of `--save-baseline`, the snapshot of `health --save-snapshot`, the rule of `explain`, the report of `init` and `doctor`, the reports of `setup hooks` and `setup agent`, and the error document of exit code 2. The `document-<name>` definitions name each document.",
   "anyOf": [
     {
-      "$ref": "#/$defs/document-check"
+      "$ref": "#/$defs/document-combined"
+    },
+    {
+      "$ref": "#/$defs/document-dead-code"
+    },
+    {
+      "$ref": "#/$defs/document-health"
     },
     {
       "$ref": "#/$defs/document-deps"
@@ -23,13 +29,13 @@
       "$ref": "#/$defs/document-deps-trace"
     },
     {
-      "$ref": "#/$defs/document-dupes-trace"
+      "$ref": "#/$defs/document-duplication-trace"
     },
     {
       "$ref": "#/$defs/document-files"
     },
     {
-      "$ref": "#/$defs/document-boundaries"
+      "$ref": "#/$defs/document-architecture"
     },
     {
       "$ref": "#/$defs/document-size"
@@ -38,16 +44,16 @@
       "$ref": "#/$defs/document-complexity"
     },
     {
-      "$ref": "#/$defs/document-dupes"
+      "$ref": "#/$defs/document-duplication"
     },
     {
       "$ref": "#/$defs/document-api"
     },
     {
-      "$ref": "#/$defs/document-mutants"
+      "$ref": "#/$defs/document-mutation"
     },
     {
-      "$ref": "#/$defs/document-mutants-inspect"
+      "$ref": "#/$defs/document-mutation-inspect"
     },
     {
       "$ref": "#/$defs/document-baseline"
@@ -858,37 +864,37 @@
         {
           "type": "string",
           "const": "deps",
-          "description": "Unused dependencies, the same as `cargo fallow deps`."
+          "description": "Unused dependencies."
         },
         {
           "type": "string",
           "const": "files",
-          "description": "Unused source files, the same as `cargo fallow files`."
+          "description": "Unused source files."
         },
         {
           "type": "string",
           "const": "visibility",
-          "description": "Visibility in the fast mode, the same as `cargo fallow visibility`."
+          "description": "Visibility in the fast mode."
         },
         {
           "type": "string",
           "const": "boundaries",
-          "description": "Boundary rules, the same as `cargo fallow boundaries`."
+          "description": "Boundary rules (`architecture`)."
         },
         {
           "type": "string",
           "const": "size",
-          "description": "File and function size, the same as `cargo fallow size`."
+          "description": "File and function size (`health`)."
         },
         {
           "type": "string",
           "const": "complexity",
-          "description": "Complexity, the same as `cargo fallow complexity`."
+          "description": "Complexity (`health`)."
         },
         {
           "type": "string",
-          "const": "dupes",
-          "description": "Duplicated code, the same as `cargo fallow dupes`."
+          "const": "duplication",
+          "description": "Duplicated code (`duplication`)."
         },
         {
           "type": "string",
@@ -1151,16 +1157,16 @@
           ],
           "description": "The report of `cargo fallow complexity`."
         },
-        "dupes": {
+        "duplication": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Report_of_DupesSummary"
+              "$ref": "#/$defs/Report_of_DuplicationSummary"
             },
             {
               "type": "null"
             }
           ],
-          "description": "The report of `cargo fallow dupes`."
+          "description": "The report of `duplication`."
         },
         "test-integrity": {
           "anyOf": [
@@ -2131,17 +2137,66 @@
       ],
       "description": "One actionable warning in the doctor report."
     },
-    "DupesSummary": {
+    "DupesTrace": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the trace shape."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Always `duplication-trace`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "fingerprint": {
+          "type": "string",
+          "description": "The value of `--trace`."
+        },
+        "clone_groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CloneGroup"
+          },
+          "description": "The clone group with the fingerprint, as in the `findings` of a\n`dupes` report."
+        }
+      },
+      "required": [
+        "protocol_version",
+        "schema_version",
+        "version",
+        "kind",
+        "language",
+        "fingerprint",
+        "clone_groups"
+      ],
+      "description": "The trace of one fingerprint. The field order is the wire order."
+    },
+    "DuplicationSummary": {
       "type": "object",
       "properties": {
         "mode": {
           "type": "string",
           "description": "The normalization mode.",
           "enum": [
-            "strict",
-            "mild",
-            "weak",
-            "semantic"
+            "exact",
+            "structural",
+            "loose"
           ]
         },
         "min_tokens": {
@@ -2196,56 +2251,6 @@
         "skipped_files"
       ],
       "description": "The summary of a duplication run."
-    },
-    "DupesTrace": {
-      "type": "object",
-      "properties": {
-        "protocol_version": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0,
-          "description": "The version of the shared report protocol."
-        },
-        "schema_version": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0,
-          "description": "The version of the trace shape."
-        },
-        "version": {
-          "type": "string",
-          "description": "The version of cargo-fallow."
-        },
-        "kind": {
-          "type": "string",
-          "description": "Always `dupes-trace`."
-        },
-        "language": {
-          "type": "string",
-          "description": "Always `rust`."
-        },
-        "fingerprint": {
-          "type": "string",
-          "description": "The value of `--trace`."
-        },
-        "clone_groups": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/CloneGroup"
-          },
-          "description": "The clone group with the fingerprint, as in the `findings` of a\n`dupes` report."
-        }
-      },
-      "required": [
-        "protocol_version",
-        "schema_version",
-        "version",
-        "kind",
-        "language",
-        "fingerprint",
-        "clone_groups"
-      ],
-      "description": "The trace of one fingerprint. The field order is the wire order."
     },
     "ErrorOutput": {
       "type": "object",
@@ -3901,7 +3906,7 @@
         },
         "kind": {
           "type": "string",
-          "description": "Always `mutants-inspect`."
+          "description": "Always `mutation-inspect`."
         },
         "language": {
           "type": "string",
@@ -5011,7 +5016,7 @@
             "null"
           ],
           "format": "double",
-          "description": "From `dupes`."
+          "description": "From `duplication`."
         }
       },
       "description": "The points that each penalty subtracts. A penalty is `None` when its check\ndid not run."
@@ -5583,7 +5588,7 @@
       ],
       "description": "The report of one structure check. The field order is the wire order."
     },
-    "Report_of_DupesSummary": {
+    "Report_of_DuplicationSummary": {
       "type": "object",
       "properties": {
         "protocol_version": {
@@ -5611,7 +5616,7 @@
           "description": "Always `rust`."
         },
         "summary": {
-          "$ref": "#/$defs/DupesSummary",
+          "$ref": "#/$defs/DuplicationSummary",
           "description": "The counts and the settings of the run."
         },
         "total_issues": {
@@ -7882,10 +7887,7 @@
         }
       ]
     },
-    "document-baseline": {
-      "$ref": "#/$defs/BaselineFile"
-    },
-    "document-boundaries": {
+    "document-architecture": {
       "allOf": [
         {
           "$ref": "#/$defs/Report_of_BoundariesSummary"
@@ -7893,7 +7895,7 @@
         {
           "properties": {
             "kind": {
-              "const": "boundaries"
+              "const": "architecture"
             },
             "language": {
               "const": "rust"
@@ -7949,7 +7951,10 @@
         }
       ]
     },
-    "document-check": {
+    "document-baseline": {
+      "$ref": "#/$defs/BaselineFile"
+    },
+    "document-combined": {
       "allOf": [
         {
           "$ref": "#/$defs/CheckReport"
@@ -7957,7 +7962,7 @@
         {
           "properties": {
             "kind": {
-              "const": "check"
+              "const": "combined"
             },
             "language": {
               "const": "rust"
@@ -8036,6 +8041,38 @@
                   "line",
                   "kinds"
                 ]
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-dead-code": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/CheckReport"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "dead-code"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -8151,15 +8188,15 @@
         }
       ]
     },
-    "document-dupes": {
+    "document-duplication": {
       "allOf": [
         {
-          "$ref": "#/$defs/Report_of_DupesSummary"
+          "$ref": "#/$defs/Report_of_DuplicationSummary"
         },
         {
           "properties": {
             "kind": {
-              "const": "dupes"
+              "const": "duplication"
             },
             "language": {
               "const": "rust"
@@ -8215,7 +8252,7 @@
         }
       ]
     },
-    "document-dupes-trace": {
+    "document-duplication-trace": {
       "allOf": [
         {
           "$ref": "#/$defs/DupesTrace"
@@ -8223,7 +8260,7 @@
         {
           "properties": {
             "kind": {
-              "const": "dupes-trace"
+              "const": "duplication-trace"
             },
             "language": {
               "const": "rust"
@@ -8363,6 +8400,38 @@
         }
       ]
     },
+    "document-health": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/CheckReport"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "health"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
     "document-health-snapshot": {
       "$ref": "#/$defs/HealthSnapshot"
     },
@@ -8396,7 +8465,7 @@
         }
       ]
     },
-    "document-mutants": {
+    "document-mutation": {
       "allOf": [
         {
           "$ref": "#/$defs/MutantsReport"
@@ -8404,7 +8473,7 @@
         {
           "properties": {
             "kind": {
-              "const": "mutants"
+              "const": "mutation"
             },
             "language": {
               "const": "rust"
@@ -8428,7 +8497,7 @@
         }
       ]
     },
-    "document-mutants-inspect": {
+    "document-mutation-inspect": {
       "allOf": [
         {
           "$ref": "#/$defs/InspectReport"
@@ -8436,7 +8505,7 @@
         {
           "properties": {
             "kind": {
-              "const": "mutants-inspect"
+              "const": "mutation-inspect"
             },
             "language": {
               "const": "rust"

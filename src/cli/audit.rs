@@ -77,6 +77,26 @@ fn coupled(flag: &str, values: &[String]) -> Result<Vec<AnalysisKind>, CliError>
     Ok(analyses)
 }
 
+/// The format of `--brief` and `--decisions`.
+fn brief_format(args: &AuditArgs, format: Format, explicit: bool) -> Result<Format, CliError> {
+    if args.gate == Gate::All {
+        return Err(invalid(
+            "`--brief` and `--decisions` compare with the base commit, and `--gate all` does not",
+            "Remove `--gate all`.",
+        ));
+    }
+    // `--ci` alone selects SARIF, which has no form for a brief.
+    let format = if explicit { format } else { Format::Human };
+    if matches!(format, Format::Human | Format::Json | Format::Markdown) {
+        Ok(format)
+    } else {
+        Err(invalid(
+            "`--brief` and `--decisions` have only human, JSON and markdown output",
+            "Use `--format human`, `--format json` or `--format markdown`.",
+        ))
+    }
+}
+
 pub(super) fn build(
     args: &AuditArgs,
     resolved: ResolvedGlobal,
@@ -106,31 +126,17 @@ pub(super) fn build(
     } else {
         View::Verdict
     };
-    let mut format = format;
-    if view != View::Verdict {
+    let format = if view == View::Verdict {
+        format
+    } else {
         if !(only.is_empty() && skip.is_empty()) {
             return Err(invalid(
                 "`--brief` and `--decisions` choose their own analyses",
                 "Remove `--only-analyses` and `--skip-analyses`.",
             ));
         }
-        if args.gate == Gate::All {
-            return Err(invalid(
-                "`--brief` and `--decisions` compare with the base commit, and `--gate all` does not",
-                "Remove `--gate all`.",
-            ));
-        }
-        if !explicit_format {
-            // `--ci` alone selects SARIF, which has no form for a brief.
-            format = Format::Human;
-        }
-        if !matches!(format, Format::Human | Format::Json | Format::Markdown) {
-            return Err(invalid(
-                "`--brief` and `--decisions` have only human, JSON and markdown output",
-                "Use `--format human`, `--format json` or `--format markdown`.",
-            ));
-        }
-    }
+        brief_format(args, format, explicit_format)?
+    };
     let analyses: Vec<AnalysisKind> = Options::ANALYSES
         .into_iter()
         .filter(|kind| (only.is_empty() || only.contains(kind)) && !skip.contains(kind))

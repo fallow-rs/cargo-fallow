@@ -294,5 +294,15 @@ fn the_cli_matches_the_clean_and_baseline_golden_outputs() {
 fn the_format_list_is_the_list_of_the_cli() {
     let mut expected: Vec<String> = FORMATS.iter().map(|&name| name.to_owned()).collect();
     expected.push("badge".to_owned());
+    // Only `audit` has these formats, and `tests/audit.rs` covers them.
+    expected.extend(
+        [
+            "pr-comment-github",
+            "pr-comment-gitlab",
+            "review-github",
+            "review-gitlab",
+        ]
+        .map(str::to_owned),
+    );
     assert_eq!(possible_values("--format"), expected);
 }

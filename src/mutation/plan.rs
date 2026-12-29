@@ -21,7 +21,10 @@ pub struct Planned {
     pub id: u64,
     /// The index of the file.
     pub file: usize,
-    /// The range to replace in a rebuild.
+    /// The range of the report row. The tests that execute its lines run.
+    pub report_range: Range<usize>,
+    /// The range to replace in a rebuild. It can also hold the operands around
+    /// [`Self::report_range`], and a test that executes only those tells nothing.
     pub range: Range<usize>,
     /// The new text of the range in a rebuild.
     pub text: String,
@@ -91,7 +94,7 @@ pub fn schema_mutants(files: &[CrateFile]) -> Vec<Planned> {
                         mutant.replacement,
                     ),
                 };
-                let row_range = range.clone();
+                let report_range = range.clone();
                 let group = site.grouped.then_some(&site.range);
                 let (range, text) = grouped(&file.original, group, range, text);
                 planned.push(Planned {
@@ -103,7 +106,7 @@ pub fn schema_mutants(files: &[CrateFile]) -> Vec<Planned> {
                             tier: Tier::Schema,
                             id: mutant.id,
                             operator: mutant.operator,
-                            range: &row_range,
+                            range: &report_range,
                             position: operator_position(&file.original, site),
                             replacement,
                             under_cfg: site.under_cfg,
@@ -112,6 +115,7 @@ pub fn schema_mutants(files: &[CrateFile]) -> Vec<Planned> {
                     // Only a mutant of a schema operator can start as a rebuild,
                     // and its site is an expression.
                     probe: ProbeSpot::Wrap(range.clone()),
+                    report_range,
                     range,
                     text,
                     constant: false,
@@ -159,6 +163,7 @@ fn rebuild_mutant(file: &CrateFile, index: usize, rewrite: &Rewrite) -> Planned 
     Planned {
         id: rewrite.id,
         file: index,
+        report_range: rewrite.range.clone(),
         range,
         text,
         constant: rewrite.constant,
@@ -460,5 +465,25 @@ mod tests {
                 assert!(differs.is_empty(), "{}", differs.join("\n"));
             }
         }
+    }
+
+    /// In `a?` with ` & b` on the next line, a test can execute `a?` and no operator.
+    /// The parentheses of a rebuild must not make such a test select the mutant.
+    #[test]
+    fn the_parentheses_of_a_rebuild_do_not_add_lines_to_the_mutant() {
+        let source = "fn f() {\n    a?\n        & b\n        & c;\n}\n";
+        let files = [file_of(source)];
+        let mut planned = schema_mutants(&files);
+        planned.extend(rebuild_mutants(&files, &rewrites_of(&files)));
+        let lines: Vec<(LineRange, LineRange)> = planned
+            .iter()
+            .filter(|plan| plan.text.starts_with('('))
+            .map(|plan| {
+                let lines = |range| lines_of(source, range);
+                (lines(&plan.range), lines(&plan.report_range))
+            })
+            .collect();
+        // One plan of the schema and one of the rebuild tier.
+        assert_eq!(lines, [((2, 3), (3, 3)); 2]);
     }
 }

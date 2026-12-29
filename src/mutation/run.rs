@@ -706,7 +706,7 @@ fn coverage_of(
     if planned.constant {
         return (CoverageState::ConstantContext, Vec::new());
     }
-    match map.tests_on(&file.path, lines_of(&file.original, &planned.range)) {
+    match map.tests_on(&file.path, lines_of(&file.original, &planned.report_range)) {
         LineTests::NoData => (CoverageState::NoLineData, Vec::new()),
         LineTests::Tests(found) => {
             let mut tests: Vec<String> = found

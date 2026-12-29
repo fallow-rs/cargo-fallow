@@ -1135,7 +1135,7 @@ impl Engine<'_> {
             let sees_it = lost_doc
                 || selector.is_none_or(|selector| {
                     let file = &self.files[job.planned.file];
-                    let lines = lines_of(&file.original, &job.planned.range);
+                    let lines = lines_of(&file.original, &job.planned.report_range);
                     !selector.pick(&lost, &file.path, lines).empty
                 });
             if sees_it {
@@ -1291,7 +1291,7 @@ impl Engine<'_> {
             };
         }
         let file = &self.files[job.planned.file];
-        let lines = lines_of(&file.original, &job.planned.range);
+        let lines = lines_of(&file.original, &job.planned.report_range);
         let mut picked = selector.pick(&setup.tests, &file.path, lines);
         if picked.only.is_none() {
             // The run has each test, so its limit comes from the whole suite.

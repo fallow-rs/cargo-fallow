@@ -191,21 +191,131 @@ fn a_renamed_file_keeps_its_inherited_findings() {
     git(root, &["checkout", "-q", "main"]);
     commit(root);
     git(root, &["checkout", "-q", "-B", "feature"]);
-    git(root, &["mv", "engine/src/orphan.rs", "engine/src/moved.rs"]);
+    fs::rename(
+        root.join("engine/src/orphan.rs"),
+        root.join("engine/src/moved.rs"),
+    )
+    .expect("rename a file");
+    // The verdict is the same before and after `git add`.
+    for _ in 0..2 {
+        let (report, code) = json(root, &["--base", "main"]);
+        assert_eq!(marks(&report, "unused-file")[0].1, false, "{report:#}");
+        assert_eq!(code, Some(0));
+        git(root, &["add", "-A"]);
+    }
+}
+
+/// The line and the mark of each violation of the rule `no-print`, after a
+/// change of a file from `old` to `new`.
+fn prints(old: (&str, &str), new: (&str, &str)) -> Vec<(u64, bool)> {
+    let dir = repo();
+    let root = dir.path();
+    git(root, &["checkout", "-q", "main"]);
+    // With `allow`, the check reports each violation of the file.
+    let config = |path: &str| {
+        let text = format!(
+            "[workspace]\nmembers = [\"app\", \"engine\"]\nresolver = \"3\"\n\n\
+             [[workspace.metadata.fallow.boundaries.sources]]\nrule = \"no-print\"\n\
+             paths = [\"engine\"]\ndeny = [\"println!\", \"eprintln!\"]\nmessage = \"Use the log.\"\n\
+             allow = [{{ path = \"{path}\", max = 0 }}]\n"
+        );
+        write(root, "Cargo.toml", &text);
+    };
+    config(old.0);
+    write(root, old.0, old.1);
     commit(root);
-    let (report, code) = json(root, &["--base", "main"]);
-    assert_eq!(marks(&report, "unused-file")[0].1, false, "{report:#}");
-    assert_eq!(code, Some(0));
+    git(root, &["checkout", "-q", "-B", "feature"]);
+    fs::remove_file(root.join(old.0)).expect("remove the old file");
+    write(root, new.0, new.1);
+    config(new.0);
+    let (report, code) = json(root, &["--base", "main", "--only-analyses", "architecture"]);
+    let found: Vec<(u64, bool)> = report["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .map(|finding| {
+            (
+                finding["location"]["line"].as_u64().expect("a line"),
+                finding["introduced"].as_bool().expect("a mark"),
+            )
+        })
+        .collect();
+    let fails = found.iter().any(|(_, introduced)| *introduced);
+    assert_eq!(code, Some(i32::from(fails)), "{report:#}");
+    found
+}
+
+#[test]
+fn one_base_violation_makes_one_violation_inherited() {
+    const FILE: &str = "engine/src/print.rs";
+    let old = "pub fn show() {\n    println!(\"old\");\n}\n";
+    let twice = "pub fn show() {\n    println!(\"new\");\n    println!(\"old\");\n}\n";
+    assert_eq!(prints((FILE, old), (FILE, twice)), [(2, true), (3, false)]);
+    let moved = "engine/src/moved.rs";
+    assert_eq!(prints((FILE, old), (moved, twice)), [(2, true), (3, false)]);
+    // Two violations on one line have one id.
+    let line = "pub fn show() {\n    println!(\"old\"); println!(\"new\");\n}\n";
+    assert_eq!(prints((FILE, old), (FILE, line)), [(2, false), (2, true)]);
+    // One message for both macros does not make them one violation.
+    let other = old.replace("println!", "eprintln!");
+    assert_eq!(prints((FILE, old), (FILE, &other)), [(2, true)]);
+    assert_eq!(prints((FILE, old), (moved, &other)), [(2, true)]);
+}
+
+#[test]
+fn an_unmoved_or_moved_stale_suppression_stays_inherited() {
+    let dir = repo();
+    let root = dir.path();
+    let text = format!("// fallow-ignore-next-line code-duplication\n{ENGINE}");
+    git(root, &["checkout", "-q", "main"]);
+    write(root, "engine/src/lib.rs", &text);
+    commit(root);
+    for edited in [format!("{text}// End.\n"), format!("// Start.\n{text}")] {
+        write(root, "engine/src/lib.rs", &edited);
+        let args = ["--base", "main", "--only-analyses", "duplication"];
+        let (report, code) = json(root, &[&args[..], &["--fail-on-findings"]].concat());
+        assert_eq!(
+            marks(&report, "stale-suppression")[0].1,
+            false,
+            "{report:#}"
+        );
+        assert_eq!(code, Some(0));
+    }
+}
+
+#[test]
+fn file_growth_reads_the_working_tree() {
+    let dir = repo();
+    let root = dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\", \"engine\"]\nresolver = \"3\"\n\n\
+         [workspace.metadata.fallow.health]\nmax-file-lines = 7\n",
+    );
+    git(root, &["checkout", "-q", "main"]);
+    commit(root);
+    let only = ["--base", "main~1", "--only-analyses", "health"];
+    write(root, "engine/src/lib.rs", &format!("{ENGINE}// More.\n"));
+    let (report, code) = json(root, &only);
+    assert_eq!(code, Some(1), "{report:#}");
+    commit(root);
+    write(root, "engine/src/lib.rs", ENGINE);
+    let (report, code) = json(root, &["--base", "HEAD~1", "--only-analyses", "health"]);
+    assert_eq!(code, Some(0), "{report:#}");
 }
 
 /// A function body that is long enough for a clone.
 fn body(name: &str) -> String {
-    let lines: String = (0..30)
+    let lines = (0..30)
         .map(|index| {
-            format!("    total = total.wrapping_mul({index}).wrapping_add(seed ^ {index});\n")
+            format!("    total = total.wrapping_mul({index}).wrapping_add(seed ^ {index});")
         })
-        .collect();
-    format!("pub fn {name}(seed: u32) -> u32 {{\n    let mut total = seed;\n{lines}    total\n}}\n")
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "pub fn {name}(seed: u32) -> u32 {{\n    let mut total = seed;\n{lines}\n    total\n}}\n"
+    )
 }
 
 #[test]
@@ -304,6 +414,16 @@ fn the_base_comes_from_the_variable_then_the_remote_then_the_local_branch() {
     git(root, &["update-ref", "refs/remotes/origin/main", "main"]);
     let (report, _) = json(root, &[]);
     assert_eq!(report["base_description"], "merge-base with origin/main");
+    // The pushed copy of a branch is not its base, also for the name `main`.
+    git(root, &["update-ref", "refs/remotes/origin/trunk", "main"]);
+    git(root, &["update-ref", "refs/remotes/origin/main", "feature"]);
+    let head = "refs/remotes/origin/HEAD";
+    git(root, &["symbolic-ref", head, "refs/remotes/origin/trunk"]);
+    git(root, &["checkout", "-q", "-B", "main"]);
+    git(root, &["branch", "-q", "--set-upstream-to", "origin/main"]);
+    let (report, code) = json(root, &[]);
+    assert_eq!(report["base_description"], "merge-base with origin/trunk");
+    assert_eq!(code, Some(1), "{report:#}");
     let output = Command::new(BIN)
         .args(["audit", "--offline", "--quiet", "--format", "json"])
         .env("FALLOW_AUDIT_BASE", "HEAD")
@@ -338,6 +458,7 @@ fn the_analysis_flags_select_the_checks() {
     for args in [
         &["--brief", "--only-analyses", "health"][..],
         &["--brief", "--decisions"],
+        &["--brief", "--gate", "all"],
         &["--only-analyses", "test-integrity"],
         &["--skip-analyses", "dead-code,duplication,health"],
         &["--decisions", "--max-decisions", "6"],

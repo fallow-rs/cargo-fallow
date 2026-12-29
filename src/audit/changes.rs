@@ -1,9 +1,9 @@
 //! The lines and the renames of the change.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::diff::{ChangedFiles, git};
+use crate::diff::{ChangedFiles, WorkIndex, git_on_index};
 use crate::error::{CliError, ErrorCode};
 use crate::mutation::diff::hunk_counts;
 use crate::structure::git::parse_name_status;
@@ -13,13 +13,9 @@ use crate::structure::git::parse_name_status;
 pub(super) struct Diff {
     /// The base path of each renamed file, by its new path.
     pub renames: BTreeMap<String, String>,
-    /// The ranges of added lines of each tracked file, in line order.
+    /// The ranges of added lines of each file, in line order.
     added: BTreeMap<String, Vec<(u32, u32)>>,
-    /// The untracked files. Each of their lines is new.
-    untracked: BTreeSet<String>,
-    /// True when git quoted a path, so the diff cannot name its file.
-    incomplete: bool,
-    /// The number of hunks. An untracked file is one hunk.
+    /// The number of hunks.
     pub hunks: usize,
     /// The number of added lines minus the number of removed lines.
     pub net_lines: i64,
@@ -28,39 +24,27 @@ pub(super) struct Diff {
 impl Diff {
     /// Reads the diff of the working tree against the base of `changed`.
     pub fn load(root: &Path, changed: &ChangedFiles) -> Result<Self, CliError> {
+        let failed = |detail: String| {
+            CliError::new(
+                ErrorCode::InvalidArgument,
+                format!("cannot read the diff of the change: {}", detail.trim()),
+            )
+        };
+        let index = WorkIndex::new(root).map_err(failed)?;
         let read = |args: &[&str]| {
             let mut all = vec!["-c", "core.quotePath=false", "diff", "--find-renames"];
             all.extend(["--no-ext-diff", "--no-textconv", "--no-color", "--relative"]);
             all.extend(args);
             all.extend([changed.base.as_str(), "--"]);
-            git(root, &all).map_err(|detail| {
-                CliError::new(
-                    ErrorCode::InvalidArgument,
-                    format!("cannot read the diff of the change: {}", detail.trim()),
-                )
-            })
+            git_on_index(root, index.as_ref().map(WorkIndex::path), &all).map_err(failed)
         };
-        let (listed, skipped) = parse_name_status(&read(&["--name-status", "-z"])?);
+        let (listed, _) = parse_name_status(&read(&["--name-status", "-z"])?);
         let patch = read(&["--unified=0", "--no-prefix"])?;
         let mut diff = Self::parse(&String::from_utf8_lossy(&patch));
-        diff.incomplete |= !skipped.is_empty();
-        let tracked: BTreeSet<&str> = listed.iter().map(|(path, _)| path.as_str()).collect();
         diff.renames = listed
-            .iter()
+            .into_iter()
             .filter(|(path, old)| path != old)
-            .cloned()
             .collect();
-        for path in &changed.files {
-            if tracked.contains(path.as_str()) || diff.incomplete {
-                continue;
-            }
-            if let Ok(bytes) = std::fs::read(root.join(path)) {
-                let text = String::from_utf8_lossy(&bytes);
-                diff.net_lines += i64::from(crate::structure::source::count_lines(&text));
-                diff.hunks += 1;
-                diff.untracked.insert(path.clone());
-            }
-        }
         Ok(diff)
     }
 
@@ -85,8 +69,7 @@ impl Diff {
                 }
             } else if let Some(path) = line.strip_prefix("+++ ") {
                 // Git adds a tab after a path with a space.
-                let path = path.trim_end_matches('\t').to_owned();
-                diff.incomplete |= path.starts_with('"');
+                let path = unquote(path.trim_end_matches('\t'));
                 diff.added.insert(path.clone(), Vec::new());
                 file = Some(path);
             }
@@ -96,17 +79,50 @@ impl Diff {
 
     /// The first line from `start` to `end` that the change adds.
     pub fn first_added(&self, path: &str, start: u32, end: u32) -> Option<u32> {
-        if self.untracked.contains(path) {
-            return Some(start);
+        self.added
+            .get(path)?
+            .iter()
+            .find(|(first, last)| *first <= end && start <= *last)
+            .map(|(first, _)| start.max(*first))
+    }
+}
+
+/// The path that git wrote. Git quotes a path with a control character, a
+/// quote or a backslash in the way of C.
+fn unquote(path: &str) -> String {
+    let Some(quoted) = path
+        .strip_prefix('"')
+        .and_then(|path| path.strip_suffix('"'))
+    else {
+        return path.to_owned();
+    };
+    let mut text = String::new();
+    let mut chars = quoted.chars();
+    while let Some(next) = chars.next() {
+        if next != '\\' {
+            text.push(next);
+            continue;
         }
-        match self.added.get(path) {
-            Some(ranges) => ranges
-                .iter()
-                .find(|(first, last)| *first <= end && start <= *last)
-                .map(|(first, _)| start.max(*first)),
-            None => self.incomplete.then_some(start),
+        match chars.next() {
+            Some('a') => text.push('\u{7}'),
+            Some('b') => text.push('\u{8}'),
+            Some('t') => text.push('\t'),
+            Some('n') => text.push('\n'),
+            Some('v') => text.push('\u{b}'),
+            Some('f') => text.push('\u{c}'),
+            Some('r') => text.push('\r'),
+            // Only a control character has three octal digits here.
+            Some(digit @ '0'..='7') => {
+                let digits: String = std::iter::once(digit)
+                    .chain(chars.by_ref().take(2))
+                    .collect();
+                text.extend(u8::from_str_radix(&digits, 8).map(char::from));
+            }
+            Some(other) => text.push(other),
+            None => {}
         }
     }
+    text
 }
 
 #[cfg(test)]
@@ -124,5 +140,11 @@ mod tests {
         assert_eq!(diff.first_added("a.sql", 5, 9), Some(5));
         assert_eq!(diff.first_added("a.sql", 21, 21), None);
         assert_eq!(diff.first_added("other", 1, 9), None);
+    }
+
+    #[test]
+    fn a_quoted_path_gets_its_name_back() {
+        assert_eq!(unquote("a b.rs"), "a b.rs");
+        assert_eq!(unquote(r#""t\tq\"b\\\001é.rs""#), "t\tq\"b\\\u{1}é.rs");
     }
 }

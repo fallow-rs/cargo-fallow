@@ -176,7 +176,9 @@ fn log(report: &AuditReport) -> sarif::Log {
             log.rules.push((finding.rule.clone(), text.to_owned()));
         }
     }
-    log.merge(sarif::gate_rows(&report.gate_outcomes));
+    // The findings already have a row for each file that does not parse.
+    let gates = sarif::gate_rows(&report.gate_outcomes);
+    log.notes.extend(gates.notes);
     log
 }
 

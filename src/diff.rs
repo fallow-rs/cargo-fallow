@@ -290,6 +290,72 @@ pub fn git_on_index(root: &Path, index: Option<&Path>, args: &[&str]) -> Result<
     Ok(output.stdout)
 }
 
+/// A copy of the index that also lists the untracked files, in a temporary
+/// folder. A diff on it sees an untracked file as a new file, so the result is
+/// the same before and after `git add`. The repository does not change.
+#[derive(Debug)]
+pub struct WorkIndex {
+    path: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+impl WorkIndex {
+    /// Makes the copy, or gives `None` when each file is tracked.
+    pub fn new(root: &Path) -> Result<Option<Self>, String> {
+        let untracked = git(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+        if untracked.is_empty() {
+            return Ok(None);
+        }
+        let line = |args: &[&str]| {
+            git(root, args).map(|output| String::from_utf8_lossy(&output).trim_end().to_owned())
+        };
+        let prefix = line(&["rev-parse", "--show-prefix"])?;
+        let index = root.join(line(&["rev-parse", "--git-path", "index"])?);
+        let format = line(&["rev-parse", "--show-object-format"])?;
+        let dir = tempfile::tempdir().map_err(|err| err.to_string())?;
+        let path = dir.path().join("index");
+        if index.is_file() {
+            std::fs::copy(&index, &path).map_err(|err| err.to_string())?;
+        }
+        // A diff reads the file and not this object id, because the entry has
+        // no file times.
+        let object = "1".repeat(if format == "sha256" { 64 } else { 40 });
+        let mut entries = Vec::new();
+        for name in untracked.split(|&byte| byte == 0) {
+            // A nested repository ends with a slash. It is no file.
+            if name.is_empty() || name.ends_with(b"/") {
+                continue;
+            }
+            entries.extend_from_slice(format!("100644 {object}\t{prefix}").as_bytes());
+            entries.extend_from_slice(name);
+            entries.push(0);
+        }
+        let mut child = git_command_on_index(root, Some(&path))
+            .args(["update-index", "-z", "--replace", "--index-info"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|err| format!("git does not run: {err}"))?;
+        // The write closes the pipe at its end, so git sees the last entry.
+        let written = child
+            .stdin
+            .take()
+            .is_some_and(|mut stdin| stdin.write_all(&entries).is_ok());
+        let status = child.wait().map_err(|err| err.to_string())?;
+        if written && status.success() {
+            Ok(Some(Self { path, _dir: dir }))
+        } else {
+            Err("git cannot list the untracked files in a copy of the index".to_owned())
+        }
+    }
+
+    /// The index file.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 /// Runs git in `root` and streams its stdout to `read`.
 ///
 /// Drains stderr on a scoped thread so a full stderr pipe cannot block git.

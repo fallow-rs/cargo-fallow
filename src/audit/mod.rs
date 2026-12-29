@@ -286,7 +286,7 @@ impl<'a> Head<'a> {
 
     /// True when a place of the finding is in a changed file.
     fn touches(&self, finding: &Finding) -> bool {
-        base::places(finding).any(|place| self.changed.keeps(&place.path))
+        base::places(finding).any(|place| self.changed.files.contains(&place.path))
     }
 
     /// True for a finding that a change of another file can cause.

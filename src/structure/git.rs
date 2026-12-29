@@ -5,7 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::diff::{BatchBlob, cat_file_blobs, git, git_on_index, is_shallow, run_git_on_index};
+use crate::diff::{
+    BatchBlob, WorkIndex, cat_file_blobs, git, git_on_index, is_shallow, run_git_on_index,
+};
 use crate::error::{CliError, ErrorCode};
 use crate::fsio;
 
@@ -29,13 +31,15 @@ pub enum NewVersion {
     Head,
     /// The index file at this path, or the default index with `None`.
     Index(Option<PathBuf>),
+    /// The files of the working tree.
+    WorkTree,
 }
 
 impl NewVersion {
     /// The index file of the `new_spec` blobs, or `None` for the default index.
     pub fn index_file(&self) -> Option<&Path> {
         match self {
-            Self::Head => None,
+            Self::Head | Self::WorkTree => None,
             Self::Index(file) => file.as_deref(),
         }
     }
@@ -91,19 +95,32 @@ pub fn merge_base(root: &Path, base: &str) -> Result<String, CliError> {
     Ok(merge_base.trim().to_owned())
 }
 
-/// The files that HEAD changes since the merge base of HEAD and `base`.
-pub fn since_base(root: &Path, base: &str) -> Result<Changes, CliError> {
+/// The files that HEAD changes since the merge base of HEAD and `base`. With
+/// `work_tree`, the files that the working tree changes, also the untracked
+/// ones.
+pub fn since_base(root: &Path, base: &str, work_tree: bool) -> Result<Changes, CliError> {
     let merge_base = merge_base(root, base)?;
     let mut args = DIFF_ARGS.to_vec();
-    args.extend(["--relative", merge_base.as_str(), "HEAD"]);
-    let listed = git(root, &args)
+    args.extend(["--relative", merge_base.as_str()]);
+    let index = if work_tree {
+        WorkIndex::new(root).map_err(|detail| cannot_read("the untracked files", &detail))?
+    } else {
+        args.push("HEAD");
+        None
+    };
+    args.push("--");
+    let listed = git_on_index(root, index.as_ref().map(WorkIndex::path), &args)
         .map_err(|detail| cannot_read(&format!("the diff with `{base}`"), &detail))?;
     let short: String = merge_base.chars().take(12).collect();
     let (listed, skipped) = parse_name_status(&listed);
     Ok(Changes {
         label: format!("merge base {short}"),
         skipped,
-        new_version: NewVersion::Head,
+        new_version: if work_tree {
+            NewVersion::WorkTree
+        } else {
+            NewVersion::Head
+        },
         files: listed
             .into_iter()
             .map(|(path, old_path)| Change {

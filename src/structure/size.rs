@@ -300,14 +300,10 @@ fn growth(
         .filter(|change| is_checked_path(&change.path))
         .filter(|change| !matches_prefix(&change.path, &settings.exclude))
         .collect();
-    let new_specs: Vec<&str> = checked
-        .iter()
-        .map(|change| change.new_spec.as_str())
-        .collect();
-    let new_blobs = git::blobs(root, changes.new_version.index_file(), &new_specs)?;
+    let new_texts = new_texts(root, &checked, &changes.new_version)?;
 
     let mut candidates: Vec<(&Change, u32)> = Vec::new();
-    for (&change, text) in checked.iter().zip(new_blobs) {
+    for (&change, text) in checked.iter().zip(new_texts) {
         let Some(text) = text else {
             continue;
         };
@@ -351,6 +347,27 @@ fn growth(
     Ok((findings, checked.len()))
 }
 
+/// The text of the new version of each change.
+fn new_texts(
+    root: &std::path::Path,
+    changes: &[&Change],
+    version: &NewVersion,
+) -> Result<Vec<Option<String>>, CliError> {
+    if *version == NewVersion::WorkTree {
+        // A file that goes during the run has no lines to check.
+        let read = |change: &&Change| std::fs::read(root.join(&change.path)).ok();
+        return Ok(changes
+            .iter()
+            .map(|change| Some(String::from_utf8_lossy(&read(change)?).into_owned()))
+            .collect());
+    }
+    let specs: Vec<&str> = changes
+        .iter()
+        .map(|change| change.new_spec.as_str())
+        .collect();
+    git::blobs(root, version.index_file(), &specs)
+}
+
 /// The line count of a file over `limit`, or `None` for a file in the limit and
 /// for a generated file.
 fn lines_over_limit(text: &str, limit: u32) -> Option<u32> {
@@ -379,6 +396,7 @@ fn retain_in_scope(
             });
         }
         NewVersion::Index(_) => findings.retain(|finding| scope.keeps_package_of(&finding.path)),
+        NewVersion::WorkTree => findings.retain(|finding| scope.keeps(&finding.path)),
     }
     Ok(())
 }

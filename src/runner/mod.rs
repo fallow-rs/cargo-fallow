@@ -283,7 +283,11 @@ fn growth_changes(
     Ok(match (&spec.growth.base, spec.growth.staged) {
         _ if !size_runs => None,
         (_, true) => Some(crate::structure::git::staged(root)?),
-        (Some(base), false) => Some(crate::structure::git::since_base(root, base)?),
+        (Some(base), false) => Some(crate::structure::git::since_base(
+            root,
+            base,
+            spec.growth.work_tree,
+        )?),
         (None, false) => None,
     })
 }

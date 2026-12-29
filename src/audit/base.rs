@@ -4,13 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::Head;
+use super::{Head, PARSE};
 use crate::baseline::{Entry, File, Loaded};
 use crate::check::{self, report::CheckReport};
 use crate::diff::git;
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{Finding, Location, fingerprint, id_rule};
 use crate::hooks::base::Export;
+use crate::suppress::STALE_RULE;
 
 /// The variable that names the base ref when no flag does.
 const BASE_VARIABLE: &str = "FALLOW_AUDIT_BASE";
@@ -53,23 +54,28 @@ impl BaseRef {
             (!text.is_empty()).then_some(text)
         };
         let known = |name: &str| line(&["rev-parse", "--verify", "--quiet", name]).is_some();
-        let remote = line(&[
+        let upstream = line(&[
             "rev-parse",
             "--abbrev-ref",
             "--symbolic-full-name",
-            "@{upstream}",
-        ])
-        .filter(|name| !tracks_itself(name, line(&["branch", "--show-current"]).as_deref()))
-        .or_else(|| {
-            line(&[
-                "symbolic-ref",
-                "--quiet",
-                "--short",
-                "refs/remotes/origin/HEAD",
-            ])
-        })
-        .filter(|name| known(name))
-        .or_else(|| find(&["origin/main", "origin/master"], known));
+            concat!("@", "{upstream}"),
+        ]);
+        let branch = line(&["branch", "--show-current"]);
+        let remote = upstream
+            .clone()
+            .filter(|name| !tracks_itself(name, branch.as_deref()))
+            .or_else(|| {
+                line(&[
+                    "symbolic-ref",
+                    "--quiet",
+                    "--short",
+                    "refs/remotes/origin/HEAD",
+                ])
+            })
+            .filter(|name| known(name))
+            .or_else(|| find(&["origin/main", "origin/master"], known))
+            // The default branch of a remote with another name.
+            .or_else(|| upstream.filter(|_| matches!(branch.as_deref(), Some("main" | "master"))));
         if let Some(reference) = remote {
             return Ok(Self {
                 description: Some(format!("merge-base with {reference}")),
@@ -105,7 +111,7 @@ impl BaseRef {
 /// base with that copy leaves out each pushed commit of the change.
 fn tracks_itself(upstream: &str, branch: Option<&str>) -> bool {
     let name = upstream.split_once('/').map_or(upstream, |(_, name)| name);
-    branch == Some(name) && !matches!(name, "main" | "master")
+    branch == Some(name)
 }
 
 fn find(names: &[&str], known: impl Fn(&str) -> bool) -> Option<String> {
@@ -235,11 +241,14 @@ pub(super) fn compare(
         .with_help(HELP)
     })?;
     let absorbed = clones.absorbed(&Loaded::read(&saved)?, findings);
-    let mut leftovers = Leftovers::new(head, root, &report.findings, findings);
+    let paired = paired(head, root, &report.findings, findings);
     Ok(findings
         .iter()
-        .zip(absorbed)
-        .map(|(finding, absorbed)| Some(!absorbed && !leftovers.take(finding)))
+        .zip(absorbed.into_iter().zip(paired))
+        .map(|(finding, (absorbed, paired))| {
+            let inherited = if is_clone(finding) { absorbed } else { paired };
+            Some(!inherited)
+        })
         .collect())
 }
 
@@ -270,95 +279,133 @@ pub(super) fn cargo_flags(head: &Head<'_>, base: &Path) -> Vec<String> {
     flags
 }
 
-/// The parts that name a finding without its id: the check, the rule, the
-/// base path and a text.
-type Key = (&'static str, String, String, String);
-
-/// The base findings, for the pairs that the baseline file does not give. The
-/// file has no parse error and no stale suppression. The id of a stale
-/// suppression has its line, and most ids have the path of the file, so a move
-/// changes them. The message and the source line find these pairs.
-struct Leftovers<'a> {
-    head: &'a Head<'a>,
-    /// The ids of the base findings.
-    ids: BTreeSet<&'a str>,
-    messages: BTreeMap<Key, usize>,
-    lines: BTreeMap<Key, usize>,
+/// True for a finding of a clone group. The groups have their own match.
+fn is_clone(finding: &Finding) -> bool {
+    finding.check == "duplication" && finding.rule != STALE_RULE
 }
 
-impl<'a> Leftovers<'a> {
-    fn new(head: &'a Head<'a>, root: &Path, base: &'a [Finding], now: &[Finding]) -> Self {
-        let mut leftovers = Self {
-            head,
-            ids: base.iter().map(|finding| finding.id.as_str()).collect(),
-            messages: BTreeMap::new(),
-            lines: BTreeMap::new(),
-        };
-        let renamed: Vec<&str> = head.diff.renames.values().map(String::as_str).collect();
-        let known: BTreeSet<&str> = now.iter().map(|finding| finding.id.as_str()).collect();
-        for finding in base {
-            if known.contains(finding.id.as_str()) || finding.check == "duplication" {
-                continue;
-            }
-            let path = finding.location.path.as_str();
-            let key = key(finding, path, finding.message.clone());
-            *leftovers.messages.entry(key).or_default() += 1;
-            if renamed.contains(&path)
-                && let Some(line) = source_line(root, path, finding.location.line)
-            {
-                let key = self::key(finding, path, line);
-                *leftovers.lines.entry(key).or_default() += 1;
-            }
+/// What the match of two findings compares.
+struct Traits<'a> {
+    id: &'a str,
+    /// The check, the rule and the base path.
+    scope: (&'a str, &'a str, &'a str),
+    /// The message, with the base path of each renamed file.
+    message: String,
+    /// The trimmed source line.
+    line: Option<String>,
+    /// The name at the column. Two rules of one custom message differ here.
+    name: String,
+    /// True when the id can differ for the same finding: a file of the finding
+    /// has a new path, or the id has a line number.
+    moved: bool,
+}
+
+/// The files of one version, read once.
+struct Sources<'a> {
+    root: &'a Path,
+    texts: BTreeMap<String, String>,
+}
+
+impl<'a> Sources<'a> {
+    const fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            texts: BTreeMap::new(),
         }
-        leftovers
     }
 
-    /// True when a base finding is the same finding. A base finding matches
-    /// one finding of each kind of key.
-    fn take(&mut self, finding: &Finding) -> bool {
-        if finding.check == "duplication" {
-            return false;
-        }
-        if self.ids.contains(finding.id.as_str()) {
-            return true;
-        }
-        let path = finding.location.path.as_str();
-        let old = self.head.diff.renames.get(path);
-        let base = old.map_or(path, String::as_str);
-        let message = finding.message.replace(path, base);
-        let line = old.and_then(|_| {
-            let root = self.head.workspace.root.as_std_path();
-            source_line(root, path, finding.location.line)
+    /// The line of a place.
+    fn line(&mut self, place: &Location) -> Option<&str> {
+        let index = usize::try_from(place.line?).ok()?.checked_sub(1)?;
+        let text = self.texts.entry(place.path.clone()).or_insert_with(|| {
+            std::fs::read(self.root.join(&place.path))
+                .map_or_default(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         });
-        let by_message = spend(&mut self.messages, &key(finding, base, message));
-        let by_line = line.is_some_and(|line| spend(&mut self.lines, &key(finding, base, line)));
-        by_message || by_line
+        text.lines().nth(index)
     }
-}
 
-fn key(finding: &Finding, path: &str, text: String) -> Key {
-    (finding.check, finding.rule.clone(), path.to_owned(), text)
-}
-
-/// Uses one entry of the key. False when none is left.
-fn spend(counts: &mut BTreeMap<Key, usize>, key: &Key) -> bool {
-    match counts.get_mut(key) {
-        Some(count) if *count > 0 => {
-            *count -= 1;
-            true
+    fn traits<'f>(
+        &mut self,
+        finding: &'f Finding,
+        renames: &'f BTreeMap<String, String>,
+    ) -> Traits<'f> {
+        let mut message = finding.message.clone();
+        let mut moved = finding.rule == STALE_RULE || finding.check == PARSE;
+        for place in places(finding) {
+            if let Some(old) = renames.get(&place.path) {
+                message = message.replace(&place.path, old);
+                moved = true;
+            }
         }
-        _ => false,
+        let place = &finding.location;
+        let line = self.line(place).unwrap_or_default();
+        let path = renames.get(&place.path).unwrap_or(&place.path);
+        Traits {
+            id: &finding.id,
+            scope: (finding.check, &finding.rule, path),
+            message,
+            name: name_at(line, place.column),
+            line: Some(line.trim().to_owned()).filter(|line| !line.is_empty()),
+            moved,
+        }
     }
 }
 
-/// The trimmed text of a line of a file.
-fn source_line(root: &Path, path: &str, line: Option<u32>) -> Option<String> {
-    let index = usize::try_from(line?).ok()?.checked_sub(1)?;
-    let text = std::fs::read_to_string(root.join(path)).ok()?;
-    text.lines()
-        .nth(index)
-        .map(|line| line.trim().to_owned())
-        .filter(|line| !line.is_empty())
+/// The path, the name or the macro at a column of a line.
+fn name_at(line: &str, column: Option<u32>) -> String {
+    let start = column
+        .and_then(|column| usize::try_from(column).ok()?.checked_sub(1))
+        .unwrap_or(usize::MAX);
+    line.chars()
+        .skip(start)
+        .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '!'))
+        .collect()
+}
+
+/// For each finding of `now`, true when it has a base finding. One base finding
+/// pairs with one finding. The surest signs pair first, so a new violation next
+/// to an old one does not take its place.
+fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Vec<bool> {
+    type Test = fn(&Traits<'_>, &Traits<'_>) -> bool;
+    const TESTS: [Test; 4] = [
+        |old, new| old.scope == new.scope && old.message == new.message && same_line(old, new),
+        |old, new| old.id == new.id,
+        |old, new| new.moved && old.scope == new.scope && same_line(old, new),
+        |old, new| {
+            new.moved
+                && old.scope == new.scope
+                && old.message == new.message
+                && old.name == new.name
+        },
+    ];
+    let unchanged = BTreeMap::new();
+    let mut sources = Sources::new(head.workspace.root.as_std_path());
+    let now: Vec<Traits<'_>> = now
+        .iter()
+        .map(|finding| sources.traits(finding, &head.diff.renames))
+        .collect();
+    let paths: BTreeSet<&str> = now.iter().map(|new| new.scope.2).collect();
+    let mut sources = Sources::new(root);
+    let mut open: Vec<Traits<'_>> = base
+        .iter()
+        .filter(|finding| !is_clone(finding) && paths.contains(finding.location.path.as_str()))
+        .map(|finding| sources.traits(finding, &unchanged))
+        .collect();
+    let mut paired = vec![false; now.len()];
+    for test in TESTS {
+        for (new, paired) in now.iter().zip(&mut paired).filter(|(_, paired)| !**paired) {
+            if let Some(index) = open.iter().position(|old| test(old, new)) {
+                open.swap_remove(index);
+                *paired = true;
+            }
+        }
+    }
+    paired
+}
+
+/// True when both findings have the same source line.
+fn same_line(old: &Traits<'_>, new: &Traits<'_>) -> bool {
+    old.line.is_some() && old.line == new.line
 }
 
 #[cfg(test)]
@@ -369,6 +416,6 @@ mod tests {
     fn the_pushed_copy_of_a_branch_is_not_its_base() {
         assert!(tracks_itself("origin/feat/a", Some("feat/a")));
         assert!(!tracks_itself("origin/main", Some("feat/a")));
-        assert!(!tracks_itself("origin/main", Some("main")));
+        assert!(!tracks_itself("origin/main", None));
     }
 }

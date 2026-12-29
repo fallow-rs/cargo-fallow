@@ -25,17 +25,20 @@ cargo fallow audit --brief
      the last use of an item, the item becomes unused in a file that the diff
      does not show.
 
-The match uses the stable finding id, so an edit above a finding does not
-make it new. These cases have their own rules:
+The match uses the message with the source line, then the stable finding id. An
+edit above a finding does not make it new. One finding of the base commit makes
+one finding inherited. These cases have their own rules:
 
-- **Renamed file**: a finding stays inherited when the source line at the
-  finding is the same as in the old file.
+- **Renamed file**: a finding stays inherited when its source line is the same
+  as in the old file, or when its message and the name at its column are. The
+  result is the same before and after `git add`.
 - **Clone group**: a group matches after an edit of its copies, the same as
   with [`--baseline`](adoption.md). A group with one more copy is introduced.
   A group is inherited when the change adds no line of a copy.
   `attribution.duplication_demoted` counts the groups that only this last rule
   makes inherited.
 - **File growth**: a file over the line limit that grows is always introduced.
+  The rule compares the working tree with the merge base.
 - **Worse function**: a function that was over a complexity limit before the
   change stays inherited when its complexity increases.
 
@@ -52,7 +55,9 @@ The command uses the first ref that it finds:
 3. The upstream of the branch, except when the upstream is the pushed copy of
    the same branch. That copy already has the commits of the change.
 4. The default branch of `origin`, then `origin/main`, then `origin/master`.
-5. The local `main` or `master`, only when the repository has no `origin`.
+5. On `main` or `master`, the upstream, when the repository has no such branch
+   of `origin`.
+6. The local `main` or `master`, only when the repository has no `origin`.
 
 When git does not know the ref, or when there is no base, the run exits 2. This
 is also true with `--report-only`: a run with no base has no verdict. In a CI
@@ -68,8 +73,11 @@ introduced.
 | Verdict | Meaning | Exit code |
 | --- | --- | --- |
 | `pass` | No finding counts. | `0` |
-| `warn` | Each finding that counts has the `warn` severity, or a changed file does not parse. | `0` |
+| `warn` | Each finding that counts has the `warn` severity, or a changed target root file does not parse. | `0` |
 | `fail` | A finding that counts has the `error` severity. | `1` |
+
+The parse check reads the root file of each target. A syntax error in another
+module file gives no finding, the same as in `cargo fallow`.
 
 The severity of a rule comes from [`[workspace.metadata.fallow.rules]`](adoption.md).
 The verdict is the `audit-verdict` gate in `gate_outcomes`.
@@ -77,10 +85,10 @@ The verdict is the `audit-verdict` gate in `gate_outcomes`.
 | Flag | Effect |
 | --- | --- |
 | `--gate new-only` | Only the introduced findings count. This is the default. |
-| `--gate all` | Each finding in a changed file counts. The findings have no `introduced` member. |
+| `--gate all` | Each finding in a changed file counts. A finding in a `Cargo.toml` counts only when the change edits that file. The findings have no `introduced` member. |
 | `--fail-on-findings` | A `warn` finding that counts gives the verdict `fail`. An inherited finding still does not count. |
 | `--ci` | The same as `--format sarif --fail-on-findings --quiet`. |
-| `--fail-on-parse-error` | A changed file that does not parse gives the verdict `fail`, unless the base commit has the same error. |
+| `--fail-on-parse-error` | A changed target root file that does not parse gives the verdict `fail`, unless the base commit has the same error. |
 | `--no-findings-gate` | The verdict does not change the exit code. `--fail-on-parse-error` still does. |
 | `--report-only` | The run exits 0 with each verdict. |
 
@@ -127,7 +135,8 @@ decision is to undo. `--max-decisions <N>` sets the limit, from 3 to 5. The
 default is 4. `truncated` counts the decisions over the limit.
 
 Both flags have only `human`, `json` and `markdown` output. They choose their
-own analyses, so `--only-analyses` and `--skip-analyses` exit 2.
+own analyses and compare with the base commit, so `--only-analyses`,
+`--skip-analyses` and `--gate all` exit 2 with them.
 
 ## Output
 

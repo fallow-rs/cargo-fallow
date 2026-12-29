@@ -16,7 +16,7 @@ use crate::graph;
 use crate::hooks::base::Export;
 use crate::policy::GatePolicy;
 use crate::scope::ScopeArgs;
-use crate::workspace::{self, Link, LinkKind, Member};
+use crate::workspace::{self, Link, LinkKind, Member, Workspace};
 
 /// The most affected files in the brief.
 const AFFECTED_CAP: usize = 10;
@@ -48,12 +48,14 @@ pub(super) fn facts(
     let mut signals = boundaries(report, &uses, &mut deltas);
     let root = export.workspace();
     let manifest = root.join("Cargo.toml");
-    if manifest.is_file() {
-        let flags = base::cargo_flags(head, root);
-        let before = workspace::load(Some(&manifest), &flags)?;
-        signals.extend(packages(head, &before.members, &uses, &mut deltas));
-        signals.extend(public_api(head, flags, &uses, &mut deltas)?);
-    }
+    // Each member and each library is new when the base has no workspace.
+    let before = manifest
+        .is_file()
+        .then(|| workspace::load(Some(&manifest), &base::cargo_flags(head, root)))
+        .transpose()?;
+    let members = before.as_ref().map_or(&[][..], |before| &before.members);
+    signals.extend(packages(head, members, &uses, &mut deltas));
+    signals.extend(public_api(head, before.as_ref(), &uses, &mut deltas)?);
     let files = &head.changed.files;
     Ok(Facts {
         triage: DiffTriage::new(files.len(), head.diff.hunks, head.diff.net_lines),
@@ -283,7 +285,7 @@ fn packages(
             list.push(key.clone());
             let decides = link.workspace || !known.contains(link.package.as_str());
             if decides && link.kind != LinkKind::Dev {
-                signals.push(dependency(head, member, link, key, uses));
+                signals.push(dependency(head, member, link, &key, uses));
             }
         }
     }
@@ -309,13 +311,7 @@ fn new_links<'a>(member: &'a Member, had: &BTreeSet<&str>) -> Vec<&'a Link> {
 }
 
 /// The decision of a new dependency.
-fn dependency(
-    head: &Head<'_>,
-    member: &Member,
-    link: &Link,
-    key: String,
-    uses: &Uses<'_>,
-) -> Signal {
+fn dependency(head: &Head<'_>, member: &Member, link: &Link, key: &str, uses: &Uses<'_>) -> Signal {
     let (name, package) = (&member.name, &link.package);
     let (category, question) = if link.workspace {
         (
@@ -369,24 +365,26 @@ fn manifest_line(head: &Head<'_>, manifest: &str, name: &str) -> u32 {
 /// The changes of the public API, with one decision for each library.
 fn public_api(
     head: &Head<'_>,
-    cargo_flags: Vec<String>,
+    before: Option<&Workspace>,
     uses: &Uses<'_>,
     deltas: &mut ReviewDeltas,
 ) -> Result<Vec<Signal>, CliError> {
-    let (_, checked) = api::run(&ApiOptions {
-        manifest_path: Some(head.workspace.root.join("Cargo.toml").into_std_path_buf()),
+    let options = ApiOptions {
+        manifest_path: None,
         format: Format::Json,
         quiet: head.options.quiet,
         scope: ScopeArgs {
             packages: head.options.packages.clone(),
             ..ScopeArgs::default()
         },
-        cargo_flags,
+        cargo_flags: Vec::new(),
         base: head.changed.base.clone(),
         gate_policy: GatePolicy::ReportOnly,
         public_crate: Vec::new(),
         all_published: false,
-    })?;
+    };
+    let commit = head.changed.base.clone();
+    let (_, checked) = api::compare_workspaces(&options, &head.workspace, before, commit)?;
     let report = checked.report;
     deltas.public_api_added = report.summary.added;
     deltas.public_api_removed = report.summary.removed;

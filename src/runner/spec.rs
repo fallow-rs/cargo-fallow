@@ -158,6 +158,8 @@ pub struct Growth {
     pub base: Option<String>,
     /// True with `--staged`: the gate compares the index with HEAD.
     pub staged: bool,
+    /// True when `base` compares with the working tree and not with HEAD.
+    pub work_tree: bool,
 }
 
 impl Growth {

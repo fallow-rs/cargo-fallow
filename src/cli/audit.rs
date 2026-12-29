@@ -114,6 +114,12 @@ pub(super) fn build(
                 "Remove `--only-analyses` and `--skip-analyses`.",
             ));
         }
+        if args.gate == Gate::All {
+            return Err(invalid(
+                "`--brief` and `--decisions` compare with the base commit, and `--gate all` does not",
+                "Remove `--gate all`.",
+            ));
+        }
         if !explicit_format {
             // `--ci` alone selects SARIF, which has no form for a brief.
             format = Format::Human;

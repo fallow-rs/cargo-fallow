@@ -45,7 +45,7 @@ use crate::report::RustGateName as Gate;
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
 use crate::structure::report::{Action, Report, plural, shared_actions};
-use crate::workspace;
+use crate::workspace::{self, Workspace};
 
 /// The rule of a removal: `removed`, `crate-removed` or `feature-removed`.
 pub const REMOVAL_RULE: &str = "api-removal";
@@ -242,24 +242,41 @@ pub fn run(args: &ApiOptions) -> Result<(Scope, Checked<Report<Summary, Finding>
     let head = workspace::load(args.manifest_path.as_deref(), &args.cargo_flags)?;
     let root = head.root.as_std_path();
     let merge_base = crate::structure::git::merge_base(root, &args.base)?;
-    let scope = Scope::load(&head, &args.scope, false)?
-        .with_fail_on_findings(args.gate_policy.promotes_warnings())
-        .with_report_only(!args.gate_policy.enforces_explicit());
-    let mut selection = args.head_selection(&head)?;
     progress.step("Reading the tree of the merge base");
     let tree = tree::checkout(root, &merge_base)?;
     let base = workspace::load(Some(&tree.root.join("Cargo.toml")), &args.cargo_flags)?;
+    compare_workspaces(args, &head, Some(&base), merge_base)
+}
+
+/// Compares the API of two versions of a workspace. Without `base`, each
+/// library is new. `merge_base` names the commit of `base` in the report.
+pub fn compare_workspaces(
+    args: &ApiOptions,
+    head: &Workspace,
+    base: Option<&Workspace>,
+    merge_base: String,
+) -> Result<(Scope, Checked<Report<Summary, Finding>>), CliError> {
+    let progress = Progress::new(args.quiet);
+    let scope = Scope::load(head, &args.scope, false)?
+        .with_fail_on_findings(args.gate_policy.promotes_warnings())
+        .with_report_only(!args.gate_policy.enforces_explicit());
+    let mut selection = args.head_selection(head)?;
     // One selection reads both trees, so a change of the lists gives no
     // crate finding. The table of the base adds its names: a library that a
     // change removes together with its name still gives `crate-removed`.
-    if !args.all_published && args.public_crate.is_empty() {
-        selection.add_base(&base);
+    if let Some(base) = base
+        && !args.all_published
+        && args.public_crate.is_empty()
+    {
+        selection.add_base(base);
     }
     progress.step("Reading the API of the published libraries");
-    let closure = surface::library_closure([&base, &head], &selection);
+    let closure = surface::library_closure([base.unwrap_or(head), head], &selection);
     let cache = surface::Cache::default();
-    let before = surface::surface(&base, &selection, &closure, &cache);
-    let after = surface::surface(&head, &selection, &closure, &cache);
+    let before = base.map_or_else(Surface::default, |base| {
+        surface::surface(base, &selection, &closure, &cache)
+    });
+    let after = surface::surface(head, &selection, &closure, &cache);
     // `-p` keeps the findings of the packages that it names: a finding
     // belongs to its package, also when the item comes from another crate.
     let manifests: BTreeMap<&String, &String> = before

@@ -203,14 +203,15 @@ impl Options {
     pub fn spec(&self) -> Result<RunSpec, CliError> {
         let checks = self.selected_checks()?;
         let enforced = RunSpec::enforced_gates(&checks, self.gate_policy, self.fail_on_parse_error);
+        let audits = self.kind == "audit";
         let growth = Growth {
             base: checks
                 .contains(&CheckName::Size)
                 .then(|| self.base.clone())
                 .flatten(),
             staged: self.staged,
+            work_tree: audits,
         };
-        let audits = self.kind == "audit";
         let counts_health = !audits
             && self.kind != "dead-code"
             && (checks.contains(&CheckName::Complexity)

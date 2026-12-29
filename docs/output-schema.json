@@ -92,15 +92,36 @@
       "properties": {
         "type": {
           "type": "string",
-          "description": "The kind of the step."
+          "description": "Kebab-case action identifier, serialized as `\"type\"`."
         },
         "auto_fixable": {
           "type": "boolean",
-          "description": "True when a tool can apply the step without a person."
+          "description": "True when the tool can apply this action automatically."
         },
         "description": {
           "type": "string",
-          "description": "What the step does."
+          "description": "Human-readable description of the action."
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional context note explaining caveats or manual steps."
+        },
+        "comment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inline suppression comment to insert."
+        },
+        "edits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextEdit"
+          },
+          "description": "Concrete source edits that apply this action, when available."
         }
       },
       "required": [
@@ -108,11 +129,17 @@
         "auto_fixable",
         "description"
       ],
-      "description": "A next step for a finding."
+      "description": "A remediation or suppression action attached to a finding."
     },
     "AgentReport": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -126,6 +153,10 @@
         "version": {
           "type": "string",
           "description": "The version of cargo-fallow."
+        },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
         },
         "action": {
           "type": "string",
@@ -144,9 +175,11 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "kind",
         "version",
+        "type_aware",
         "action",
         "dry_run",
         "files"
@@ -156,6 +189,12 @@
     "AgentStatus": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -169,6 +208,10 @@
         "version": {
           "type": "string",
           "description": "The version of cargo-fallow."
+        },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
         },
         "guide": {
           "$ref": "#/$defs/GuideStatus",
@@ -187,9 +230,11 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "kind",
         "version",
+        "type_aware",
         "guide",
         "skills",
         "gate"
@@ -904,6 +949,10 @@
           "type": "string",
           "description": "Always `rust`."
         },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
+        },
         "workspace": {
           "$ref": "#/$defs/WorkspaceSummary",
           "description": "The workspace members."
@@ -1051,6 +1100,7 @@
         "version",
         "kind",
         "language",
+        "type_aware",
         "workspace",
         "checks",
         "total_issues",
@@ -1588,7 +1638,7 @@
           "description": "The rule."
         },
         "severity": {
-          "$ref": "#/$defs/DepsSeverity",
+          "$ref": "#/$defs/Severity",
           "description": "The severity of the rule."
         },
         "package": {
@@ -1710,6 +1760,10 @@
           "type": "string",
           "description": "Always `rust`."
         },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
+        },
         "members": {
           "type": "integer",
           "format": "uint",
@@ -1767,27 +1821,13 @@
         "version",
         "kind",
         "language",
+        "type_aware",
         "members",
         "total_issues",
         "findings",
         "gate_outcomes"
       ],
       "description": "The report of a `deps` run. The field order is the wire order."
-    },
-    "DepsSeverity": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "error",
-          "description": "Counts for the `error-severity-findings` gate."
-        },
-        {
-          "type": "string",
-          "const": "warn",
-          "description": "Does not count for a gate. The JSON value is `warn`."
-        }
-      ],
-      "description": "The severity of a finding."
     },
     "DepsSkippedPackage": {
       "type": "object",
@@ -1834,6 +1874,10 @@
           "type": "string",
           "description": "Always `rust`."
         },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
+        },
         "package_name": {
           "type": "string",
           "description": "The value of `--trace`."
@@ -1877,6 +1921,7 @@
         "version",
         "kind",
         "language",
+        "type_aware",
         "package_name",
         "is_used",
         "declarations",
@@ -2031,6 +2076,12 @@
     "DoctorReport": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -2044,6 +2095,10 @@
         "version": {
           "type": "string",
           "description": "The version of cargo-fallow."
+        },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
         },
         "healthy": {
           "type": "boolean",
@@ -2065,9 +2120,11 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "kind",
         "version",
+        "type_aware",
         "healthy",
         "checks",
         "warnings"
@@ -2218,6 +2275,10 @@
           "type": "string",
           "description": "Always `rust`."
         },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
+        },
         "fingerprint": {
           "type": "string",
           "description": "The value of `--trace`."
@@ -2236,6 +2297,7 @@
         "version",
         "kind",
         "language",
+        "type_aware",
         "fingerprint",
         "clone_groups"
       ],
@@ -2244,6 +2306,19 @@
     "ErrorOutput": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus"
+        },
         "error": {
           "type": "boolean"
         },
@@ -2270,6 +2345,9 @@
         }
       },
       "required": [
+        "protocol_version",
+        "schema_version",
+        "type_aware",
         "error",
         "message",
         "exit_code"
@@ -2337,9 +2415,25 @@
       ],
       "description": "The limits that a function went over."
     },
-    "ExplainRule": {
+    "ExplainReport": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the document shape."
+        },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
+        },
         "rule": {
           "type": "string",
           "description": "The rule name, as it appears in a finding."
@@ -2370,6 +2464,9 @@
         }
       },
       "required": [
+        "protocol_version",
+        "schema_version",
+        "type_aware",
         "rule",
         "check",
         "severity",
@@ -2378,7 +2475,7 @@
         "fix",
         "docs"
       ],
-      "description": "The explanation of one rule. The field order is the wire order."
+      "description": "The JSON document of `explain`. The field order is the wire order."
     },
     "ExternRow": {
       "type": "object",
@@ -2862,6 +2959,10 @@
           "type": "string",
           "description": "Always `rust`."
         },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
+        },
         "dry_run": {
           "type": "boolean",
           "description": "True when `--dry-run` was given and no file changed."
@@ -2899,6 +3000,7 @@
         "version",
         "kind",
         "language",
+        "type_aware",
         "dry_run",
         "fixes",
         "total_fixed",
@@ -3111,6 +3213,33 @@
       ],
       "description": "What the run does not cover. A score says nothing about this code."
     },
+    "GateAdjustment": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/GateAdjustmentReason"
+        },
+        "count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "reason",
+        "count"
+      ],
+      "description": "Items that a gate counts in another way than the report."
+    },
+    "GateAdjustmentReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "unproven-kill"
+        }
+      ],
+      "description": "The reason that a gate counts an item in another way."
+    },
     "GateFile": {
       "type": "object",
       "properties": {
@@ -3174,6 +3303,16 @@
             "null"
           ],
           "format": "double"
+        },
+        "observed_adjustment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GateAdjustment"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "threshold_label": {
           "type": [
@@ -3554,6 +3693,12 @@
     "HooksReport": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -3567,6 +3712,10 @@
         "version": {
           "type": "string",
           "description": "The version of cargo-fallow."
+        },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
         },
         "action": {
           "type": "string",
@@ -3600,9 +3749,11 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "kind",
         "version",
+        "type_aware",
         "action",
         "target",
         "dry_run",
@@ -3613,6 +3764,12 @@
     "HooksStatus": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -3627,6 +3784,10 @@
           "type": "string",
           "description": "The version of cargo-fallow."
         },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
+        },
         "surfaces": {
           "type": "array",
           "items": {
@@ -3636,9 +3797,11 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "kind",
         "version",
+        "type_aware",
         "surfaces"
       ],
       "description": "The report of `hooks status`."
@@ -3747,6 +3910,18 @@
     "InitReport": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the document shape."
+        },
         "kind": {
           "type": "string",
           "description": "Always `init`."
@@ -3754,6 +3929,10 @@
         "version": {
           "type": "string",
           "description": "The version of cargo-fallow."
+        },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
         },
         "tables": {
           "type": "string",
@@ -3778,8 +3957,11 @@
         }
       },
       "required": [
+        "protocol_version",
+        "schema_version",
         "kind",
         "version",
+        "type_aware",
         "tables",
         "baseline",
         "baseline_findings",
@@ -3848,6 +4030,10 @@
           "type": "string",
           "description": "Always `rust`."
         },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
+        },
         "package": {
           "type": "string",
           "description": "The package."
@@ -3867,6 +4053,7 @@
         "version",
         "kind",
         "language",
+        "type_aware",
         "package",
         "mutant",
         "coverage"
@@ -4170,6 +4357,12 @@
     "MapReport": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -4183,6 +4376,10 @@
         "version": {
           "type": "string",
           "description": "The version of cargo-fallow."
+        },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
         },
         "commit": {
           "type": "string",
@@ -4230,9 +4427,11 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "kind",
         "version",
+        "type_aware",
         "commit",
         "map",
         "tests",
@@ -4633,6 +4832,10 @@
           "type": "string",
           "description": "Always `rust`."
         },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
+        },
         "package": {
           "type": "string",
           "description": "The package."
@@ -4763,6 +4966,7 @@
         "version",
         "kind",
         "language",
+        "type_aware",
         "package",
         "package_version",
         "total_issues",
@@ -5281,6 +5485,10 @@
           "type": "string",
           "description": "Always `rust`."
         },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
+        },
         "summary": {
           "$ref": "#/$defs/ApiSummary",
           "description": "The counts and the settings of the run."
@@ -5329,6 +5537,7 @@
         "version",
         "kind",
         "language",
+        "type_aware",
         "summary",
         "total_issues",
         "findings",
@@ -5362,6 +5571,10 @@
         "language": {
           "type": "string",
           "description": "Always `rust`."
+        },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
         },
         "summary": {
           "$ref": "#/$defs/BoundariesSummary",
@@ -5411,6 +5624,7 @@
         "version",
         "kind",
         "language",
+        "type_aware",
         "summary",
         "total_issues",
         "findings",
@@ -5444,6 +5658,10 @@
         "language": {
           "type": "string",
           "description": "Always `rust`."
+        },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
         },
         "summary": {
           "$ref": "#/$defs/ComplexitySummary",
@@ -5493,6 +5711,7 @@
         "version",
         "kind",
         "language",
+        "type_aware",
         "summary",
         "total_issues",
         "findings",
@@ -5526,6 +5745,10 @@
         "language": {
           "type": "string",
           "description": "Always `rust`."
+        },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
         },
         "summary": {
           "$ref": "#/$defs/DupesSummary",
@@ -5575,6 +5798,7 @@
         "version",
         "kind",
         "language",
+        "type_aware",
         "summary",
         "total_issues",
         "findings",
@@ -5608,6 +5832,10 @@
         "language": {
           "type": "string",
           "description": "Always `rust`."
+        },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
         },
         "summary": {
           "$ref": "#/$defs/FilesSummary",
@@ -5657,6 +5885,7 @@
         "version",
         "kind",
         "language",
+        "type_aware",
         "summary",
         "total_issues",
         "findings",
@@ -5690,6 +5919,10 @@
         "language": {
           "type": "string",
           "description": "Always `rust`."
+        },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
         },
         "summary": {
           "$ref": "#/$defs/SizeSummary",
@@ -5739,6 +5972,7 @@
         "version",
         "kind",
         "language",
+        "type_aware",
         "summary",
         "total_issues",
         "findings",
@@ -5772,6 +6006,10 @@
         "language": {
           "type": "string",
           "description": "Always `rust`."
+        },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
         },
         "summary": {
           "$ref": "#/$defs/TestIntegritySummary",
@@ -5821,6 +6059,7 @@
         "version",
         "kind",
         "language",
+        "type_aware",
         "summary",
         "total_issues",
         "findings",
@@ -6077,6 +6316,12 @@
     "SelectReport": {
       "type": "object",
       "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
         "schema_version": {
           "type": "integer",
           "format": "uint32",
@@ -6090,6 +6335,10 @@
         "version": {
           "type": "string",
           "description": "The version of cargo-fallow."
+        },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
         },
         "commit": {
           "type": "string",
@@ -6139,9 +6388,11 @@
         }
       },
       "required": [
+        "protocol_version",
         "schema_version",
         "kind",
         "version",
+        "type_aware",
         "commit",
         "feature_flags",
         "all",
@@ -6234,15 +6485,20 @@
         {
           "type": "string",
           "const": "error",
-          "description": "A finding that the rule counts as an error."
+          "description": "A finding that fails an error-level gate."
         },
         {
           "type": "string",
           "const": "warn",
-          "description": "A finding that the rule counts as a warning. The JSON value is\n`warn`, the same as in the fallow JSON output. SARIF keeps `warning`."
+          "description": "A finding that warns without failing an error-only gate."
+        },
+        {
+          "type": "string",
+          "const": "info",
+          "description": "An informational finding."
         }
       ],
-      "description": "The severity of a rule."
+      "description": "Severity level of a finding."
     },
     "SizeFinding": {
       "type": "object",
@@ -6939,6 +7195,52 @@
       ],
       "description": "The selection of one file."
     },
+    "TextEdit": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File path relative to the project root, with `/` separators."
+        },
+        "start_line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "One-based start line of the range to replace."
+        },
+        "start_col": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Zero-based inclusive UTF-8 byte column offset on `start_line`."
+        },
+        "end_line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "One-based end line of the range to replace."
+        },
+        "end_col": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Zero-based exclusive UTF-8 byte column offset on `end_line`."
+        },
+        "replacement": {
+          "type": "string",
+          "description": "Replacement text to write over the range."
+        }
+      },
+      "required": [
+        "path",
+        "start_line",
+        "start_col",
+        "end_line",
+        "end_col",
+        "replacement"
+      ],
+      "description": "A line-and-column text replacement in a single file.\n\nLine numbers are 1-based and column numbers are 0-based UTF-8 byte offsets.\nThe range `(start_line, start_col)..(end_line, end_col)` is half-open: the\nstart position is inclusive and the end position is exclusive. Equal start\nand end coordinates represent an insertion."
+    },
     "Tier": {
       "oneOf": [
         {
@@ -7322,6 +7624,25 @@
       ],
       "description": "The snapshot of a comparison."
     },
+    "TypeAwareStatus": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "version"
+      ],
+      "description": "The type analysis status of the run. `enabled` is true when rust-analyzer decided a candidate of `visibility --precise`. `version` is then the version of the `ra_ap_*` crates, and `null` in each other report."
+    },
     "Via": {
       "oneOf": [
         {
@@ -7414,6 +7735,10 @@
           "type": "string",
           "description": "Always `rust`."
         },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
+        },
         "mode": {
           "type": "string",
           "description": "`fast` or `precise`.",
@@ -7499,6 +7824,7 @@
         "version",
         "kind",
         "language",
+        "type_aware",
         "mode",
         "total_issues",
         "summary",
@@ -7581,6 +7907,10 @@
           "type": "string",
           "description": "Always `rust`."
         },
+        "type_aware": {
+          "$ref": "#/$defs/TypeAwareStatus",
+          "description": "The type analysis status of the run."
+        },
         "trace": {
           "type": "string",
           "description": "The value of `--trace`."
@@ -7599,6 +7929,7 @@
         "version",
         "kind",
         "language",
+        "type_aware",
         "trace",
         "items"
       ],
@@ -8048,7 +8379,7 @@
       "$ref": "#/$defs/ErrorOutput"
     },
     "document-explain": {
-      "$ref": "#/$defs/ExplainRule"
+      "$ref": "#/$defs/ExplainReport"
     },
     "document-files": {
       "allOf": [

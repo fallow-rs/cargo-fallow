@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use fallow_report_protocol::exit_code::{EXIT_GATE_FAILED, EXIT_OK};
-use fallow_report_protocol::{GateOutcome, GateStatus};
+use fallow_report_protocol::{GateOutcome, GateStatus, TypeAwareStatus};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -20,7 +20,7 @@ use crate::policy::RunPolicy;
 use crate::render;
 use crate::render::sarif::{Log, Note};
 use crate::report::RustGateName;
-use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
+use crate::report::{NO_TYPE_ANALYSIS, PROTOCOL_VERSION, TOOL_VERSION};
 use crate::rules::Rules;
 use crate::runner::CheckName;
 use crate::section::pretty;
@@ -43,6 +43,8 @@ pub struct CheckReport {
     pub kind: &'static str,
     /// Always `rust`.
     pub language: &'static str,
+    /// The type analysis status of the run.
+    pub type_aware: TypeAwareStatus,
     /// The workspace members.
     pub workspace: WorkspaceSummary,
     /// The checks that ran, in run order.
@@ -192,6 +194,7 @@ impl CheckReport {
             version: TOOL_VERSION,
             kind: "check",
             language: "rust",
+            type_aware: NO_TYPE_ANALYSIS,
             workspace: WorkspaceSummary {
                 members: workspace.members,
             },

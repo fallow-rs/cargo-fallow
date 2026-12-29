@@ -4,6 +4,10 @@
   "version": "[VERSION]",
   "kind": "dupes",
   "language": "rust",
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  },
   "summary": {
     "mode": "mild",
     "min_tokens": 50,

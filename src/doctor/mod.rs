@@ -14,6 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
+use fallow_report_protocol::TypeAwareStatus;
 use fallow_report_protocol::exit_code::EXIT_OK;
 use serde::Serialize;
 use toml_edit::{DocumentMut, Item};
@@ -22,7 +23,7 @@ use crate::console::{self, Progress, printable};
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
 use crate::hooks::install as hooks_install;
-use crate::report::TOOL_VERSION;
+use crate::report::{NO_TYPE_ANALYSIS, PROTOCOL_VERSION, TOOL_VERSION};
 use crate::section::pretty;
 use crate::workspace::Workspace;
 
@@ -124,12 +125,16 @@ pub struct DoctorWarning {
 /// The report of `doctor`.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct DoctorReport {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
     /// The version of the document shape.
     pub schema_version: u32,
     /// Always `doctor`.
     pub kind: &'static str,
     /// The version of cargo-fallow.
     pub version: &'static str,
+    /// The type analysis status of the run.
+    pub type_aware: TypeAwareStatus,
     /// True when no warning was reported.
     pub healthy: bool,
     /// Summary of each check.
@@ -169,9 +174,11 @@ pub fn run(args: &DoctorArgs) -> Result<u8, CliError> {
     scan::check_sequential_invocations(&root.root, workspace_root, &mut checks, &mut warnings);
 
     let report = DoctorReport {
+        protocol_version: PROTOCOL_VERSION,
         schema_version: 1,
         kind: "doctor",
         version: TOOL_VERSION,
+        type_aware: NO_TYPE_ANALYSIS,
         healthy: warnings.is_empty(),
         checks,
         warnings,

@@ -12,8 +12,9 @@ describes the output of `mutants`.
   `cargo fallow explain` and, when an edit is automatic,
   `cargo fallow fix --dry-run`.
 - `json`: the report on stdout. The report has `protocol_version` (1),
-  `schema_version` (1), `version`, `kind`, `language`, `workspace`, `checks`,
-  `total_issues`, `health`, `findings`, `gate_outcomes` and `sections`. When
+  `schema_version` (1), `version`, `kind`, `language`, `type_aware`,
+  `workspace`, `checks`, `total_issues`, `health`, `findings`, `gate_outcomes`
+  and `sections`. When
   `health.missing_checks` names a check, `health` has no `score` and no
   `grade`. When no check with a penalty runs, the report has no `health`.
   `sections` has the JSON report of each check that ran, except `parse`, keyed
@@ -126,7 +127,21 @@ cargo-fallow writes a warning to stderr, and the `parse-error` gate does not
 include the file. `--quiet` does not hide the warning.
 
 With `--format json`, cargo-fallow writes an error to stdout as an error
-document: `{ "error": true, "message": "...", "exit_code": 2, "code": "..." }`.
+document:
+
+```json
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
+  "error": true,
+  "message": "the manifest `no-such/Cargo.toml` does not exist",
+  "exit_code": 2,
+  "code": "CARGO_FALLOW_MANIFEST_NOT_FOUND",
+  "help": "Pass the path to a Cargo.toml file with --manifest-path."
+}
+```
+
 With `--format github-annotations` or `--format github-summary`, it writes the
 error command or summary to stdout and the message to stderr. In the other
 formats, it writes the error to stderr.
@@ -152,10 +167,16 @@ formats, it writes the error to stderr.
     `agent-status`.
   - `doctor` uses `doctor`.
   - The error document uses `error`.
-- Each document has `schema_version` 1, except those of `init` and `explain`
-  and the error document. Each report of an analysis command also has
-  `protocol_version` 1. The MCP server of fallow refuses a report without it.
-  When a change removes a field or changes the type of a field, the
+- Each report, also the error document, has the same header as a report of
+  fallow. The baseline file and the snapshot have only `schema_version`,
+  because they are input for a later run.
+  - `protocol_version` is 1. The MCP server of fallow refuses a report without
+    it.
+  - `schema_version` is 1.
+  - `type_aware` is `{ "enabled": false, "version": null }`, except in a report
+    of `visibility --precise`. When rust-analyzer decided a candidate,
+    `enabled` is `true`, and `version` is the version of its `ra_ap_*` crates.
+- When a change removes a field or changes the type of a field, the
   maintainers increment the `schema_version` of that report.
 - A test generates the schema and compares it with the file. When a report
   changes and the schema file does not, CI fails. To write the file again, run
@@ -172,7 +193,7 @@ cargo fallow explain dead-public --format json
 cargo fallow check --format json --explain
 ```
 
-- With `--format json`, the output has `rule`, `check`, `severity`,
+- With `--format json`, the output has the report header, `rule`, `check`, `severity`,
   `meaning`, `example`, `fix` and `docs`. A `_` and a `-` in the rule name are
   equal.
 - For an unknown rule, the command exits 2, and the help text of the error

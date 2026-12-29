@@ -8,6 +8,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use fallow_report_protocol::TypeAwareStatus;
 use fallow_report_protocol::exit_code::EXIT_OK;
 use serde::Serialize;
 
@@ -18,7 +19,7 @@ use crate::console;
 use crate::diff::git;
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
-use crate::report::TOOL_VERSION;
+use crate::report::{NO_TYPE_ANALYSIS, PROTOCOL_VERSION, TOOL_VERSION};
 use crate::section::pretty;
 
 /// The marker line of each generated script.
@@ -70,12 +71,16 @@ fn manager_command(manifest: &str) -> String {
 /// The report of `hooks install` and `hooks uninstall`.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct HooksReport {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
     /// The version of the document shape.
     pub schema_version: u32,
     /// Always `hooks`.
     pub kind: &'static str,
     /// The version of cargo-fallow.
     pub version: &'static str,
+    /// The type analysis status of the run.
+    pub type_aware: TypeAwareStatus,
     /// `install` or `uninstall`.
     pub action: &'static str,
     /// `agent` or `git`.
@@ -400,9 +405,11 @@ fn git_hook_path(root: &Path) -> Result<PathBuf, CliError> {
 impl HooksReport {
     fn new(action: &'static str, args: &InstallArgs) -> Self {
         Self {
+            protocol_version: PROTOCOL_VERSION,
             schema_version: 1,
             kind: "hooks",
             version: TOOL_VERSION,
+            type_aware: NO_TYPE_ANALYSIS,
             action,
             target: match args.target {
                 Target::Agent => "agent",
@@ -471,12 +478,16 @@ impl HooksReport {
 /// The report of `hooks status`.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct HooksStatus {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
     /// The version of the document shape.
     pub schema_version: u32,
     /// Always `hooks-status`.
     pub kind: &'static str,
     /// The version of cargo-fallow.
     pub version: &'static str,
+    /// The type analysis status of the run.
+    pub type_aware: TypeAwareStatus,
     /// The state of each surface: `claude`, `codex` and `git`.
     pub surfaces: Vec<SurfaceStatus>,
 }
@@ -554,9 +565,11 @@ pub fn status_report(root: &Path) -> HooksStatus {
         surfaces.push(surface("git", state, exists, display(root, &path)));
     }
     HooksStatus {
+        protocol_version: PROTOCOL_VERSION,
         schema_version: 1,
         kind: "hooks-status",
         version: TOOL_VERSION,
+        type_aware: NO_TYPE_ANALYSIS,
         surfaces,
     }
 }

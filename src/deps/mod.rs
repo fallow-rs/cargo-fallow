@@ -40,11 +40,12 @@ use std::path::PathBuf;
 use fallow_report_protocol::{GateOutcome, GateStatus};
 
 use crate::baseline::Entry;
+use crate::finding::Severity;
 use crate::format::Format;
 use crate::graph;
 use crate::scope::Scope;
 use crate::workspace;
-use report::{DepsReport, Severity};
+use report::DepsReport;
 
 /// The rule severity that the gate counts.
 const ERROR_SEVERITY: &str = "error";
@@ -160,7 +161,7 @@ pub fn report_with(
     for finding in &mut analysis.findings {
         match scope.rules().level(&[finding.rule.as_str()]) {
             Some(crate::rules::Level::Error) => finding.severity = Severity::Error,
-            Some(crate::rules::Level::Warn) => finding.severity = Severity::Warning,
+            Some(crate::rules::Level::Warn) => finding.severity = Severity::Warn,
             _ => {}
         }
     }

@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use clap::{Args, Subcommand};
+use fallow_report_protocol::TypeAwareStatus;
 use fallow_report_protocol::exit_code::EXIT_OK;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
@@ -33,6 +34,7 @@ use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
 use crate::mutation::run::shell_word;
 use crate::parse::Edition;
+use crate::report::{NO_TYPE_ANALYSIS, PROTOCOL_VERSION, TOOL_VERSION};
 use crate::workspace::CargoArgs;
 use crate::workspace::parse_edition;
 use crate::workspace::{LinkKind, Workspace};
@@ -159,12 +161,16 @@ pub struct SelectArgs {
 /// The report of `tests map`.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct MapReport {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
     /// The version of the document shape.
     pub schema_version: u32,
     /// Always `tests-map`.
     pub kind: &'static str,
     /// The version of cargo-fallow.
     pub version: &'static str,
+    /// The type analysis status of the run.
+    pub type_aware: TypeAwareStatus,
     /// The commit that the map describes.
     pub commit: String,
     /// The path of the cached map.
@@ -189,12 +195,16 @@ pub struct MapReport {
 /// The report of `tests select`.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct SelectReport {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
     /// The version of the document shape.
     pub schema_version: u32,
     /// Always `tests-select`.
     pub kind: &'static str,
     /// The version of cargo-fallow.
     pub version: &'static str,
+    /// The type analysis status of the run.
+    pub type_aware: TypeAwareStatus,
     /// The commit of the map. The diff starts from this commit.
     pub commit: String,
     /// The feature flags of the map build, as cargo arguments. Give the same
@@ -265,9 +275,11 @@ fn run_map(args: &MapArgs) -> Result<(), CliError> {
             .map_err(|err| CliError::output(&err))?;
     }
     let report = MapReport {
+        protocol_version: PROTOCOL_VERSION,
         schema_version: 1,
         kind: "tests-map",
-        version: env!("CARGO_PKG_VERSION"),
+        version: TOOL_VERSION,
+        type_aware: NO_TYPE_ANALYSIS,
         commit,
         map: built
             .path
@@ -331,9 +343,11 @@ fn run_select(args: &SelectArgs) -> Result<(), CliError> {
         return console::write_report(&filter).map_err(|err| CliError::output(&err));
     }
     let report = SelectReport {
+        protocol_version: PROTOCOL_VERSION,
         schema_version: 1,
         kind: "tests-select",
-        version: env!("CARGO_PKG_VERSION"),
+        version: TOOL_VERSION,
+        type_aware: NO_TYPE_ANALYSIS,
         commit: map.commit,
         feature_flags: map.feature_flags,
         all: selection.all,

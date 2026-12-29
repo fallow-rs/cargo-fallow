@@ -129,7 +129,7 @@ fn stale_finding(check: &'static str, entry: &Stale) -> Finding {
     Finding::new(Draft {
         check,
         rule: STALE_RULE,
-        severity: Severity::Warning,
+        severity: Severity::Warn,
         message: format!("The suppression of `{kinds}` hides no finding."),
         location: Location::at(entry.path.clone(), entry.line, 1),
         identity: &[&entry.path, &kinds, &line],

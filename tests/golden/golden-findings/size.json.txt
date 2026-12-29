@@ -4,6 +4,10 @@
   "version": "[VERSION]",
   "kind": "size",
   "language": "rust",
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  },
   "summary": {
     "max_file_lines": 40,
     "max_function_lines": 10,

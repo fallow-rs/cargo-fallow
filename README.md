@@ -299,7 +299,10 @@ example `check`. It hides only the progress lines on stderr. `init --ci github`
 always prints YAML. In the JSON document:
 
 - `kind` is the name of the document, and `schema_version` is the version of
-  the document shape. `init` has no `schema_version`, and `explain` has neither.
+  the document shape. `explain` and the error document have no `kind`.
+- `protocol_version`, `schema_version` and `type_aware` are in each report.
+  `type_aware.enabled` is true only when `visibility --precise` used
+  rust-analyzer.
 - Each finding of `check` has `id`, `check`, `rule`, `severity`, `location` and
   an `actions[]` array. A single command has its own finding fields.
   `cargo fallow fix` considers only actions with `auto_fixable: true`.

@@ -149,6 +149,11 @@ fn shared_description(name: &str) -> Option<&'static str> {
         "GateStatus" => Some("`pass`, `warn`, `fail` or `skipped`."),
         "GateFile" => Some("A file that a gate judged."),
         "GateFileReason" => Some("The reason that a gate judged a file."),
+        "GateAdjustment" => Some("Items that a gate counts in another way than the report."),
+        "GateAdjustmentReason" => Some("The reason that a gate counts an item in another way."),
+        "TypeAwareStatus" => Some(
+            "The type analysis status of the run. `enabled` is true when rust-analyzer decided a candidate of `visibility --precise`. `version` is then the version of the `ra_ap_*` crates, and `null` in each other report.",
+        ),
         _ => None,
     }
 }
@@ -213,7 +218,7 @@ fn subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
 /// or of the error document.
 fn setup_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
     match name {
-        "explain" => generator.subschema_for::<crate::rule_texts::Explanation>(),
+        "explain" => generator.subschema_for::<crate::explain::ExplainReport>(),
         "init" => generator.subschema_for::<crate::init::InitReport>(),
         "doctor" => generator.subschema_for::<crate::doctor::DoctorReport>(),
         "hooks" => generator.subschema_for::<crate::hooks::install::HooksReport>(),

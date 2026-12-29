@@ -126,7 +126,7 @@ impl Rules {
     pub fn severity(&self, names: &[&str], default: Severity) -> Severity {
         match self.level(names) {
             Some(Level::Error) => Severity::Error,
-            Some(Level::Warn) => Severity::Warning,
+            Some(Level::Warn) => Severity::Warn,
             _ => default,
         }
     }
@@ -181,7 +181,7 @@ mod tests {
         );
         assert_eq!(
             rules.severity(&["complexity"], Severity::Error),
-            Severity::Warning
+            Severity::Warn
         );
         assert_eq!(
             rules.severity(&["unused-file"], Severity::Error),

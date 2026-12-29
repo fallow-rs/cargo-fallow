@@ -4,6 +4,10 @@
   "version": "[VERSION]",
   "kind": "visibility",
   "language": "rust",
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  },
   "mode": "fast",
   "total_issues": 1,
   "summary": {

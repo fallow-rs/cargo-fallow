@@ -8,8 +8,9 @@ use cargo_metadata::{DependencyKind, Metadata, Package, PackageId};
 use serde_json::Value;
 
 use super::manifest::{self, Entry, Section, normalize_platform};
-use super::report::{Action, Finding, Rule, Severity, SkippedPackage};
+use super::report::{Action, Finding, Rule, SkippedPackage};
 use super::usage::{self, Context, PackageUsage};
+use crate::finding::Severity;
 use crate::graph::{Graph, crate_name};
 use crate::workspace::{self, Workspace};
 

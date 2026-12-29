@@ -1156,7 +1156,7 @@ fn graph_sections(
             report
                 .findings
                 .iter()
-                .filter(|finding| finding.severity == deps::report::Severity::Error)
+                .filter(|finding| finding.severity == Severity::Error)
                 // The denominator counts member dependencies only.
                 .filter(|finding| finding.rule != deps::report::Rule::UnusedWorkspaceDependency)
                 .count()

@@ -4,6 +4,10 @@
   "version": "[VERSION]",
   "kind": "boundaries",
   "language": "rust",
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  },
   "summary": {
     "crate_rules": 0,
     "source_rules": 0,

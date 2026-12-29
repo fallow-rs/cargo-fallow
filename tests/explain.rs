@@ -42,8 +42,23 @@ fn explain_gives_the_rule_in_json() {
     assert_eq!(
         keys,
         [
-            "rule", "check", "severity", "meaning", "example", "fix", "docs"
+            "protocol_version",
+            "schema_version",
+            "type_aware",
+            "rule",
+            "check",
+            "severity",
+            "meaning",
+            "example",
+            "fix",
+            "docs"
         ]
+    );
+    assert_eq!(rule["protocol_version"], 1);
+    assert_eq!(rule["schema_version"], 1);
+    assert_eq!(
+        rule["type_aware"],
+        serde_json::json!({ "enabled": false, "version": null })
     );
     assert_eq!(rule["rule"], "unused-dependency");
     assert_eq!(rule["check"], "deps");

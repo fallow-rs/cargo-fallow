@@ -86,9 +86,9 @@ impl Rule {
     pub fn effective_severity(self, rules: &Rules, preview: bool) -> Option<Severity> {
         match rules.level(&[self.as_str()]) {
             Some(Level::Error) => Some(Severity::Error),
-            Some(Level::Warn) => Some(Severity::Warning),
+            Some(Level::Warn) => Some(Severity::Warn),
             Some(Level::Off) => None,
-            None => preview.then_some(Severity::Warning),
+            None => preview.then_some(Severity::Warn),
         }
     }
 }

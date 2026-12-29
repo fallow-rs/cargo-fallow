@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use fallow_report_protocol::{GateOutcome, GateStatus};
 use serde_json::{Value, json};
 
-use crate::finding::{Finding, Location};
+use crate::finding::{Finding, Location, sarif_level};
 use crate::report::RustGateName;
 use crate::report::TOOL_VERSION;
 use crate::rules::{Level, Rules};
@@ -72,7 +72,7 @@ impl Row {
     pub fn of_finding(finding: &Finding, levels: &Rules) -> Self {
         Self {
             rule: finding.rule.clone(),
-            level: finding.severity.sarif_level(),
+            level: sarif_level(finding.severity),
             message: finding.message.clone(),
             place: Some(Place::filled(&finding.location)),
             related: finding
@@ -353,7 +353,7 @@ mod tests {
             Finding::new(Draft {
                 check: "size",
                 rule: "a",
-                severity: Severity::Warning,
+                severity: Severity::Warn,
                 message: "m".to_owned(),
                 location: Location::at("x.rs", 3, 1),
                 identity: &[],

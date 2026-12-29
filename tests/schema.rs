@@ -6,6 +6,7 @@
     reason = "a test fails loudly when its setup does not work"
 )]
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::process::Command as StdCommand;
@@ -86,6 +87,70 @@ fn assert_valid(schema: &Value, kind: &str, document: &Value) {
         })
         .collect();
     assert!(errors.is_empty(), "{kind}: {errors:#?}");
+}
+
+/// The documents that the tool reads back from a file. They are not reports, so
+/// they have no report header.
+const STORED: [&str; 2] = ["baseline", "health-snapshot"];
+
+/// The members of the report header.
+const HEADER: [&str; 3] = ["protocol_version", "schema_version", "type_aware"];
+
+/// Checks the header of a report with no type analysis.
+fn assert_header(document: &Value) {
+    assert_eq!(document["protocol_version"], 1, "{document:#}");
+    assert_eq!(document["schema_version"], 1, "{document:#}");
+    assert_eq!(
+        document["type_aware"],
+        json!({ "enabled": false, "version": null }),
+        "{document:#}"
+    );
+}
+
+/// The required members of `node`, also through `$ref` and `allOf`.
+fn required<'a>(schema: &'a Value, node: &'a Value, found: &mut BTreeSet<&'a str>) {
+    if let Some(name) = node["$ref"]
+        .as_str()
+        .and_then(|target| target.strip_prefix("#/$defs/"))
+    {
+        required(schema, &schema["$defs"][name], found);
+    }
+    for part in node["allOf"].as_array().into_iter().flatten() {
+        required(schema, part, found);
+    }
+    found.extend(
+        node["required"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str),
+    );
+}
+
+#[test]
+fn each_report_requires_the_header() {
+    let schema = schema();
+    let defs = schema["$defs"].as_object().expect("defs");
+    let mut missing = Vec::new();
+    let mut reports = 0;
+    for (name, node) in defs {
+        let Some(kind) = name.strip_prefix("document-") else {
+            continue;
+        };
+        if STORED.contains(&kind) {
+            continue;
+        }
+        reports += 1;
+        let mut found = BTreeSet::new();
+        required(&schema, node, &mut found);
+        for member in HEADER {
+            if !found.contains(member) {
+                missing.push(format!("{kind}: {member}"));
+            }
+        }
+    }
+    assert!(reports > STORED.len(), "the schema has no report");
+    assert!(missing.is_empty(), "{missing:#?}");
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -171,6 +236,7 @@ fn each_report_of_the_structure_fixture_validates() {
         ),
         ("check", vec!["check", "--save-baseline", baseline]),
         ("check", vec!["check", "--baseline", baseline]),
+        ("init", vec!["init"]),
         ("deps", vec!["deps"]),
         ("fix", vec!["fix", "--dry-run"]),
         ("visibility", vec!["visibility"]),
@@ -194,8 +260,11 @@ fn each_report_of_the_structure_fixture_validates() {
     ];
     for (kind, args) in cases {
         let document = json_run(root, &args);
+        assert_header(&document);
+        for section in document["sections"].as_object().into_iter().flatten() {
+            assert_header(section.1);
+        }
         if kind != "error" {
-            assert_eq!(document["protocol_version"], 1, "{args:?}: {document:#}");
             assert_eq!(document["kind"], kind, "{args:?}: {document:#}");
         }
         assert_valid(&schema, kind, &document);
@@ -208,7 +277,7 @@ fn each_report_of_the_structure_fixture_validates() {
         root,
         &["dupes", "--min-tokens", "30", "--trace", fingerprint],
     );
-    assert_eq!(traced["protocol_version"], 1, "{traced:#}");
+    assert_header(&traced);
     assert_eq!(traced["kind"], "dupes-trace", "{traced:#}");
     assert_valid(&schema, "dupes-trace", &traced);
     let saved: Value =
@@ -222,7 +291,7 @@ fn a_mutants_list_validates() {
     let dir = tempfile::tempdir().expect("temporary directory");
     copy_dir(&Path::new(FIXTURES).join("action-mutants"), dir.path());
     let document = json_run(dir.path(), &["mutants", "--list"]);
-    assert_eq!(document["protocol_version"], 1, "{document:#}");
+    assert_header(&document);
     assert_eq!(document["kind"], "mutants", "{document:#}");
     assert_valid(&schema, "mutants", &document);
 
@@ -266,6 +335,7 @@ fn the_hooks_reports_validate() {
             .expect("run cargo-fallow");
         let document: Value = serde_json::from_slice(&output.stdout)
             .unwrap_or_else(|err| panic!("{args:?}: not JSON: {err}: {output:?}"));
+        assert_header(&document);
         assert_eq!(document["kind"], kind, "{document:#}");
         assert_valid(&schema, kind, &document);
     }
@@ -292,6 +362,7 @@ fn the_agent_reports_validate() {
             .expect("run cargo-fallow");
         let document: Value = serde_json::from_slice(&output.stdout)
             .unwrap_or_else(|err| panic!("{args:?}: not JSON: {err}: {output:?}"));
+        assert_header(&document);
         assert_eq!(document["kind"], kind, "{document:#}");
         assert_valid(&schema, kind, &document);
     }
@@ -313,6 +384,19 @@ fn the_doctor_report_validates() {
     assert!(output.status.success(), "{output:?}");
     let document: Value = serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|err| panic!("doctor: not JSON: {err}: {output:?}"));
+    assert_header(&document);
     assert_eq!(document["kind"], "doctor", "{document:#}");
     assert_valid(&schema, "doctor", &document);
+}
+
+#[test]
+fn the_explain_report_validates() {
+    let output = binary()
+        .args(["explain", "dead-public", "--format", "json"])
+        .output()
+        .expect("run cargo-fallow");
+    let document: Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|err| panic!("explain: not JSON: {err}: {output:?}"));
+    assert_header(&document);
+    assert_valid(&schema(), "explain", &document);
 }

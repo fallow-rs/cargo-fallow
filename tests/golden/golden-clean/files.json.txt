@@ -4,6 +4,10 @@
   "version": "[VERSION]",
   "kind": "files",
   "language": "rust",
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  },
   "summary": {
     "packages": 2,
     "files": 3,

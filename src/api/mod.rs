@@ -619,7 +619,7 @@ fn shared_findings(report: &Report<Summary, Finding>) -> Vec<shared::Finding> {
                 severity: if finding.breaking {
                     Severity::Error
                 } else {
-                    Severity::Warning
+                    Severity::Warn
                 },
                 message,
                 location: Location::at(finding.file.clone(), finding.line, 1),

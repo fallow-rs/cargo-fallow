@@ -25,6 +25,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use fallow_report_protocol::TypeAwareStatus;
 use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -33,8 +34,12 @@ use crate::error::{CliError, ErrorCode};
 use crate::graph::Graph;
 use crate::mutation::guard::{self, Guard, Scope};
 use crate::mutation::process::{self, Exit};
+use crate::report::NO_TYPE_ANALYSIS;
 use crate::visibility::{Analysis, Finding, FindingKind};
 
+/// The version of the `ra_ap_*` crates, as `Cargo.toml` pins them. A report
+/// names it as the version of the analysis backend.
+const ANALYZER_VERSION: &str = "0.0.358";
 /// The default time limit of the mode, in seconds.
 pub const DEFAULT_TIMEOUT_SECONDS: u64 = 1200;
 /// The default memory limit of the worker, in MiB. The worker needs about
@@ -291,6 +296,18 @@ impl PreciseSummary {
     /// failure, the time limit or the memory limit.
     pub fn incomplete(&self) -> bool {
         !matches!(self.status, "complete" | "nothing_to_decide")
+    }
+
+    /// The type analysis status of the report. A worker that stopped before its
+    /// first decision changed no finding, so the report uses no type analysis.
+    pub fn type_aware(&self) -> TypeAwareStatus {
+        if self.candidates == self.left {
+            return NO_TYPE_ANALYSIS;
+        }
+        TypeAwareStatus {
+            enabled: true,
+            version: Some(ANALYZER_VERSION.to_owned()),
+        }
     }
 
     /// One line for a person.
@@ -824,6 +841,38 @@ mod tests {
             "{}",
             summary.human_line()
         );
+    }
+
+    #[test]
+    fn the_analyzer_version_is_the_locked_version() {
+        let lock = include_str!("../../../Cargo.lock");
+        let version = lock
+            .lines()
+            .skip_while(|line| *line != "name = \"ra_ap_hir\"")
+            .nth(1);
+        assert_eq!(
+            version,
+            Some(format!("version = \"{ANALYZER_VERSION}\"").as_str())
+        );
+    }
+
+    #[test]
+    fn a_report_uses_type_analysis_when_the_worker_decided_a_candidate() {
+        let enabled = |status, candidates, left| {
+            let summary = PreciseSummary {
+                status,
+                candidates,
+                left,
+                ..PreciseSummary::default()
+            };
+            let type_aware = summary.type_aware();
+            assert_eq!(type_aware.version.is_some(), type_aware.enabled);
+            type_aware.enabled
+        };
+        assert!(enabled("complete", 3, 0));
+        assert!(enabled("time_limit", 3, 1));
+        assert!(!enabled("failed", 3, 3));
+        assert!(!enabled("nothing_to_decide", 0, 0));
     }
 
     #[test]

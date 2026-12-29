@@ -14,6 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::{Args, ValueEnum};
+use fallow_report_protocol::TypeAwareStatus;
 use fallow_report_protocol::exit_code::EXIT_OK;
 use serde::Serialize;
 use toml_edit::{DocumentMut, Item, Table, value};
@@ -21,7 +22,7 @@ use toml_edit::{DocumentMut, Item, Table, value};
 use crate::console::{self, Progress, printable, printable_lines};
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
-use crate::report::TOOL_VERSION;
+use crate::report::{NO_TYPE_ANALYSIS, PROTOCOL_VERSION, TOOL_VERSION};
 use crate::runner::spec::RunSpec;
 use crate::runner::{self, CheckName};
 use crate::scope::ScopeArgs;
@@ -78,10 +79,16 @@ impl InitArgs {
 /// The report of `init`. The field order is the wire order.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct InitReport {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
+    /// The version of the document shape.
+    pub schema_version: u32,
     /// Always `init`.
     pub kind: &'static str,
     /// The version of cargo-fallow.
     pub version: &'static str,
+    /// The type analysis status of the run.
+    pub type_aware: TypeAwareStatus,
     /// The `[workspace.metadata.fallow]` tables of the root manifest after
     /// `--write`, as TOML text, also in a run without `--write`.
     pub tables: String,
@@ -157,8 +164,11 @@ pub fn run(args: &InitArgs) -> Result<u8, CliError> {
         written = merged.write(root)? || findings.is_some();
     }
     let report = InitReport {
+        protocol_version: PROTOCOL_VERSION,
+        schema_version: 1,
         kind: "init",
         version: TOOL_VERSION,
+        type_aware: NO_TYPE_ANALYSIS,
         tables,
         baseline,
         baseline_findings: findings,

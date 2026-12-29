@@ -4,6 +4,10 @@
   "version": "[VERSION]",
   "kind": "deps",
   "language": "rust",
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  },
   "members": 3,
   "total_issues": 0,
   "findings": [],

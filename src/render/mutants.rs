@@ -363,7 +363,7 @@ pub fn rows(report: &Report) -> Vec<Row> {
     survivors(report)
         .map(|row| Row {
             rule: RustGateName::SurvivingMutants.as_str().to_owned(),
-            level: SURVIVOR_SEVERITY.sarif_level(),
+            level: crate::finding::sarif_level(SURVIVOR_SEVERITY),
             message: survivor_message(row),
             place: Some(Place {
                 path: row.file.clone(),
@@ -538,6 +538,7 @@ mod tests {
             version: "0.0.0",
             kind: "mutants",
             language: "rust",
+            type_aware: crate::report::NO_TYPE_ANALYSIS,
             package: "core-x".to_owned(),
             package_version: "0.1.0".to_owned(),
             total_issues: summary.survived,

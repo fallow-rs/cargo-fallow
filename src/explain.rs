@@ -3,11 +3,14 @@
 use std::fmt::Write as _;
 
 use clap::Args;
+use fallow_report_protocol::TypeAwareStatus;
 use fallow_report_protocol::exit_code::EXIT_OK;
+use serde::Serialize;
 
 use crate::console;
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
+use crate::report::{NO_TYPE_ANALYSIS, PROTOCOL_VERSION};
 use crate::rule_texts::{self, Explanation};
 use crate::section::pretty;
 
@@ -28,6 +31,32 @@ impl ExplainArgs {
     }
 }
 
+/// The JSON document of `explain`. The field order is the wire order.
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+pub struct ExplainReport {
+    /// The version of the shared report protocol.
+    pub protocol_version: u32,
+    /// The version of the document shape.
+    pub schema_version: u32,
+    /// The type analysis status of the run.
+    pub type_aware: TypeAwareStatus,
+    /// The rule.
+    #[serde(flatten)]
+    pub rule: Explanation,
+}
+
+impl ExplainReport {
+    /// The document for `rule`.
+    const fn new(rule: Explanation) -> Self {
+        Self {
+            protocol_version: PROTOCOL_VERSION,
+            schema_version: 1,
+            type_aware: NO_TYPE_ANALYSIS,
+            rule,
+        }
+    }
+}
+
 /// Runs `explain` and returns the process exit code.
 pub fn run(args: &ExplainArgs) -> Result<u8, CliError> {
     let Some(rule) = rule_texts::find(&args.rule) else {
@@ -39,7 +68,7 @@ pub fn run(args: &ExplainArgs) -> Result<u8, CliError> {
         .with_help(format!("The rules are: {}.", known.join(", "))));
     };
     let text = match args.format {
-        Format::Json => pretty(&rule)?,
+        Format::Json => pretty(&ExplainReport::new(rule))?,
         _ => human(&rule),
     };
     console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
@@ -60,6 +89,7 @@ fn human(rule: &Explanation) -> String {
 mod tests {
     use std::collections::BTreeSet;
 
+    use crate::finding::Severity;
     use crate::registry::*;
 
     #[test]
@@ -183,8 +213,9 @@ mod tests {
         for rule in crate::deps::report::Rule::ALL {
             let row = find(rule.as_str()).expect("each deps rule has a row");
             let expected = match rule.severity() {
-                crate::deps::report::Severity::Error => DefaultLevel::Error,
-                crate::deps::report::Severity::Warning => DefaultLevel::Warn,
+                Severity::Error => DefaultLevel::Error,
+                Severity::Warn => DefaultLevel::Warn,
+                other => panic!("no rule has the severity {other:?}"),
             };
             assert_eq!(row.level, expected, "{}", rule.as_str());
         }

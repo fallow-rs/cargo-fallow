@@ -912,7 +912,9 @@ fn precise_mode_resolves_a_method_call_to_its_type() {
     let (fast, undecided) = findings(&dir, &[]);
     assert!(fast.contains("unnecessary-public A::helper"), "{fast:?}");
     assert!(undecided.contains("dead-public A::helper"), "{undecided:?}");
-    let (precise, left) = findings(&dir, &["--precise"]);
+    let (_, text) = run(&dir, &["--format", "json", "--precise"]);
+    let report: Value = serde_json::from_str(&text).expect("the output is JSON");
+    let (precise, left) = findings_from_report(&report);
     assert!(precise.contains("dead-public A::helper"), "{precise:?}");
     assert!(
         !precise.contains("unnecessary-public A::helper"),
@@ -923,6 +925,8 @@ fn precise_mode_resolves_a_method_call_to_its_type() {
         "{precise:?}"
     );
     assert!(left.is_empty(), "{left:?}");
+    assert_eq!(report["type_aware"]["enabled"], true, "{report:#}");
+    assert!(report["type_aware"]["version"].is_string(), "{report:#}");
 }
 
 /// Struct update syntax, `S { a: 1, ..Default::default() }`, needs each field

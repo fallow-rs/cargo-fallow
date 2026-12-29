@@ -232,7 +232,7 @@ mod tests {
         Finding::new(Draft {
             check: "complexity",
             rule: "complexity",
-            severity: Severity::Warning,
+            severity: Severity::Warn,
             message: format!("`f{index}` is a | b\nlong"),
             location: Location::at("src/a b.rs", 3, 1),
             identity: &["x"],

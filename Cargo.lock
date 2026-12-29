@@ -494,9 +494,9 @@ dependencies = [
 
 [[package]]
 name = "fallow-report-protocol"
-version = "3.57.0"
+version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "553e879ccf903eb049ba16454197e61f503d3a4fcd20f355f61dc10549d26c62"
+checksum = "9907f366995d55626607f3ef206054aa19b7da108175c183945723cb9ccf8dc7"
 dependencies = [
  "schemars",
  "serde",

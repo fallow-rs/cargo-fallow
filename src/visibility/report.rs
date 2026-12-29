@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use fallow_report_protocol::{GateFile, GateOutcome, GateStatus};
+use fallow_report_protocol::{GateFile, GateOutcome, GateStatus, TypeAwareStatus};
 use serde::Serialize;
 
 use crate::console::printable;
@@ -41,6 +41,8 @@ pub struct VisibilityReport {
     pub kind: &'static str,
     /// Always `rust`.
     pub language: &'static str,
+    /// The type analysis status of the run.
+    pub type_aware: TypeAwareStatus,
     /// `fast` or `precise`.
     #[schemars(extend("enum" = ["fast", "precise"]))]
     pub mode: &'static str,
@@ -306,6 +308,9 @@ impl VisibilityReport {
             version: crate::report::TOOL_VERSION,
             kind: KIND,
             language: "rust",
+            type_aware: precise
+                .as_ref()
+                .map_or(crate::report::NO_TYPE_ANALYSIS, PreciseSummary::type_aware),
             mode: if precise.is_some() { "precise" } else { "fast" },
             total_issues: findings.len(),
             summary,

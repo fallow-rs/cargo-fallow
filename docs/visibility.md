@@ -301,7 +301,7 @@ The items of a generated file still count as uses of other items. A file in
 ## Output
 
 The JSON report has `protocol_version`, `schema_version`, `version`, `kind`
-(`visibility`), `language`, `mode` (`fast` or `precise`), `total_issues`,
+(`visibility`), `language`, `type_aware`, `mode` (`fast` or `precise`), `total_issues`,
 `summary`, `gate_outcomes`, `precise`, `graph`, `crates`, `findings` and
 `undecided`.
 
@@ -386,6 +386,10 @@ stay undecided. In that case:
 - With `--fail-on-issues`, the run stops with exit code 2 and the code
   `CARGO_FALLOW_PRECISE_FAILED`, because the worker checked only part of the
   candidates and the gate result would be incomplete.
+
+`type_aware.enabled` is `true` when the worker decided a candidate, also when a
+limit stopped the worker later. `type_aware.version` is then the version of the
+`ra_ap_*` crates. A run with no decision has `enabled: false`.
 
 `precise.elapsed_ms`, `precise.load_ms` and `precise.search_ms` are run times,
 so their values change from run to run. The other fields of the JSON report

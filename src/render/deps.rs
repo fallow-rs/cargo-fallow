@@ -6,7 +6,8 @@ use std::fmt::Write;
 use super::human::plural;
 use super::sarif::{Place, Row};
 use crate::console::printable;
-use crate::deps::report::{DepsReport, Finding, Rule, Severity, detail, message};
+use crate::deps::report::{DepsReport, Finding, Rule, detail, message};
+use crate::finding::sarif_level;
 
 /// The sections of the human form, in output order.
 const SECTIONS: [(&str, &[Rule]); 5] = [
@@ -98,10 +99,7 @@ pub fn rows(report: &DepsReport) -> Vec<Row> {
 }
 
 fn row(finding: &Finding) -> Row {
-    let level = match finding.severity {
-        Severity::Error => "error",
-        Severity::Warning => "warning",
-    };
+    let level = sarif_level(finding.severity);
     Row {
         rule: finding.rule.as_str().to_owned(),
         level,

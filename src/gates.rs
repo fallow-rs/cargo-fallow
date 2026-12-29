@@ -97,14 +97,7 @@ pub fn count_gate(count: usize, enforced: bool) -> GateOutcome {
         reason = "a finding count never approaches the f64 integer limit"
     )]
     let observed = count as f64;
-    GateOutcome {
-        status,
-        enforced,
-        observed: Some(observed),
-        threshold: Some(0.0),
-        threshold_label: None,
-        files: Vec::new(),
-    }
+    GateOutcome::measured(status, enforced, observed, 0.0)
 }
 
 /// The message of a file that does not parse.

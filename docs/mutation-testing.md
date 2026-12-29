@@ -68,7 +68,7 @@ Inspect a mutant: cargo fallow mutants --inspect <id>
 
 The JSON report has these top-level fields: `protocol_version`,
 `schema_version`, `version` (the cargo-fallow version), `kind` (`mutants`),
-`language` (`rust`), `package`,
+`language` (`rust`), `type_aware`, `package`,
 `package_version`, `total_issues` (the number of survivors), `summary`,
 `gate_outcomes`, `in_diff` (only with `--in-diff`), `stopped_by` (why the run
 stopped early, else `null`), `elapsed_ms` and `mutants`. Each part of the run also

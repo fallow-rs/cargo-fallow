@@ -4,6 +4,10 @@
   "version": "[VERSION]",
   "kind": "check",
   "language": "rust",
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  },
   "workspace": {
     "members": [
       {
@@ -139,6 +143,10 @@
       "version": "[VERSION]",
       "kind": "deps",
       "language": "rust",
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      },
       "members": 2,
       "total_issues": 0,
       "findings": [],
@@ -158,6 +166,10 @@
       "version": "[VERSION]",
       "kind": "files",
       "language": "rust",
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      },
       "summary": {
         "packages": 2,
         "files": 3,
@@ -182,6 +194,10 @@
       "version": "[VERSION]",
       "kind": "visibility",
       "language": "rust",
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      },
       "mode": "fast",
       "total_issues": 0,
       "summary": {
@@ -262,6 +278,10 @@
       "version": "[VERSION]",
       "kind": "boundaries",
       "language": "rust",
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      },
       "summary": {
         "crate_rules": 0,
         "source_rules": 0,
@@ -291,6 +311,10 @@
       "version": "[VERSION]",
       "kind": "size",
       "language": "rust",
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      },
       "summary": {
         "max_file_lines": 2000,
         "max_function_lines": 60,
@@ -317,6 +341,10 @@
       "version": "[VERSION]",
       "kind": "complexity",
       "language": "rust",
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      },
       "summary": {
         "files": 3,
         "functions": 3,
@@ -344,6 +372,10 @@
       "version": "[VERSION]",
       "kind": "dupes",
       "language": "rust",
+      "type_aware": {
+        "enabled": false,
+        "version": null
+      },
       "summary": {
         "mode": "mild",
         "min_tokens": 50,

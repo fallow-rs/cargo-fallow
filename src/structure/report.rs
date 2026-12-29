@@ -2,11 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use fallow_report_protocol::GateOutcome;
+use fallow_report_protocol::{GateOutcome, TypeAwareStatus};
 use serde::Serialize;
 
 use crate::report::RustGateName as Gate;
-use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
+use crate::report::{NO_TYPE_ANALYSIS, PROTOCOL_VERSION, TOOL_VERSION};
 use crate::scope::Scope;
 
 /// The version of the report shape of the structure checks. A change that
@@ -27,6 +27,8 @@ pub struct Report<S, F> {
     pub kind: &'static str,
     /// Always `rust`.
     pub language: &'static str,
+    /// The type analysis status of the run.
+    pub type_aware: TypeAwareStatus,
     /// The counts and the settings of the run.
     pub summary: S,
     /// The number of findings.
@@ -46,6 +48,7 @@ impl<S, F> Report<S, F> {
             version: TOOL_VERSION,
             kind,
             language: "rust",
+            type_aware: NO_TYPE_ANALYSIS,
             summary,
             total_issues: findings.len(),
             findings,
@@ -111,10 +114,12 @@ impl Action {
 pub fn shared_actions(actions: &[Action]) -> Vec<crate::finding::Action> {
     actions
         .iter()
-        .map(|action| crate::finding::Action {
-            kind: action.kind.to_owned(),
-            auto_fixable: action.auto_fixable,
-            description: action.description.clone(),
+        .map(|action| {
+            crate::finding::Action::new(
+                action.kind,
+                action.auto_fixable,
+                action.description.as_str(),
+            )
         })
         .collect()
 }

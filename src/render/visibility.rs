@@ -40,7 +40,7 @@ pub fn incomplete_note(report: &VisibilityReport) -> Option<Note> {
 fn row(finding: &FindingRow) -> Row {
     Row {
         rule: finding.kind.to_owned(),
-        level: SEVERITY.sarif_level(),
+        level: crate::finding::sarif_level(SEVERITY),
         message: message(finding),
         place: Some(Place {
             path: finding.file.clone(),

@@ -87,7 +87,9 @@
           "auto_fixable": false,
           "description": "Remove the item when no code needs it."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "minor"
     },
     {
       "id": "bb808c20d986882d",
@@ -106,7 +108,9 @@
           "auto_fixable": false,
           "description": "Remove the suppression comment"
         }
-      ]
+      ],
+      "category": "clarity",
+      "impact": "minor"
     }
   ],
   "gate_outcomes": {
@@ -350,5 +354,33 @@
         }
       ]
     }
+  },
+  "render": {
+    "context": [
+      "Baseline: `fallow-baseline.json`, 8 findings left out, 1 stale"
+    ],
+    "rules": [
+      [
+        "dead-public",
+        "A `pub` item that no code reaches."
+      ],
+      [
+        "stale-suppression",
+        "A suppression comment hides no finding."
+      ]
+    ],
+    "notifications": [
+      {
+        "level": "error",
+        "text": "The `visibility-findings` gate failed (enforced).",
+        "id": "visibility-findings"
+      },
+      {
+        "level": "error",
+        "text": "The `stale-baseline` gate failed (enforced).",
+        "id": "stale-baseline"
+      }
+    ],
+    "successful": true
   }
 }

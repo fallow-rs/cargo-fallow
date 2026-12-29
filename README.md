@@ -198,6 +198,24 @@ write the same annotations and summary. For GitLab, the
 [CI template](docs/gitlab.md) writes the code quality report of the merge
 request widget, and can post one merge request note.
 
+### Save one run for several CI jobs
+
+Use `--json-file` and `--sarif-file` to save both reports and keep the
+terminal output. A later job can use `report --from` without a Rust workspace.
+
+```bash
+status=0
+cargo fallow --json-file saved.json --sarif-file results.sarif || status=$?
+if [ "$status" -gt 1 ]; then exit "$status"; fi
+cargo fallow report --from saved.json --format pr-comment-github -o comment.md
+cargo fallow report --from saved.json --format review-gitlab -o review.json
+exit "$status"
+```
+
+[Output formats](docs/output.md#save-and-reuse-a-report) describes the
+review files, mutation results, `--pretty` and `--lean`.
+Use `cargo fallow viz -o map.html` to explore module imports and hotspots offline.
+
 ## Adopt cargo-fallow on an existing workspace
 
 You do not have to fix each finding before you turn on the gates.

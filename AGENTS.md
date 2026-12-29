@@ -48,7 +48,10 @@ See "Module layers" in `CONTRIBUTING.md` for the nine-layer import order and its
 - `src/report.rs` holds the report versions and `RustGateName`.
 - `src/render/` writes CLI errors, the human and SARIF output of `deps`,
   `mutants` and the parse gate, and the compact, markdown, GitHub and badge
-  formats.
+  formats. `output.rs` writes artifacts. `saved.rs` reads full JSON reports
+  for `report --from`. `review.rs` writes comments and inline reviews.
+- `src/check/viz.rs` combines the import graph of `trace/path.rs` with file
+  hotspots in a self-contained HTML page.
 - `src/error.rs` holds the CLI errors and their codes.
 - `src/parse.rs` holds the bounded parse. Each parse goes through this module.
 - `src/modules.rs` holds the module walk from `mod` declarations, target file
@@ -103,6 +106,7 @@ Internal parts are modules, not crates. Shared wire types come from
 - Exit `0` when no enforced gate failed.
 - Exit `1` when an enforced gate failed.
 - Exit `2` for invalid input or an execution error.
+- `report` exits `0` after a successful render. Its summary gives the original gate result.
 - With `--format json`, an error is a JSON error document on stdout.
 - Output paths are relative to the workspace root, with `/` separators.
 - The package never installs a binary named `fallow`. That name belongs to

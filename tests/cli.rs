@@ -1371,3 +1371,267 @@ fn v4_badge_snapshot_and_passthrough_contracts() {
         passthrough.stderr
     );
 }
+
+fn saved_report(folder: &Path, args: &[&str]) -> Run {
+    let mut command = cargo_fallow();
+    command
+        .current_dir(folder)
+        .env("CARGO", "no-cargo-for-replay");
+    command.args(["report", "--from", "saved.json"]);
+    run(command, args)
+}
+
+#[test]
+fn saved_formats_match_direct_output_without_a_workspace() {
+    let fixture = Fixture::new("golden-findings");
+    let folder = tempfile::tempdir().expect("create the report folder");
+    let saved = check(&fixture, &["-f", "json"]);
+    assert_eq!(saved.code, 1, "{}", saved.stderr);
+    fs::write(folder.path().join("saved.json"), saved.stdout).expect("save the report");
+    for format in [
+        "sarif",
+        "markdown",
+        "codeclimate",
+        "github-annotations",
+        "github-summary",
+        "pr-comment-github",
+        "pr-comment-gitlab",
+        "review-github",
+        "review-gitlab",
+    ] {
+        let direct = check(&fixture, &["-f", format]);
+        assert_eq!(direct.code, 1, "{format}: {}", direct.stderr);
+        let replay = saved_report(folder.path(), &["-f", format]);
+        assert_eq!(replay.code, 0, "{format}: {}", replay.stderr);
+        assert_eq!(replay.stdout, direct.stdout, "{format}");
+        if let Some(provider) = format.strip_prefix("review-") {
+            let envelope = replay.json();
+            assert_eq!(envelope["meta"]["provider"], provider);
+            assert_eq!(envelope["meta"]["schema"], "fallow-review-envelope/v3");
+            let first = &envelope["comments"][0];
+            assert!(
+                first["body"]
+                    .as_str()
+                    .expect("a comment")
+                    .contains("fallow-fingerprint:v4:")
+            );
+            if provider == "github" {
+                assert_eq!(envelope["event"], "COMMENT");
+                assert_eq!(envelope["meta"]["check_conclusion"], "failure");
+                assert_eq!(first["side"], "RIGHT");
+            } else {
+                assert_eq!(first["position"]["position_type"], "text");
+                assert!(first["position"]["new_line"].is_number());
+            }
+        } else if format.starts_with("pr-comment-") {
+            assert!(replay.stdout.starts_with("<!-- fallow-id: "));
+        }
+    }
+    let human = saved_report(folder.path(), &[]);
+    assert_eq!(human.code, 0, "{}", human.stderr);
+    assert!(human.stdout.contains("process-stays-a-leaf"));
+    assert!(human.stdout.contains("Gates:"));
+}
+
+#[test]
+fn saved_artifacts_preserve_the_full_report_and_redirect_only_primary_output() {
+    let fixture = Fixture::new("golden-findings");
+    let root = fixture.dir.path();
+    let mut command = cargo_fallow();
+    command.current_dir(root);
+    let primary = run(
+        command,
+        &[
+            "architecture",
+            "-f",
+            "markdown",
+            "--json-file",
+            "saved.json",
+            "--sarif-file",
+            "log.sarif",
+        ],
+    );
+    assert_eq!(primary.code, 1, "{}", primary.stderr);
+    assert_eq!(
+        primary.stdout,
+        check(&fixture, &["architecture", "-f", "markdown"]).stdout
+    );
+    let read = |file: &str| fs::read_to_string(root.join(file)).expect("read artifact");
+    assert_eq!(
+        read("log.sarif"),
+        check(&fixture, &["architecture", "-f", "sarif"]).stdout
+    );
+    let replay = saved_report(
+        root,
+        &[
+            "-f",
+            "sarif",
+            "-o",
+            "copy.sarif",
+            "--json-file",
+            "full.json",
+        ],
+    );
+    assert_eq!(replay.code, 0, "{}", replay.stderr);
+    assert!(replay.stdout.is_empty());
+    assert_eq!(read("copy.sarif"), read("log.sarif"));
+    assert_eq!(read("full.json"), read("saved.json"));
+    let lean = saved_report(
+        root,
+        &[
+            "-f",
+            "json",
+            "--lean",
+            "--pretty",
+            "--output-file",
+            "brief.json",
+            "--sarif-file",
+            "again.sarif",
+        ],
+    );
+    assert_eq!(lean.code, 0, "{}", lean.stderr);
+    assert!(lean.stdout.is_empty());
+    assert_eq!(read("again.sarif"), read("log.sarif"));
+    assert!(read("brief.json").contains("\n  \""));
+    let brief: Value = serde_json::from_str(&read("brief.json")).expect("lean JSON");
+    assert_eq!(brief["profile"], "lean");
+    assert!(brief["findings"][0]["id"].is_string());
+    assert!(brief.get("sections").is_none());
+    assert!(brief.get("render").is_none());
+}
+
+#[test]
+fn saved_lean_output_keeps_the_json_artifact_reusable() {
+    let fixture = Fixture::new("ws-ok");
+    let folder = tempfile::tempdir().expect("create the report folder");
+    let mut command = cargo_fallow();
+    command
+        .current_dir(folder.path())
+        .arg("--manifest-path")
+        .arg(fixture.manifest());
+    let brief = run(
+        command,
+        &["-f", "json", "--lean", "--json-file", "saved.json"],
+    );
+    assert_eq!(brief.code, 1, "{}", brief.stderr);
+    assert_eq!(brief.stdout.lines().count(), 1);
+    assert!(brief.json().get("sections").is_none());
+    let full = saved_report(folder.path(), &["-f", "json", "--pretty"]);
+    assert!(full.json()["sections"].is_object());
+    assert_eq!(brief.json()["total_issues"], full.json()["total_issues"]);
+    fs::write(folder.path().join("saved.json"), brief.stdout).expect("save lean output");
+    let refused = saved_report(folder.path(), &["-f", "json"]);
+    assert_eq!(refused.code, 2);
+    assert_eq!(refused.json()["error"], true);
+}
+
+#[test]
+fn saved_summaries_include_mutation_results_and_reject_other_input() {
+    let fixture = Fixture::new("ws-ok");
+    let folder = tempfile::tempdir().expect("create the report folder");
+    let saved = check(&fixture, &["-f", "json", "--report-only"]);
+    fs::write(folder.path().join("saved.json"), saved.stdout).expect("save the report");
+    let mutation = serde_json::json!({
+        "kind":"mutation", "language":"rust", "protocol_version":1, "schema_version":1,
+        "total_issues":1, "summary":{"score":75.0,"killed":3,"survived":1,"no_coverage":0,"timeout":0,"pending":0},
+        "gate_outcomes":{"surviving-mutants":{"status":"fail","enforced":true,"observed":1}},
+    });
+    fs::write(folder.path().join("mutants.json"), mutation.to_string())
+        .expect("save mutation results");
+    for format in [
+        "pr-comment-github",
+        "pr-comment-gitlab",
+        "github-summary",
+        "review-github",
+    ] {
+        let result = saved_report(
+            folder.path(),
+            &["-f", format, "--mutation-report", "mutants.json"],
+        );
+        assert_eq!(result.code, 0, "{}", result.stderr);
+        assert!(result.stdout.contains("75%"), "{format}: {}", result.stdout);
+        assert!(result.stdout.contains("1 survived"));
+        if format == "review-github" {
+            assert_eq!(result.json()["meta"]["check_conclusion"], "failure");
+        }
+    }
+    fs::copy(
+        folder.path().join("saved.json"),
+        folder.path().join("other.json"),
+    )
+    .expect("copy the static report");
+    let invalid = saved_report(
+        folder.path(),
+        &["-f", "github-summary", "--mutation-report", "other.json"],
+    );
+    assert_eq!(invalid.code, 2);
+    assert!(invalid.stderr.contains("other.json:"));
+    assert!(!invalid.stderr.contains("saved.json:"));
+}
+
+#[test]
+fn saved_artifacts_do_not_replace_other_inputs_or_outputs() {
+    let dir = tempfile::tempdir().expect("create an empty folder");
+    for flag in [
+        "--save-baseline",
+        "--baseline",
+        "--save-snapshot",
+        "--trend-from",
+        "--coverage",
+        "--sarif-file",
+    ] {
+        let mut command = cargo_fallow();
+        command.current_dir(dir.path());
+        let result = run(command, &[flag, "./data.json", "--json-file", "data.json"]);
+        assert_eq!(result.code, 2, "{flag}");
+        assert!(
+            result.stderr.contains("distinct paths"),
+            "{flag}: {}",
+            result.stderr
+        );
+        assert!(!dir.path().join("data.json").exists());
+    }
+}
+
+#[test]
+fn saved_viz_includes_resolved_imports_and_escapes_paths() {
+    let fixture = Fixture::package(&[
+        (
+            "src/lib.rs",
+            b"mod engine; pub fn run() { engine::work(); }",
+        ),
+        ("src/engine.rs", b"pub fn work() {}"),
+    ]);
+    let mut command = cargo_fallow();
+    command.current_dir(fixture.dir.path());
+    let result = run(command, &["viz", "-o", "map.html"]);
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert!(result.stdout.is_empty());
+    let html = fs::read_to_string(fixture.dir.path().join("map.html")).expect("read map");
+    let (_, start) = html.split_once(r#"id="data">"#).expect("map data");
+    let (encoded, _) = start.split_once("</script>").expect("end of map data");
+    let data: Value = serde_json::from_str(encoded).expect("map JSON");
+    let modules = data["modules"].as_array().expect("module list");
+    let root = modules
+        .iter()
+        .find(|m| m["name"] == "single")
+        .expect("root module");
+    let import = root["imports"][0].as_u64().expect("an import");
+    let engine = &modules[usize::try_from(import).expect("module index")];
+    assert_eq!(engine["name"], "single::engine");
+    assert_eq!(engine["paths"][0], "src/engine.rs");
+    assert!(html.contains("addEventListener"));
+    assert!(!html.contains("<script src="));
+    assert!(!html.contains("innerHTML"));
+    #[cfg(unix)]
+    {
+        let paths = Fixture::package(&[
+            ("src/lib.rs", b"#[path = \"<img>&.rs\"] mod engine;"),
+            ("src/<img>&.rs", b"pub fn work() {}"),
+        ]);
+        let escaped = check(&paths, &["viz"]);
+        assert_eq!(escaped.code, 0, "{}", escaped.stderr);
+        assert!(!escaped.stdout.contains("<img>"));
+        assert!(escaped.stdout.contains(r"\u003cimg\u003e\u0026.rs"));
+    }
+}

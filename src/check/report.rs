@@ -23,7 +23,7 @@ use crate::report::RustGateName;
 use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::rules::Rules;
 use crate::runner::CheckName;
-use crate::section::{pretty, report_text};
+use crate::section::{pretty, to_value, with_header};
 use crate::workspace::{Member, Workspace};
 
 /// The version of the report shape of `check`. A change that removes a member
@@ -265,7 +265,21 @@ impl CheckReport {
     pub fn text(&self, format: Format) -> Result<String, CliError> {
         Ok(match format {
             Format::Human => self.human(),
-            Format::Json => report_text(self)?,
+            Format::Json => {
+                let mut value = with_header(to_value(self)?)?;
+                for (name, part) in &self.parts {
+                    if matches!(name, CheckName::Boundaries | CheckName::Duplication) {
+                        render::saved::attach(
+                            &mut value["sections"][name.as_str()],
+                            render::part::log(part, &self.levels),
+                            Vec::new(),
+                            Some(&part.section.findings),
+                        )?;
+                    }
+                }
+                render::saved::attach(&mut value, self.log(), self.notes(), None)?;
+                pretty(&value)?
+            }
             Format::Sarif => pretty(&self.log().to_value())?,
             Format::Codeclimate => pretty(&codeclimate(&self.findings))?,
             Format::Compact => render::compact::lines(&self.findings),
@@ -273,7 +287,12 @@ impl CheckReport {
             Format::GithubAnnotations => {
                 render::github::annotations(&self.log().rows, render::github::path_prefix())
             }
-            Format::GithubSummary => render::github::summary(
+            Format::GithubSummary
+            | Format::PrCommentGithub
+            | Format::PrCommentGitlab
+            | Format::ReviewGithub
+            | Format::ReviewGitlab => render::review::render(
+                format,
                 &render::github::Summary {
                     kind: self.kind,
                     total_issues: self.total_issues,
@@ -286,16 +305,16 @@ impl CheckReport {
                     gates: &self.gate_outcomes,
                     rows: &self.log().rows,
                 },
+                &self.findings,
                 render::github::path_prefix(),
-            ),
+            )?,
             Format::Badge => render::badge::health(self.health.as_ref()),
         })
     }
 
-    /// Writes the report to stdout and returns the exit code.
-    pub fn write(&self, format: Format) -> Result<u8, CliError> {
-        let text = self.text(format)?;
-        crate::console::write_report(text.trim_end()).map_err(|err| CliError::output(&err))?;
+    /// Write all requested formats from this run.
+    pub fn write(&self, format: Format, output: &render::output::Output) -> Result<u8, CliError> {
+        output.write(format, &|f| self.text(f))?;
         Ok(self.exit_code(format))
     }
 
@@ -303,19 +322,7 @@ impl CheckReport {
     /// for each check that ran. The parse gate has a table only when a file
     /// does not parse.
     pub fn markdown(&self) -> String {
-        let mut notes = Vec::new();
-        if let Some(changed) = &self.changed_since {
-            notes.push(render::human::changed_line(changed).trim_end().to_owned());
-        }
-        if let Some(names) = &self.packages {
-            notes.push(render::human::packages_line(names).trim_end().to_owned());
-        }
-        if let Some(summary) = &self.baseline {
-            notes.push(render::human::baseline_line(summary).trim_end().to_owned());
-        }
-        if let Some(line) = self.health_line() {
-            notes.push(line);
-        }
+        let notes = self.notes();
         let groups = self
             .parts
             .iter()
@@ -331,6 +338,23 @@ impl CheckReport {
             gates: &self.gate_outcomes,
             groups,
         })
+    }
+
+    fn notes(&self) -> Vec<String> {
+        let mut notes = Vec::new();
+        if let Some(changed) = &self.changed_since {
+            notes.push(render::human::changed_line(changed).trim_end().to_owned());
+        }
+        if let Some(names) = &self.packages {
+            notes.push(render::human::packages_line(names).trim_end().to_owned());
+        }
+        if let Some(summary) = &self.baseline {
+            notes.push(render::human::baseline_line(summary).trim_end().to_owned());
+        }
+        if let Some(line) = self.health_line() {
+            notes.push(line);
+        }
+        notes
     }
 
     /// The line about the health score, or `None` for a run without health.

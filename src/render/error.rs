@@ -20,6 +20,10 @@ pub fn emit(error: &CliError, format: Format) {
         | Format::Codeclimate
         | Format::Compact
         | Format::Markdown
+        | Format::PrCommentGithub
+        | Format::PrCommentGitlab
+        | Format::ReviewGithub
+        | Format::ReviewGitlab
         | Format::Badge => emit_text(error),
         Format::GithubSummary => emit_summary(error),
         Format::GithubAnnotations => emit_annotation(error),

@@ -20,6 +20,8 @@ for each command.
 | [Mutation testing](mutation-testing.md) | `mutation`: tiers, status, test selection and safety |
 | [Test selection](test-selection.md) | `tests map` and `tests select`: run only the tests that a change can affect |
 | [Test integrity (preview)](test-integrity.md) | Opt-in `--preview` rules for empty tests, missing assertions, discarded results, and tests reaching zero production code |
+| [Saved reports](output.md#save-and-reuse-a-report) | `report --from`, artifacts, comments and reviews |
+| [Workspace map](output.md#workspace-map) | `viz`, module imports and file hotspots |
 | [Output formats](output.md) | Each format, the JSON Schema, `explain` and the exit codes |
 | [Hooks](hooks.md) | The agent gate of Claude Code and Codex, and the git pre-commit hook |
 | [GitHub Action](../action/README.md) | Inputs, outputs and install methods of the action |

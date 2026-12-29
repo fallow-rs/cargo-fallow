@@ -26,7 +26,7 @@ cargo fallow mutation --package my-crate --list --format json
 | `--file <PATH>` | Mutate only the code in this file or folder. Give the path from the workspace root. You can repeat the flag. A value that matches no file is an error. |
 | `--exclude <ID>` | Run no mutant with this id, and give it the status `excluded`. You can repeat the flag. See [Exclude](#exclude). |
 | `--test-workspace` | Run each mutant that the package tests do not detect against the tests of each workspace member. |
-| `--format human\|json\|sarif\|codeclimate\|compact\|markdown\|github-annotations\|github-summary` | The output format. The default is `human`. `--inspect` supports only `human` and `json`. |
+| `--format <FORMAT>` | See [Output formats and files](output.md#save-and-reuse-a-report). The default is `human`. `--inspect` supports only `human` and `json`. |
 | `--quiet` | Hide the progress lines on stderr. |
 | `--locked`, `--offline`, `--frozen` | Give the flag to each cargo call: the `cargo metadata` call that reads the workspace, and each build, test run and `cargo metadata` call in the copies. A new lock file of a copy gets only `--offline`. With `--offline` or `--frozen`, each such call also sets `CARGO_NET_OFFLINE=true`, so a test that starts cargo does not use the network. |
 | `--jobs <N>` | Set the limit for each group of parallel jobs. The command can run up to `N` tests and `N` profile conversions at once. |

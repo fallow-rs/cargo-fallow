@@ -171,5 +171,13 @@
       },
       "suppressed": 1
     }
+  },
+  "render": {
+    "context": [
+      "Baseline: `fallow-baseline.json`, 1 finding left out, 0 stale",
+      "Health (rust): no score. A run with `--baseline` sees only part of the findings."
+    ],
+    "rules": [],
+    "successful": true
   }
 }

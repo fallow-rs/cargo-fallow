@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use fallow_report_protocol::{GateOutcome, GateStatus};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::finding::{Finding, Location, sarif_level};
@@ -97,15 +98,27 @@ impl Row {
     }
 }
 
+type NoteLevel = &'static str;
+
 /// One SARIF tool execution notification.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "SarifNotification")]
 pub struct Note {
     /// The SARIF notification level (`"error"` or `"warning"`).
-    pub level: &'static str,
+    #[serde(deserialize_with = "note_level")]
+    pub level: NoteLevel,
     /// The notification message text.
     pub text: String,
     /// The descriptor id.
     pub id: String,
+}
+
+fn note_level<'de, D: serde::Deserializer<'de>>(input: D) -> Result<&'static str, D::Error> {
+    match String::deserialize(input)?.as_str() {
+        "error" => Ok("error"),
+        "warning" => Ok("warning"),
+        _ => Err(serde::de::Error::custom("invalid notification level")),
+    }
 }
 
 impl Note {

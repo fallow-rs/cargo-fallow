@@ -271,6 +271,9 @@ fn each_report_of_the_structure_fixture_validates() {
         }
         assert_valid(&schema, kind, &document);
     }
+    for args in [vec!["--lean"], vec!["architecture", "--lean"]] {
+        assert_valid(&schema, "lean", &json_run(root, &args));
+    }
     let dupes = json_run(root, &["duplication", "--min-tokens", "30"]);
     let fingerprint = dupes["findings"][0]["fingerprint"]
         .as_str()

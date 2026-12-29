@@ -61,7 +61,16 @@ pub fn text(single: &Single, format: Format) -> Result<String, CliError> {
     let section = &single.part.section;
     match format {
         Format::Human => Ok(human(single)),
-        Format::Json => pretty(&single.json()?),
+        Format::Json => {
+            let mut value = single.json()?;
+            render::saved::attach(
+                &mut value,
+                log(single),
+                render::human::run_lines(&single.policy),
+                Some(&section.findings),
+            )?;
+            pretty(&value)
+        }
         Format::Sarif => pretty(&log(single).to_value()),
         Format::Codeclimate => pretty(&codeclimate(&section.findings)),
         Format::Compact => Ok(render::compact::lines(&section.findings)),
@@ -69,10 +78,15 @@ pub fn text(single: &Single, format: Format) -> Result<String, CliError> {
             &log(single).rows,
             render::github::path_prefix(),
         )),
-        Format::GithubSummary => {
+        Format::GithubSummary
+        | Format::PrCommentGithub
+        | Format::PrCommentGitlab
+        | Format::ReviewGithub
+        | Format::ReviewGitlab => {
             let gates = single.gates();
             let log = log(single);
-            Ok(render::github::summary(
+            render::review::render(
+                format,
                 &render::github::Summary {
                     kind: section.facts.kind,
                     total_issues: section.facts.total_issues,
@@ -81,8 +95,9 @@ pub fn text(single: &Single, format: Format) -> Result<String, CliError> {
                     gates: &gates,
                     rows: &log.rows,
                 },
+                &section.findings,
                 render::github::path_prefix(),
-            ))
+            )
         }
         Format::Markdown => {
             let command = section.facts.kind;
@@ -105,10 +120,13 @@ pub fn text(single: &Single, format: Format) -> Result<String, CliError> {
     }
 }
 
-/// Writes `single` to stdout in `format` and returns the exit code.
-pub fn write(single: &Single, format: Format) -> Result<u8, CliError> {
-    let output = text(single, format)?;
-    crate::console::write_report(output.trim_end()).map_err(|err| CliError::output(&err))?;
+/// Write all requested formats from this run.
+pub fn write(
+    single: &Single,
+    format: Format,
+    output: &render::output::Output,
+) -> Result<u8, CliError> {
+    output.write(format, &|f| text(single, f))?;
     Ok(single.exit_code())
 }
 

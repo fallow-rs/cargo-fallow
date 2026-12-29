@@ -596,7 +596,7 @@ mod tests {
     #[test]
     fn a_survivor_and_its_gate_are_in_each_format() {
         let report = report(vec![survivor()]);
-        let json = crate::section::report_text(&report).unwrap_or_default();
+        let mut json = crate::section::with_header(json!(report)).unwrap_or_default();
         let single = Single::plain(checked(report));
         let text = |format| crate::render::single::text(&single, format).unwrap_or_default();
         let message = "Each test passed when `+` became `-` (binary).";
@@ -608,7 +608,6 @@ mod tests {
              Gates:\n  surviving-mutants: fail (1 file)\n\n\
              Inspect a mutant: cargo fallow mutation --inspect <id>\n"
         );
-        assert_eq!(text(Format::Json), json);
         let log = Log {
             rules: vec![(
                 "surviving-mutants".to_owned(),
@@ -634,6 +633,14 @@ mod tests {
             }],
             successful: true,
         };
+        json["render"] = json!({
+            "rules": log.rules,
+            "notifications": log.notes,
+            "successful": true,
+            "findings": single.part.section.findings,
+        });
+        let expected = crate::section::pretty(&json).unwrap_or_default();
+        assert_eq!(text(Format::Json), expected);
         assert_eq!(
             text(Format::Sarif),
             crate::section::pretty(&log.to_value()).unwrap_or_default()

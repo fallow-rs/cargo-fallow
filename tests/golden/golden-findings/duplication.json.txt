@@ -161,5 +161,163 @@
       "threshold": 0.0
     }
   },
-  "suppressed": 0
+  "suppressed": 0,
+  "render": {
+    "rules": [
+      [
+        "code-duplication",
+        "A block of code has a copy in the workspace."
+      ]
+    ],
+    "notifications": [
+      {
+        "level": "error",
+        "text": "The `duplication-findings` gate failed (enforced).",
+        "id": "duplication-findings"
+      }
+    ],
+    "successful": true,
+    "findings": [
+      {
+        "id": "b17e9118122d6e6c",
+        "check": "duplication",
+        "rule": "code-duplication",
+        "severity": "warn",
+        "message": "Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances.",
+        "location": {
+          "path": "crates/core/src/lib.rs",
+          "line": 4,
+          "column": 15,
+          "end_line": 22
+        },
+        "related_locations": [
+          {
+            "path": "crates/core/src/lib.rs",
+            "line": 22,
+            "column": 13,
+            "end_line": 40
+          }
+        ],
+        "actions": [
+          {
+            "type": "extract-shared",
+            "auto_fixable": false,
+            "description": "Extract duplicated code (19 lines, 2 instances) into a shared function"
+          },
+          {
+            "type": "suppress-line",
+            "auto_fixable": false,
+            "description": "Suppress with an inline comment"
+          }
+        ],
+        "category": "duplication",
+        "impact": "minor"
+      },
+      {
+        "id": "f97614e6feed94f6",
+        "check": "duplication",
+        "rule": "code-duplication",
+        "severity": "warn",
+        "message": "Clone dup:a966ed2f: 19 lines, 78 tokens, 2 instances.",
+        "location": {
+          "path": "crates/core/src/lib.rs",
+          "line": 22,
+          "column": 13,
+          "end_line": 40
+        },
+        "related_locations": [
+          {
+            "path": "crates/core/src/lib.rs",
+            "line": 4,
+            "column": 15,
+            "end_line": 22
+          }
+        ],
+        "actions": [
+          {
+            "type": "extract-shared",
+            "auto_fixable": false,
+            "description": "Extract duplicated code (19 lines, 2 instances) into a shared function"
+          },
+          {
+            "type": "suppress-line",
+            "auto_fixable": false,
+            "description": "Suppress with an inline comment"
+          }
+        ],
+        "category": "duplication",
+        "impact": "minor"
+      },
+      {
+        "id": "0e4f7a389185254a",
+        "check": "duplication",
+        "rule": "code-duplication",
+        "severity": "warn",
+        "message": "Clone dup:547bc167: 9 lines, 57 tokens, 2 instances.",
+        "location": {
+          "path": "crates/core/src/lib.rs",
+          "line": 40,
+          "column": 1,
+          "end_line": 48
+        },
+        "related_locations": [
+          {
+            "path": "crates/process/src/lib.rs",
+            "line": 4,
+            "column": 1,
+            "end_line": 12
+          }
+        ],
+        "actions": [
+          {
+            "type": "extract-shared",
+            "auto_fixable": false,
+            "description": "Extract duplicated code (9 lines, 2 instances) into a shared function"
+          },
+          {
+            "type": "suppress-line",
+            "auto_fixable": false,
+            "description": "Suppress with an inline comment"
+          }
+        ],
+        "category": "duplication",
+        "impact": "minor"
+      },
+      {
+        "id": "83a55f0595d72e30",
+        "check": "duplication",
+        "rule": "code-duplication",
+        "severity": "warn",
+        "message": "Clone dup:547bc167: 9 lines, 57 tokens, 2 instances.",
+        "location": {
+          "path": "crates/process/src/lib.rs",
+          "line": 4,
+          "column": 1,
+          "end_line": 12
+        },
+        "related_locations": [
+          {
+            "path": "crates/core/src/lib.rs",
+            "line": 40,
+            "column": 1,
+            "end_line": 48
+          }
+        ],
+        "actions": [
+          {
+            "type": "extract-shared",
+            "auto_fixable": false,
+            "description": "Extract duplicated code (9 lines, 2 instances) into a shared function"
+          },
+          {
+            "type": "suppress-line",
+            "auto_fixable": false,
+            "description": "Suppress with an inline comment"
+          }
+        ],
+        "category": "duplication",
+        "impact": "minor"
+      }
+    ]
+  }
 }

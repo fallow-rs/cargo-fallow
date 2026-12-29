@@ -594,7 +594,7 @@ jobs:
       - name: Check the allocator
         run: |
           binary=target/x86_64-unknown-linux-musl/ci-release/cargo-fallow
-          if ! nm "$binary" | grep -q ' mi_free$'; then
+          if ! nm "$binary" | grep ' mi_free$' > /dev/null; then
             echo "the musl binary does not link mimalloc"
             exit 1
           fi

@@ -382,6 +382,10 @@ lto = false
 codegen-units = 16
 strip = "none"
 
+# Fewer codegen units reduce duplicate code in the unstripped CI binary.
+[profile.ci-release.package.cargo-fallow]
+codegen-units = 8
+
 # Optimize heavy deps for size, not in the hot path. The same as fallow.
 [profile.release.package.clap_builder]
 opt-level = "z"

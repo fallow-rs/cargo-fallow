@@ -80,7 +80,9 @@
           "auto_fixable": true,
           "description": "Remove `core` from [dependencies]."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "major"
     },
     {
       "id": "77e8b11f584f2ae0",
@@ -98,7 +100,9 @@
           "auto_fixable": true,
           "description": "Remove `app` from [dev-dependencies]."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "major"
     },
     {
       "id": "52da15b37e037c52",
@@ -116,7 +120,9 @@
           "auto_fixable": true,
           "description": "Remove `core` from [dependencies]."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "major"
     },
     {
       "id": "e2356700723999dd",
@@ -133,7 +139,9 @@
           "auto_fixable": false,
           "description": "Delete the file, or declare it with a `mod` item"
         }
-      ]
+      ],
+      "category": "clarity",
+      "impact": "minor"
     },
     {
       "id": "66b3425eedffedea",
@@ -158,7 +166,9 @@
           "auto_fixable": false,
           "description": "Remove the item when no code needs it."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "minor"
     },
     {
       "id": "3421ce2da3156908",
@@ -183,7 +193,9 @@
           "auto_fixable": false,
           "description": "Remove the item when no code needs it."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "minor"
     },
     {
       "id": "68badde6f4cd1cef",
@@ -208,7 +220,9 @@
           "auto_fixable": false,
           "description": "Remove the item when no code needs it."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "minor"
     },
     {
       "id": "071cb6e4a9d4f9c4",
@@ -233,7 +247,9 @@
           "auto_fixable": false,
           "description": "Remove the item when no code needs it."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "minor"
     },
     {
       "id": "de48ac716e8f4f70",
@@ -258,7 +274,9 @@
           "auto_fixable": false,
           "description": "Remove the item when no code needs it."
         }
-      ]
+      ],
+      "category": "bug-risk",
+      "impact": "minor"
     }
   ],
   "gate_outcomes": {
@@ -713,5 +731,43 @@
       "undecided": [],
       "suppressed": 0
     }
+  },
+  "render": {
+    "rules": [
+      [
+        "unused-dependency",
+        "A [dependencies] entry that no code of the package uses."
+      ],
+      [
+        "unused-dev-dependency",
+        "A [dev-dependencies] entry that no test, bench or example uses."
+      ],
+      [
+        "unused-file",
+        "No target compiles the file."
+      ],
+      [
+        "dead-public",
+        "A `pub` item that no code reaches."
+      ]
+    ],
+    "notifications": [
+      {
+        "level": "error",
+        "text": "The `error-severity-findings` gate failed (enforced).",
+        "id": "error-severity-findings"
+      },
+      {
+        "level": "error",
+        "text": "The `unused-files` gate failed (enforced).",
+        "id": "unused-files"
+      },
+      {
+        "level": "error",
+        "text": "The `visibility-findings` gate failed (enforced).",
+        "id": "visibility-findings"
+      }
+    ],
+    "successful": true
   }
 }

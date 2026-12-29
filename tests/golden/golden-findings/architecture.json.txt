@@ -102,5 +102,115 @@
       "threshold": 0.0
     }
   },
-  "suppressed": 0
+  "suppressed": 0,
+  "render": {
+    "rules": [
+      [
+        "process-stays-a-leaf",
+        "A workspace crate depends on a crate that a rule denies."
+      ],
+      [
+        "process-tree-in-process",
+        "A file contains a pattern that a rule denies."
+      ],
+      [
+        "render-does-not-run",
+        "A module uses a module that a rule denies."
+      ]
+    ],
+    "notifications": [
+      {
+        "level": "error",
+        "text": "The `boundary-violations` gate failed (enforced).",
+        "id": "boundary-violations"
+      }
+    ],
+    "successful": true,
+    "findings": [
+      {
+        "id": "5b3a079eac3a6e8e",
+        "check": "boundaries",
+        "rule": "process-stays-a-leaf",
+        "severity": "error",
+        "message": "process must not depend on workspace crate core",
+        "location": {
+          "path": "crates/process/Cargo.toml",
+          "line": 8,
+          "column": 1
+        },
+        "actions": [
+          {
+            "type": "remove-dependency",
+            "auto_fixable": false,
+            "description": "Remove the dependency of process on core, or move the shared code to a crate that the rule allows"
+          }
+        ],
+        "category": "bug-risk",
+        "impact": "major"
+      },
+      {
+        "id": "e3c618f5f2752664",
+        "check": "boundaries",
+        "rule": "process-tree-in-process",
+        "severity": "error",
+        "message": "crates/app/src/lib.rs contains process_group(0), which belongs to process",
+        "location": {
+          "path": "crates/app/src/lib.rs",
+          "line": 9,
+          "column": 13
+        },
+        "actions": [
+          {
+            "type": "move-code",
+            "auto_fixable": false,
+            "description": "Move the code with `process_group(0)` to process, and call it from here"
+          }
+        ],
+        "category": "bug-risk",
+        "impact": "major"
+      },
+      {
+        "id": "4139f93cbf798ef0",
+        "check": "boundaries",
+        "rule": "render-does-not-run",
+        "severity": "error",
+        "message": "crate::render must not use crate::engine::run",
+        "location": {
+          "path": "crates/app/src/render.rs",
+          "line": 1,
+          "column": 5
+        },
+        "actions": [
+          {
+            "type": "move-code",
+            "auto_fixable": false,
+            "description": "Remove the use of crate::engine from crate::render, or move the shared code to a module that the rule allows"
+          }
+        ],
+        "category": "bug-risk",
+        "impact": "major"
+      },
+      {
+        "id": "3a0a930787913fe1",
+        "check": "boundaries",
+        "rule": "render-does-not-run",
+        "severity": "error",
+        "message": "crate::render must not use crate::engine::stop",
+        "location": {
+          "path": "crates/app/src/render.rs",
+          "line": 6,
+          "column": 5
+        },
+        "actions": [
+          {
+            "type": "move-code",
+            "auto_fixable": false,
+            "description": "Remove the use of crate::engine from crate::render, or move the shared code to a module that the rule allows"
+          }
+        ],
+        "category": "bug-risk",
+        "impact": "major"
+      }
+    ]
+  }
 }

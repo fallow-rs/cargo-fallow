@@ -218,8 +218,9 @@ An execution error (exit code 2) fails the job, also with `report-only: 'true'`.
 that looks the same in GitHub:
 
 ```yaml
-- run: cargo fallow --format github-annotations --quiet
-- run: cargo fallow --format github-summary --quiet >> "$GITHUB_STEP_SUMMARY"
+- run: cargo fallow --format github-annotations --quiet --json-file saved.json
+- if: always()
+  run: cargo fallow report --from saved.json --format github-summary >> "$GITHUB_STEP_SUMMARY"
 ```
 
 The action does not use these two formats. It builds the annotations and the

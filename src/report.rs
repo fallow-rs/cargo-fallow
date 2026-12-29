@@ -62,7 +62,6 @@ pub enum RustGateName {
 
 impl RustGateName {
     /// Every gate name, in wire order.
-    #[cfg(test)]
     pub const ALL: [Self; 13] = [
         Self::ApiRemovals,
         Self::BoundaryViolations,

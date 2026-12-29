@@ -21,6 +21,22 @@ downloads `ci/scripts/run.sh` and `ci/scripts/comment.sh` from that ref. When
 you vendor the template and `ci/scripts/` into your repository, the job uses
 the vendored scripts.
 
+## Use the CLI in a custom job
+
+Save the analysis and the widget report in one run.
+Use the saved report to prepare a note or inline discussions.
+
+```bash
+status=0
+cargo fallow --format codeclimate -o gl-code-quality.json --json-file saved.json || status=$?
+if [ "$status" -gt 1 ]; then exit "$status"; fi
+cargo fallow report --from saved.json --format pr-comment-gitlab -o note.md
+cargo fallow report --from saved.json --format review-gitlab -o review.json
+exit "$status"
+```
+
+The [review formats](output.md#comments-and-reviews) only write files or stdout.
+
 ## Variables
 
 | Variable | Default | Meaning |

@@ -16,11 +16,20 @@ fn definitions() -> Map<String, Value> {
         .iter()
         .map(|&name| (name, subschema(&mut generator, name)))
         .collect();
+    let _ = generator.subschema_for::<crate::render::saved::RenderData>();
     let mut defs: Map<String, Value> = generator.take_definitions(true).into_iter().collect();
     for (name, schema) in documents {
         let key = format!("document-{name}");
         defs.insert(key, with_constants(name, schema.to_value()));
     }
+    let mut row = defs["Finding"].clone();
+    for key in ["actions", "category", "impact"] {
+        row["properties"].as_object_mut().map(|map| map.remove(key));
+        if let Some(fields) = row["required"].as_array_mut() {
+            fields.retain(|field| field != key);
+        }
+    }
+    defs.insert("LeanFinding".into(), row);
     for (name, value) in &mut defs {
         if let Some(description) = shared_description(name) {
             strip_descriptions(value);
@@ -38,7 +47,8 @@ fn definitions() -> Map<String, Value> {
 
 /// The documents with no `kind` and no `language` member, or with a `kind`
 /// that the type gives and no `language`.
-const NO_KIND: [&str; 11] = [
+const NO_KIND: [&str; 12] = [
+    "lean",
     "baseline",
     "explain",
     "error",
@@ -136,6 +146,18 @@ fn with_constants(name: &str, schema: Value) -> Value {
     if !NO_KIND.contains(&name) {
         let mut constants = members(CONSTANTS);
         constants.insert("kind".to_owned(), single("const", name.into()));
+        if matches!(
+            name,
+            "combined"
+                | "dead-code"
+                | "health"
+                | "api"
+                | "architecture"
+                | "duplication"
+                | "mutation"
+        ) {
+            constants.insert("render".into(), json!({"$ref":"#/$defs/RenderData"}));
+        }
         if crate::suppress::check_name(name).is_some() {
             constants.extend(members(SUPPRESSIONS));
         }
@@ -196,6 +218,20 @@ fn close_gate_names(value: &mut Value) {
 fn subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
     use crate::structure::{boundaries, complexity, dupes, size};
     match name {
+        "lean" => schemars::json_schema!({
+            "description":"The compact JSON profile of an analysis report.",
+            "type":"object",
+            "required":["profile","kind","language","version","total_issues","findings","gate_outcomes"],
+            "properties":{
+                "profile":{"const":"lean"},
+                "kind":{"enum":["combined","dead-code","health","architecture","duplication","api","mutation"]},
+                "language":{"const":"rust"},
+                "version":{"type":"string"},
+                "total_issues":{"type":"integer","minimum":0},
+                "findings":{"type":"array","items":{"$ref":"#/$defs/LeanFinding"}},
+                "gate_outcomes":{"type":"object","additionalProperties":{"$ref":"#/$defs/GateOutcome"}}
+            }
+        }),
         "combined" | "dead-code" | "health" => {
             generator.subschema_for::<crate::check::report::CheckReport>()
         }

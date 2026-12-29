@@ -26,4 +26,29 @@ pub enum Format {
     /// A flat SVG badge with the health grade. Only bare `cargo fallow` and
     /// `health` give it, and it exits 0 also when a gate fails.
     Badge,
+    /// A sticky pull request comment for GitHub.
+    PrCommentGithub,
+    /// A sticky merge request comment for GitLab.
+    PrCommentGitlab,
+    /// A GitHub review with inline comments as JSON.
+    ReviewGithub,
+    /// A GitLab review with inline discussions as JSON.
+    ReviewGitlab,
+}
+
+impl Format {
+    pub const fn is_review(self) -> bool {
+        matches!(self, Self::ReviewGithub | Self::ReviewGitlab)
+    }
+
+    pub const fn is_json(self) -> bool {
+        matches!(self, Self::Json | Self::Sarif | Self::Codeclimate) || self.is_review()
+    }
+
+    pub const fn accepts_mutation(self) -> bool {
+        matches!(
+            self,
+            Self::GithubSummary | Self::PrCommentGithub | Self::PrCommentGitlab
+        ) || self.is_review()
+    }
 }

@@ -7,6 +7,7 @@
 pub mod hotspots;
 pub mod lookup;
 pub mod report;
+pub mod viz;
 
 use std::path::PathBuf;
 
@@ -255,9 +256,9 @@ impl Options {
 }
 
 /// Runs a combined, `dead-code`, or `health` command and returns the exit code.
-pub fn run(options: &Options) -> u8 {
+pub fn run(options: &Options, output: &crate::render::output::Output) -> u8 {
     execute_with_options(options, true)
-        .and_then(|report| report.write(options.format))
+        .and_then(|report| report.write(options.format, output))
         .unwrap_or_else(|err| {
             crate::render::error::emit(&err, options.format);
             EXIT_INVALID_INPUT

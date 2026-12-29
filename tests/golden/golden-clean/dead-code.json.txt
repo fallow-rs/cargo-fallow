@@ -213,5 +213,9 @@
       "undecided": [],
       "suppressed": 0
     }
+  },
+  "render": {
+    "rules": [],
+    "successful": true
   }
 }

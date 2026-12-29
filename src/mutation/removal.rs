@@ -23,6 +23,16 @@ pub const MAX_ROUNDS: u32 = 15;
 /// Bound the cost of repeated searches when no prefix compiles.
 const MAX_TOTAL_ROUNDS: u32 = 64;
 
+/// The errors of the borrow checker that a switch can cause. rustc finds them from
+/// the body of one function and the signatures of the others, so a mutant in another
+/// function cannot cause them. That is not true for each error: for example, a
+/// constant can read a source file, and a type can have the auto traits of the body
+/// of another function.
+const LOCAL_ERRORS: [&str; 14] = [
+    "E0381", "E0382", "E0384", "E0499", "E0502", "E0503", "E0505", "E0506", "E0507", "E0515",
+    "E0594", "E0596", "E0597", "E0716",
+];
+
 /// One compiler error.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CompilerError {
@@ -474,7 +484,7 @@ where
     }
 
     /// Groups the possible causes of the errors by function. The result is empty when
-    /// an error is outside each function, or when its function has no mutant that can
+    /// an error is not in [`LOCAL_ERRORS`], or when its function has no mutant that can
     /// be the cause.
     fn suspects_by_function(
         &mut self,
@@ -515,8 +525,12 @@ where
         groups
     }
 
-    /// The outermost function that holds the first primary span of the error.
+    /// The outermost function that holds the first primary span of an error in
+    /// [`LOCAL_ERRORS`].
     fn function_of(&mut self, rendered: &[Rendered], error: &CompilerError) -> Option<Function> {
+        if !LOCAL_ERRORS.contains(&error.code.as_deref()?) {
+            return None;
+        }
         let (index, span) = generated_span(self.files, error.spans.first()?)?;
         let file = &self.files[index];
         let offset = rendered[index].original_offset(&file.found.sites, span.start);
@@ -532,8 +546,8 @@ where
     /// Searches in all functions with one build for each step, and finds one mutant
     /// for each function. The mutants outside these functions stay enabled.
     ///
-    /// The text of a function depends only on its own mutants, so an error in the
-    /// function shows that its prefix is broken. A build without such an error does
+    /// Only a mutant of the function can cause an error of [`LOCAL_ERRORS`] in it, so
+    /// the error shows that its prefix is broken. A build without such an error does
     /// not show the opposite, because another error can hide it. So a result needs a
     /// build that passes with the largest good prefix of each function. The result is
     /// `None` without that proof.
@@ -550,7 +564,12 @@ where
                 }
             }
             let last = groups.iter().all(|group| group.middle() == group.low);
-            if !(last && self.compiled == trial) {
+            if trial.is_empty() {
+                // The helper is in no build yet, so it can be the cause.
+                if !self.helper_compiles()? {
+                    return Ok(Some(Vec::new()));
+                }
+            } else if !(last && self.compiled == trial) {
                 let Some((build, rendered)) = self.compile(&trial, "bisection")? else {
                     return Ok(None);
                 };
@@ -963,6 +982,18 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_helper_blames_no_mutant_of_a_function_with_an_error() {
+        let files = files("fn f0(a: u8) -> bool { a == 1 }");
+        let result = run_loop(&files, |rendered| {
+            assert!(rendered[0].text.contains("mod __fallow_schema"));
+            fail(vec![borrow_error(&rendered[0].text, 0)])
+        });
+        assert_eq!(result.rounds, None);
+        assert_eq!(result.kept.len(), 1);
+        assert_eq!(result.log.len(), 2);
+    }
+
+    #[test]
     fn a_broken_helper_stops_the_search_and_blames_no_mutant() {
         let files = comparisons(64);
         let result = run_loop(&files, |rendered| {
@@ -1003,6 +1034,13 @@ mod tests {
         files[0].found.sites[number as usize].mutants[0].id
     }
 
+    fn borrow_error(text: &str, function: u32) -> CompilerError {
+        CompilerError {
+            code: Some("E0381".to_owned()),
+            ..error_at(text, &format!("fn f{function}"))
+        }
+    }
+
     #[test]
     fn one_bisection_finds_a_mutant_in_each_function() {
         let files = functions();
@@ -1011,7 +1049,7 @@ mod tests {
             let text = &rendered[0].text;
             let errors: Vec<_> = present(text, &broken)
                 .iter()
-                .map(|n| error_at(text, &format!("fn f{}", n / 8)))
+                .map(|n| borrow_error(text, n / 8))
                 .collect();
             if errors.is_empty() {
                 pass()
@@ -1037,9 +1075,9 @@ mod tests {
                 [] => pass(),
                 // Without `a != 7`, the error in `f0` hides the error in `f1`.
                 [3, 13] if text.contains("a != 7)") => {
-                    fail(vec![error_at(text, "fn f0"), error_at(text, "fn f1")])
+                    fail(vec![borrow_error(text, 0), borrow_error(text, 1)])
                 }
-                [first, ..] => fail(vec![error_at(text, &format!("fn f{}", first / 8))]),
+                [first, ..] => fail(vec![borrow_error(text, first / 8)]),
             }
         });
         let removed: BTreeSet<u64> = result.removed.iter().map(|removal| removal.id).collect();
@@ -1048,12 +1086,12 @@ mod tests {
     }
 
     #[test]
-    fn an_error_in_another_function_than_its_cause_uses_the_full_bisection() {
+    fn a_mutant_that_causes_errors_in_two_functions_is_the_only_removal() {
         let files = functions();
         let result = run_loop(&files, |rendered| {
             let text = &rendered[0].text;
             if text.contains("a != 40)") {
-                fail(vec![error_at(text, "fn f1")])
+                fail(vec![error_at(text, "fn f1"), error_at(text, "fn f5")])
             } else {
                 pass()
             }

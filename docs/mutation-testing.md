@@ -294,10 +294,11 @@ there the command uses only `cargo test --no-run`.
 
 The removal loop allows 15 full builds. If no error points to a mutant, the
 loop compiles a part of the candidates to find the cause, and halves that part
-in each build. If each error is inside a function, one build does this step in
-all of these functions at the same time. The loop removes the mutants that it
-finds only after a build without them passes. Else, the loop searches the whole
-candidate list for one mutant. If no part compiles, the loop compiles the schema
+in each build. If each error comes from the borrow checker, only a mutant in the
+same function can cause it. Then one build does this step in all functions with
+an error at the same time, and the loop removes the mutants that it finds only
+after a build without them passes. Else, the loop searches the whole candidate
+list for one mutant. If no part compiles, the loop compiles the schema
 with no mutant. When that build also fails, the search stops and no mutant gets
 the blame. These builds count only toward the total limit of 64 builds per loop.
 The report includes both types of build in `schema.round_log`.

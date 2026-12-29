@@ -64,7 +64,7 @@ impl Rendered {
         // The lengths of the outermost switches before the offset, in each text.
         let (mut generated, mut original) = (0, 0);
         // The writer closes a switch after the switches inside it. So in reverse order,
-        // an outer switch comes first, and the switches after it start before it.
+        // an outer switch comes before them, and they do not start before it.
         let mut next = usize::MAX;
         for region in self.regions.iter().rev() {
             if region.mutant.is_some() || region.range.start >= next {

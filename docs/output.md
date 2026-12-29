@@ -65,6 +65,10 @@ subcommands. [Output](mutation-testing.md#output) describes the output of
   another command gets `--format badge`, it exits 2 before it runs. The badge
   has the shape and the colors of the fallow badge for JavaScript.
 
+- `pr-comment-github`, `pr-comment-gitlab`, `review-github` and
+  `review-gitlab`: a pull request comment or a review. Only
+  [`audit`](audit.md#output) has these formats, and another command exits 2.
+
 ```bash
 cargo fallow --format github-annotations --quiet
 cargo fallow --format github-summary --quiet >> "$GITHUB_STEP_SUMMARY"
@@ -85,7 +89,7 @@ into quotes. When the run has an error,
 `github-annotations` writes an `::error` command, and `github-summary` writes
 a short summary.
 
-Each static check, `check`, `api` and `mutants` have the `compact`, `markdown`,
+Each static check, `check`, `audit`, `api` and `mutants` have the `compact`, `markdown`,
 `github-annotations` and `github-summary` formats. The other commands do not
 have them. `inspect`, `guard`, `trace`, `--trace`, `mutation --inspect` and
 `mutation --from-report` have only
@@ -111,6 +115,8 @@ the JavaScript CLI. The gates `unused-files`, `visibility-findings`,
 `boundary-violations` and `file-growth` exist only in `cargo fallow`. A run
 with a baseline also has the `stale-baseline` gate. The run fails when the
 `status` of a gate is `fail` and its `enforced` value is `true`.
+
+`audit` has two gates: `audit-verdict` and `parse-error`.
 
 Each finding counts for the gate of its own check. `error-severity-findings`
 is the gate of `deps`, so it counts the `error` findings of `deps` only. For
@@ -158,6 +164,9 @@ formats, it writes the error to stderr.
   each report (`combined`, `dead-code`, `health`, `deps`, `fix`, `visibility`,
   `files`, `architecture`, `size`, `complexity`, `duplication`, `api`,
   `mutation`, `explain` and `init`). The schema also defines these documents.
+  - [`audit`](audit.md) uses `audit`. `audit --brief` uses `audit-brief`,
+    `audit --decisions` uses `decision-surface`, and the review formats use
+    `review-envelope`.
   - [File and symbol lookups](lookup.md) use `inspect` and `guard`.
   - [Traces](trace.md) use `path-trace`, `visibility-trace`, `deps-trace` and
     `duplication-trace`.

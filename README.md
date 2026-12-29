@@ -57,6 +57,7 @@ compile the workspace first.
 | What does a change affect? | [Items, references, complexity, hotspots and findings](docs/lookup.md) | `cargo fallow inspect --file src/lib.rs` |
 | Which rules apply to a new file? | [Boundary rules for a path](docs/lookup.md#check-the-rules-for-file-paths) | `cargo fallow guard src/new.rs` |
 | How does one file reach another? | [Shortest import path](docs/trace.md) | `cargo fallow trace --path src/app.rs src/db.rs` |
+| Does a change add a problem? | [A verdict on the introduced findings](docs/audit.md), and a review brief | `cargo fallow audit --base main` |
 | Which public API does a change remove? | [Added, removed and changed items of each published library](docs/api.md) against a base ref | `cargo fallow api --base <REF>` |
 | Do the tests detect a code change? | [Mutation testing](docs/mutation-testing.md) with test selection from a coverage map (opt-in, runs the tests) | `cargo fallow mutation` |
 | Which tests can a change affect? | [A map from each function to the tests that run it](docs/test-selection.md), and a nextest filter for the changes since the map (opt-in, runs the tests) | `cargo fallow tests select` |
@@ -356,6 +357,7 @@ skill against `cargo fallow --help`.
 | [Unused files](docs/unused-files.md) | How `dead-code` finds `.rs` files that no target compiles |
 | [Visibility](docs/visibility.md) | Visibility rules of `dead-code`, and precise mode |
 | [Structure checks](docs/structure.md) | `architecture`, `health` and `duplication` |
+| [Audit](docs/audit.md) | `audit`: the verdict on a change, the base ref, the review brief and the review formats |
 | [API changes](docs/api.md) | `api --base <REF>` |
 | [Mutation testing](docs/mutation-testing.md) | `mutation`: tiers, status, test selection and safety |
 | [Test selection](docs/test-selection.md) | `tests map` and `tests select`: run only the tests that a change can affect |

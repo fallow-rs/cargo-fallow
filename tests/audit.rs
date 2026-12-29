@@ -1,0 +1,493 @@
+//! Black-box tests of `cargo fallow audit`: the introduced and the inherited
+//! findings, the gate, the review brief, the formats and the base ref.
+#![expect(
+    clippy::expect_used,
+    reason = "a test fails loudly when its setup does not work"
+)]
+
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+use serde_json::Value;
+
+const BIN: &str = env!("CARGO_BIN_EXE_cargo-fallow");
+
+fn write(root: &Path, path: &str, text: &str) {
+    let full = root.join(path);
+    fs::create_dir_all(full.parent().expect("a parent")).expect("create a folder");
+    fs::write(full, text).expect("write a file");
+}
+
+/// Runs git with no variable of a hook that calls the test.
+fn git(dir: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+        .args(["-c", "init.defaultBranch=main"])
+        .args(args)
+        .current_dir(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .expect("run git");
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+}
+
+fn commit(root: &Path) {
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "change"]);
+}
+
+fn manifest(name: &str, rest: &str) -> String {
+    format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n{rest}"
+    )
+}
+
+const ENGINE: &str = "pub fn used() -> u32 {\n    1\n}\n\npub fn old_dead() -> u32 {\n    2\n}\n";
+const APP: &str = "fn main() {\n    let _ = engine::used();\n}\n";
+
+/// A workspace on the branch `feature`, one commit after `main`. `engine` has
+/// one inherited error finding: `old_dead` has no use.
+fn repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let root = dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\", \"engine\"]\nresolver = \"3\"\n",
+    );
+    write(
+        root,
+        "app/Cargo.toml",
+        &manifest(
+            "app",
+            "\n[dependencies]\nengine = { path = \"../engine\" }\n",
+        ),
+    );
+    write(root, "app/src/main.rs", APP);
+    write(root, "engine/Cargo.toml", &manifest("engine", ""));
+    write(root, "engine/src/lib.rs", ENGINE);
+    write(root, ".gitignore", "target\n");
+    git(root, &["init", "-q"]);
+    commit(root);
+    git(root, &["checkout", "-q", "-b", "feature"]);
+    dir
+}
+
+fn audit(root: &Path, args: &[&str]) -> Output {
+    Command::new(BIN)
+        .args(["fallow", "audit", "--offline", "--quiet"])
+        .args(args)
+        .current_dir(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("FALLOW_AUDIT_BASE")
+        .output()
+        .expect("run the binary")
+}
+
+/// The JSON document and the exit code of a run.
+fn json(root: &Path, args: &[&str]) -> (Value, Option<i32>) {
+    let output = audit(root, &[args, &["--format", "json"]].concat());
+    let document = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|err| panic!("{args:?}: not JSON: {err}: {output:?}"));
+    (document, output.status.code())
+}
+
+/// The `(path, introduced)` pair of each finding with this rule.
+fn marks(document: &Value, rule: &str) -> Vec<(String, Value)> {
+    document["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|finding| finding["rule"] == rule)
+        .map(|finding| {
+            (
+                finding["message"].as_str().unwrap_or_default().to_owned(),
+                finding["introduced"].clone(),
+            )
+        })
+        .collect()
+}
+
+/// Adds an unused item above the inherited one, so its line changes.
+fn add_dead_item(root: &Path) {
+    let text = format!("pub fn new_dead() -> u32 {{\n    3\n}}\n\n{ENGINE}");
+    write(root, "engine/src/lib.rs", &text);
+}
+
+#[test]
+fn an_introduced_error_fails_and_an_inherited_error_passes() {
+    let dir = repo();
+    let root = dir.path();
+    // The change moves the inherited finding to another line.
+    write(
+        root,
+        "engine/src/lib.rs",
+        &format!("// A note.\n\n{ENGINE}"),
+    );
+    commit(root);
+    let (report, code) = json(root, &["--base", "main"]);
+    assert_eq!(code, Some(0), "{report:#}");
+    assert_eq!(report["verdict"], "pass");
+    let found = marks(&report, "dead-public");
+    assert_eq!(found.len(), 1, "{report:#}");
+    assert_eq!(found[0].1, false);
+    assert_eq!(report["attribution"]["dead_code_inherited"], 1);
+
+    // `--gate all` counts the same finding, and compares with no base.
+    let (report, code) = json(root, &["--base", "main", "--gate", "all"]);
+    assert_eq!(code, Some(1), "{report:#}");
+    assert_eq!(report["verdict"], "fail");
+    assert_eq!(marks(&report, "dead-public")[0].1, Value::Null);
+
+    // An uncommitted edit counts too.
+    add_dead_item(root);
+    let (report, code) = json(root, &["--base", "main"]);
+    assert_eq!(code, Some(1), "{report:#}");
+    assert_eq!(report["verdict"], "fail");
+    assert_eq!(report["gate_outcomes"]["audit-verdict"]["status"], "fail");
+    for (message, introduced) in marks(&report, "dead-public") {
+        assert_eq!(introduced, message.contains("new_dead"), "{report:#}");
+    }
+    let (report, code) = json(root, &["--base", "main", "--report-only"]);
+    assert_eq!(code, Some(0));
+    assert_eq!(report["verdict"], "fail", "{report:#}");
+}
+
+#[test]
+fn an_item_that_the_change_makes_unused_counts_in_an_unchanged_file() {
+    let dir = repo();
+    let root = dir.path();
+    write(root, "app/src/main.rs", "fn main() {}\n");
+    commit(root);
+    let (report, code) = json(root, &["--base", "main"]);
+    assert_eq!(code, Some(1), "{report:#}");
+    let items = marks(&report, "dead-public");
+    assert_eq!(
+        items.len(),
+        1,
+        "the inherited item is out of scope: {report:#}"
+    );
+    assert!(items[0].0.contains("used"), "{report:#}");
+    assert_eq!(items[0].1, true);
+    // The change also makes the dependency unused.
+    assert_eq!(marks(&report, "unused-dependency")[0].1, true, "{report:#}");
+}
+
+#[test]
+fn a_renamed_file_keeps_its_inherited_findings() {
+    let dir = repo();
+    let root = dir.path();
+    write(
+        root,
+        "engine/src/orphan.rs",
+        "pub fn lost() -> u32 {\n    7\n}\n",
+    );
+    git(root, &["checkout", "-q", "main"]);
+    commit(root);
+    git(root, &["checkout", "-q", "-B", "feature"]);
+    git(root, &["mv", "engine/src/orphan.rs", "engine/src/moved.rs"]);
+    commit(root);
+    let (report, code) = json(root, &["--base", "main"]);
+    assert_eq!(marks(&report, "unused-file")[0].1, false, "{report:#}");
+    assert_eq!(code, Some(0));
+}
+
+/// A function body that is long enough for a clone.
+fn body(name: &str) -> String {
+    let lines: String = (0..30)
+        .map(|index| {
+            format!("    total = total.wrapping_mul({index}).wrapping_add(seed ^ {index});\n")
+        })
+        .collect();
+    format!("pub fn {name}(seed: u32) -> u32 {{\n    let mut total = seed;\n{lines}    total\n}}\n")
+}
+
+#[test]
+fn a_clone_is_introduced_only_when_the_change_adds_one_of_its_lines() {
+    let dir = repo();
+    let root = dir.path();
+    git(root, &["checkout", "-q", "main"]);
+    write(
+        root,
+        "engine/src/lib.rs",
+        &format!("{ENGINE}{}", body("one")),
+    );
+    write(
+        root,
+        "app/src/main.rs",
+        &format!(
+            "fn main() {{\n    let _ = engine::used() + engine::one(1) + two(1);\n}}\n{}",
+            body("two").replace("pub ", "")
+        ),
+    );
+    commit(root);
+    git(root, &["checkout", "-q", "-B", "feature"]);
+    let only = ["--base", "main", "--only-analyses", "duplication"];
+    write(root, "app/src/note.txt", "x\n");
+    let text = fs::read_to_string(root.join("app/src/main.rs")).expect("read");
+    write(root, "app/src/main.rs", &format!("// Note.\n{text}"));
+    let (report, code) = json(root, &only);
+    assert_eq!(code, Some(0));
+    assert_eq!(report["verdict"], "pass", "{report:#}");
+    assert_eq!(marks(&report, "code-duplication")[0].1, false, "{report:#}");
+
+    // A third copy is new duplication. Its default severity is `warn`.
+    write(root, "app/src/extra.rs", &body("three"));
+    write(root, "app/src/main.rs", &format!("mod extra;\n{text}"));
+    let (report, code) = json(root, &only);
+    assert_eq!(code, Some(0), "{report:#}");
+    assert_eq!(report["verdict"], "warn", "{report:#}");
+    assert_eq!(report["attribution"]["duplication_introduced"], 1);
+    let (report, code) = json(root, &[&only[..], &["--fail-on-findings"]].concat());
+    assert_eq!(code, Some(1), "{report:#}");
+    assert_eq!(report["verdict"], "fail");
+}
+
+#[test]
+fn a_changed_file_that_does_not_parse_warns() {
+    let dir = repo();
+    let root = dir.path();
+    write(root, "engine/src/lib.rs", "pub fn (\n");
+    let only = ["--base", "main", "--only-analyses", "health"];
+    let (report, code) = json(root, &only);
+    assert_eq!(code, Some(0), "{report:#}");
+    assert_eq!(report["verdict"], "warn");
+    let (report, code) = json(root, &[&only[..], &["--fail-on-parse-error"]].concat());
+    assert_eq!(code, Some(1), "{report:#}");
+    // The base commit already has the broken file.
+    commit(root);
+    let (report, code) = json(root, &["--base", "HEAD", "--fail-on-parse-error"]);
+    assert_eq!(code, Some(0), "{report:#}");
+    write(root, "engine/src/lib.rs", "// Note.\npub fn (\n");
+    let (report, code) = json(root, &["--base", "HEAD", "--fail-on-parse-error"]);
+    assert_eq!(code, Some(0), "{report:#}");
+    assert_eq!(report["verdict"], "pass");
+}
+
+#[test]
+fn an_unresolved_base_exits_2_with_each_policy() {
+    let dir = repo();
+    let root = dir.path();
+    for policy in [
+        "--report-only",
+        "--no-findings-gate",
+        "--brief",
+        "--decisions",
+    ] {
+        let (report, code) = json(root, &["--base", "no-such-ref", policy]);
+        assert_eq!(code, Some(2), "{policy}: {report:#}");
+        assert_eq!(report["error"], true);
+    }
+    // No remote and no `main` or `master`: the run has no base to compare with.
+    git(root, &["branch", "-D", "main"]);
+    let (report, code) = json(root, &["--report-only"]);
+    assert_eq!(code, Some(2), "{report:#}");
+}
+
+#[test]
+fn the_base_comes_from_the_variable_then_the_remote_then_the_local_branch() {
+    let dir = repo();
+    let root = dir.path();
+    add_dead_item(root);
+    commit(root);
+    let (report, code) = json(root, &[]);
+    assert_eq!(code, Some(1), "{report:#}");
+    assert_eq!(report["base_description"], "local main");
+    // The remote branch wins over the local branch.
+    git(root, &["remote", "add", "origin", "."]);
+    git(root, &["update-ref", "refs/remotes/origin/main", "main"]);
+    let (report, _) = json(root, &[]);
+    assert_eq!(report["base_description"], "merge-base with origin/main");
+    let output = Command::new(BIN)
+        .args(["audit", "--offline", "--quiet", "--format", "json"])
+        .env("FALLOW_AUDIT_BASE", "HEAD")
+        .current_dir(root)
+        .output()
+        .expect("run the binary");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(report["base_ref"], "HEAD", "{report:#}");
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn the_analysis_flags_select_the_checks() {
+    let dir = repo();
+    let root = dir.path();
+    add_dead_item(root);
+    commit(root);
+    let (report, code) = json(root, &["--base", "main", "--only-analyses", "dead-code"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        report["analyses"],
+        serde_json::json!(["dead-code", "architecture"]),
+        "{report:#}"
+    );
+    let (report, code) = json(root, &["--base", "main", "--skip-analyses", "dead-code"]);
+    assert_eq!(code, Some(0), "{report:#}");
+    assert_eq!(
+        report["analyses"],
+        serde_json::json!(["duplication", "health"])
+    );
+    assert!(marks(&report, "dead-public").is_empty());
+    for args in [
+        &["--brief", "--only-analyses", "health"][..],
+        &["--brief", "--decisions"],
+        &["--only-analyses", "test-integrity"],
+        &["--skip-analyses", "dead-code,duplication,health"],
+        &["--decisions", "--max-decisions", "6"],
+        &["--baseline", "x.json"],
+        &["--save-baseline", "x.json"],
+        &["--format", "badge"],
+        &["--brief", "--format", "sarif"],
+    ] {
+        assert_eq!(audit(root, args).status.code(), Some(2), "{args:?}");
+    }
+}
+
+/// A change with an introduced finding, a new crate edge and an importer that
+/// the diff does not touch.
+fn reviewed() -> tempfile::TempDir {
+    let dir = repo();
+    let root = dir.path();
+    add_dead_item(root);
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\", \"engine\", \"tools\"]\nresolver = \"3\"\n",
+    );
+    write(root, "tools/Cargo.toml", &manifest("tools", ""));
+    write(
+        root,
+        "tools/src/lib.rs",
+        "pub fn tool() -> u32 {\n    1\n}\n",
+    );
+    write(
+        root,
+        "engine/Cargo.toml",
+        &manifest(
+            "engine",
+            "\n[dependencies]\ntools = { path = \"../tools\" }\n",
+        ),
+    );
+    commit(root);
+    dir
+}
+
+#[test]
+fn the_brief_is_informational_and_the_same_on_each_run() {
+    let dir = reviewed();
+    let root = dir.path();
+    let args = ["--base", "main", "--brief"];
+    let (brief, code) = json(root, &args);
+    assert_eq!(code, Some(0), "{brief:#}");
+    assert_eq!(brief["kind"], "audit-brief");
+    assert_eq!(brief["verdict"], "fail");
+    assert_eq!(brief["triage"]["files"], 5, "{brief:#}");
+    assert_eq!(brief["triage"]["risk_class"], "medium");
+    assert_eq!(
+        brief["impact_closure"]["affected_not_shown"],
+        serde_json::json!(["app/src/main.rs"]),
+        "{brief:#}"
+    );
+    assert_eq!(
+        brief["deltas"]["workspace_dependency_added"],
+        serde_json::json!(["engine/Cargo.toml::tools"])
+    );
+    let order = brief["partition"]["order"].as_array().expect("an order");
+    assert_eq!(
+        order.len(),
+        brief["partition"]["units"].as_array().map_or(0, Vec::len)
+    );
+    assert_eq!(json(root, &args).0, brief, "two runs differ");
+    for (format, text) in [("human", "Review brief"), ("markdown", "Review brief")] {
+        let output = audit(root, &["--base", "main", "--brief", "--format", format]);
+        assert_eq!(output.status.code(), Some(0));
+        assert!(String::from_utf8_lossy(&output.stdout).contains(text));
+    }
+
+    let (surface, code) = json(root, &["--base", "main", "--decisions"]);
+    assert_eq!(code, Some(0));
+    assert_eq!(surface["kind"], "decision-surface");
+    let decision = &surface["decisions"][0];
+    assert_eq!(decision["category"], "coupling-boundary", "{surface:#}");
+    assert_eq!(decision["anchor_file"], "engine/Cargo.toml");
+    assert_eq!(surface["signal_count"], 1);
+}
+
+#[test]
+fn each_format_marks_the_inherited_finding() {
+    let dir = repo();
+    let root = dir.path();
+    add_dead_item(root);
+    commit(root);
+    let run = |format: &str| {
+        let output = audit(root, &["--base", "main", "--format", format]);
+        assert_eq!(output.status.code(), Some(1), "{format}: {output:?}");
+        String::from_utf8(output.stdout).expect("UTF-8")
+    };
+    let value = |format: &str| -> Value { serde_json::from_str(&run(format)).expect("JSON") };
+
+    let sarif = value("sarif");
+    let results = sarif["runs"][0]["results"].as_array().expect("results");
+    let mut states: Vec<(&str, &str)> = results
+        .iter()
+        .map(|row| {
+            (
+                row["baselineState"].as_str().unwrap_or_default(),
+                row["level"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    states.sort_unstable();
+    assert_eq!(states, [("new", "error"), ("unchanged", "note")]);
+
+    let climate = value("codeclimate");
+    let info = climate
+        .as_array()
+        .expect("issues")
+        .iter()
+        .filter(|issue| issue["severity"] == "info")
+        .count();
+    assert_eq!(info, 1, "{climate:#}");
+
+    let human = run("human");
+    assert!(human.contains("Introduced (1)"), "{human}");
+    assert!(human.contains("Inherited (1)"), "{human}");
+    let markdown = run("markdown");
+    assert!(markdown.contains("### introduced (1)"), "{markdown}");
+    assert!(run("compact").contains("[inherited]"));
+    assert!(run("github-annotations").contains("::notice "));
+    assert!(run("github-summary").contains("exit code 1"));
+    for format in ["pr-comment-github", "pr-comment-gitlab"] {
+        let comment = run(format);
+        assert!(comment.starts_with("<!-- fallow-id: "), "{comment}");
+        assert!(comment.contains("new\\_dead") || comment.contains("new_dead"));
+    }
+
+    // Only the introduced finding is on a line that the change adds.
+    let review = value("review-github");
+    let comments = review["comments"].as_array().expect("comments");
+    assert_eq!(comments.len(), 1, "{review:#}");
+    assert_eq!(comments[0]["path"], "engine/src/lib.rs");
+    assert_eq!(comments[0]["side"], "RIGHT");
+    assert_eq!(review["event"], "COMMENT");
+    assert_eq!(review["meta"]["check_conclusion"], "failure");
+    let review = value("review-gitlab");
+    let position = &review["comments"][0]["position"];
+    assert_eq!(position["new_path"], "engine/src/lib.rs", "{review:#}");
+    assert_eq!(position["position_type"], "text");
+
+    // Another command has no review output.
+    let output = Command::new(BIN)
+        .args(["dead-code", "--offline", "--format", "review-github"])
+        .current_dir(root)
+        .output()
+        .expect("run the binary");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+}

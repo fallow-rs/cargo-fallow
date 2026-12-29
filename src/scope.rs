@@ -124,7 +124,7 @@ const BASELINE_KEY: &str = "baseline";
 
 /// Loads the explicit baseline or the baseline from the workspace root.
 /// A run with `--save-baseline` ignores the configuration key.
-fn load_baseline(workspace: &Workspace, args: &ScopeArgs) -> Result<Option<Loaded>, CliError> {
+pub fn load_baseline(workspace: &Workspace, args: &ScopeArgs) -> Result<Option<Loaded>, CliError> {
     if args.no_baseline {
         return Ok(None);
     }

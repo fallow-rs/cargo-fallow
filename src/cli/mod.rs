@@ -1,5 +1,6 @@
 //! The command-line interface.
 
+mod audit;
 mod duplication;
 mod lookup;
 
@@ -89,6 +90,8 @@ pub enum Parsed {
     Api(Box<crate::api::ApiOptions>),
     /// Run `mutation`.
     Mutation(Box<crate::mutation::run::Options>),
+    /// Run `audit`.
+    Audit(Box<crate::audit::Options>),
     /// Run the hidden worker of `dead-code --precise`.
     PreciseWorker(crate::visibility::precise::WorkerArgs),
     /// Run `init`.
@@ -384,6 +387,9 @@ enum Command {
     Mutation(Box<MutationArgs>),
     /// Report public API changes of published libraries against `--base <REF>`.
     Api(crate::api::ApiArgs),
+    /// Judge a change: a `pass`, `warn` or `fail` verdict on the findings that
+    /// it introduces, and a review brief.
+    Audit(audit::AuditArgs),
     /// Explain a rule: its meaning, an example, and the fix.
     Explain(crate::explain::ExplainArgs),
     /// Apply `auto_fixable` edits for unused/misplaced dependencies and
@@ -758,6 +764,7 @@ fn build_parsed(cli: Cli, explicit_format: bool) -> Result<Parsed, CliError> {
     }
 
     let resolved = ResolvedGlobal::from_args(cli.global, explicit_format);
+    audit::check_format(resolved.format, cli.command.as_ref())?;
     match cli.command {
         None => build_combined(
             CombinedArgs {
@@ -776,6 +783,7 @@ fn build_parsed(cli: Cli, explicit_format: bool) -> Result<Parsed, CliError> {
         Some(Command::Health(args)) => Ok(build_health(args, resolved)),
         Some(Command::Mutation(args)) => build_mutation(*args, resolved),
         Some(Command::Api(args)) => build_api(args, resolved),
+        Some(Command::Audit(args)) => audit::build(&args, resolved, explicit_format),
         Some(other) => build_utility(other, resolved, explicit_format),
     }
 }
@@ -850,7 +858,8 @@ fn build_utility(
         | Command::Architecture(_)
         | Command::Health(_)
         | Command::Mutation(_)
-        | Command::Api(_) => unreachable!("analysis commands are dispatched in build_parsed"),
+        | Command::Api(_)
+        | Command::Audit(_) => unreachable!("analysis commands are dispatched in build_parsed"),
     }
 }
 

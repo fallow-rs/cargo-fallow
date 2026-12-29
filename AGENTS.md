@@ -82,6 +82,9 @@ See "Module layers" in `CONTRIBUTING.md` for the nine-layer import order and its
   and a rename.
 - `src/macro_modules.rs` reads the module files that a macro call declares:
   `mod name;` in the tokens of the call, and `automod::dir!`.
+- `src/audit/` holds the `audit` command: the base ref, the match between the
+  findings of the change and of the base commit, the verdict, the review brief
+  and the review formats.
 - `src/api/`, `src/fix/`, `src/init.rs`, `src/doctor/`, `src/hooks/` and `src/agent/` each
   hold the command with that name. `src/affected/` holds the `tests` command.
 - `src/scope.rs`, `src/baseline.rs` and `src/suppress.rs` remove findings from

@@ -77,7 +77,7 @@ pub fn text(single: &Single, format: Format) -> Result<String, CliError> {
                     kind: section.facts.kind,
                     total_issues: section.facts.total_issues,
                     exit_code: single.exit_code(),
-                    mutants_line: render::github::mutants_line(&section.facts.detail),
+                    note: render::github::mutants_line(&section.facts.detail),
                     gates: &gates,
                     rows: &log.rows,
                 },
@@ -97,7 +97,11 @@ pub fn text(single: &Single, format: Format) -> Result<String, CliError> {
                 }],
             }))
         }
-        Format::Badge => Err(CliError::new(
+        Format::Badge
+        | Format::PrCommentGithub
+        | Format::PrCommentGitlab
+        | Format::ReviewGithub
+        | Format::ReviewGitlab => Err(CliError::new(
             ErrorCode::InvalidArgument,
             "`--format badge` needs the health score of `cargo fallow`",
         )

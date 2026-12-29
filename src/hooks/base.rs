@@ -86,6 +86,34 @@ pub fn cached_baseline(root: &Path, commit: &str) -> Option<PathBuf> {
     Some(location.cache)
 }
 
+/// The tree of a commit in a temporary folder, which goes on drop.
+#[derive(Debug)]
+pub struct Export {
+    workspace: PathBuf,
+    _temp: tempfile::TempDir,
+}
+
+impl Export {
+    /// The folder of the workspace root in the export. The commit can have no
+    /// such folder.
+    pub fn workspace(&self) -> &Path {
+        &self.workspace
+    }
+}
+
+/// Exports the tree of `commit` of the repository that holds `root`. The error
+/// says why there is no export.
+pub fn export(root: &Path, commit: &str) -> Result<Export, String> {
+    let location = cache_location(root, commit)?;
+    let temp = tempfile::tempdir().map_err(|err| format!("cannot make a folder ({err})"))?;
+    let tree = temp.path().join("tree");
+    export_commit(&location.top, commit, temp.path(), &tree)?;
+    Ok(Export {
+        workspace: tree.join(&location.prefix),
+        _temp: temp,
+    })
+}
+
 /// The baseline file of the findings of `commit`, from the cache or from a
 /// new run. `options` are the options of the work-tree run. The error says
 /// why the file is not there.

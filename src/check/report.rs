@@ -269,7 +269,13 @@ impl CheckReport {
             Format::Sarif => pretty(&self.log().to_value())?,
             Format::Codeclimate => pretty(&codeclimate(&self.findings))?,
             Format::Compact => render::compact::lines(&self.findings),
-            Format::Markdown => self.markdown(),
+            // The parser refuses the review formats for each command but
+            // `audit`, which writes its own report.
+            Format::Markdown
+            | Format::PrCommentGithub
+            | Format::PrCommentGitlab
+            | Format::ReviewGithub
+            | Format::ReviewGitlab => self.markdown(),
             Format::GithubAnnotations => {
                 render::github::annotations(&self.log().rows, render::github::path_prefix())
             }
@@ -282,7 +288,7 @@ impl CheckReport {
                     } else {
                         EXIT_OK
                     },
-                    mutants_line: None,
+                    note: None,
                     gates: &self.gate_outcomes,
                     rows: &self.log().rows,
                 },

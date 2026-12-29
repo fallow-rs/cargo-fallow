@@ -1,0 +1,169 @@
+# Audit a change
+
+`cargo fallow audit` judges a branch or a pull request. It gives one verdict,
+`pass`, `warn` or `fail`, on the findings that the change introduces. A finding
+that the base commit already has does not fail the run.
+
+```bash
+cargo fallow audit --base main
+cargo fallow audit --base origin/main --format json --quiet
+cargo fallow audit --brief
+```
+
+## How the command compares
+
+1. The command finds the merge base of `HEAD` and the base ref. The change is
+   each difference between that commit and the working tree. Uncommitted and
+   untracked files count.
+2. It runs the static checks on the working tree. When a finding can count, it
+   also runs them on the merge base, in a temporary folder. The two runs use
+   the configuration of their own version.
+3. It compares the findings. The report has these findings:
+   - each finding with a place in a changed file, with `introduced: true` or
+     `introduced: false`;
+   - each introduced dead-code finding in another file. When a change removes
+     the last use of an item, the item becomes unused in a file that the diff
+     does not show.
+
+The match uses the stable finding id, so an edit above a finding does not
+make it new. These cases have their own rules:
+
+- **Renamed file**: a finding stays inherited when the source line at the
+  finding is the same as in the old file.
+- **Clone group**: a group matches after an edit of its copies, the same as
+  with [`--baseline`](adoption.md). A group with one more copy is introduced.
+  A group is inherited when the change adds no line of a copy.
+  `attribution.duplication_demoted` counts the groups that only this last rule
+  makes inherited.
+- **File growth**: a file over the line limit that grows is always introduced.
+- **Worse function**: a function that was over a complexity limit before the
+  change stays inherited when its complexity increases.
+
+An introduced boundary violation counts only when a changed file has it. When a
+change adds a rule to `Cargo.toml`, run `cargo fallow architecture` to see each
+violation.
+
+## The base ref
+
+The command uses the first ref that it finds:
+
+1. `--base <REF>`, or its other name `--changed-since <REF>`.
+2. The variable `FALLOW_AUDIT_BASE`.
+3. The upstream of the branch, except when the upstream is the pushed copy of
+   the same branch. That copy already has the commits of the change.
+4. The default branch of `origin`, then `origin/main`, then `origin/master`.
+5. The local `main` or `master`, only when the repository has no `origin`.
+
+When git does not know the ref, or when there is no base, the run exits 2. This
+is also true with `--report-only`: a run with no base has no verdict. In a CI
+checkout, get the history first, for example with `fetch-depth: 0`.
+
+The run also exits 2 when the checks cannot run on the base commit, for example
+because its `Cargo.toml` is not valid. `--gate all` does not read that commit.
+A base commit with no workspace gives no error, and each finding is then
+introduced.
+
+## Verdict and exit code
+
+| Verdict | Meaning | Exit code |
+| --- | --- | --- |
+| `pass` | No finding counts. | `0` |
+| `warn` | Each finding that counts has the `warn` severity, or a changed file does not parse. | `0` |
+| `fail` | A finding that counts has the `error` severity. | `1` |
+
+The severity of a rule comes from [`[workspace.metadata.fallow.rules]`](adoption.md).
+The verdict is the `audit-verdict` gate in `gate_outcomes`.
+
+| Flag | Effect |
+| --- | --- |
+| `--gate new-only` | Only the introduced findings count. This is the default. |
+| `--gate all` | Each finding in a changed file counts. The findings have no `introduced` member. |
+| `--fail-on-findings` | A `warn` finding that counts gives the verdict `fail`. An inherited finding still does not count. |
+| `--ci` | The same as `--format sarif --fail-on-findings --quiet`. |
+| `--fail-on-parse-error` | A changed file that does not parse gives the verdict `fail`, unless the base commit has the same error. |
+| `--no-findings-gate` | The verdict does not change the exit code. `--fail-on-parse-error` still does. |
+| `--report-only` | The run exits 0 with each verdict. |
+
+The `duplication-threshold` gate judges the whole workspace, so an audit does
+not have it.
+
+## Select the analyses
+
+The command runs `dead-code`, `architecture`, `duplication` and `health`.
+`--only-analyses <LIST>` runs only the named ones, and `--skip-analyses <LIST>`
+leaves the named ones out. `dead-code` in a list also names `architecture`, the
+same as in fallow for JavaScript, where one analysis holds both.
+`-p <PACKAGE>` keeps only the findings of a package.
+
+## Baselines
+
+The command leaves out the findings of the `baseline` file in
+`[workspace.metadata.fallow]`. `--no-baseline` ignores the file. `--baseline`,
+`--save-baseline` and `--fail-on-stale-baseline` exit 2, because the base commit
+takes the place of a baseline.
+
+## Review brief
+
+`--brief` prints facts for the reviewer and exits 0 with each verdict. Two runs
+on the same commits give the same text.
+
+- `triage`: the number of files, hunks and net lines, with a risk class. The
+  class is `high` from 20 files or 500 net lines, and `medium` from 5 files or
+  100 net lines.
+- `partition`: the changed files by folder, and an order for the review. A
+  folder comes after the folders that it imports from.
+- `impact_closure`: the files outside the diff that import a changed file,
+  directly or through other files. `coordination_gap` lists the direct uses
+  with their lines.
+- `deltas`: the new boundary violations, the changes of the
+  [public API](api.md), the new dependencies and the new members.
+- `decisions`: the structural decisions of the change, as questions.
+
+`--decisions` prints only the decisions. A decision is a new external package,
+a change of the API of a published library, a new dependency between members, or
+a new boundary violation. The first decision has the largest `consequence`: the
+number of affected files outside the diff, times a weight for how hard the
+decision is to undo. `--max-decisions <N>` sets the limit, from 3 to 5. The
+default is 4. `truncated` counts the decisions over the limit.
+
+Both flags have only `human`, `json` and `markdown` output. They choose their
+own analyses, so `--only-analyses` and `--skip-analyses` exit 2.
+
+## Output
+
+The command has each [output format](output.md#output-formats) except `badge`.
+An inherited finding stays visible, but does not look like a new one:
+
+| Format | Inherited finding |
+| --- | --- |
+| `human`, `markdown` | In its own `Inherited` list |
+| `json` | `introduced: false` |
+| `sarif` | `baselineState: "unchanged"` and the level `note`. An introduced finding has `baselineState: "new"`. |
+| `codeclimate` | The severity `info` |
+| `compact` | `[inherited]` at the end of the line |
+| `github-annotations` | A notice |
+
+Four more formats exist only for `audit`:
+
+| Format | Output |
+| --- | --- |
+| `pr-comment-github`, `pr-comment-gitlab` | One markdown comment. Its first line is a hidden marker, so a script can find the comment and update it. |
+| `review-github` | JSON for a GitHub review, with `event`, `body` and `comments`. |
+| `review-gitlab` | JSON with one `position` for each merge request discussion. The commits come from `CI_MERGE_REQUEST_DIFF_BASE_SHA` and `CI_COMMIT_SHA` when they are set. |
+
+A review has a comment only for a finding that counts, on a line that the
+change adds. `omitted_findings` counts the other ones, and the review has at most
+50 comments. Each comment ends with a hidden fingerprint, and `marker_regex`
+finds it, so a script does not post the same comment two times. cargo-fallow
+does not post a comment itself.
+
+```bash
+cargo fallow audit --format pr-comment-github --quiet > comment.md
+cargo fallow audit --format review-github --quiet > review.json
+```
+
+## Differences from fallow for JavaScript
+
+The names, the flags and the exit codes are the same as in `fallow audit`. These
+parts do not exist here: the `worsened` class, the `audit` configuration table,
+the owners of a decision, and the focus map of the brief.

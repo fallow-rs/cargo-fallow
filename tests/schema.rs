@@ -257,6 +257,13 @@ fn each_report_of_the_structure_fixture_validates() {
             vec!["duplication", "--min-tokens", "30", "--threshold", "1"],
         ),
         ("duplication", vec!["duplication", "--baseline", baseline]),
+        ("audit", vec!["audit", "--base", "main", "--explain"]),
+        ("audit", vec!["audit", "--base", "main", "--gate", "all"]),
+        ("audit-brief", vec!["audit", "--base", "main", "--brief"]),
+        (
+            "decision-surface",
+            vec!["audit", "--base", "main", "--decisions"],
+        ),
         ("error", vec!["health", "--base", "no-such-ref"]),
         ("error", vec!["--bogus"]),
     ];
@@ -270,6 +277,17 @@ fn each_report_of_the_structure_fixture_validates() {
             assert_eq!(document["kind"], kind, "{args:?}: {document:#}");
         }
         assert_valid(&schema, kind, &document);
+    }
+    for format in ["review-github", "review-gitlab"] {
+        let output = binary()
+            .current_dir(root)
+            .args(["audit", "--base", "main", "--quiet", "--format", format])
+            .output()
+            .expect("run cargo-fallow");
+        let review: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+        assert_ne!(review["comments"], json!([]), "{review:#}");
+        assert_header(&review);
+        assert_valid(&schema, "review-envelope", &review);
     }
     let dupes = json_run(root, &["duplication", "--min-tokens", "30"]);
     let fingerprint = dupes["findings"][0]["fingerprint"]

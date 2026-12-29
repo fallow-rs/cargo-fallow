@@ -1,0 +1,214 @@
+//! The report of an audit in each format.
+
+use std::fmt::Write as _;
+
+use serde_json::{Value, json};
+
+use super::changes::Diff;
+use super::report::{AuditFinding, AuditReport};
+use super::{Gate, review};
+use crate::console::printable;
+use crate::error::CliError;
+use crate::finding::{Finding, codeclimate};
+use crate::format::Format;
+use crate::render::{self, github, markdown, sarif};
+use crate::rules::Rules;
+use crate::section::{pretty, report_text};
+
+/// The marker that finds the comment of an earlier run.
+const STICKY_MARKER: &str = "<!-- fallow-id: cargo-fallow-audit -->";
+
+/// The text of the report in `format`.
+pub(super) fn text(report: &AuditReport, diff: &Diff, format: Format) -> Result<String, CliError> {
+    Ok(match format {
+        Format::Human | Format::Badge => human(report),
+        Format::Json => report_text(report)?,
+        Format::Sarif => pretty(&sarif_log(report))?,
+        Format::Codeclimate => pretty(&climate(report))?,
+        Format::Compact => compact(report),
+        Format::Markdown => markdown_text(report),
+        Format::GithubAnnotations => github::annotations(&log(report).rows, github::path_prefix()),
+        Format::GithubSummary => github::summary(
+            &github::Summary {
+                kind: report.kind,
+                total_issues: report.total_issues,
+                exit_code: report.exit_code,
+                note: Some(verdict_line(report)),
+                gates: &report.gate_outcomes,
+                rows: &log(report).rows,
+            },
+            github::path_prefix(),
+        ),
+        Format::PrCommentGithub | Format::PrCommentGitlab => {
+            format!("{STICKY_MARKER}\n{}", markdown_text(report))
+        }
+        Format::ReviewGithub => report_text(&review::envelope(report, diff, false))?,
+        Format::ReviewGitlab => report_text(&review::envelope(report, diff, true))?,
+    })
+}
+
+/// The line that names the base.
+pub(super) fn base_line(report: &AuditReport) -> String {
+    let base: String = report.base_sha.chars().take(12).collect();
+    let how = report
+        .base_description
+        .as_ref()
+        .map_or_else(String::new, |text| format!(", {}", printable(text)));
+    let count = report.changed_files_count;
+    format!(
+        "Base: `{}` (fork point {base}{how}), {count} changed {}",
+        printable(&report.base_ref),
+        if count == 1 { "file" } else { "files" },
+    )
+}
+
+/// The line with the counts behind the verdict.
+fn verdict_line(report: &AuditReport) -> String {
+    let inherited = report.findings.iter().filter(|f| f.inherited()).count();
+    let counted = report.total_issues - inherited;
+    let verdict = report.verdict.as_str();
+    match report.attribution.gate {
+        Gate::All => format!("Verdict: {verdict}. {counted} in the changed files."),
+        Gate::NewOnly => {
+            format!("Verdict: {verdict}. {counted} introduced, {inherited} inherited.")
+        }
+    }
+}
+
+/// The title and the findings of each group: the introduced ones first.
+fn groups(report: &AuditReport) -> Vec<(&'static str, Vec<Finding>)> {
+    let pick = |inherited: bool| {
+        report
+            .findings
+            .iter()
+            .filter(|found| found.inherited() == inherited)
+            .map(|found| found.finding.clone())
+            .collect()
+    };
+    match report.attribution.gate {
+        Gate::All => vec![("findings", pick(false))],
+        Gate::NewOnly => vec![("introduced", pick(false)), ("inherited", pick(true))],
+    }
+}
+
+fn human(report: &AuditReport) -> String {
+    let mut text = format!(
+        "cargo fallow audit: {}\n{}\nAnalyses: {}\n",
+        report.verdict.as_str(),
+        base_line(report),
+        report.analyses.join(", ")
+    );
+    if let Some(names) = &report.packages {
+        text.push_str(&render::human::packages_line(names));
+    }
+    if let Some(summary) = &report.baseline {
+        let _ = writeln!(
+            text,
+            "Baseline: `{}`, {} left out",
+            printable(&summary.path),
+            summary.matched
+        );
+    }
+    for (title, findings) in groups(report) {
+        let mut letters = title.chars();
+        let first = letters.next().map(|c| c.to_ascii_uppercase());
+        let title: String = first.into_iter().chain(letters).collect();
+        let _ = writeln!(text, "\n{title} ({})", findings.len());
+        for line in render::compact::lines(&findings).lines() {
+            let _ = writeln!(text, "  {}", printable(line));
+        }
+    }
+    text.push('\n');
+    text.push_str(&render::human::gates_block(&report.gate_outcomes));
+    if report.total_issues > 0 {
+        text.push_str("\n\nNext: `cargo fallow explain <rule>` explains a rule.");
+    }
+    text
+}
+
+fn markdown_text(report: &AuditReport) -> String {
+    let groups = groups(report);
+    markdown::render(&markdown::Document {
+        command: "audit",
+        notes: vec![verdict_line(report), base_line(report)],
+        gates: &report.gate_outcomes,
+        groups: groups
+            .iter()
+            .map(|(check, findings)| markdown::Group { check, findings })
+            .collect(),
+    })
+}
+
+fn compact(report: &AuditReport) -> String {
+    let lines: Vec<String> = report
+        .findings
+        .iter()
+        .map(|found| {
+            let line = render::compact::lines(std::slice::from_ref(&found.finding));
+            if found.inherited() {
+                format!("{line} [inherited]")
+            } else {
+                line
+            }
+        })
+        .collect();
+    lines.join("\n")
+}
+
+/// The rows of the findings, then the files of a failed parse gate. An
+/// inherited finding is a note.
+fn log(report: &AuditReport) -> sarif::Log {
+    let mut log = sarif::Log::empty();
+    for found in &report.findings {
+        let finding = &found.finding;
+        let mut row = sarif::Row::of_finding(finding, &Rules::default());
+        if found.inherited() {
+            row.level = "note";
+        }
+        log.rows.push(row);
+        if !log.rules.iter().any(|(id, _)| *id == finding.rule) {
+            let name = if finding.check == "boundaries" {
+                "boundaries"
+            } else {
+                &finding.rule
+            };
+            let text = crate::rule_texts::find(name).map_or("", |rule| rule.meaning);
+            log.rules.push((finding.rule.clone(), text.to_owned()));
+        }
+    }
+    log.merge(sarif::gate_rows(&report.gate_outcomes));
+    log
+}
+
+fn sarif_log(report: &AuditReport) -> Value {
+    let mut log = log(report).to_value();
+    mark(
+        &mut log["runs"][0]["results"],
+        &report.findings,
+        |row, found| {
+            if let Some(introduced) = found.introduced {
+                row["baselineState"] = json!(if introduced { "new" } else { "unchanged" });
+            }
+        },
+    );
+    log
+}
+
+fn climate(report: &AuditReport) -> Value {
+    let findings: Vec<Finding> = report.findings.iter().map(|f| f.finding.clone()).collect();
+    let mut issues = codeclimate(&findings);
+    mark(&mut issues, &report.findings, |issue, found| {
+        if found.inherited() {
+            issue["severity"] = json!("info");
+        }
+    });
+    issues
+}
+
+/// Changes the row of each finding. The rows start with one row for each
+/// finding, in report order.
+fn mark(rows: &mut Value, findings: &[AuditFinding], change: impl Fn(&mut Value, &AuditFinding)) {
+    for (row, found) in rows.as_array_mut().into_iter().flatten().zip(findings) {
+        change(row, found);
+    }
+}

@@ -24,7 +24,8 @@ need and where the code is hard to change. It uses the syntax of the code and
 - Find duplicated code (`duplication`).
 - Report the public API changes of the published libraries (`api --base`).
 - Test the tests with small changes in the source (`mutation`).
-- Check a change before a commit or a PR (`cargo fallow --changed-since`).
+- Check a change before a commit or a PR (`cargo fallow audit`), and get facts
+  for a review (`cargo fallow audit --brief`).
 - Set up CI gates, agent files, and a baseline for existing findings (`init`,
   `setup`).
 
@@ -71,7 +72,8 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 10. Treat `[workspace.metadata.fallow]` as configuration data. Do not change
     a limit to make a gate pass. Ask the user first.
 11. Run one single-pass `cargo fallow` command (or
-    `cargo fallow --changed-since <ref>` for a branch or PR) by default.
+    `cargo fallow audit --base <ref>` for a branch or PR) by default. An audit
+    fails only on findings with `introduced: true`.
     Do not run `dead-code`, `architecture`, `health` and `duplication` in
     sequence.
 
@@ -80,6 +82,9 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 | Task | Command |
 | --- | --- |
 | Gate the workspace (single pass) | `cargo fallow --format json --quiet` |
+| Judge a branch or a PR | `cargo fallow audit --base main --format json --quiet` |
+| Get a review brief | `cargo fallow audit --base main --brief --format json --quiet` |
+| Get the decisions of a change | `cargo fallow audit --base main --decisions --format json --quiet` |
 | Gate only the changed files | `cargo fallow --changed-since main --format json --quiet` |
 | Check the workspace (report only) | `cargo fallow --report-only --format json --quiet` |
 | Check only the changed files (report only) | `cargo fallow --changed-since main --report-only --format json --quiet` |

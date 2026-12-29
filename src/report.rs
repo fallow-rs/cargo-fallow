@@ -33,6 +33,8 @@ pub enum RustGateName {
     /// `api --base`: a published library removed an item, a crate or a
     /// feature, and the breaking part of its version did not change.
     ApiRemovals,
+    /// `audit`: a finding that counts for the verdict has the `error` severity.
+    AuditVerdict,
     /// `boundaries`: a rule found a violation.
     BoundaryViolations,
     /// `dupes`: the run found a clone group.
@@ -63,8 +65,9 @@ pub enum RustGateName {
 impl RustGateName {
     /// Every gate name, in wire order.
     #[cfg(test)]
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::ApiRemovals,
+        Self::AuditVerdict,
         Self::BoundaryViolations,
         Self::DuplicationFindings,
         Self::DuplicationThreshold,
@@ -83,6 +86,7 @@ impl RustGateName {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::ApiRemovals => "api-removals",
+            Self::AuditVerdict => "audit-verdict",
             Self::BoundaryViolations => "boundary-violations",
             Self::DuplicationFindings => "duplication-findings",
             Self::DuplicationThreshold => "duplication-threshold",
@@ -104,6 +108,7 @@ impl RustGateName {
             Self::ApiRemovals => {
                 "A published library removed an item, a crate or a feature with no breaking version bump."
             }
+            Self::AuditVerdict => "The change has a finding that fails the audit.",
             Self::BoundaryViolations => "A boundary rule found a violation.",
             Self::DuplicationFindings => "The run found a clone group.",
             Self::DuplicationThreshold => {

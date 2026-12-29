@@ -16,8 +16,8 @@ use ra_ap_syntax::{AstNode, Direction, SourceFile, SyntaxKind, SyntaxNode, Synta
 use crate::mutation::id::{IdInput, mutant_id};
 use crate::mutation::schema::PROBE_PREFIX;
 use crate::mutation::sites::{
-    Mutant, OffsetMap, Shape, Site, attr_context, has_chain_let, in_constant_context, range_of,
-    scope_of,
+    Mutant, OffsetMap, Shape, Site, attr_context, has_chain_let, in_constant_context, needs_group,
+    range_of, scope_of,
 };
 use crate::parse::{Edition, ParseOutcome, with_parsed};
 
@@ -46,6 +46,8 @@ pub struct Rewrite {
     pub range: Range<usize>,
     /// The new text of the range.
     pub replacement: String,
+    /// The original range that a rebuild puts in parentheses, see [`needs_group`].
+    pub group: Option<Range<usize>>,
     /// True when a `cfg` attribute other than `cfg(test)` is on an enclosing item.
     pub under_cfg: bool,
     /// True when the mutant is in a constant context.
@@ -412,6 +414,7 @@ impl Walk<'_> {
             id,
             operator: part.operator,
             range: map(part.range),
+            group: needs_group(part.site, &part.replacement).then(|| map(range_of(part.site))),
             replacement: part.replacement,
             under_cfg: part.under_cfg,
             constant: self.constant,
@@ -812,6 +815,7 @@ pub fn schema_sites(rewrites: &[Rewrite]) -> Vec<Site> {
                 mutants: vec![mutant],
                 under_cfg: rewrite.under_cfg,
                 origin: Some(rewrite.range.clone()),
+                grouped: rewrite.group.is_some(),
             }),
         }
     }

@@ -91,6 +91,9 @@ pub fn schema_mutants(files: &[CrateFile]) -> Vec<Planned> {
                         mutant.replacement,
                     ),
                 };
+                let row_range = range.clone();
+                let group = site.grouped.then_some(&site.range);
+                let (range, text) = grouped(&file.original, group, range, text);
                 planned.push(Planned {
                     id: mutant.id,
                     file: index,
@@ -100,7 +103,7 @@ pub fn schema_mutants(files: &[CrateFile]) -> Vec<Planned> {
                             tier: Tier::Schema,
                             id: mutant.id,
                             operator: mutant.operator,
-                            range: &range,
+                            range: &row_range,
                             position: operator_position(&file.original, site),
                             replacement,
                             under_cfg: site.under_cfg,
@@ -130,12 +133,34 @@ pub fn rebuild_mutants(files: &[CrateFile], rewrites: &[FileRewrites]) -> Vec<Pl
     planned
 }
 
+/// The range and the text of a rebuild. With a `group`, the text is the whole group
+/// in parentheses, as in the arm of the schema switch.
+fn grouped(
+    original: &str,
+    group: Option<&Range<usize>>,
+    range: Range<usize>,
+    text: String,
+) -> (Range<usize>, String) {
+    let Some(group) = group else {
+        return (range, text);
+    };
+    let before = &original[group.start..range.start];
+    let after = &original[range.end..group.end];
+    (group.clone(), format!("({before}{text}{after})"))
+}
+
 fn rebuild_mutant(file: &CrateFile, index: usize, rewrite: &Rewrite) -> Planned {
+    let (range, text) = grouped(
+        &file.original,
+        rewrite.group.as_ref(),
+        rewrite.range.clone(),
+        rewrite.replacement.clone(),
+    );
     Planned {
         id: rewrite.id,
         file: index,
-        range: rewrite.range.clone(),
-        text: rewrite.replacement.clone(),
+        range,
+        text,
         constant: rewrite.constant,
         probe: rewrite.probe.clone(),
         row: row(
@@ -244,6 +269,7 @@ fn short_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mutation::rewrites::apply;
 
     #[test]
     fn a_binary_site_points_at_its_operator() {
@@ -324,5 +350,115 @@ mod tests {
         };
         assert_eq!(shift.text, "(x\n        as u32) <<");
         assert_eq!(shift.row.replacement, "(x as u32) <<");
+    }
+
+    /// The file of `source` with the sites of both tiers in the schema.
+    fn file_of(source: &str) -> CrateFile {
+        let edition = crate::parse::Edition::Edition2021;
+        let Ok(found) = crate::mutation::sites::find_sites(source, edition, "src/lib.rs") else {
+            panic!("the source parses: {source}");
+        };
+        let mut files = [CrateFile {
+            path: "src/lib.rs".to_owned(),
+            original: source.to_owned(),
+            edition,
+            found,
+            under_cfg: false,
+            is_root: true,
+        }];
+        move_into_schema(&mut files);
+        let [file] = files;
+        file
+    }
+
+    /// The text of `source` with one pair of parentheses around each binary
+    /// expression and no other parentheses, so two texts of one program are equal.
+    fn grouping(source: &str) -> String {
+        use ra_ap_syntax::{NodeOrToken, SyntaxKind, SyntaxNode};
+        fn write(node: &SyntaxNode, out: &mut String) {
+            let binary = node.kind() == SyntaxKind::BIN_EXPR;
+            out.push_str(if binary { "(" } else { "" });
+            for child in node.children_with_tokens() {
+                match child {
+                    NodeOrToken::Node(child) => write(&child, out),
+                    NodeOrToken::Token(token) => {
+                        let paren = node.kind() == SyntaxKind::PAREN_EXPR
+                            && matches!(token.kind(), SyntaxKind::L_PAREN | SyntaxKind::R_PAREN);
+                        if !paren && !token.kind().is_trivia() {
+                            out.push_str(token.text());
+                            out.push(' ');
+                        }
+                    }
+                }
+            }
+            out.push_str(if binary { ")" } else { "" });
+        }
+        let edition = crate::parse::Edition::Edition2021;
+        let Ok(text) = crate::parse::with_parsed(source, edition, |file, _| {
+            let mut out = String::new();
+            write(ra_ap_syntax::AstNode::syntax(file), &mut out);
+            out
+        }) else {
+            panic!("the source parses: {source}");
+        };
+        text
+    }
+
+    /// The rebuilds of `source` that are not the program of their schema arm, and the
+    /// number of rebuilds.
+    fn other_programs(source: &str) -> (Vec<String>, usize) {
+        let files = [file_of(source)];
+        let mut planned = schema_mutants(&files);
+        planned.extend(rebuild_mutants(&files, &rewrites_of(&files)));
+        let arms: Vec<(u64, String)> = files[0]
+            .found
+            .sites
+            .iter()
+            .filter(|site| site.shape != Shape::Block)
+            .flat_map(|site| site.mutants.iter().map(move |mutant| (site, mutant)))
+            .map(|(site, mutant)| {
+                let arm = format!("({})", mutated_text(source, site, mutant));
+                (mutant.id, apply(source, &site.range, &arm))
+            })
+            .collect();
+        let pairs: Vec<(String, &String)> = planned
+            .iter()
+            .flat_map(|plan| {
+                let rebuild = apply(source, &plan.range, &plan.text);
+                arms.iter()
+                    .filter(|(id, _)| *id == plan.id)
+                    .map(move |(_, arm)| (rebuild.clone(), arm))
+            })
+            .collect();
+        let count = pairs.len();
+        let differs = pairs
+            .into_iter()
+            .filter(|(rebuild, arm)| grouping(rebuild) != grouping(arm))
+            .map(|(rebuild, arm)| format!("{rebuild} is not {arm}"))
+            .collect();
+        (differs, count)
+    }
+
+    /// A switch holds its arm as a unit. A rebuild must keep that unit when the new
+    /// operator binds looser than the original one, or one id names two programs.
+    #[test]
+    fn a_rebuild_has_the_grouping_of_the_schema_arm_for_each_operator_pair() {
+        let compares = |operator| matches!(operator, "==" | "!=" | "<" | "<=" | ">" | ">=");
+        let operators = [
+            "*", "/", "%", "+", "-", "<<", ">>", "&", "^", "|", "==", "!=", "<", "<=", ">", ">=",
+            "&&", "||",
+        ];
+        for first in operators {
+            // Rust has no chain of two comparisons.
+            for second in operators
+                .into_iter()
+                .filter(|second| !(compares(first) && compares(second)))
+            {
+                let source = format!("fn f() {{ let _ = a {first} b {second} c; }}");
+                let (differs, count) = other_programs(&source);
+                assert!(count >= 2, "each operator has a mutant: {source}");
+                assert!(differs.is_empty(), "{}", differs.join("\n"));
+            }
+        }
     }
 }

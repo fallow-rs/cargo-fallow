@@ -86,6 +86,8 @@ pub struct Site {
     /// The original range that a mutant of a rebuild operator replaces. The report,
     /// the line data and `--in-diff` use this range.
     pub origin: Option<Range<usize>>,
+    /// True when a rebuild must put the site in parentheses, see [`needs_group`].
+    pub grouped: bool,
 }
 
 impl Site {
@@ -182,6 +184,7 @@ struct Pending {
     /// The operands, in normalized offsets, or `None` for a condition.
     operands: Option<(usize, usize)>,
     replacements: &'static [&'static str],
+    grouped: bool,
     under_cfg: bool,
     /// The enclosing items, as in [`scope_of`].
     scope: String,
@@ -262,6 +265,7 @@ impl Walk<'_> {
             range: range_of(binary.syntax()),
             operands: Some(operands),
             replacements,
+            grouped: needs_group(binary.syntax(), replacements[0]),
             under_cfg,
             scope: scope_of(binary.syntax()),
         });
@@ -285,6 +289,7 @@ impl Walk<'_> {
             range: range_of(condition.syntax()),
             operands: None,
             replacements: &[NEGATE],
+            grouped: false,
             under_cfg,
             scope: scope_of(condition.syntax()),
         });
@@ -408,6 +413,7 @@ impl Walk<'_> {
                 mutants,
                 under_cfg: site.under_cfg,
                 origin: None,
+                grouped: site.grouped,
             });
         }
         self.found
@@ -455,6 +461,25 @@ pub fn scope_of(node: &SyntaxNode) -> String {
 pub fn range_of(node: &SyntaxNode) -> Range<usize> {
     let range = node.text_range();
     usize::from(range.start())..usize::from(range.end())
+}
+
+/// True when the binary expression `node` needs parentheses with the operator
+/// `replacement`. `||` binds looser than `&&`, and `|` binds looser than `&`. In a
+/// chain, the plain text `a || b && c` is then `a || (b && c)`, but the switch of
+/// the schema runs `(a || b) && c`.
+pub fn needs_group(node: &SyntaxNode, replacement: &str) -> bool {
+    let outer = node.parent().and_then(ast::BinExpr::cast);
+    let Some(outer) = outer.and_then(|outer| outer.op_token()) else {
+        return false;
+    };
+    match replacement {
+        "||" => matches!(outer.kind(), SyntaxKind::AMP2 | SyntaxKind::PIPE2),
+        "|" => matches!(
+            outer.kind(),
+            SyntaxKind::AMP | SyntaxKind::CARET | SyntaxKind::PIPE
+        ),
+        _ => false,
+    }
 }
 
 /// The replacements of a binary operator, or `None` when it has no mutant.

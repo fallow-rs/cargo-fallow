@@ -294,9 +294,9 @@ struct Traits<'a> {
     path: &'a str,
     /// True when the file has a new path.
     moved: bool,
-    /// The base path of the manifest that owns the file. Two packages can have
-    /// libraries with one name, and so items with one identity.
-    package: String,
+    /// The name that the package of the item had in the base commit, when the
+    /// change gives the package another name.
+    old_package: Option<String>,
     /// The trimmed source line, and its text from the column on.
     line: Option<(String, String)>,
 }
@@ -308,12 +308,18 @@ impl Traits<'_> {
         let (one, two) = (self.finding, other.finding);
         self.same_rule(other)
             && self.identity == other.identity
-            && (self.path == other.path || self.package == other.package)
+            && self.same_package(other)
             && (one.check != PARSE || one.message == two.message)
     }
 
     fn same_rule(&self, other: &Self) -> bool {
         self.finding.check == other.finding.check && self.finding.rule == other.finding.rule
+    }
+
+    fn same_package(&self, new: &Self) -> bool {
+        let package = &self.finding.package;
+        *package == new.finding.package
+            || (new.old_package.is_some() && *package == new.old_package)
     }
 
     fn same_source(&self, other: &Self) -> bool {
@@ -330,9 +336,11 @@ impl Traits<'_> {
         }
     }
 
-    /// True when only the new path of the file gives an item another module.
+    /// True when only the new path of the file or the new name of the package
+    /// changes the identity of an item.
     fn same_moved_item(&self, new: &Self) -> bool {
-        new.moved
+        (new.moved || new.old_package.is_some())
+            && self.same_package(new)
             && self.path == new.path
             && self.same_rule(new)
             && self.item().is_some()
@@ -376,17 +384,6 @@ impl<'a> Sources<'a> {
         text.lines().nth(index)
     }
 
-    /// The base path of the nearest manifest above a file.
-    fn package(&self, path: &str, renames: &BTreeMap<String, String>) -> String {
-        Path::new(path)
-            .ancestors()
-            .skip(1)
-            .map(|folder| folder.join("Cargo.toml"))
-            .find(|manifest| self.root.join(manifest).is_file())
-            .map(|manifest| manifest.to_string_lossy().replace('\\', "/"))
-            .map_or_default(|manifest| renames.get(&manifest).cloned().unwrap_or(manifest))
-    }
-
     fn traits<'f>(
         &mut self,
         finding: &'f Finding,
@@ -418,10 +415,27 @@ impl<'a> Sources<'a> {
             identity,
             path: old.unwrap_or(&place.path),
             moved: old.is_some(),
-            package: self.package(&place.path, renames),
+            old_package: None,
             line: line.filter(|(line, _)| !line.is_empty()),
         }
     }
+}
+
+/// The old name of each package that has another name in the same manifest.
+fn renamed_packages(head: &Head<'_>, root: &Path) -> BTreeMap<String, String> {
+    let members = &head.workspace.members;
+    members
+        .iter()
+        .filter_map(|member| {
+            let path = &member.manifest_path;
+            let path = head.diff.renames.get(path).unwrap_or(path);
+            let text = std::fs::read_to_string(root.join(path)).ok()?;
+            let manifest: toml_edit::DocumentMut = text.parse().ok()?;
+            let old = manifest.get("package")?.get("name")?.as_str()?;
+            let gone = members.iter().all(|member| member.name != old);
+            gone.then(|| (member.name.clone(), old.to_owned()))
+        })
+        .collect()
 }
 
 /// For each finding of `now`, true when it has a base finding. One base finding
@@ -436,9 +450,16 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
     ];
     let unchanged = BTreeMap::new();
     let mut sources = Sources::new(head.workspace.root.as_std_path());
+    let renamed = renamed_packages(head, root);
     let now: Vec<Traits<'_>> = now
         .iter()
-        .map(|finding| sources.traits(finding, &head.diff.renames))
+        .map(|finding| Traits {
+            old_package: finding
+                .package
+                .as_ref()
+                .and_then(|name| renamed.get(name).cloned()),
+            ..sources.traits(finding, &head.diff.renames)
+        })
         .collect();
     let paths: BTreeSet<&str> = now.iter().map(|new| new.path).collect();
     let ids: BTreeSet<&str> = now.iter().map(|new| new.finding.id.as_str()).collect();

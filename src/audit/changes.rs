@@ -33,19 +33,30 @@ impl Diff {
             )
         };
         let index = WorkIndex::new(root).map_err(failed)?;
-        let read = |args: &[&str], paths: &str| {
-            let mut all = vec!["-c", "core.quotePath=false", "diff", "--find-renames"];
+        let read = |args: &[&str], paths: &[&str]| {
+            let mut all = vec!["--literal-pathspecs", "-c", "core.quotePath=false"];
+            all.extend(["diff", "--find-renames"]);
             all.extend(["--no-ext-diff", "--no-textconv", "--no-color", "--relative"]);
             all.extend(args);
-            all.extend([changed.base.as_str(), "--", paths]);
+            all.extend([changed.base.as_str(), "--"]);
+            all.extend(paths);
             git_on_index(root, index.as_ref().map(WorkIndex::path), &all).map_err(failed)
         };
-        let (listed, skipped) = parse_name_status(&read(&["--name-status", "-z"], ".")?);
+        let (listed, skipped) = parse_name_status(&read(&["--name-status", "-z"], &[])?);
         let lines = ["--unified=0", "--inter-hunk-context=0", "--no-prefix"];
-        let mut patch = read(&lines, ":(exclude)*.rs")?;
+        let mut patch = read(&lines, &[])?;
         // An attribute can hide the lines of a file from a diff. The checks
         // still read each Rust file.
-        patch.extend(read(&[&lines[..], &["--text"]].concat(), "*.rs")?);
+        let numbers = read(&["--numstat", "-z"], &[])?;
+        let hidden: Vec<&str> = listed
+            .iter()
+            .filter(|(path, _)| Path::new(path).extension().is_some_and(|ext| ext == "rs"))
+            .filter(|(path, old)| hides_lines(&numbers, path, old))
+            .flat_map(|(path, old)| [path.as_str(), old.as_str()])
+            .collect();
+        if !hidden.is_empty() {
+            patch.extend(read(&[&lines[..], &["--text"]].concat(), &hidden)?);
+        }
         let mut diff = Self::parse(&String::from_utf8_lossy(&patch));
         diff.files = listed
             .iter()
@@ -97,6 +108,20 @@ impl Diff {
             .find(|(first, last)| *first <= end && start <= *last)
             .map(|(first, _)| start.max(*first))
     }
+}
+
+/// True when `git diff --numstat -z` has no line numbers for a file.
+fn hides_lines(numbers: &[u8], path: &str, old: &str) -> bool {
+    let row = if path == old {
+        format!("-\t-\t{path}\0")
+    } else {
+        format!("-\t-\t\0{old}\0{path}\0")
+    };
+    let row = row.as_bytes();
+    numbers.starts_with(row)
+        || numbers
+            .windows(row.len() + 1)
+            .any(|part| part[0] == 0 && part[1..] == *row)
 }
 
 /// The path that git wrote. Git quotes a path with a control character, a

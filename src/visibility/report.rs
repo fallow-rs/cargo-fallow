@@ -473,6 +473,7 @@ impl VisibilityReport {
                     category,
                     impact: Impact::Minor,
                 })
+                .with_package(&finding.package)
                 .with_actions(
                     finding
                         .actions

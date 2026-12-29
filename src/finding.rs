@@ -130,6 +130,10 @@ pub struct Finding {
     /// The parts of [`Draft::identity`], for a match that the id cannot give.
     #[serde(skip)]
     pub identity: Vec<String>,
+    /// The package of an item whose identity has no path. Two packages can
+    /// have libraries with one name.
+    #[serde(skip)]
+    pub package: Option<String>,
 }
 
 /// The parts of a finding that the builder needs.
@@ -181,8 +185,16 @@ impl Finding {
             actions: Vec::new(),
             category: draft.category,
             impact: draft.impact,
+            package: None,
             identity: draft.identity.iter().map(|&part| part.to_owned()).collect(),
         }
+    }
+
+    /// The finding with this package.
+    #[must_use]
+    pub fn with_package(mut self, package: &str) -> Self {
+        self.package = Some(package.to_owned());
+        self
     }
 
     /// The finding with these next steps.

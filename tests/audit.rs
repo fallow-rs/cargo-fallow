@@ -339,6 +339,24 @@ fn a_package_filter_leaves_out_the_change_of_another_package() {
 }
 
 #[test]
+fn an_item_of_another_package_does_not_make_a_new_one_inherited() {
+    let dir = repo();
+    let root = dir.path();
+    let library = "\n[lib]\nname = \"common\"\n";
+    git(root, &["checkout", "-q", "main"]);
+    write(root, "engine/Cargo.toml", &manifest("engine", library));
+    write(root, "app/Cargo.toml", &manifest("app", library));
+    write(root, "app/src/main.rs", "fn main() {}\n");
+    write(root, "app/src/lib.rs", "");
+    commit(root);
+    git(root, &["checkout", "-q", "-B", "feature"]);
+    write(root, "app/src/lib.rs", "pub fn old_dead() {}\n");
+    let (report, code) = json(root, &["--base", "main", "-p", "app"]);
+    assert_eq!(marks(&report, "dead-public")[0].1, true, "{report:#}");
+    assert_eq!(code, Some(1));
+}
+
+#[test]
 fn file_growth_reads_the_working_tree() {
     let dir = repo();
     let root = dir.path();

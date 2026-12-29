@@ -1208,6 +1208,13 @@ fn from_report_runs_outside_workspace_and_enforces_format_and_json_errors() {
     );
     let doc = by_time.json();
     assert_eq!(doc["extra_field"], "kept");
+    // The saved report has no header, as a report of an older version.
+    assert_eq!(doc["protocol_version"], 1);
+    assert_eq!(doc["schema_version"], 1);
+    assert_eq!(
+        doc["type_aware"],
+        serde_json::json!({ "enabled": false, "version": null })
+    );
     assert_eq!(
         doc["kill_matrix"]["proposal"]["keep"],
         serde_json::json!(["demo::lib fast_a", "demo::lib fast_b"])

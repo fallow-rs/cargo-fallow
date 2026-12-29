@@ -29,8 +29,6 @@ pub struct VisibilityTrace {
     pub kind: &'static str,
     /// Always `rust`.
     pub language: &'static str,
-    /// The type analysis status of the run.
-    pub type_aware: fallow_report_protocol::TypeAwareStatus,
     /// The value of `--trace`.
     pub trace: String,
     /// The items with this path. A path can name more than one item, for
@@ -170,7 +168,6 @@ pub fn trace(
         version: crate::report::TOOL_VERSION,
         kind: KIND,
         language: "rust",
-        type_aware: crate::report::NO_TYPE_ANALYSIS,
         trace: target.to_owned(),
         items,
     })

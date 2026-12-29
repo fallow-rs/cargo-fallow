@@ -1,13 +1,13 @@
 {
   "protocol_version": 1,
   "schema_version": 1,
-  "version": "[VERSION]",
-  "kind": "files",
-  "language": "rust",
   "type_aware": {
     "enabled": false,
     "version": null
   },
+  "version": "[VERSION]",
+  "kind": "files",
+  "language": "rust",
   "summary": {
     "packages": 3,
     "files": 6,

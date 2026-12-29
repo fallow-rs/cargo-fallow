@@ -61,7 +61,6 @@ mod workspace;
 mod golden_tests;
 
 use std::ffi::OsString;
-use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -123,7 +122,7 @@ fn run_cli(args: Vec<OsString>) -> ExitCode {
 }
 
 fn write_schema() -> u8 {
-    match console::write_stdout(schema::TEXT.trim_end()) {
+    match console::write_stdout(schema::text().trim_end()) {
         Ok(()) => EXIT_OK,
         Err(err) => {
             render::error::emit(&CliError::output(&err), Format::Human);
@@ -375,7 +374,7 @@ fn replay_report(options: &mutation::run::Options, path: &Path) -> Result<u8, Cl
             )
         })?;
     let text = match options.format {
-        Format::Json => to_json(&replay.report)?,
+        Format::Json => section::report_text(&replay.report)?,
         _ => render::mutants::replay_human(&replay),
     };
     console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
@@ -386,7 +385,7 @@ fn inspect_report(options: &mutation::run::Options, id: &str) -> Result<u8, CliE
     human_or_json(options.format, "--inspect")?;
     let report = mutation::run::inspect(options, id)?;
     let text = match options.format {
-        Format::Json => to_json(&report)?,
+        Format::Json => section::report_text(&report)?,
         _ => render::mutants::inspect_human(&report),
     };
     console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
@@ -414,8 +413,4 @@ fn human_or_json(format: Format, flag: &str) -> Result<(), CliError> {
         .with_help("Use `--format human` or `--format json`."));
     }
     Ok(())
-}
-
-fn to_json(value: &impl serde::Serialize) -> Result<String, CliError> {
-    serde_json::to_string_pretty(value).map_err(|err| CliError::output(&io::Error::other(err)))
 }

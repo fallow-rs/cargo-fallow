@@ -10,6 +10,4 @@
   report of an older version does not have.
 - `docs/output-schema.json` now has the `Severity`, `Action` and `TextEdit`
   definitions of `fallow-report-protocol` 4.1. The definition `Severity`
-  replaces `DepsSeverity`, and `ExplainReport` replaces `ExplainRule`.
-- `cargo fallow schema` prints the published schema file from the binary. The
-  output is the same as before, and the binary is smaller.
+  replaces `DepsSeverity`. The new definition `ReportHeader` has the header.

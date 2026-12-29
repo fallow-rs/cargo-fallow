@@ -14,7 +14,7 @@ use crate::mutation;
 use crate::policy::{self, CheckPolicy, RunPolicy};
 use crate::report::RustGateName;
 use crate::scope::Scope;
-use crate::section::{Checked, Section, to_value};
+use crate::section::{Checked, Section, to_value, with_header};
 use crate::structure::boundaries;
 use crate::structure::complexity;
 use crate::structure::dupes;
@@ -164,7 +164,7 @@ impl Part {
                 .collect();
             insert(&mut value, "stale_suppressions", Value::Array(rows));
         }
-        Ok(value)
+        with_header(value)
     }
 }
 

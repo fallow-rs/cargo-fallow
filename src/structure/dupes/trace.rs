@@ -24,8 +24,6 @@ pub struct DupesTrace {
     pub kind: &'static str,
     /// Always `rust`.
     pub language: &'static str,
-    /// The type analysis status of the run.
-    pub type_aware: fallow_report_protocol::TypeAwareStatus,
     /// The value of `--trace`.
     pub fingerprint: String,
     /// The clone group with the fingerprint, as in the `findings` of a
@@ -57,7 +55,6 @@ pub fn trace(groups: &[CloneGroup], fingerprint: &str) -> Result<DupesTrace, Cli
         version: crate::report::TOOL_VERSION,
         kind: KIND,
         language: "rust",
-        type_aware: crate::report::NO_TYPE_ANALYSIS,
         fingerprint: fingerprint.to_owned(),
         clone_groups,
     })

@@ -35,7 +35,7 @@ pub fn write(
     document: &impl serde::Serialize,
 ) -> Result<u8, CliError> {
     let text = match format {
-        Format::Json => crate::section::pretty(document)?,
+        Format::Json => crate::section::report_text(document)?,
         _ => human.to_owned(),
     };
     console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;

@@ -15,7 +15,6 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
-use fallow_report_protocol::TypeAwareStatus;
 use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
 use serde::Serialize;
 
@@ -25,8 +24,8 @@ use crate::format::Format;
 use crate::hooks::files::{self, Outcome, ScriptState};
 use crate::hooks::install::{self as hooks, FileOutcome, file_error};
 use crate::hooks::settings::{self, Harness};
-use crate::report::{NO_TYPE_ANALYSIS, PROTOCOL_VERSION, TOOL_VERSION};
-use crate::section::pretty;
+use crate::report::TOOL_VERSION;
+use crate::section::report_text;
 
 /// The skill text, from `skills/cargo-fallow/SKILL.md`.
 const SKILL: &str = include_str!("../../skills/cargo-fallow/SKILL.md");
@@ -122,16 +121,12 @@ impl Command {
 /// The report of `agent install` and `agent uninstall`.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct AgentReport {
-    /// The version of the shared report protocol.
-    pub protocol_version: u32,
     /// The version of the document shape.
     pub schema_version: u32,
     /// Always `agent`.
     pub kind: &'static str,
     /// The version of cargo-fallow.
     pub version: &'static str,
-    /// The type analysis status of the run.
-    pub type_aware: TypeAwareStatus,
     /// `install` or `uninstall`.
     pub action: &'static str,
     /// True when the command wrote nothing.
@@ -143,16 +138,12 @@ pub struct AgentReport {
 /// The report of `agent status`.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct AgentStatus {
-    /// The version of the shared report protocol.
-    pub protocol_version: u32,
     /// The version of the document shape.
     pub schema_version: u32,
     /// Always `agent-status`.
     pub kind: &'static str,
     /// The version of cargo-fallow.
     pub version: &'static str,
-    /// The type analysis status of the run.
-    pub type_aware: TypeAwareStatus,
     /// The state of the guide block in `AGENTS.md`.
     pub guide: GuideStatus,
     /// The state of the skill of each harness.
@@ -329,7 +320,7 @@ pub fn status(args: &StatusArgs) -> Result<u8, CliError> {
     let root = hooks::install_root(args.manifest_path.as_deref())?;
     let report = status_report(&root.root);
     let text = if args.format == Format::Json {
-        pretty(&report)?
+        report_text(&report)?
     } else {
         report.human()
     };
@@ -364,11 +355,9 @@ pub fn status_report(root: &std::path::Path) -> AgentStatus {
         })
         .collect();
     AgentStatus {
-        protocol_version: PROTOCOL_VERSION,
         schema_version: 1,
         kind: "agent-status",
         version: TOOL_VERSION,
-        type_aware: NO_TYPE_ANALYSIS,
         guide: GuideStatus {
             path: guide::FILE,
             state: guide::file_state(root).as_str(),
@@ -381,11 +370,9 @@ pub fn status_report(root: &std::path::Path) -> AgentStatus {
 impl AgentReport {
     const fn new(action: &'static str, dry_run: bool) -> Self {
         Self {
-            protocol_version: PROTOCOL_VERSION,
             schema_version: 1,
             kind: "agent",
             version: TOOL_VERSION,
-            type_aware: NO_TYPE_ANALYSIS,
             action,
             dry_run,
             files: Vec::new(),
@@ -399,7 +386,7 @@ impl AgentReport {
 
     fn write(&self, format: Format) -> Result<u8, CliError> {
         let text = if format == Format::Json {
-            pretty(self)?
+            report_text(self)?
         } else {
             let mut text = String::new();
             for file in &self.files {

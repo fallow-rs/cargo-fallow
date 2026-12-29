@@ -538,7 +538,6 @@ mod tests {
             version: "0.0.0",
             kind: "mutants",
             language: "rust",
-            type_aware: crate::report::NO_TYPE_ANALYSIS,
             package: "core-x".to_owned(),
             package_version: "0.1.0".to_owned(),
             total_issues: summary.survived,
@@ -597,7 +596,7 @@ mod tests {
     #[test]
     fn a_survivor_and_its_gate_are_in_each_format() {
         let report = report(vec![survivor()]);
-        let json = crate::section::pretty(&report).unwrap_or_default();
+        let json = crate::section::report_text(&report).unwrap_or_default();
         let single = Single::plain(checked(report));
         let text = |format| crate::render::single::text(&single, format).unwrap_or_default();
         let message = "Each test passed when `+` became `-` (binary).";

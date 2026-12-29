@@ -12,26 +12,19 @@
 //! of another check counts for the gate of that check, for example
 //! `duplication-findings` of `dupes`.
 
-use fallow_report_protocol::TypeAwareStatus;
 use serde::Serialize;
 
 /// The version of the report protocol that cargo-fallow shares with fallow.
 /// fallow refuses a report with another version, or with none.
 pub const PROTOCOL_VERSION: u32 = fallow_report_protocol::REPORT_PROTOCOL_VERSION;
 
-/// The version of the report shape of `mutants`. A change that removes a
-/// member or changes its type increments it.
+/// The version of the report shape of `mutants`, and of each report with no
+/// version of its own. A change that removes a member or changes its type
+/// increments it.
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// The package version, written to the report.
 pub const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
-
-/// The `type_aware` member of a report that uses no type analysis. Only
-/// `visibility --precise` uses type analysis.
-pub const NO_TYPE_ANALYSIS: TypeAwareStatus = TypeAwareStatus {
-    enabled: false,
-    version: None,
-};
 
 /// The name of a gate, as it appears in `gate_outcomes`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
@@ -69,7 +62,6 @@ pub enum RustGateName {
 
 impl RustGateName {
     /// Every gate name, in wire order.
-    #[cfg(test)]
     pub const ALL: [Self; 13] = [
         Self::ApiRemovals,
         Self::BoundaryViolations,

@@ -11,7 +11,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::check::report::CheckReport;
 use crate::fsio::Mode;
-use crate::section::pretty;
+use crate::section::report_text;
 
 /// The variable that moves the report. A relative path is relative to the
 /// workspace root.
@@ -37,7 +37,7 @@ pub enum ReportTarget {
 
 /// Writes the report for a workspace root.
 pub fn write(root: &Path, report: &CheckReport) -> ReportTarget {
-    let text = match pretty(report) {
+    let text = match report_text(report) {
         Ok(mut text) => {
             text.push('\n');
             text

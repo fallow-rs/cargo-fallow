@@ -17,7 +17,6 @@ use serde_json::Value;
 use super::KillMatrix;
 use super::proposal::Weight;
 use crate::mutation::report::KIND;
-use crate::report::{NO_TYPE_ANALYSIS, PROTOCOL_VERSION, SCHEMA_VERSION};
 
 /// The largest saved report file that `--from-report` reads (128 MiB).
 const MAX_REPORT_BYTES: u64 = 128 * 1024 * 1024;
@@ -75,23 +74,7 @@ pub fn replay(text: &str, pins: &[String], weight: Option<Weight>) -> Result<Rep
         .unwrap_or_default();
     let matrix = matrix.with_proposal(pins, weight)?;
     *saved = serde_json::to_value(&matrix).map_err(|err| err.to_string())?;
-    add_header(&mut report)?;
     Ok(Replay { report, matrix })
-}
-
-/// Adds the header members that the saved report of an older version lacks.
-fn add_header(report: &mut Value) -> Result<(), String> {
-    let type_aware = serde_json::to_value(NO_TYPE_ANALYSIS).map_err(|err| err.to_string())?;
-    if let Value::Object(members) = report {
-        members
-            .entry("protocol_version")
-            .or_insert_with(|| PROTOCOL_VERSION.into());
-        members
-            .entry("schema_version")
-            .or_insert_with(|| SCHEMA_VERSION.into());
-        members.entry("type_aware").or_insert(type_aware);
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -130,24 +113,7 @@ mod tests {
     }
 
     fn saved(matrix: &KillMatrix) -> Value {
-        json!({
-            "protocol_version": 1,
-            "schema_version": 1,
-            "kind": "mutants",
-            "type_aware": { "enabled": false, "version": null },
-            "package": "p",
-            "kill_matrix": matrix,
-        })
-    }
-
-    #[test]
-    fn the_saved_report_of_an_older_version_gets_the_header() {
-        let run = matrix(&[])
-            .with_proposal(&[], Weight::Count)
-            .expect("the matrix gets a proposal");
-        let old = json!({ "kind": "mutants", "package": "p", "kill_matrix": run });
-        let replay = replay(&old.to_string(), &[], None).expect("the report replays");
-        assert_eq!(replay.report, saved(&run));
+        json!({ "kind": "mutants", "package": "p", "kill_matrix": matrix })
     }
 
     #[test]

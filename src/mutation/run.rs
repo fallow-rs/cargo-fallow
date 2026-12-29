@@ -24,7 +24,7 @@ use crate::mutation::report::{
 use crate::mutation::target_cache::{TargetState, WorkspaceTarget};
 use crate::mutation::workdir::{WorkDirs, prepare_copies};
 use crate::report::RustGateName;
-use crate::report::{NO_TYPE_ANALYSIS, PROTOCOL_VERSION, SCHEMA_VERSION, TOOL_VERSION};
+use crate::report::{PROTOCOL_VERSION, SCHEMA_VERSION, TOOL_VERSION};
 use crate::workspace::parse_edition;
 use crate::workspace::{self, Member, Workspace};
 
@@ -461,7 +461,6 @@ impl<'a> Run<'a> {
             version: TOOL_VERSION,
             kind: KIND,
             language: LANGUAGE,
-            type_aware: NO_TYPE_ANALYSIS,
             package: member.name.clone(),
             package_version: member.version.clone(),
             total_issues: summary.survived,
@@ -613,7 +612,6 @@ pub fn inspect(options: &Options, id: &str) -> Result<InspectReport, CliError> {
         version: TOOL_VERSION,
         kind: INSPECT_KIND,
         language: LANGUAGE,
-        type_aware: NO_TYPE_ANALYSIS,
         package: member.name.clone(),
         mutant: inspected(file, &planned),
         coverage: InspectCoverage {

@@ -1,13 +1,13 @@
 {
   "protocol_version": 1,
   "schema_version": 1,
-  "version": "[VERSION]",
-  "kind": "deps",
-  "language": "rust",
   "type_aware": {
     "enabled": false,
     "version": null
   },
+  "version": "[VERSION]",
+  "kind": "deps",
+  "language": "rust",
   "members": 3,
   "total_issues": 3,
   "findings": [

@@ -310,7 +310,7 @@ impl VisibilityReport {
             language: "rust",
             type_aware: precise
                 .as_ref()
-                .map_or(crate::report::NO_TYPE_ANALYSIS, PreciseSummary::type_aware),
+                .map_or_else(TypeAwareStatus::default, PreciseSummary::type_aware),
             mode: if precise.is_some() { "precise" } else { "fast" },
             total_issues: findings.len(),
             summary,

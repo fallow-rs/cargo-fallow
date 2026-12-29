@@ -150,7 +150,7 @@ formats, it writes the error to stderr.
 
 [`docs/output-schema.json`](output-schema.json) is the JSON Schema
 (draft 2020-12) of each JSON document that cargo-fallow writes.
-`cargo fallow schema` prints the same file.
+`cargo fallow schema` prints the same schema.
 
 - Each `document-<name>` definition describes one document. There is one for
   the report of each command (`check`, `deps`, `fix`, `visibility`, `files`,

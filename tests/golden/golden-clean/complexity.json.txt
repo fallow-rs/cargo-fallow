@@ -1,13 +1,13 @@
 {
   "protocol_version": 1,
   "schema_version": 1,
-  "version": "[VERSION]",
-  "kind": "complexity",
-  "language": "rust",
   "type_aware": {
     "enabled": false,
     "version": null
   },
+  "version": "[VERSION]",
+  "kind": "complexity",
+  "language": "rust",
   "summary": {
     "files": 3,
     "functions": 3,

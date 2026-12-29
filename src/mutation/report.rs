@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use fallow_report_protocol::{GateFile, GateOutcome, GateStatus, TypeAwareStatus};
+use fallow_report_protocol::{GateFile, GateOutcome, GateStatus};
 use serde::Serialize;
 
 use crate::mutation::kill_matrix::KillMatrix;
@@ -518,8 +518,6 @@ pub struct Report {
     pub kind: &'static str,
     /// Always `rust`.
     pub language: &'static str,
-    /// The type analysis status of the run.
-    pub type_aware: TypeAwareStatus,
     /// The package.
     pub package: String,
     /// The package version.
@@ -639,8 +637,6 @@ pub struct InspectReport {
     pub kind: &'static str,
     /// Always `rust`.
     pub language: &'static str,
-    /// The type analysis status of the run.
-    pub type_aware: TypeAwareStatus,
     /// The package.
     pub package: String,
     /// The mutant.
@@ -772,7 +768,6 @@ mod tests {
                 version: "0",
                 kind: KIND,
                 language: LANGUAGE,
-                type_aware: crate::report::NO_TYPE_ANALYSIS,
                 package: String::new(),
                 package_version: String::new(),
                 total_issues: 0,

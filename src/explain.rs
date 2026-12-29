@@ -3,16 +3,13 @@
 use std::fmt::Write as _;
 
 use clap::Args;
-use fallow_report_protocol::TypeAwareStatus;
 use fallow_report_protocol::exit_code::EXIT_OK;
-use serde::Serialize;
 
 use crate::console;
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
-use crate::report::{NO_TYPE_ANALYSIS, PROTOCOL_VERSION};
 use crate::rule_texts::{self, Explanation};
-use crate::section::pretty;
+use crate::section::report_text;
 
 /// The flags of `explain`.
 #[derive(Debug, Clone, Args)]
@@ -31,32 +28,6 @@ impl ExplainArgs {
     }
 }
 
-/// The JSON document of `explain`. The field order is the wire order.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
-pub struct ExplainReport {
-    /// The version of the shared report protocol.
-    pub protocol_version: u32,
-    /// The version of the document shape.
-    pub schema_version: u32,
-    /// The type analysis status of the run.
-    pub type_aware: TypeAwareStatus,
-    /// The rule.
-    #[serde(flatten)]
-    pub rule: Explanation,
-}
-
-impl ExplainReport {
-    /// The document for `rule`.
-    const fn new(rule: Explanation) -> Self {
-        Self {
-            protocol_version: PROTOCOL_VERSION,
-            schema_version: 1,
-            type_aware: NO_TYPE_ANALYSIS,
-            rule,
-        }
-    }
-}
-
 /// Runs `explain` and returns the process exit code.
 pub fn run(args: &ExplainArgs) -> Result<u8, CliError> {
     let Some(rule) = rule_texts::find(&args.rule) else {
@@ -68,7 +39,7 @@ pub fn run(args: &ExplainArgs) -> Result<u8, CliError> {
         .with_help(format!("The rules are: {}.", known.join(", "))));
     };
     let text = match args.format {
-        Format::Json => pretty(&ExplainReport::new(rule))?,
+        Format::Json => report_text(&rule)?,
         _ => human(&rule),
     };
     console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;

@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 const PUBLISHED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/output-schema.json");
+/// Set this variable to write the generated schema to the published file.
+const UPDATE: &str = "CARGO_FALLOW_UPDATE_SCHEMA";
 
 fn binary() -> Command {
     let mut command = Command::cargo_bin("cargo-fallow").expect("find the binary");
@@ -23,7 +25,7 @@ fn binary() -> Command {
     command
 }
 
-fn printed() -> String {
+fn generated() -> String {
     let output = binary()
         .arg("schema")
         .output()
@@ -33,15 +35,20 @@ fn printed() -> String {
 }
 
 fn schema() -> Value {
-    serde_json::from_str(&printed()).expect("the schema is JSON")
+    serde_json::from_str(&generated()).expect("the schema is JSON")
 }
 
 #[test]
-fn the_schema_command_prints_the_published_schema() {
+fn the_published_schema_equals_the_generated_schema() {
+    // The file is the exact output of `cargo fallow schema`.
+    let text = generated();
+    if std::env::var_os(UPDATE).is_some() {
+        fs::write(PUBLISHED, &text).expect("write the published schema");
+    }
     let published = fs::read_to_string(PUBLISHED).expect("read docs/output-schema.json");
     assert!(
-        published == printed(),
-        "`cargo fallow schema` does not print docs/output-schema.json"
+        published == text,
+        "docs/output-schema.json differs from `cargo fallow schema`. Run the tests with {UPDATE}=1 to write it."
     );
 }
 

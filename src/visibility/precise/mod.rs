@@ -34,7 +34,6 @@ use crate::error::{CliError, ErrorCode};
 use crate::graph::Graph;
 use crate::mutation::guard::{self, Guard, Scope};
 use crate::mutation::process::{self, Exit};
-use crate::report::NO_TYPE_ANALYSIS;
 use crate::visibility::{Analysis, Finding, FindingKind};
 
 /// The version of the `ra_ap_*` crates, as `Cargo.toml` pins them. A report
@@ -302,7 +301,7 @@ impl PreciseSummary {
     /// first decision changed no finding, so the report uses no type analysis.
     pub fn type_aware(&self) -> TypeAwareStatus {
         if self.candidates == self.left {
-            return NO_TYPE_ANALYSIS;
+            return TypeAwareStatus::default();
         }
         TypeAwareStatus {
             enabled: true,

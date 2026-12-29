@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use fallow_report_protocol::{GateOutcome, TypeAwareStatus};
+use fallow_report_protocol::GateOutcome;
 use serde::Serialize;
 
 use crate::finding::Severity;
 use crate::report::RustGateName;
-use crate::report::{NO_TYPE_ANALYSIS, PROTOCOL_VERSION, TOOL_VERSION};
+use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 
 /// The version of the report shape. A change that removes a member or
 /// changes its type increments it.
@@ -240,8 +240,6 @@ pub struct DepsReport {
     pub kind: &'static str,
     /// Always `rust`.
     pub language: &'static str,
-    /// The type analysis status of the run.
-    pub type_aware: TypeAwareStatus,
     /// The number of workspace members.
     pub members: usize,
     /// The number of findings.
@@ -294,7 +292,6 @@ impl DepsReport {
             version: TOOL_VERSION,
             kind: "deps",
             language: "rust",
-            type_aware: NO_TYPE_ANALYSIS,
             members,
             total_issues: findings.len(),
             findings,

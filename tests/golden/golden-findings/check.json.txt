@@ -1,13 +1,13 @@
 {
   "protocol_version": 1,
   "schema_version": 1,
-  "version": "[VERSION]",
-  "kind": "check",
-  "language": "rust",
   "type_aware": {
     "enabled": false,
     "version": null
   },
+  "version": "[VERSION]",
+  "kind": "check",
+  "language": "rust",
   "workspace": {
     "members": [
       {
@@ -593,13 +593,13 @@
     "deps": {
       "protocol_version": 1,
       "schema_version": 1,
-      "version": "[VERSION]",
-      "kind": "deps",
-      "language": "rust",
       "type_aware": {
         "enabled": false,
         "version": null
       },
+      "version": "[VERSION]",
+      "kind": "deps",
+      "language": "rust",
       "members": 3,
       "total_issues": 3,
       "findings": [
@@ -671,13 +671,13 @@
     "files": {
       "protocol_version": 1,
       "schema_version": 1,
-      "version": "[VERSION]",
-      "kind": "files",
-      "language": "rust",
       "type_aware": {
         "enabled": false,
         "version": null
       },
+      "version": "[VERSION]",
+      "kind": "files",
+      "language": "rust",
       "summary": {
         "packages": 3,
         "files": 6,
@@ -713,13 +713,13 @@
     "visibility": {
       "protocol_version": 1,
       "schema_version": 1,
-      "version": "[VERSION]",
-      "kind": "visibility",
-      "language": "rust",
       "type_aware": {
         "enabled": false,
         "version": null
       },
+      "version": "[VERSION]",
+      "kind": "visibility",
+      "language": "rust",
       "mode": "fast",
       "total_issues": 5,
       "summary": {
@@ -1007,13 +1007,13 @@
     "boundaries": {
       "protocol_version": 1,
       "schema_version": 1,
-      "version": "[VERSION]",
-      "kind": "boundaries",
-      "language": "rust",
       "type_aware": {
         "enabled": false,
         "version": null
       },
+      "version": "[VERSION]",
+      "kind": "boundaries",
+      "language": "rust",
       "summary": {
         "crate_rules": 2,
         "source_rules": 1,
@@ -1113,13 +1113,13 @@
     "size": {
       "protocol_version": 1,
       "schema_version": 1,
-      "version": "[VERSION]",
-      "kind": "size",
-      "language": "rust",
       "type_aware": {
         "enabled": false,
         "version": null
       },
+      "version": "[VERSION]",
+      "kind": "size",
+      "language": "rust",
       "summary": {
         "max_file_lines": 40,
         "max_function_lines": 10,
@@ -1161,13 +1161,13 @@
     "complexity": {
       "protocol_version": 1,
       "schema_version": 1,
-      "version": "[VERSION]",
-      "kind": "complexity",
-      "language": "rust",
       "type_aware": {
         "enabled": false,
         "version": null
       },
+      "version": "[VERSION]",
+      "kind": "complexity",
+      "language": "rust",
       "summary": {
         "files": 5,
         "functions": 9,
@@ -1219,13 +1219,13 @@
     "dupes": {
       "protocol_version": 1,
       "schema_version": 1,
-      "version": "[VERSION]",
-      "kind": "dupes",
-      "language": "rust",
       "type_aware": {
         "enabled": false,
         "version": null
       },
+      "version": "[VERSION]",
+      "kind": "dupes",
+      "language": "rust",
       "summary": {
         "mode": "mild",
         "min_tokens": 50,

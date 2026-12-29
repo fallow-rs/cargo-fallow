@@ -24,7 +24,6 @@ use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use fallow_report_protocol::TypeAwareStatus;
 use fallow_report_protocol::exit_code::EXIT_OK;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
@@ -32,11 +31,11 @@ use serde::Serialize;
 use crate::console::{self, Progress, printable, printable_lines};
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
-use crate::report::{NO_TYPE_ANALYSIS, PROTOCOL_VERSION, TOOL_VERSION};
+use crate::report::{PROTOCOL_VERSION, TOOL_VERSION};
 use crate::runner::spec::RunSpec;
 use crate::runner::{self, CheckName, ResolvedRun};
 use crate::scope::{Scope, ScopeArgs};
-use crate::section::pretty;
+use crate::section::report_text;
 use crate::visibility::config::VisibilityOptions;
 use crate::workspace::{self, Workspace};
 
@@ -193,8 +192,6 @@ pub struct FixReport {
     pub kind: &'static str,
     /// Always `rust`.
     pub language: &'static str,
-    /// The type analysis status of the run.
-    pub type_aware: TypeAwareStatus,
     /// True when `--dry-run` was given and no file changed.
     pub dry_run: bool,
     /// The edits, applied or planned: the `Cargo.toml` edits first, then the
@@ -264,7 +261,6 @@ pub fn run(args: &FixArgs) -> Result<u8, CliError> {
         version: TOOL_VERSION,
         kind: "fix",
         language: "rust",
-        type_aware: NO_TYPE_ANALYSIS,
         dry_run: args.dry_run,
         fixes,
         total_fixed,
@@ -272,7 +268,7 @@ pub fn run(args: &FixArgs) -> Result<u8, CliError> {
         skipped_packages: plan.skipped_packages,
     };
     let text = match args.format {
-        Format::Json => pretty(&report)?,
+        Format::Json => report_text(&report)?,
         _ => human(&report),
     };
     console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
@@ -1343,7 +1339,6 @@ mod tests {
             version: TOOL_VERSION,
             kind: "fix",
             language: "rust",
-            type_aware: NO_TYPE_ANALYSIS,
             dry_run: false,
             fixes: vec![Fix::Visibility(applied), Fix::Visibility(left_out)],
             total_fixed: 1,

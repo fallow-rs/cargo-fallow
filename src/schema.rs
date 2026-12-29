@@ -1,5 +1,8 @@
-//! Generates the JSON Schema from the report types. A change of a report field
-//! thus needs a change of the published schema.
+//! The JSON Schema of each JSON document that the tool writes.
+//!
+//! `cargo fallow schema` prints the schema. `docs/output-schema.json` holds a
+//! copy, and a test fails when the copy and the generated schema differ. So a
+//! change of a report field needs a change of the published schema.
 
 use schemars::generate::SchemaSettings;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
@@ -67,6 +70,7 @@ pub fn document() -> Value {
         }
         close_gate_names(value);
     }
+    defs.insert("ReportHeader".to_owned(), report_header());
     defs.sort_keys();
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -94,11 +98,20 @@ const NO_KIND: [&str; 11] = [
     "tests-select",
 ];
 
-/// The document schema with the fixed `kind` and `language` of the document.
-/// The structure reports share one type, so the type cannot give the value.
+/// The files that a later run reads. They are not reports, so they have no
+/// report header.
+const STORED: [&str; 2] = ["baseline", "health-snapshot"];
+
+/// The document schema with the report header, and the fixed `kind` and
+/// `language` of the document. The structure reports share one type, so the
+/// type cannot give the value.
 fn with_constants(name: &str, schema: Value) -> Value {
-    if NO_KIND.contains(&name) {
+    if STORED.contains(&name) {
         return schema;
+    }
+    let header = json!({ "$ref": "#/$defs/ReportHeader" });
+    if NO_KIND.contains(&name) {
+        return json!({ "allOf": [schema, header] });
     }
     let mut constants = json!({
         "properties": {
@@ -134,7 +147,29 @@ fn with_constants(name: &str, schema: Value) -> Value {
             },
         });
     }
-    json!({ "allOf": [schema, constants] })
+    json!({ "allOf": [schema, constants, header] })
+}
+
+/// The members that `section::with_header` puts first in each report.
+fn report_header() -> Value {
+    json!({
+        "description": "The header of each report, the same as in fallow.",
+        "type": "object",
+        "properties": {
+            "protocol_version": {
+                "description": "The version of the shared report protocol.",
+                "type": "integer",
+                "minimum": 0,
+            },
+            "schema_version": {
+                "description": "The version of the document shape.",
+                "type": "integer",
+                "minimum": 0,
+            },
+            "type_aware": { "$ref": "#/$defs/TypeAwareStatus" },
+        },
+        "required": ["protocol_version", "schema_version", "type_aware"],
+    })
 }
 
 /// The description of a type of `fallow-report-protocol`. The text of that
@@ -215,7 +250,7 @@ fn subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
 /// or of the error document.
 fn setup_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
     match name {
-        "explain" => generator.subschema_for::<crate::explain::ExplainReport>(),
+        "explain" => generator.subschema_for::<crate::rule_texts::Explanation>(),
         "init" => generator.subschema_for::<crate::init::InitReport>(),
         "doctor" => generator.subschema_for::<crate::doctor::DoctorReport>(),
         "hooks" => generator.subschema_for::<crate::hooks::install::HooksReport>(),
@@ -232,29 +267,17 @@ fn structure<S: JsonSchema, F: JsonSchema>(generator: &mut SchemaGenerator) -> S
     generator.subschema_for::<Report<S, F>>()
 }
 
+/// The schema as pretty JSON.
+pub fn text() -> String {
+    serde_json::to_string_pretty(&document()).unwrap_or_default()
+}
+
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
     use crate::runner::CheckName;
-
-    /// Set this variable to write the generated schema to the published file.
-    const UPDATE: &str = "CARGO_FALLOW_UPDATE_SCHEMA";
-
-    #[test]
-    fn the_published_schema_equals_the_generated_schema() {
-        let mut text = serde_json::to_string_pretty(&document()).unwrap_or_default();
-        text.push('\n');
-        if std::env::var_os(UPDATE).is_some() {
-            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/output-schema.json");
-            assert!(std::fs::write(path, &text).is_ok(), "write {path}");
-            return;
-        }
-        assert!(
-            super::super::TEXT == text,
-            "docs/output-schema.json differs from the report types. Run the tests with {UPDATE}=1 to write it."
-        );
-    }
 
     #[test]
     fn the_sections_schema_names_each_check_with_a_report() {

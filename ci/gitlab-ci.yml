@@ -24,18 +24,18 @@
 #
 # Examples:
 #
-#   # The dependency check only, with a note on the merge request
-#   cargo-fallow-deps:
+#   # The dead-code check only, with a note on the merge request
+#   cargo-fallow-dead-code:
 #     extends: .cargo-fallow
 #     variables:
-#       CARGO_FALLOW_COMMAND: "deps"
+#       CARGO_FALLOW_COMMAND: "dead-code"
 #       CARGO_FALLOW_COMMENT: "true"
 #
 #   # Report the findings, but do not fail the pipeline
 #   cargo-fallow:
 #     extends: .cargo-fallow
 #     variables:
-#       CARGO_FALLOW_FAIL_ON_ISSUES: "false"
+#       CARGO_FALLOW_REPORT_ONLY: "true"
 
 .cargo-fallow:
   image: rust:1
@@ -43,12 +43,15 @@
     # The changed-file scope needs the base commit of the merge request.
     GIT_STRATEGY: "fetch"
     GIT_DEPTH: "0"
-    # check, deps, files, visibility, boundaries, size, complexity or dupes.
-    CARGO_FALLOW_COMMAND: "check"
+    # Empty (or combined) for the combined run, else dead-code, duplication,
+    # architecture or health.
+    CARGO_FALLOW_COMMAND: ""
     # More flags for the command, split on white space.
     CARGO_FALLOW_ARGS: ""
-    # "true" fails the job when an enforced gate fails.
-    CARGO_FALLOW_FAIL_ON_ISSUES: "true"
+    # "true" passes --report-only so findings do not fail the job.
+    CARGO_FALLOW_REPORT_ONLY: "false"
+    # "true" passes --fail-on-findings to promote warnings and clone groups.
+    CARGO_FALLOW_FAIL_ON_FINDINGS: "false"
     # A ref for --changed-since. Empty uses the merge request base when
     # CARGO_FALLOW_AUTO_CHANGED_SINCE is "true".
     CARGO_FALLOW_CHANGED_SINCE: ""
@@ -129,7 +132,7 @@
       done
   script:
     - export PATH="${CI_PROJECT_DIR:-.}/.cargo-fallow-install/bin:${PATH}"
-    - CARGO_FALLOW_COMMENT_KEY="${CARGO_FALLOW_COMMENT_KEY:-$CARGO_FALLOW_COMMAND}" bash "${CI_PROJECT_DIR:-.}/.cargo-fallow-scripts/run.sh"
+    - CARGO_FALLOW_COMMENT_KEY="${CARGO_FALLOW_COMMENT_KEY:-${CARGO_FALLOW_COMMAND:-combined}}" bash "${CI_PROJECT_DIR:-.}/.cargo-fallow-scripts/run.sh"
   artifacts:
     when: always
     reports:

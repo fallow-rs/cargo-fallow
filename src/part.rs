@@ -147,6 +147,9 @@ impl Part {
             Body::Boundaries(report) => to_value(report)?,
             Body::TestIntegrity(report) => to_value(report)?,
         };
+        if !self.section.gates.is_empty() {
+            insert(&mut value, "gate_outcomes", to_value(&self.section.gates)?);
+        }
         if let Some(meta) = meta {
             insert(&mut value, "_meta", meta.clone());
         }

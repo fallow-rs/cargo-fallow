@@ -439,15 +439,21 @@ fn version_key(check: &str, path: &str) -> String {
 
 /// The static name of a check, for the shared finding shape.
 pub fn check_name(name: &str) -> Option<&'static str> {
+    let canonical = match name {
+        "dupes" => "duplication",
+        "architecture" => "boundaries",
+        other => other,
+    };
     crate::registry::SUPPRESSIBLE_CHECKS
         .iter()
         .copied()
-        .find(|check| *check == name)
+        .find(|check| *check == canonical)
 }
 
 /// True when `kind` is an alias of `check`.
 fn is_alias_of(kind: &str, check: &str) -> bool {
-    kind == "code-duplication" && check == "dupes"
+    (matches!(kind, "code-duplication" | "dupes") && check == "duplication")
+        || (kind == "architecture" && check == "boundaries")
 }
 
 #[cfg(test)]

@@ -43,12 +43,12 @@ fn production_mode_puts_a_barrier_where_a_test_item_was() {
     let test_item = "#[cfg(test)]\nfn t() {}\n";
     let split = format!("{}{test_item}{}", body("a", 1), body("b", 2));
     let joined = format!("{}{}", body("a", 1), body("b", 2));
-    let mut x = file("x.rs", &split, Mode::Mild);
+    let mut x = file("x.rs", &split, Mode::Exact);
     x.test_lines = 2;
     let mut files: Vec<File> = production_file(&x).into_iter().collect();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].lines, count_lines(&split) - 2);
-    files.push(file("y.rs", &joined, Mode::Mild));
+    files.push(file("y.rs", &joined, Mode::Exact));
     let found = run(&files, &Duplication::default());
     // The test item is on lines 12 and 13 of `x.rs`. No copy spans them.
     for group in &found.groups {
@@ -64,7 +64,7 @@ fn production_mode_puts_a_barrier_where_a_test_item_was() {
 
 #[test]
 fn production_mode_leaves_out_a_test_file() {
-    let mut x = file("x.rs", &body("a", 1), Mode::Mild);
+    let mut x = file("x.rs", &body("a", 1), Mode::Exact);
     x.test_only = true;
     assert!(production_file(&x).is_none());
 }
@@ -126,10 +126,10 @@ fn a_clone_under_the_line_limit_is_dropped() {
 }
 
 #[test]
-fn semantic_mode_matches_renamed_copies_and_mild_mode_does_not() {
-    let mild = Duplication::default();
-    let semantic = Duplication {
-        mode: Mode::Semantic,
+fn loose_mode_matches_renamed_copies_and_exact_mode_does_not() {
+    let exact = Duplication::default();
+    let loose = Duplication {
+        mode: Mode::Loose,
         ..Duplication::default()
     };
     let make = |mode| {
@@ -138,8 +138,8 @@ fn semantic_mode_matches_renamed_copies_and_mild_mode_does_not() {
             file("y.rs", &body("a", 7), mode),
         ]
     };
-    assert_eq!(run(&make(Mode::Mild), &mild).groups.len(), 0);
-    assert_eq!(run(&make(Mode::Semantic), &semantic).groups.len(), 1);
+    assert_eq!(run(&make(Mode::Exact), &exact).groups.len(), 0);
+    assert_eq!(run(&make(Mode::Loose), &loose).groups.len(), 1);
 }
 
 #[test]
@@ -336,7 +336,7 @@ fn adjacent_identical_functions_before_another_pub_fn_form_one_group() {
         pub_body("second"),
         pub_body("third")
     );
-    for mode in [Mode::Strict, Mode::Mild, Mode::Weak, Mode::Semantic] {
+    for mode in [Mode::Exact, Mode::Structural, Mode::Loose] {
         let settings = Duplication {
             mode,
             ..Duplication::default()
@@ -403,7 +403,7 @@ fn two_instances_starting_on_one_line_keep_distinct_finding_ids() {
         actions: Vec::new(),
     };
     let summary = Summary {
-        mode: "mild",
+        mode: "exact",
         min_tokens: 30,
         min_lines: 5,
         production: false,
@@ -412,7 +412,7 @@ fn two_instances_starting_on_one_line_keep_distinct_finding_ids() {
         clone_families: Vec::new(),
         skipped_files: Vec::new(),
     };
-    let report = Report::new("dupes", summary, vec![group]);
+    let report = Report::new("duplication", summary, vec![group]);
     let findings = shared_findings(&report);
     assert_eq!(findings.len(), 2);
     assert_ne!(findings[0].id, findings[1].id);
@@ -630,5 +630,63 @@ fn overlap_distance_ignores_places_in_different_files() {
     assert_eq!(
         raw_in_files(&text, &[0, second_file], 128),
         vec![(10, vec![(0, 1), (1, 7)])]
+    );
+}
+
+#[test]
+fn structural_mode_preserves_closure_captures_variants_and_field_names() {
+    let settings = Duplication {
+        mode: Mode::Structural,
+        min_tokens: 15,
+        min_lines: 3,
+        ..Duplication::default()
+    };
+
+    // 1. Closure parameter must not collide with an outer local variable slot.
+    let closure_a = "pub fn a(total: u32, xs: &[u32]) -> u32 {\n    xs.iter().map(|item| item * total + item + total).sum()\n}\n";
+    let closure_b = "pub fn b(total: u32, xs: &[u32]) -> u32 {\n    xs.iter().map(|item| item * item + item + item).sum()\n}\n";
+    let found = run(
+        &[
+            file("ca.rs", closure_a, Mode::Structural),
+            file("cb.rs", closure_b, Mode::Structural),
+        ],
+        &settings,
+    );
+    assert!(
+        found.groups.is_empty(),
+        "closure param collided with outer local: {:?}",
+        found.groups
+    );
+
+    // 2. Match arm unit variants / constants are not local bindings.
+    let pat_a = "pub fn pa(x: Kind) -> u32 {\n    match x {\n        Alpha => 10 + 20 + 30,\n        Beta => 40 + 50 + 60,\n    }\n}\n";
+    let pat_b = "pub fn pb(x: Kind) -> u32 {\n    match x {\n        Gamma => 10 + 20 + 30,\n        Delta => 40 + 50 + 60,\n    }\n}\n";
+    let found = run(
+        &[
+            file("pa.rs", pat_a, Mode::Structural),
+            file("pb.rs", pat_b, Mode::Structural),
+        ],
+        &settings,
+    );
+    assert!(
+        found.groups.is_empty(),
+        "match arm variants were blinded as locals: {:?}",
+        found.groups
+    );
+
+    // 3. Struct literal field names are preserved even when a local shares the name.
+    let field_a = "pub fn fa(width: u32, height: u32) -> Shape {\n    Shape { width: width, height: height }\n}\n";
+    let field_b = "pub fn fb(user_id: u32, org_id: u32) -> Shape {\n    Shape { user_id: user_id, org_id: org_id }\n}\n";
+    let found = run(
+        &[
+            file("fa.rs", field_a, Mode::Structural),
+            file("fb.rs", field_b, Mode::Structural),
+        ],
+        &settings,
+    );
+    assert!(
+        found.groups.is_empty(),
+        "struct literal field names were blinded: {:?}",
+        found.groups
     );
 }

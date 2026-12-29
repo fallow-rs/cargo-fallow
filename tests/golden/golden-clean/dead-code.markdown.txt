@@ -1,0 +1,19 @@
+## cargo fallow dead-code: no issues found
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `error-severity-findings` | pass | yes |
+| `unused-files` | pass | yes |
+| `visibility-findings` | pass | yes |
+
+### deps (0)
+
+No issues.
+
+### files (0)
+
+No issues.
+
+### visibility (0)
+
+No issues.

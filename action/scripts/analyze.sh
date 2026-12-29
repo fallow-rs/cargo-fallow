@@ -9,21 +9,24 @@ set -euo pipefail
 # Only an invalid input stops this step.
 #
 # Static commands run again for a requested SARIF log and human report.
-# `mutants` runs the tests of each mutant, so it runs once: the SARIF log comes
+# `mutation` runs the tests of each mutant, so it runs once: the SARIF log comes
 # from action/jq/mutants-sarif.jq.
 #
-# Required env: INPUT_COMMAND, ACTION_JQ_DIR
-# Optional env: INPUT_WORKING_DIRECTORY, INPUT_MANIFEST_PATH, INPUT_FORMAT,
-#   INPUT_FAIL_ON_ISSUES, INPUT_ARGS, INPUT_BASE, INPUT_ARTIFACTS_DIR,
-#   INPUT_PACKAGE, INPUT_MAX_MUTANTS, INPUT_TIME_BUDGET, INPUT_JOBS,
-#   INPUT_TIMEOUT, INPUT_CHANGED_SINCE, INPUT_AUTO_CHANGED_SINCE, INPUT_BASELINE,
-#   INPUT_SAVE_BASELINE, INPUT_SARIF_OUTPUT, INPUT_ANNOTATIONS, INPUT_UPLOAD_SARIF,
+# Required env: ACTION_JQ_DIR
+# Optional env: INPUT_COMMAND (empty or combined for bare `cargo fallow`),
+#   INPUT_WORKING_DIRECTORY, INPUT_MANIFEST_PATH, INPUT_FORMAT,
+#   INPUT_REPORT_ONLY, INPUT_FINDINGS_GATE, INPUT_FAIL_ON_FINDINGS, INPUT_ARGS,
+#   INPUT_BASE, INPUT_ARTIFACTS_DIR, INPUT_PACKAGE, INPUT_MAX_MUTANTS,
+#   INPUT_TIME_BUDGET, INPUT_JOBS, INPUT_TIMEOUT, INPUT_CHANGED_SINCE,
+#   INPUT_AUTO_CHANGED_SINCE, INPUT_BASELINE, INPUT_SAVE_BASELINE,
+#   INPUT_SARIF_OUTPUT, INPUT_ANNOTATIONS, INPUT_UPLOAD_SARIF,
 #   PR_BASE_SHA, PUSH_BEFORE_SHA,
 #   GITHUB_WORKSPACE, GITHUB_OUTPUT, RUNNER_TEMP,
 #   CARGO_FALLOW_BIN
 
-: "${INPUT_WORKING_DIRECTORY:=.}" "${INPUT_MANIFEST_PATH:=}" "${INPUT_FORMAT:=human}"
-: "${INPUT_FAIL_ON_ISSUES:=true}" "${INPUT_ARGS:=}" "${INPUT_BASE:=}"
+: "${INPUT_COMMAND:=}" "${INPUT_WORKING_DIRECTORY:=.}" "${INPUT_MANIFEST_PATH:=}" "${INPUT_FORMAT:=human}"
+: "${INPUT_REPORT_ONLY:=false}" "${INPUT_FINDINGS_GATE:=true}" "${INPUT_FAIL_ON_FINDINGS:=false}"
+: "${INPUT_ARGS:=}" "${INPUT_BASE:=}"
 : "${INPUT_CHANGED_SINCE:=}" "${INPUT_AUTO_CHANGED_SINCE:=false}" "${INPUT_BASELINE:=}"
 : "${INPUT_SAVE_BASELINE:=}"
 : "${INPUT_SARIF_OUTPUT:=always}" "${INPUT_ANNOTATIONS:=true}" "${INPUT_UPLOAD_SARIF:=false}"
@@ -37,17 +40,9 @@ fail() {
   exit 1
 }
 
-# The flags that turn the gate of each command into exit code 1. Each command
-# accepts `--fail-on-issues`, and the action gives that flag. The other flag is
-# the older name of the same gate.
-gate_flags() {
+validate_command() {
   case "$1" in
-    check | deps | files | visibility | api) echo "--fail-on-issues" ;;
-    boundaries) echo "--fail-on-issues --fail-on-violations" ;;
-    size) echo "--fail-on-issues --fail-on-growth" ;;
-    complexity) echo "--fail-on-issues --fail-on-complexity" ;;
-    dupes) echo "--fail-on-issues --fail-on-clones" ;;
-    mutants) echo "--fail-on-issues --fail-on-survivors" ;;
+    "" | combined | dead-code | duplication | architecture | health | mutation | api) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -101,13 +96,16 @@ path_prefix() {
 }
 
 COMMAND="$INPUT_COMMAND"
-GATE_FLAGS="$(gate_flags "$COMMAND")" \
-  || fail "Invalid 'command' input: ${COMMAND}. Use check, deps, files, visibility, boundaries, size, complexity, dupes, mutants or api."
+validate_command "$COMMAND" \
+  || fail "Invalid 'command' input: ${COMMAND}. Use combined (or empty), dead-code, duplication, architecture, health, mutation or api."
+DISPLAY_COMMAND="${COMMAND:-combined}"
 case "$INPUT_FORMAT" in
   human | json | sarif) ;;
   *) fail "Invalid 'format' input: ${INPUT_FORMAT}. Use human, json or sarif." ;;
 esac
-check_boolean fail-on-issues "$INPUT_FAIL_ON_ISSUES"
+check_boolean report-only "$INPUT_REPORT_ONLY"
+check_boolean findings-gate "$INPUT_FINDINGS_GATE"
+check_boolean fail-on-findings "$INPUT_FAIL_ON_FINDINGS"
 check_boolean annotations "$INPUT_ANNOTATIONS"
 check_boolean sarif "$INPUT_UPLOAD_SARIF"
 case "$INPUT_SARIF_OUTPUT" in
@@ -128,25 +126,33 @@ if [ -n "$INPUT_ARGS" ]; then
 fi
 for arg in "${EXTRA[@]+"${EXTRA[@]}"}"; do
   case "$arg" in
-    --format | --format=* | --quiet)
+    --format | --format=* | -f | --quiet | -q)
       fail "The 'args' input cannot hold ${arg}: the action sets it. Use the 'format' input."
       ;;
   esac
 done
 
-ARGS=("$COMMAND")
+ARGS=()
+if [ -n "$COMMAND" ] && [ "$COMMAND" != "combined" ]; then
+  ARGS+=("$COMMAND")
+fi
 if [ -n "$INPUT_MANIFEST_PATH" ]; then
   ARGS+=(--manifest-path "$INPUT_MANIFEST_PATH")
 fi
-if [ "$INPUT_FAIL_ON_ISSUES" = "true" ]; then
-  read -r -a FLAGS <<< "$GATE_FLAGS"
-  has_flag=false
-  for arg in "${EXTRA[@]+"${EXTRA[@]}"}"; do
-    for flag in "${FLAGS[@]}"; do
-      [ "$arg" = "$flag" ] && has_flag=true
-    done
-  done
-  [ "$has_flag" = "true" ] || ARGS+=(--fail-on-issues)
+has_gate_flag=false
+for arg in "${EXTRA[@]+"${EXTRA[@]}"}"; do
+  case "$arg" in
+    --report-only | --no-findings-gate | --fail-on-findings) has_gate_flag=true ;;
+  esac
+done
+if [ "$has_gate_flag" = "false" ]; then
+  if [ "$INPUT_REPORT_ONLY" = "true" ]; then
+    ARGS+=(--report-only)
+  elif [ "$INPUT_FAIL_ON_FINDINGS" = "true" ]; then
+    ARGS+=(--fail-on-findings)
+  elif [ "$INPUT_FINDINGS_GATE" = "false" ]; then
+    ARGS+=(--no-findings-gate)
+  fi
 fi
 
 # The commit that `base: auto` compares with: the base commit of a pull
@@ -155,17 +161,17 @@ fi
 # it. With no usable commit, the run has no base. Each message goes to stderr,
 # because the caller reads the commit from stdout.
 #
-# A command whose gate needs the base (check, size, mutants) fails the step
+# A command whose gate needs the base (combined, health, mutation) fails the step
 # when it cannot read the commit, because without a base the growth or
 # in-diff gate passes without a check. A run with no pull request base and no
 # push, or a push of a new branch, has no base to read: that stays a notice.
 ZERO_SHA="0000000000000000000000000000000000000000"
 BASE_LEVEL=notice
 BASE_END="The run compares with no base."
-case "$COMMAND" in
-  check | size | mutants)
+case "$DISPLAY_COMMAND" in
+  combined | health | mutation)
     BASE_LEVEL=error
-    BASE_END="The step fails, because ${COMMAND} needs the base. To compare with a branch instead, set base to a ref, for example origin/main."
+    BASE_END="The step fails, because ${DISPLAY_COMMAND} needs the base. To compare with a branch instead, set base to a ref, for example origin/main."
     ;;
 esac
 has_commit() {
@@ -210,7 +216,10 @@ auto_base() {
 
 BASE="$INPUT_BASE"
 if [ "$BASE" = "auto" ]; then
-  if ! BASE="$(auto_base)"; then
+  if [ -n "$INPUT_SAVE_BASELINE" ]; then
+    echo "::notice::base: auto skipped because save-baseline captures the whole workspace." >&2
+    BASE=""
+  elif ! BASE="$(auto_base)"; then
     exit 1
   fi
 fi
@@ -231,32 +240,40 @@ SCOPE_ARGS=()
 [ -z "$INPUT_BASELINE" ] || SCOPE_ARGS+=(--baseline "$INPUT_BASELINE")
 [ -z "$INPUT_SAVE_BASELINE" ] || SCOPE_ARGS+=(--save-baseline "$INPUT_SAVE_BASELINE")
 if [ "${#SCOPE_ARGS[@]}" -gt 0 ]; then
-  if [ "$COMMAND" = "mutants" ]; then
-    echo "::warning::The changed-since and baseline inputs apply to the static commands. The mutants run ignores them; use base."
+  if [ "$DISPLAY_COMMAND" = "mutation" ]; then
+    echo "::warning::The changed-since and baseline inputs apply to the static commands. The mutation run ignores them; use base."
   else
     ARGS+=("${SCOPE_ARGS[@]}")
   fi
 fi
 
 if [ -n "$BASE" ]; then
-  case "$COMMAND" in
-    check | size | api) ARGS+=(--base "$BASE") ;;
-    mutants) ARGS+=(--in-diff "$BASE") ;;
-    *) echo "::warning::The 'base' input applies only to check, size, api and mutants. The ${COMMAND} run ignores it." ;;
+  case "$DISPLAY_COMMAND" in
+    combined | health | api)
+      if [ -n "$CHANGED_SINCE" ]; then
+        if [ "$INPUT_BASE" != "auto" ] && [ "$BASE" != "$CHANGED_SINCE" ]; then
+          fail "base (${BASE}) and changed-since (${CHANGED_SINCE}) cannot differ because --base is an alias of --changed-since."
+        fi
+      else
+        ARGS+=(--base "$BASE")
+      fi
+      ;;
+    mutation) ARGS+=(--in-diff "$BASE") ;;
+    *) echo "::warning::The 'base' input applies only to combined, health, api and mutation. The ${DISPLAY_COMMAND} run ignores it." ;;
   esac
-elif [ "$COMMAND" = "api" ]; then
+elif [ "$DISPLAY_COMMAND" = "api" ] && [ -z "$CHANGED_SINCE" ]; then
   fail "command: api needs the base input, for example base: auto or base: origin/main. Use fetch-depth: 0 in actions/checkout."
 fi
 
-MUTANTS_INPUTS="${INPUT_PACKAGE}${INPUT_MAX_MUTANTS}${INPUT_TIME_BUDGET}${INPUT_JOBS}${INPUT_TIMEOUT}"
-if [ "$COMMAND" = "mutants" ]; then
+MUTATION_INPUTS="${INPUT_PACKAGE}${INPUT_MAX_MUTANTS}${INPUT_TIME_BUDGET}${INPUT_JOBS}${INPUT_TIMEOUT}"
+if [ "$DISPLAY_COMMAND" = "mutation" ]; then
   [ -z "$INPUT_PACKAGE" ] || ARGS+=(--package "$INPUT_PACKAGE")
   [ -z "$INPUT_MAX_MUTANTS" ] || ARGS+=(--max-mutants "$INPUT_MAX_MUTANTS")
   [ -z "$INPUT_TIME_BUDGET" ] || ARGS+=(--time-budget "$INPUT_TIME_BUDGET")
   [ -z "$INPUT_JOBS" ] || ARGS+=(--jobs "$INPUT_JOBS")
   [ -z "$INPUT_TIMEOUT" ] || ARGS+=(--timeout "$INPUT_TIMEOUT")
-elif [ -n "$MUTANTS_INPUTS" ]; then
-  echo "::warning::The mutants-* inputs apply only to command: mutants. The ${COMMAND} run ignores them."
+elif [ -n "$MUTATION_INPUTS" ]; then
+  echo "::warning::The mutation-* inputs apply only to command: mutation. The ${DISPLAY_COMMAND} run ignores them."
 fi
 ARGS+=("${EXTRA[@]+"${EXTRA[@]}"}")
 
@@ -277,22 +294,26 @@ STDERR_LOG="${OUT_DIR}/cargo-fallow-stderr.log"
 
 cd "$INPUT_WORKING_DIRECTORY" || fail "The working-directory ${INPUT_WORKING_DIRECTORY} does not exist."
 
-echo "Running: cargo fallow ${ARGS[*]} --format json"
+if [ "${#ARGS[@]}" -gt 0 ]; then
+  echo "Running: cargo fallow ${ARGS[*]} --format json"
+else
+  echo "Running: cargo fallow --format json"
+fi
 # stdout goes to the report file and stderr goes through `tee`, so the log
 # shows the progress lines while the run is busy.
 set +e
-"$CARGO_FALLOW_BIN" "${ARGS[@]}" --format json 2>&1 > "$RESULTS" | tee "$STDERR_LOG" >&2
+"$CARGO_FALLOW_BIN" ${ARGS[@]+"${ARGS[@]}"} --format json 2>&1 > "$RESULTS" | tee "$STDERR_LOG" >&2
 EXIT_CODE="${PIPESTATUS[0]}"
 set -e
 
 if ! jq -e 'type == "object"' "$RESULTS" > /dev/null 2>&1; then
-  echo "::error::cargo fallow ${COMMAND} exited with ${EXIT_CODE} and wrote no JSON report. ${STDERR_LOG} holds its stderr."
+  echo "::error::cargo fallow ${DISPLAY_COMMAND} exited with ${EXIT_CODE} and wrote no JSON report. ${STDERR_LOG} holds its stderr."
   jq -n --arg message "cargo fallow wrote no JSON report" --argjson code "$EXIT_CODE" \
     '{error: true, message: $message, exit_code: $code, code: "ACTION_NO_REPORT"}' > "$RESULTS"
   [ "$EXIT_CODE" -ne 0 ] || EXIT_CODE=2
 fi
 if jq -e '.error == true' "$RESULTS" > /dev/null; then
-  echo "::error::cargo fallow ${COMMAND}: $(jq -r '.message // "unknown error"' "$RESULTS" | tr '\r\n' '  ')"
+  echo "::error::cargo fallow ${DISPLAY_COMMAND}: $(jq -r '.message // "unknown error"' "$RESULTS" | tr '\r\n' '  ')"
   # An error document is an execution error, whatever the exit code says.
   if [ "$EXIT_CODE" -lt 2 ]; then
     EXIT_CODE=2
@@ -305,23 +326,23 @@ PREFIX="$(path_prefix)"
 WROTE_SARIF=false
 if jq -e '.error == true' "$RESULTS" > /dev/null; then
   :
-elif [ "$INPUT_SARIF_OUTPUT" = "when-needed" ] && [ "$COMMAND" = "check" ] \
+elif [ "$INPUT_SARIF_OUTPUT" = "when-needed" ] && [ "$DISPLAY_COMMAND" = "combined" ] \
   && [ "$INPUT_FORMAT" != "sarif" ] && [ "$INPUT_ANNOTATIONS" = "false" ] \
   && [ "$INPUT_UPLOAD_SARIF" = "false" ] && [ "$EXIT_CODE" -eq 0 ] \
   && jq -e '
-    .schema_version == 1 and .kind == "check" and .total_issues == 0
+    .schema_version == 1 and (.kind == "combined" or .kind == "check") and .total_issues == 0
     and ((.stale_suppressions // []) == []) and ((.findings // []) == [])
     and (.gate_outcomes | type == "object" and length > 0
       and all(.[]; .status == "pass" or .status == "skipped"))
   ' "$RESULTS" > /dev/null 2>&1; then
   # Zero issues alone does not exclude warnings or non-enforced gate failures.
   :
-elif [ "$COMMAND" = "mutants" ]; then
+elif [ "$DISPLAY_COMMAND" = "mutation" ]; then
   jq -f "${ACTION_JQ_DIR}/mutants-sarif.jq" "$RESULTS" > "$SARIF"
   WROTE_SARIF=true
 else
   set +e
-  "$CARGO_FALLOW_BIN" "${ARGS[@]}" --format sarif --quiet > "$SARIF" 2>> "$STDERR_LOG"
+  "$CARGO_FALLOW_BIN" ${ARGS[@]+"${ARGS[@]}"} --format sarif --quiet > "$SARIF" 2>> "$STDERR_LOG"
   sarif_exit=$?
   set -e
   if [ "$sarif_exit" -le 1 ] && jq -e '.runs' "$SARIF" > /dev/null 2>&1; then
@@ -342,11 +363,11 @@ case "$INPUT_FORMAT" in
     [ "$WROTE_SARIF" = "false" ] || REPORT="$SARIF"
     ;;
   human)
-    if [ "$COMMAND" = "mutants" ]; then
-      echo "The mutants run has no second human run. The progress lines above and the job summary show its result."
+    if [ "$DISPLAY_COMMAND" = "mutation" ]; then
+      echo "The mutation run has no second human run. The progress lines above and the job summary show its result."
     elif ! jq -e '.error == true' "$RESULTS" > /dev/null; then
       set +e
-      "$CARGO_FALLOW_BIN" "${ARGS[@]}" --format human --quiet > "$HUMAN" 2>> "$STDERR_LOG"
+      "$CARGO_FALLOW_BIN" ${ARGS[@]+"${ARGS[@]}"} --format human --quiet > "$HUMAN" 2>> "$STDERR_LOG"
       set -e
       cat "$HUMAN"
       REPORT="$HUMAN"

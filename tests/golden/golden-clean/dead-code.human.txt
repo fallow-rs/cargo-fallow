@@ -1,0 +1,20 @@
+cargo fallow dead-code: 2 members, 3 targets
+Checks: deps, files, visibility
+No issues found
+
+== deps ==
+cargo fallow deps: 2 members
+No issues found
+
+== files ==
+cargo fallow files: 2 packages, 3 files in the target folders, 0 unused
+No unused files
+
+== visibility ==
+cargo fallow visibility (fast mode)
+0 findings: 0 dead-public, 0 unnecessary-public, 0 unnecessary-restricted-visibility
+
+Gates:
+  error-severity-findings: pass
+  unused-files: pass
+  visibility-findings: pass

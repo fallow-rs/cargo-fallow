@@ -15,30 +15,20 @@ use crate::section::report_text;
 #[derive(Debug, Clone, Args)]
 pub struct ExplainArgs {
     /// The rule, for example `unused-dependency`. A `_` and a `-` are the same.
-    rule: String,
-    /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
-    format: Format,
-}
-
-impl ExplainArgs {
-    /// The output format.
-    pub const fn format(&self) -> Format {
-        self.format
-    }
+    pub rule: String,
 }
 
 /// Runs `explain` and returns the process exit code.
-pub fn run(args: &ExplainArgs) -> Result<u8, CliError> {
-    let Some(rule) = rule_texts::find(&args.rule) else {
+pub fn run(rule_name: &str, format: Format) -> Result<u8, CliError> {
+    let Some(rule) = rule_texts::find(rule_name) else {
         let known = rule_texts::names();
         return Err(CliError::new(
             ErrorCode::InvalidArgument,
-            format!("`{}` is not a rule", args.rule),
+            format!("`{rule_name}` is not a rule"),
         )
         .with_help(format!("The rules are: {}.", known.join(", "))));
     };
-    let text = match args.format {
+    let text = match format {
         Format::Json => report_text(&rule)?,
         _ => human(&rule),
     };

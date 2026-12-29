@@ -124,7 +124,7 @@ fn uses(trace: &Value) -> Vec<String> {
 #[test]
 fn a_visibility_trace_labels_a_path_a_method_name_and_macro_tokens() {
     let dir = workspace(&[]);
-    let (code, trace) = run(&dir, &["visibility", "--trace", "base::direct"]);
+    let (code, trace) = run(&dir, &["dead-code", "--trace", "base::direct"]);
     assert_eq!(code, Some(0), "{trace:#}");
     assert_eq!(trace["kind"], "visibility-trace");
     assert_eq!(trace["trace"], "base::direct");
@@ -140,7 +140,7 @@ fn a_visibility_trace_labels_a_path_a_method_name_and_macro_tokens() {
     assert_eq!(item["is_used"], true);
     assert_eq!(item["uses"][1]["test_only"], true);
 
-    let (_, trace) = run(&dir, &["visibility", "--trace", "base::Thing::method"]);
+    let (_, trace) = run(&dir, &["dead-code", "--trace", "base::Thing::method"]);
     assert_eq!(uses(&trace), ["mid/src/lib.rs:4 method-name"]);
     assert_eq!(trace["items"][0]["uses"][0]["class"], "untyped");
     assert_eq!(
@@ -149,14 +149,14 @@ fn a_visibility_trace_labels_a_path_a_method_name_and_macro_tokens() {
         "only an untyped credit keeps the method: {trace:#}"
     );
 
-    let (_, trace) = run(&dir, &["visibility", "--trace", "base::by_macro"]);
+    let (_, trace) = run(&dir, &["dead-code", "--trace", "base::by_macro"]);
     assert_eq!(uses(&trace), ["mid/src/lib.rs:5 macro-tokens"]);
 }
 
 #[test]
 fn a_visibility_trace_gives_the_verdict_of_an_unused_item() {
     let dir = workspace(&[]);
-    let (code, trace) = run(&dir, &["visibility", "--trace", "base::unused"]);
+    let (code, trace) = run(&dir, &["dead-code", "--trace", "base::unused"]);
     assert_eq!(code, Some(0), "{trace:#}");
     let item = &trace["items"][0];
     assert_eq!(item["is_used"], false);
@@ -170,7 +170,7 @@ fn a_visibility_trace_names_a_published_crate_hold() {
         "base/Cargo.toml",
         "[package]\nname = \"base\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
     )]);
-    let (_, trace) = run(&dir, &["visibility", "--trace", "base::unused"]);
+    let (_, trace) = run(&dir, &["dead-code", "--trace", "base::unused"]);
     let item = &trace["items"][0];
     assert_eq!(item["findings"], serde_json::json!([]), "{trace:#}");
     assert!(
@@ -187,7 +187,7 @@ fn a_visibility_trace_names_a_glob_reexport_hold() {
         "base/src/lib.rs",
         "mod inner {\n    pub fn deep() {}\n}\npub use inner::*;\n",
     )]);
-    let (_, trace) = run(&dir, &["visibility", "--trace", "base::inner::deep"]);
+    let (_, trace) = run(&dir, &["dead-code", "--trace", "base::inner::deep"]);
     let holds = &trace["items"][0]["holds"];
     assert!(
         holds
@@ -205,7 +205,7 @@ fn a_visibility_trace_names_the_gap_that_holds_an_item() {
         ("mid/src/api.rs", "pub(crate) fn helper() {}\n"),
         ("mid/src/deep.rs", &deep),
     ]);
-    let (_, trace) = run(&dir, &["visibility", "--trace", "mid::api::helper"]);
+    let (_, trace) = run(&dir, &["dead-code", "--trace", "mid::api::helper"]);
     let item = &trace["items"][0];
     assert_eq!(item["findings"], serde_json::json!([]), "{trace:#}");
     assert_eq!(item["holds"], serde_json::json!(["graph-gap"]), "{trace:#}");
@@ -216,7 +216,7 @@ fn a_visibility_trace_names_the_gap_that_holds_an_item() {
 #[test]
 fn a_trace_of_an_unknown_item_is_an_input_error() {
     let dir = workspace(&[]);
-    let (code, error) = run(&dir, &["visibility", "--trace", "base::missing"]);
+    let (code, error) = run(&dir, &["dead-code", "--trace", "base::missing"]);
     assert_eq!(code, Some(2), "{error:#}");
     assert_eq!(error["error"], true, "{error:#}");
 }
@@ -224,7 +224,10 @@ fn a_trace_of_an_unknown_item_is_an_input_error() {
 #[test]
 fn a_deps_trace_lists_each_use_site_with_its_context() {
     let dir = workspace(&[]);
-    let (code, trace) = run(&dir, &["deps", "--offline", "--trace", "base"]);
+    let (code, trace) = run(
+        &dir,
+        &["dead-code", "--offline", "--trace-dependency", "base"],
+    );
     assert_eq!(code, Some(0), "{trace:#}");
     assert_eq!(trace["kind"], "deps-trace");
     assert_eq!(trace["package_name"], "base");
@@ -267,7 +270,10 @@ fn a_deps_trace_of_an_unused_dependency_shows_the_finding() {
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
          [dependencies]\nmid = { path = \"../mid\" }\nbase = { path = \"../base\" }\n",
     )]);
-    let (_, trace) = run(&dir, &["deps", "--offline", "--trace", "base"]);
+    let (_, trace) = run(
+        &dir,
+        &["dead-code", "--offline", "--trace-dependency", "base"],
+    );
     let rules: Vec<&str> = trace["findings"]
         .as_array()
         .expect("findings")
@@ -294,7 +300,10 @@ fn a_deps_trace_of_an_unused_dependency_shows_the_finding() {
 #[test]
 fn a_deps_trace_of_an_unknown_dependency_is_an_input_error() {
     let dir = workspace(&[]);
-    let (code, error) = run(&dir, &["deps", "--offline", "--trace", "missing"]);
+    let (code, error) = run(
+        &dir,
+        &["dead-code", "--offline", "--trace-dependency", "missing"],
+    );
     assert_eq!(code, Some(2), "{error:#}");
     assert_eq!(error["error"], true, "{error:#}");
 }
@@ -309,7 +318,10 @@ fn a_dupes_trace_lists_the_instances_of_one_group() {
         "base/src/lib.rs",
         "pub mod one;\npub mod two;\n",
     );
-    let (_, report) = run(&dir, &["dupes", "--min-tokens", "20", "--min-lines", "3"]);
+    let (_, report) = run(
+        &dir,
+        &["duplication", "--min-tokens", "20", "--min-lines", "3"],
+    );
     let fingerprint = report["findings"][0]["fingerprint"]
         .as_str()
         .unwrap_or_else(|| panic!("a clone group: {report:#}"))
@@ -317,7 +329,7 @@ fn a_dupes_trace_lists_the_instances_of_one_group() {
     let (code, trace) = run(
         &dir,
         &[
-            "dupes",
+            "duplication",
             "--min-tokens",
             "20",
             "--min-lines",
@@ -327,7 +339,7 @@ fn a_dupes_trace_lists_the_instances_of_one_group() {
         ],
     );
     assert_eq!(code, Some(0), "{trace:#}");
-    assert_eq!(trace["kind"], "dupes-trace");
+    assert_eq!(trace["kind"], "duplication-trace");
     assert_eq!(trace["fingerprint"], fingerprint.as_str());
     let files: Vec<&str> = trace["clone_groups"][0]["instances"]
         .as_array()
@@ -337,7 +349,7 @@ fn a_dupes_trace_lists_the_instances_of_one_group() {
         .collect();
     assert_eq!(files, ["base/src/one.rs", "base/src/two.rs"]);
 
-    let (code, _) = run(&dir, &["dupes", "--trace", "dup:00000000"]);
+    let (code, _) = run(&dir, &["duplication", "--trace", "dup:00000000"]);
     assert_eq!(code, Some(2));
 }
 
@@ -346,7 +358,7 @@ fn a_trace_refuses_a_format_without_a_trace_form() {
     let dir = workspace(&[]);
     let output = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
-        .args(["visibility", "--trace", "base::direct", "--format", "sarif"])
+        .args(["dead-code", "--trace", "base::direct", "--format", "sarif"])
         .arg("--manifest-path")
         .arg(dir.path().join("Cargo.toml"))
         .output()
@@ -359,7 +371,7 @@ fn a_human_trace_names_each_use() {
     let dir = workspace(&[]);
     let output = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
-        .args(["visibility", "--quiet", "--trace", "base::Thing::method"])
+        .args(["dead-code", "--quiet", "--trace", "base::Thing::method"])
         .arg("--manifest-path")
         .arg(dir.path().join("Cargo.toml"))
         .output()
@@ -373,7 +385,7 @@ fn a_human_trace_names_each_use() {
 #[test]
 fn a_reexport_trace_does_not_list_its_own_use_item() {
     let dir = workspace(&[]);
-    let (_, trace) = run(&dir, &["visibility", "--trace", "mid::Thing"]);
+    let (_, trace) = run(&dir, &["dead-code", "--trace", "mid::Thing"]);
     // The `pub use` item at mid/src/lib.rs:1 is the traced item itself.
     assert_eq!(
         uses(&trace),
@@ -392,7 +404,7 @@ fn a_visibility_trace_gives_the_line_of_the_name_of_a_method_chain() {
         "mid/src/lib.rs",
         "pub fn run(thing: &base::Thing) {\n    let _ = thing\n        .clone_ref()\n        .method();\n}\n",
     )]);
-    let (_, trace) = run(&dir, &["visibility", "--trace", "base::Thing::method"]);
+    let (_, trace) = run(&dir, &["dead-code", "--trace", "base::Thing::method"]);
     assert_eq!(uses(&trace), ["mid/src/lib.rs:4 method-name"]);
 }
 
@@ -411,9 +423,9 @@ fn a_visibility_trace_gives_the_line_of_an_attribute_and_a_doc_code_block() {
          #[tool::tag(base::by_macro)]\n\
          pub fn tagged() {}\n",
     )]);
-    let (_, trace) = run(&dir, &["visibility", "--trace", "base::direct"]);
+    let (_, trace) = run(&dir, &["dead-code", "--trace", "base::direct"]);
     assert_eq!(uses(&trace), ["mid/src/lib.rs:4 doc-code"]);
-    let (_, trace) = run(&dir, &["visibility", "--trace", "base::by_macro"]);
+    let (_, trace) = run(&dir, &["dead-code", "--trace", "base::by_macro"]);
     assert_eq!(uses(&trace), ["mid/src/lib.rs:9 attribute"]);
 }
 
@@ -424,7 +436,7 @@ fn a_visibility_trace_follows_the_kinds_of_the_configuration() {
         "[workspace]\nmembers = [\"app\", \"mid\", \"base\"]\nresolver = \"3\"\n\n\
          [workspace.metadata.fallow.visibility]\nkinds = [\"unnecessary-public\"]\n",
     )]);
-    let (_, trace) = run(&dir, &["visibility", "--trace", "base::unused"]);
+    let (_, trace) = run(&dir, &["dead-code", "--trace", "base::unused"]);
     assert_eq!(
         trace["items"][0]["findings"],
         Value::Array(Vec::new()),

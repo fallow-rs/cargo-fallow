@@ -18,14 +18,11 @@ use std::process;
 use assert_cmd::Command;
 
 const COMMANDS: &[&str] = &[
-    "check",
-    "deps",
-    "files",
-    "visibility",
-    "boundaries",
-    "size",
-    "complexity",
-    "dupes",
+    "combined",
+    "dead-code",
+    "architecture",
+    "health",
+    "duplication",
 ];
 
 const FORMATS: &[&str] = &[
@@ -115,8 +112,10 @@ fn run_command(work_dir: &Path, command: &str, format: &str, extra_args: &[&str]
     for var in SCRUBBED_GIT_VARS {
         cmd.env_remove(var);
     }
+    if command != "combined" {
+        cmd.arg(command);
+    }
     let output = cmd
-        .arg(command)
         .args(["--format", format, "--quiet", "--offline"])
         .args(extra_args)
         .arg("--manifest-path")
@@ -173,16 +172,32 @@ fn assert_matches_golden(workspace: &str, command: &str, format: &str, code: i32
     );
 }
 
+fn line_mentions_flag(trimmed: &str, flag: &str) -> bool {
+    let Some(pos) = trimmed.find(flag) else {
+        return false;
+    };
+    let before_ok = pos == 0
+        || trimmed
+            .as_bytes()
+            .get(pos - 1)
+            .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b',');
+    let after_ok = trimmed
+        .as_bytes()
+        .get(pos + flag.len())
+        .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b',');
+    before_ok && after_ok
+}
+
 fn possible_values(flag: &str) -> Vec<String> {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .env("NO_COLOR", "1")
-        .args(["check", "--help"])
+        .args(["--help"])
         .output()
-        .expect("run cargo-fallow check --help");
+        .expect("run cargo-fallow --help");
     assert!(
         output.status.success(),
-        "check --help failed: {}",
+        "--help failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     let help = String::from_utf8(output.stdout).expect("help output is valid UTF-8");
@@ -192,32 +207,22 @@ fn possible_values(flag: &str) -> Vec<String> {
     for line in help.lines() {
         let trimmed = line.trim_start();
         if !in_flag {
-            if trimmed.starts_with(flag)
-                && trimmed
-                    .as_bytes()
-                    .get(flag.len())
-                    .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b',')
-            {
-                in_flag = true;
-            }
+            in_flag = line_mentions_flag(trimmed, flag);
             continue;
         }
         if !in_values {
-            if trimmed == "Possible values:" {
-                in_values = true;
-            }
+            in_values = trimmed == "Possible values:";
             continue;
         }
-        if let Some(rest) = trimmed.strip_prefix("- ") {
-            let name = rest.split(':').next().expect("possible value name").trim();
-            values.push(name.to_owned());
-        } else {
+        let Some(rest) = trimmed.strip_prefix("- ") else {
             break;
-        }
+        };
+        let name = rest.split(':').next().expect("possible value name").trim();
+        values.push(name.to_owned());
     }
     assert!(
         !values.is_empty(),
-        "found no possible values for `{flag}` in check --help"
+        "found no possible values for `{flag}` in --help"
     );
     values
 }
@@ -231,17 +236,27 @@ fn the_cli_matches_the_golden_output_for_each_command() {
     init_git_repo(&work_dir, true);
 
     for &command in COMMANDS {
-        let mut args = vec!["--fail-on-issues"];
-        if command == "size" {
+        let mut args = vec!["--fail-on-findings"];
+        if matches!(command, "combined" | "health") {
             args.push("--staged");
         }
         let (code, stdout) = run_command(&work_dir, command, "json", &args);
         assert_matches_golden(name, command, "json", code, &stdout);
     }
-    let (code, stdout) = run_command(&work_dir, "check", "human", &["--fail-on-issues"]);
-    assert_matches_golden(name, "check", "human", code, &stdout);
-    let (code, stdout) = run_command(&work_dir, "check", "github-summary", &["--fail-on-issues"]);
-    assert_matches_golden(name, "check", "github-summary", code, &stdout);
+    let (code, stdout) = run_command(
+        &work_dir,
+        "combined",
+        "human",
+        &["--fail-on-findings", "--staged"],
+    );
+    assert_matches_golden(name, "combined", "human", code, &stdout);
+    let (code, stdout) = run_command(
+        &work_dir,
+        "combined",
+        "github-summary",
+        &["--fail-on-findings", "--staged"],
+    );
+    assert_matches_golden(name, "combined", "github-summary", code, &stdout);
 }
 
 #[test]
@@ -251,8 +266,8 @@ fn the_cli_matches_the_clean_and_baseline_golden_outputs() {
     let clean_dir = clean_temp.path().join(clean);
     copy_dir_all(&fixture_dir(clean), &clean_dir);
     init_git_repo(&clean_dir, false);
-    let (code, stdout) = run_command(&clean_dir, "check", "json", &["--fail-on-issues"]);
-    assert_matches_golden(clean, "check", "json", code, &stdout);
+    let (code, stdout) = run_command(&clean_dir, "combined", "json", &["--fail-on-findings"]);
+    assert_matches_golden(clean, "combined", "json", code, &stdout);
 
     let baseline = "golden-baseline";
     let baseline_temp = tempfile::tempdir().expect("create temporary workspace");
@@ -263,7 +278,7 @@ fn the_cli_matches_the_clean_and_baseline_golden_outputs() {
     for format in ["json", "human"] {
         let (code, stdout) = run_command(
             &baseline_dir,
-            "check",
+            "combined",
             format,
             &[
                 "--baseline",
@@ -271,7 +286,7 @@ fn the_cli_matches_the_clean_and_baseline_golden_outputs() {
                 "--fail-on-stale-baseline",
             ],
         );
-        assert_matches_golden(baseline, "check", format, code, &stdout);
+        assert_matches_golden(baseline, "combined", format, code, &stdout);
     }
 }
 
@@ -280,12 +295,4 @@ fn the_format_list_is_the_list_of_the_cli() {
     let mut expected: Vec<String> = FORMATS.iter().map(|&name| name.to_owned()).collect();
     expected.push("badge".to_owned());
     assert_eq!(possible_values("--format"), expected);
-}
-
-#[test]
-fn the_command_list_is_the_check_list_of_the_cli() {
-    let mut expected = vec!["parse".to_owned()];
-    expected.extend(COMMANDS[1..].iter().map(|&name| name.to_owned()));
-    expected.push("test-integrity".to_owned());
-    assert_eq!(possible_values("--only"), expected);
 }

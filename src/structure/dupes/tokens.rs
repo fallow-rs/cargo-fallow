@@ -9,12 +9,15 @@
 //! for example `#[cfg(test)]` or `#[test]`. `production = true` leaves these
 //! tokens out.
 //!
-//! Each token becomes a hash of its class and, unless the mode blinds the
-//! class, its text. `strict` and `mild` keep every text. `weak` blinds string
-//! and character literals. `semantic` also blinds names, lifetimes and numbers.
-//! Keywords and punctuation are never blinded.
+//! Each token becomes a hash of its class and, unless the mode normalizes the
+//! class, its text. `exact` keeps every text (with optional string blinding
+//! via `ignore-string-values`). `structural` renames local bindings
+//! consistently per function while keeping API names and literals intact.
+//! `loose` blinds names, lifetimes, strings and numbers. Keywords and
+//! punctuation are never blinded.
 
 use ra_ap_syntax::{NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, WalkEvent};
+use rustc_hash::FxHashMap;
 use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
 use crate::attrs::{AttrClass, attributes_of};
@@ -143,15 +146,27 @@ const fn class(kind: SyntaxKind) -> Class {
     }
 }
 
-const fn blinds(mode: Mode, class: Class) -> bool {
-    matches!(
-        (mode, class),
-        (Mode::Weak, Class::Text) | (Mode::Semantic, Class::Name | Class::Text | Class::Number)
-    )
+const fn blinds(mode: Mode, class: Class, ignore_string_values: bool) -> bool {
+    match mode {
+        Mode::Exact | Mode::Structural => ignore_string_values && matches!(class, Class::Text),
+        Mode::Loose => matches!(class, Class::Name | Class::Text | Class::Number),
+    }
 }
 
 /// The hash of one token in `mode`.
-fn token_hash(mode: Mode, kind: SyntaxKind, text: &str) -> u64 {
+fn token_hash(
+    mode: Mode,
+    ignore_string_values: bool,
+    kind: SyntaxKind,
+    text: &str,
+    local_slot: Option<u32>,
+) -> u64 {
+    if let Some(slot) = local_slot {
+        let mut buf = [0_u8; 5];
+        buf[0] = 5;
+        buf[1..5].copy_from_slice(&slot.to_le_bytes());
+        return xxh3_64(&buf);
+    }
     let class = class(kind);
     let tag: u8 = match class {
         Class::Name => 1,
@@ -159,7 +174,7 @@ fn token_hash(mode: Mode, kind: SyntaxKind, text: &str) -> u64 {
         Class::Number => 3,
         Class::Other => 4,
     };
-    if blinds(mode, class) {
+    if blinds(mode, class, ignore_string_values) {
         return xxh3_64(&[tag]);
     }
     let bytes = text.as_bytes();
@@ -175,16 +190,125 @@ fn token_hash(mode: Mode, kind: SyntaxKind, text: &str) -> u64 {
     hasher.digest()
 }
 
+/// Per-scope local binding table for `Mode::Structural`.
+#[derive(Default)]
+struct LocalScope {
+    bindings: FxHashMap<String, u32>,
+}
+
+impl LocalScope {
+    fn declare(&mut self, name: &str, next_slot: &mut u32) -> u32 {
+        if let Some(&slot) = self.bindings.get(name) {
+            return slot;
+        }
+        let slot = *next_slot;
+        *next_slot += 1;
+        self.bindings.insert(name.to_owned(), slot);
+        slot
+    }
+
+    fn lookup(&self, name: &str) -> Option<u32> {
+        self.bindings.get(name).copied()
+    }
+}
+
+/// True when an `IDENT_PAT` identifier introduces a local binding rather than
+/// matching an uppercase constant or unit enum variant (e.g. `None`, `MAX`).
+fn is_local_binding_pat(token: &SyntaxToken) -> bool {
+    let text = token.text();
+    if text
+        .chars()
+        .next()
+        .is_some_and(|ch| ch.is_ascii_lowercase() || ch == '_')
+    {
+        return true;
+    }
+    // An uppercase identifier is still a local binding when qualified with
+    // `mut` or `ref`, or when it is a function/closure parameter or `let`/`for`
+    // binding (never a match-arm unit variant).
+    let Some(name_node) = token.parent() else {
+        return false;
+    };
+    let Some(pat_node) = name_node.parent() else {
+        return false;
+    };
+    let has_binding_modifier = pat_node
+        .children_with_tokens()
+        .any(|child| matches!(child.kind(), SyntaxKind::MUT_KW | SyntaxKind::REF_KW));
+    has_binding_modifier
+        || pat_node.parent().is_some_and(|parent| {
+            matches!(
+                parent.kind(),
+                SyntaxKind::PARAM | SyntaxKind::LET_STMT | SyntaxKind::FOR_EXPR
+            )
+        })
+}
+
+/// True when an `IDENT` token is an unqualified local variable reference in an
+/// expression (not a struct field name, method name, type name, or qualified
+/// path segment).
+fn is_local_var_ref(token: &SyntaxToken) -> bool {
+    let Some(name_ref) = token.parent() else {
+        return false;
+    };
+    if name_ref.kind() != SyntaxKind::NAME_REF {
+        return false;
+    }
+    let Some(segment) = name_ref.parent() else {
+        return false;
+    };
+    if segment.kind() != SyntaxKind::PATH_SEGMENT {
+        return false;
+    }
+    let Some(path) = segment.parent() else {
+        return false;
+    };
+    if path.kind() != SyntaxKind::PATH {
+        return false;
+    }
+    // Qualified paths (`a::b`, `::a`) refer to module/type/associated items,
+    // never to a local variable.
+    let has_qualifier = path
+        .children_with_tokens()
+        .any(|child| child.kind() == SyntaxKind::COLON2);
+    if has_qualifier {
+        return false;
+    }
+    let Some(path_expr) = path.parent() else {
+        return false;
+    };
+    if path_expr.kind() != SyntaxKind::PATH_EXPR {
+        return false;
+    }
+    // Shorthand struct fields (`Shape { width }`) fix the field name in the
+    // type's API, so renaming the local would change the field name.
+    path_expr
+        .parent()
+        .is_none_or(|parent| parent.kind() != SyntaxKind::RECORD_EXPR_FIELD)
+}
+
 /// State for a single-pass walk collecting tokens and test line counts.
 struct WalkState<'a> {
     index: &'a LineIndex<'a>,
     outer_test: Option<SyntaxNode>,
     test_line_count: u32,
     covered: u32,
+    /// Stack of `(node, scope)` for `Mode::Structural` consistent local
+    /// identifier renaming.
+    local_scopes: Vec<(SyntaxNode, LocalScope)>,
+    /// Monotonic slot counter shared across nested closures inside a function
+    /// so outer locals and closure parameters never collide.
+    next_slot: u32,
+    /// True when the walk is inside an `IDENT_PAT` node that declares a local
+    /// binding.
+    in_ident_pat: usize,
+    /// Previous non-trivia token kind, to skip member accesses (`.foo`) and
+    /// qualified path segments (`a::b`).
+    prev_kind: Option<SyntaxKind>,
 }
 
 impl WalkState<'_> {
-    fn enter_node(&mut self, node: SyntaxNode, ignore_imports: bool) -> bool {
+    fn enter_node(&mut self, node: SyntaxNode, ignore_imports: bool, structural: bool) -> bool {
         let skip = ignore_imports && is_import(&node);
         if self.outer_test.is_none() && is_test_item(&node) {
             add_test_lines(
@@ -194,10 +318,73 @@ impl WalkState<'_> {
                 &mut self.covered,
             );
             if !skip {
-                self.outer_test = Some(node);
+                self.outer_test = Some(node.clone());
+            }
+        }
+        if !skip && structural {
+            match node.kind() {
+                SyntaxKind::FN => {
+                    if self.local_scopes.is_empty() {
+                        self.next_slot = 0;
+                    }
+                    self.local_scopes.push((node, LocalScope::default()));
+                }
+                SyntaxKind::CLOSURE_EXPR => {
+                    self.local_scopes.push((node, LocalScope::default()));
+                }
+                SyntaxKind::IDENT_PAT => {
+                    self.in_ident_pat += 1;
+                }
+                _ => {}
             }
         }
         skip
+    }
+
+    fn leave_node(&mut self, node: &SyntaxNode, structural: bool) {
+        if self.outer_test.as_ref() == Some(node) {
+            self.outer_test = None;
+        }
+        if structural {
+            if node.kind() == SyntaxKind::IDENT_PAT {
+                self.in_ident_pat = self.in_ident_pat.saturating_sub(1);
+            }
+            if self
+                .local_scopes
+                .last()
+                .is_some_and(|(scope_node, _)| scope_node == node)
+            {
+                self.local_scopes.pop();
+            }
+        }
+    }
+
+    fn local_slot(&mut self, token: &SyntaxToken) -> Option<u32> {
+        if token.kind() != SyntaxKind::IDENT || self.local_scopes.is_empty() {
+            return None;
+        }
+        let text = token.text();
+        if self.in_ident_pat > 0 {
+            if !is_local_binding_pat(token) {
+                return None;
+            }
+            let next_slot = &mut self.next_slot;
+            return self
+                .local_scopes
+                .last_mut()
+                .map(|(_, scope)| scope.declare(text, next_slot));
+        }
+        if matches!(self.prev_kind, Some(SyntaxKind::DOT | SyntaxKind::COLON2))
+            || !is_local_var_ref(token)
+        {
+            return None;
+        }
+        for (_, scope) in self.local_scopes.iter().rev() {
+            if let Some(slot) = scope.lookup(text) {
+                return Some(slot);
+            }
+        }
+        None
     }
 }
 
@@ -207,35 +394,49 @@ pub fn tokens_and_test_lines(
     index: &LineIndex<'_>,
     mode: Mode,
     ignore_imports: bool,
+    ignore_string_values: bool,
 ) -> (Vec<Token>, u32) {
     let mut found = Vec::new();
     let mut cursor = index.cursor();
+    let structural = mode == Mode::Structural;
     let mut state = WalkState {
         index,
         outer_test: None,
         test_line_count: 0,
         covered: 0,
+        local_scopes: Vec::new(),
+        next_slot: 0,
+        in_ident_pat: 0,
+        prev_kind: None,
     };
     let mut walk = root.preorder_with_tokens();
     while let Some(event) = walk.next() {
         match event {
             WalkEvent::Enter(NodeOrToken::Node(node)) => {
-                if state.enter_node(node, ignore_imports) {
+                if state.enter_node(node, ignore_imports, structural) {
                     walk.skip_subtree();
                 }
             }
             WalkEvent::Enter(NodeOrToken::Token(token)) => {
-                found.extend(token_at(
-                    &token,
-                    &mut cursor,
-                    mode,
-                    state.outer_test.is_some(),
-                ));
+                if !is_space_or_comment(token.kind()) {
+                    let local_slot = if structural {
+                        state.local_slot(&token)
+                    } else {
+                        None
+                    };
+                    state.prev_kind = Some(token.kind());
+                    found.push(token_at(
+                        &token,
+                        &mut cursor,
+                        mode,
+                        ignore_string_values,
+                        local_slot,
+                        state.outer_test.is_some(),
+                    ));
+                }
             }
             WalkEvent::Leave(NodeOrToken::Node(node)) => {
-                if state.outer_test.as_ref() == Some(&node) {
-                    state.outer_test = None;
-                }
+                state.leave_node(&node, structural);
             }
             WalkEvent::Leave(NodeOrToken::Token(_)) => {}
         }
@@ -267,7 +468,7 @@ pub fn tokens(
     mode: Mode,
     ignore_imports: bool,
 ) -> Vec<Token> {
-    tokens_and_test_lines(root, index, mode, ignore_imports).0
+    tokens_and_test_lines(root, index, mode, ignore_imports, false).0
 }
 
 /// True for a `use` item or an `extern crate` item.
@@ -275,28 +476,32 @@ fn is_import(node: &SyntaxNode) -> bool {
     matches!(node.kind(), SyntaxKind::USE | SyntaxKind::EXTERN_CRATE)
 }
 
-/// The token for a lexical token, or `None` for a space or a comment. `test`
-/// is true inside a test item.
+/// The token for a non-trivia lexical token. `test` is true inside a test item.
 fn token_at(
     token: &SyntaxToken,
     cursor: &mut LineCursor<'_>,
     mode: Mode,
+    ignore_string_values: bool,
+    local_slot: Option<u32>,
     test: bool,
-) -> Option<Token> {
-    if is_space_or_comment(token.kind()) {
-        return None;
-    }
+) -> Token {
     let range = token.text_range();
     let (line, column) = cursor.position(range.start());
     let (end_line, end_column) = cursor.position(range.end());
-    Some(Token::new(
-        token_hash(mode, token.kind(), token.text()),
+    Token::new(
+        token_hash(
+            mode,
+            ignore_string_values,
+            token.kind(),
+            token.text(),
+            local_slot,
+        ),
         line,
         column,
         end_line,
         end_column,
         test,
-    ))
+    )
 }
 
 #[cfg(test)]
@@ -307,11 +512,27 @@ mod tests {
     use crate::parse::{Edition, with_parsed};
 
     fn hashes(source: &str, mode: Mode, ignore_imports: bool) -> Vec<u64> {
+        hashes_with(source, mode, ignore_imports, false)
+    }
+
+    fn hashes_with(
+        source: &str,
+        mode: Mode,
+        ignore_imports: bool,
+        ignore_string_values: bool,
+    ) -> Vec<u64> {
         with_parsed(source, Edition::Edition2024, |file, text| {
-            tokens(file.syntax(), &LineIndex::new(text), mode, ignore_imports)
-                .into_iter()
-                .map(|token| token.hash)
-                .collect()
+            tokens_and_test_lines(
+                file.syntax(),
+                &LineIndex::new(text),
+                mode,
+                ignore_imports,
+                ignore_string_values,
+            )
+            .0
+            .into_iter()
+            .map(|token| token.hash)
+            .collect()
         })
         .unwrap_or_default()
     }
@@ -320,7 +541,8 @@ mod tests {
     fn test_parts(source: &str) -> (usize, usize, u32) {
         with_parsed(source, Edition::Edition2024, |file, text| {
             let index = LineIndex::new(text);
-            let (found, lines) = tokens_and_test_lines(file.syntax(), &index, Mode::Mild, true);
+            let (found, lines) =
+                tokens_and_test_lines(file.syntax(), &index, Mode::Exact, true, false);
             assert_eq!(lines, test_lines(file.syntax(), &index));
             (
                 found.iter().filter(|token| token.is_test()).count(),
@@ -364,42 +586,67 @@ mod tests {
 
     #[test]
     fn comments_and_whitespace_are_not_tokens() {
-        let plain = hashes("fn a() { b(1) }", Mode::Mild, true);
-        let spaced = hashes("/// doc\nfn a ( ) {\n  // c\n  b( 1 )\n}", Mode::Mild, true);
+        let plain = hashes("fn a() { b(1) }", Mode::Exact, true);
+        let spaced = hashes(
+            "/// doc\nfn a ( ) {\n  // c\n  b( 1 )\n}",
+            Mode::Exact,
+            true,
+        );
         assert_eq!(plain, spaced);
         assert_eq!(plain.len(), 10);
     }
 
     #[test]
     fn imports_are_left_out_only_with_the_setting() {
-        assert_eq!(hashes("use a::b;", Mode::Mild, true).len(), 0);
-        assert_eq!(hashes("extern crate a;", Mode::Mild, true).len(), 0);
-        assert_eq!(hashes("use a::b;", Mode::Mild, false).len(), 5);
+        assert_eq!(hashes("use a::b;", Mode::Exact, true).len(), 0);
+        assert_eq!(hashes("extern crate a;", Mode::Exact, true).len(), 0);
+        assert_eq!(hashes("use a::b;", Mode::Exact, false).len(), 5);
     }
 
     #[test]
-    fn each_mode_blinds_its_classes() {
-        let a = "fn a() { b(\"x\", 1) }";
-        let b = "fn c() { d(\"y\", 2) }";
-        assert_ne!(hashes(a, Mode::Mild, true), hashes(b, Mode::Mild, true));
-        assert_ne!(hashes(a, Mode::Weak, true), hashes(b, Mode::Weak, true));
+    fn each_mode_normalizes_its_classes() {
+        let a = "fn f(x: i32) -> i32 { let y = x + 1; b(y, \"x\") }";
+        let b = "fn f(p: i32) -> i32 { let q = p + 1; b(q, \"x\") }";
+        let inconsistent = "fn f(p: i32) -> i32 { let q = q + 1; b(q, \"x\") }";
+        let diff_api = "fn f(p: i32) -> i32 { let q = p + 1; c(q, \"x\") }";
+        let diff_str = "fn f(x: i32) -> i32 { let y = x + 1; b(y, \"y\") }";
+
+        assert_ne!(hashes(a, Mode::Exact, true), hashes(b, Mode::Exact, true));
         assert_eq!(
-            hashes(a, Mode::Semantic, true),
-            hashes(b, Mode::Semantic, true)
+            hashes(a, Mode::Structural, true),
+            hashes(b, Mode::Structural, true)
         );
-        let c = "fn a() { b(\"y\", 1) }";
-        assert_eq!(hashes(a, Mode::Weak, true), hashes(c, Mode::Weak, true));
-        assert_ne!(hashes(a, Mode::Strict, true), hashes(c, Mode::Strict, true));
+        assert_ne!(
+            hashes(a, Mode::Structural, true),
+            hashes(inconsistent, Mode::Structural, true)
+        );
+        assert_ne!(
+            hashes(a, Mode::Structural, true),
+            hashes(diff_api, Mode::Structural, true)
+        );
+        assert_ne!(
+            hashes(a, Mode::Structural, true),
+            hashes(diff_str, Mode::Structural, true)
+        );
+        assert_eq!(
+            hashes_with(a, Mode::Exact, true, true),
+            hashes_with(diff_str, Mode::Exact, true, true)
+        );
+        assert_eq!(
+            hashes(a, Mode::Loose, true),
+            hashes(diff_api, Mode::Loose, true)
+        );
+        assert_eq!(
+            hashes(a, Mode::Loose, true),
+            hashes(diff_str, Mode::Loose, true)
+        );
     }
 
     #[test]
-    fn keywords_stay_visible_in_semantic_mode() {
+    fn keywords_stay_visible_in_loose_mode() {
         let a = "fn a() -> bool { true }";
         let b = "fn a() -> bool { false }";
-        assert_ne!(
-            hashes(a, Mode::Semantic, true),
-            hashes(b, Mode::Semantic, true)
-        );
+        assert_ne!(hashes(a, Mode::Loose, true), hashes(b, Mode::Loose, true));
     }
 
     #[test]
@@ -418,7 +665,7 @@ mod tests {
             expected.push(1);
             expected.extend_from_slice(text.as_bytes());
             assert_eq!(
-                token_hash(Mode::Mild, SyntaxKind::IDENT, &text),
+                token_hash(Mode::Exact, false, SyntaxKind::IDENT, &text, None),
                 xxh3_64(&expected),
                 "len={len}"
             );

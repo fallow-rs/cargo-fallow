@@ -1,0 +1,9 @@
+### cargo fallow health
+
+0 issues, exit code 0.
+
+| Gate | Status | Enforced | Observed |
+| --- | --- | --- | --- |
+| `file-growth` | skipped | no |  |
+| `health-findings` | pass | yes | 0 |
+| `stale-baseline` | pass | yes | 0 |

@@ -28,7 +28,7 @@ fn workspace(settings: &str) -> TempDir {
         root,
         "Cargo.toml",
         &format!(
-            "[package]\nname = \"copies\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[workspace.metadata.fallow.dupes]\nmin-tokens = 30\nmin-lines = 3\n{settings}"
+            "[package]\nname = \"copies\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[workspace.metadata.fallow.duplication]\nmin-tokens = 30\nmin-lines = 3\n{settings}"
         ),
     );
     write(
@@ -71,7 +71,7 @@ fn dupes(dir: &TempDir, args: &[&str]) -> (i32, Value) {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["fallow", "dupes", "--format", "json", "--quiet"])
+        .args(["fallow", "duplication", "--format", "json", "--quiet"])
         .args(args)
         .output()
         .expect("run the binary");
@@ -196,12 +196,17 @@ fn check_reads_the_production_setting_of_the_dupes_table() {
         .expect("the binary exists")
         .current_dir(dir.path())
         .args([
-            "fallow", "check", "--only", "dupes", "--format", "json", "--quiet",
+            "fallow",
+            "--only-analyses",
+            "duplication",
+            "--format",
+            "json",
+            "--quiet",
         ])
         .output()
         .expect("run the binary");
     let report: Value = serde_json::from_slice(&output.stdout).expect("the output is JSON");
-    let section = &report["sections"]["dupes"];
+    let section = &report["sections"]["duplication"];
     assert_eq!(section["summary"]["production"], true, "{report:#}");
     assert_eq!(
         instance_files(section),

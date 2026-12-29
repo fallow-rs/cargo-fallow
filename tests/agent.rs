@@ -1,5 +1,5 @@
-//! Black-box tests of `agent install`, `agent status`, `agent uninstall` and
-//! `init --agents`.
+//! Black-box tests of `setup agent install`, `setup agent status`,
+//! `setup agent uninstall` and `init --agents`.
 #![expect(
     clippy::expect_used,
     reason = "a test fails loudly when its setup does not work"
@@ -76,7 +76,7 @@ fn outcomes(report: &Value) -> Vec<(String, String)> {
 fn install_writes_each_part_once_and_status_shows_them() {
     let dir = repo();
     let root = dir.path();
-    let report = json(root, &["agent", "install", "--format", "json"]);
+    let report = json(root, &["setup", "agent", "install", "--format", "json"]);
     let paths: Vec<String> = outcomes(&report)
         .into_iter()
         .map(|(path, _)| path)
@@ -103,11 +103,11 @@ fn install_writes_each_part_once_and_status_shows_them() {
         "{guide}"
     );
     assert!(
-        guide.contains("cargo fallow check --changed-since origin/main --fail-on-issues"),
+        guide.contains("cargo fallow --changed-since origin/main --format json --quiet"),
         "{guide}"
     );
     assert!(
-        guide.contains("cargo fallow check --fail-on-issues"),
+        guide.contains("cargo fallow --format json --quiet"),
         "{guide}"
     );
     assert!(guide.contains("cargo fallow doctor"), "{guide}");
@@ -130,7 +130,7 @@ fn install_writes_each_part_once_and_status_shows_them() {
         assert_eq!(mode(".claude/skills/cargo-fallow/SKILL.md"), plain);
     }
 
-    let again = json(root, &["agent", "install", "--format", "json"]);
+    let again = json(root, &["setup", "agent", "install", "--format", "json"]);
     let again_outcomes = outcomes(&again);
     assert_eq!(again_outcomes.len(), paths.len(), "{again}");
     assert!(
@@ -140,7 +140,7 @@ fn install_writes_each_part_once_and_status_shows_them() {
         "{again}"
     );
 
-    let status = json(root, &["agent", "status", "--format", "json"]);
+    let status = json(root, &["setup", "agent", "status", "--format", "json"]);
     assert_eq!(status["guide"]["state"], "current", "{status}");
     assert_eq!(status["skills"][0]["state"], "current", "{status}");
     assert_eq!(status["skills"][1]["state"], "current", "{status}");
@@ -154,15 +154,15 @@ fn install_writes_each_part_once_and_status_shows_them() {
 fn uninstall_keeps_an_edited_skill_and_the_other_block() {
     let dir = repo();
     let root = dir.path();
-    json(root, &["agent", "install", "--format", "json"]);
+    json(root, &["setup", "agent", "install", "--format", "json"]);
     let skill = root.join(".claude/skills/cargo-fallow/SKILL.md");
     let mut edited = fs::read_to_string(&skill).expect("read");
     edited.push_str("\nMy note.\n");
     fs::write(&skill, &edited).expect("write");
-    let status = json(root, &["agent", "status", "--format", "json"]);
+    let status = json(root, &["setup", "agent", "status", "--format", "json"]);
     assert_eq!(status["skills"][0]["state"], "edited", "{status}");
 
-    let report = json(root, &["agent", "uninstall", "--format", "json"]);
+    let report = json(root, &["setup", "agent", "uninstall", "--format", "json"]);
     let outcomes = outcomes(&report);
     assert!(
         outcomes.contains(&(
@@ -192,6 +192,7 @@ fn without_leaves_out_parts_and_init_agents_installs() {
     let report = json(
         root,
         &[
+            "setup",
             "agent",
             "install",
             "--harness",
@@ -226,7 +227,7 @@ fn a_refused_file_stops_the_install_before_any_change() {
         "#!/bin/sh\nmine\n",
     );
     let before = fs::read_to_string(root.join("AGENTS.md")).expect("read");
-    let output = run(root, &["agent", "install"]);
+    let output = run(root, &["setup", "agent", "install"]);
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert_eq!(
         fs::read_to_string(root.join("AGENTS.md")).ok(),
@@ -240,15 +241,15 @@ fn a_refused_file_stops_the_install_before_any_change() {
 fn an_edited_guide_block_is_edited_and_stays() {
     let dir = repo();
     let root = dir.path();
-    json(root, &["agent", "install", "--format", "json"]);
+    json(root, &["setup", "agent", "install", "--format", "json"]);
     let path = root.join("AGENTS.md");
     let edited = fs::read_to_string(&path)
         .expect("read")
         .replace("## cargo-fallow", "## cargo-fallow (our notes)");
     fs::write(&path, &edited).expect("write");
-    let status = json(root, &["agent", "status", "--format", "json"]);
+    let status = json(root, &["setup", "agent", "status", "--format", "json"]);
     assert_eq!(status["guide"]["state"], "edited", "{status}");
-    let report = json(root, &["agent", "install", "--format", "json"]);
+    let report = json(root, &["setup", "agent", "install", "--format", "json"]);
     assert_eq!(report["files"][0]["outcome"], "kept", "{report}");
     assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some(&*edited));
 }
@@ -258,7 +259,7 @@ fn without_every_part_is_an_error() {
     let dir = repo();
     let output = run(
         dir.path(),
-        &["agent", "install", "--without", "guide,skill,gate"],
+        &["setup", "agent", "install", "--without", "guide,skill,gate"],
     );
     assert_eq!(output.status.code(), Some(2), "{output:?}");
 }
@@ -272,25 +273,25 @@ fn the_human_text_names_each_file_and_each_state() {
         assert!(output.status.success(), "{args:?}: {output:?}");
         String::from_utf8_lossy(&output.stdout).into_owned()
     };
-    let planned = text(&["agent", "install", "--dry-run"]);
+    let planned = text(&["setup", "agent", "install", "--dry-run"]);
     assert!(
         planned.contains("Would create .claude/skills/cargo-fallow/SKILL.md\n"),
         "{planned}"
     );
-    assert!(!planned.contains("agent status"), "{planned}");
+    assert!(!planned.contains("setup agent status"), "{planned}");
     assert!(!root.join(".claude/skills").exists());
 
-    let installed = text(&["agent", "install"]);
+    let installed = text(&["setup", "agent", "install"]);
     assert!(
         installed.contains("Created .codex/hooks/cargo-fallow-gate.sh\n"),
         "{installed}"
     );
     assert!(
-        installed.ends_with("\n\nRun `cargo fallow agent status` to see the state.\n"),
+        installed.ends_with("\n\nRun `cargo fallow setup agent status` to see the state.\n"),
         "{installed}"
     );
 
-    let status = text(&["agent", "status"]);
+    let status = text(&["setup", "agent", "status"]);
     assert!(
         status.starts_with("guide  current: AGENTS.md\n"),
         "{status}"

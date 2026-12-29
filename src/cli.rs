@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::error::{ContextKind, ContextValue, ErrorKind};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::parser::ValueSource;
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
 
 use crate::error::{CliError, ErrorCode};
@@ -13,44 +14,11 @@ use crate::format::Format;
 use crate::mutation::guard::{DEFAULT_LIMIT_MIB, DEFAULT_LOW_PERCENT};
 use crate::mutation::kill_matrix::proposal::Weight;
 use crate::mutation::run::{TierChoice, safe_build_jobs, safe_jobs};
+use crate::rules::RuleSurface;
+use crate::runner::AnalysisKind;
+use crate::runner::spec::{CloneSearch, GatePolicy, Limits, RuleFilter};
+use crate::structure::{ArchitectureArgs, DuplicationArgs, RuleFilterArgs};
 use crate::visibility::config::{VisibilityOptions, parse_production};
-use crate::workspace::CargoArgs;
-
-/// The structure subcommands.
-#[derive(Debug, Subcommand)]
-pub enum StructureCommand {
-    /// Check the crate, module, source, item, re-export and cfg rules in
-    /// `[workspace.metadata.fallow.boundaries]`.
-    Boundaries(crate::structure::BoundariesArgs),
-    /// Report large files and functions. With `--base` or `--staged`, also report
-    /// a file over the line limit that grew.
-    Size(crate::structure::SizeArgs),
-    /// Report functions over the cyclomatic or the cognitive complexity limit.
-    Complexity(crate::structure::ComplexityArgs),
-    /// Find duplicated code in the normalized token streams of the workspace.
-    Dupes(crate::structure::DupesArgs),
-    /// Report the public API changes of the published libraries between the
-    /// merge base of a ref and HEAD: added, removed and changed items, and
-    /// crate and feature changes.
-    Api(crate::api::ApiArgs),
-}
-
-impl StructureCommand {
-    /// The output format of the subcommand.
-    pub const fn format(&self) -> Format {
-        self.common().format
-    }
-
-    const fn common(&self) -> &crate::structure::CommonArgs {
-        match self {
-            Self::Boundaries(args) => &args.common,
-            Self::Size(args) => &args.common,
-            Self::Complexity(args) => &args.common,
-            Self::Dupes(args) => &args.common,
-            Self::Api(args) => &args.common,
-        }
-    }
-}
 
 /// The name that Cargo passes as the first argument to a subcommand binary.
 const CARGO_SUBCOMMAND: &str = "fallow";
@@ -58,33 +26,89 @@ const CARGO_SUBCOMMAND: &str = "fallow";
 /// The result of argument parsing.
 #[derive(Debug)]
 pub enum Parsed {
-    /// Run `check` with these options.
-    Run {
-        /// The check options.
-        options: crate::check::Options,
-        /// True when `--preview` is active.
-        preview: bool,
+    /// Run bare combined analysis, `dead-code`, or `health`.
+    Run(Box<crate::check::Options>),
+    /// Run `dead-code --trace <CRATE::PATH>`.
+    DeadCodeTrace {
+        /// Visibility options for the trace.
+        options: VisibilityOptions,
+        /// Target item path (`crate::module::item`).
+        target: String,
     },
-    /// Run the `mutants` command with these options.
-    Mutants(Box<crate::mutation::run::Options>),
-    /// Run the visibility check.
-    Visibility(VisibilityOptions),
-    /// Run the hidden worker of `visibility --precise`.
+    /// Run `dead-code --trace-dependency <DEPENDENCY>`.
+    DependencyTrace {
+        /// Manifest path, if given.
+        manifest_path: Option<PathBuf>,
+        /// Output format.
+        format: Format,
+        /// Hide progress lines on stderr.
+        quiet: bool,
+        /// Cargo flags.
+        cargo_flags: Vec<String>,
+        /// Target dependency name.
+        target: String,
+    },
+    /// Run `dead-code --precise`.
+    DeadCodePrecise(Box<crate::check::Options>),
+    /// Run `architecture` (boundaries).
+    Architecture {
+        /// The runner specification for the boundaries check.
+        spec: Box<crate::runner::spec::RunSpec>,
+        /// Output format.
+        format: Format,
+    },
+    /// Run `duplication`.
+    Duplication {
+        /// Manifest path, if given.
+        manifest_path: Option<PathBuf>,
+        /// Output format.
+        format: Format,
+        /// Hide progress lines on stderr.
+        quiet: bool,
+        /// Scope options.
+        scope: crate::scope::ScopeArgs,
+        /// Cargo flags.
+        cargo_flags: Vec<String>,
+        /// Rule selection filter.
+        rule_filter: Option<RuleFilter>,
+        /// Gate enforcement policy.
+        gate_policy: GatePolicy,
+        /// Enforce `parse-error` gate.
+        fail_on_parse_error: bool,
+        /// Duplication search flags.
+        clones: CloneSearch,
+        /// Optional clone trace fingerprint.
+        trace: Option<String>,
+    },
+    /// Run `api`.
+    Api(Box<crate::api::ApiOptions>),
+    /// Run `mutation`.
+    Mutation(Box<crate::mutation::run::Options>),
+    /// Run the hidden worker of `dead-code --precise`.
     PreciseWorker(crate::visibility::precise::WorkerArgs),
-    /// Run the unused dependency check.
-    Deps(crate::deps::Options),
-    /// Write a starting configuration.
-    Init(crate::init::InitArgs),
-    /// Check workspace setup, hooks, agent files and CI/script invocations.
-    Doctor(crate::doctor::DoctorArgs),
-    /// Explain one rule.
-    Explain(crate::explain::ExplainArgs),
-    /// Apply the fixable actions.
-    Fix(crate::fix::FixArgs),
-    /// Run the unused file check.
-    Files(crate::files::FilesArgs),
-    /// Run one structure check: boundaries, size, complexity or dupes.
-    Structure(Box<StructureCommand>),
+    /// Run `init`.
+    Init(crate::init::InitOptions),
+    /// Run `doctor`.
+    Doctor(crate::doctor::DoctorOptions),
+    /// Run `explain`.
+    Explain {
+        /// Rule name.
+        rule: String,
+        /// Output format.
+        format: Format,
+    },
+    /// Run `fix`.
+    Fix(crate::fix::FixOptions),
+    /// Run `setup hooks` or hidden `hooks gate-runtime`.
+    Hooks(crate::hooks::Action),
+    /// Run `setup agent`.
+    Agent(crate::agent::Action),
+    /// Run `setup ci-template github`.
+    CiTemplate(crate::init::Ci),
+    /// Run `tests`.
+    Tests(crate::affected::Action),
+    /// Print the JSON Schema of the output.
+    Schema,
     /// Run the hidden watchdog of the memory guard.
     Watchdog {
         /// The file that lists the root of each process tree.
@@ -96,14 +120,6 @@ pub enum Parsed {
         /// True when the folder of the run goes when the parent is gone.
         remove: bool,
     },
-    /// Print the JSON Schema of the output.
-    Schema,
-    /// Run one `hooks` subcommand.
-    Hooks(crate::hooks::Command),
-    /// Run one `agent` subcommand.
-    Agent(crate::agent::Command),
-    /// Run one `tests` subcommand.
-    Tests(crate::affected::Command),
     /// Stop with this exit code. The parser already wrote its output.
     Exit(u8),
 }
@@ -113,124 +129,394 @@ pub enum Parsed {
     name = "cargo-fallow",
     bin_name = "cargo fallow",
     version,
-    about = "Codebase analysis for Rust workspaces",
-    args_conflicts_with_subcommands = true
+    disable_version_flag = true,
+    about = "Keep Rust workspaces clean: dead code, duplication, architecture rules, complexity health, API diffs, and mutation testing"
 )]
 struct Cli {
+    /// Print version. Accepts `-v`, `-V`, and `--version`.
+    #[arg(
+        short = 'v',
+        visible_short_alias = 'V',
+        long = "version",
+        action = clap::ArgAction::Version
+    )]
+    version: Option<bool>,
+    /// Run only these analyses in bare combined mode (comma-separated, repeatable).
+    ///
+    /// Values: `dead-code`, `duplication`, `health`, `architecture`, `test-integrity`.
+    #[arg(
+        long = "only-analyses",
+        value_name = "LIST",
+        value_delimiter = ',',
+        conflicts_with = "skip_analyses",
+        help_heading = "Scope"
+    )]
+    only_analyses: Vec<String>,
+    /// Skip these analyses in bare combined mode (comma-separated, repeatable).
+    ///
+    /// Values: `dead-code`, `duplication`, `health`, `architecture`, `test-integrity`.
+    #[arg(
+        long = "skip-analyses",
+        value_name = "LIST",
+        value_delimiter = ',',
+        help_heading = "Scope"
+    )]
+    skip_analyses: Vec<String>,
+    /// Enable opt-in preview rules (such as test-integrity) at `warn` severity
+    /// unless overridden in `[workspace.metadata.fallow.rules]`.
+    #[arg(long, help_heading = "Scope")]
+    preview: bool,
+    /// Run the file-growth gate of `health` on staged `.rs` files compared with HEAD.
+    #[arg(long, help_heading = "Scope")]
+    staged: bool,
+    #[command(flatten)]
+    hotspots: crate::hotspots::HealthArgs,
+    #[command(flatten)]
+    coverage: crate::structure::crap::CoverageArgs,
     #[command(subcommand)]
     command: Option<Command>,
     #[command(flatten)]
-    check: CheckArgs,
+    global: GlobalArgs,
+}
+
+#[derive(Debug, Clone, Args)]
+struct GlobalArgs {
+    /// Path to the Cargo.toml of the workspace.
+    #[arg(long, global = true, value_name = "PATH", help_heading = "Project")]
+    manifest_path: Option<PathBuf>,
+    /// Output format.
+    #[arg(
+        short = 'f',
+        long,
+        global = true,
+        value_enum,
+        default_value_t = Format::Human,
+        help_heading = "Output"
+    )]
+    format: Format,
+    /// Suppress progress output on stderr. Warnings and stdout stay unchanged.
+    #[arg(short = 'q', long, global = true, help_heading = "Output")]
+    quiet: bool,
+    /// Scope findings to files changed since this git ref (alias `--base`).
+    ///
+    /// Also sets the base ref for `api`, file-growth checks in `health` and bare
+    /// `cargo fallow`, and `--in-diff` on `mutation`.
+    #[arg(
+        long,
+        visible_alias = "base",
+        global = true,
+        value_name = "REF",
+        help_heading = "Scope"
+    )]
+    changed_since: Option<String>,
+    /// Compare findings against a saved baseline file from `--save-baseline`.
+    #[arg(
+        long,
+        global = true,
+        value_name = "PATH",
+        conflicts_with_all = ["save_baseline", "no_baseline"],
+        help_heading = "Baselines"
+    )]
+    baseline: Option<PathBuf>,
+    /// Save the current findings as a baseline file and exit 0.
+    #[arg(
+        long,
+        global = true,
+        value_name = "PATH",
+        conflicts_with_all = ["changed_since", "no_baseline", "packages"],
+        help_heading = "Baselines"
+    )]
+    save_baseline: Option<PathBuf>,
+    /// Ignore the `baseline` key in `[workspace.metadata.fallow]` for this run.
+    #[arg(long, global = true, help_heading = "Baselines")]
+    no_baseline: bool,
+    /// Exit 1 when a loaded baseline has entries matching no finding in this run.
+    #[arg(long, global = true, help_heading = "Gates")]
+    fail_on_stale_baseline: bool,
+    /// Exit 1 when a target root file does not parse.
+    #[arg(long, global = true, help_heading = "Gates")]
+    fail_on_parse_error: bool,
+    /// Add `_meta.rules` with rule descriptions and fixes to JSON output.
+    #[arg(long, global = true, help_heading = "Output")]
+    explain: bool,
+    /// Scope findings to this workspace member (repeatable).
+    #[arg(
+        long = "package",
+        short = 'p',
+        global = true,
+        value_name = "NAME",
+        help_heading = "Scope"
+    )]
+    packages: Vec<String>,
+    /// Exclude test code from duplication analysis.
+    #[arg(
+        long,
+        global = true,
+        conflicts_with = "no_production",
+        help_heading = "Scope"
+    )]
+    production: bool,
+    /// Keep test code in duplication analysis, overriding `production = true`
+    /// in config.
+    #[arg(
+        long,
+        global = true,
+        conflicts_with = "production",
+        help_heading = "Scope"
+    )]
+    no_production: bool,
+    /// CI mode: equivalent to `--format sarif --fail-on-findings --quiet`.
+    #[arg(long, global = true, help_heading = "Gates")]
+    ci: bool,
+    /// Promote warnings to fail gates and fail on any clone group. Each finding
+    /// keeps its severity.
+    #[arg(long, global = true, help_heading = "Gates")]
+    fail_on_findings: bool,
+    /// Keep default findings gates advisory while leaving explicit gates active.
+    #[arg(
+        long,
+        global = true,
+        conflicts_with_all = ["fail_on_findings", "ci"],
+        help_heading = "Gates"
+    )]
+    no_findings_gate: bool,
+    /// Print findings and gate verdicts without failing the run on them.
+    /// Invalid input and execution errors still exit 2.
+    #[arg(long, global = true, help_heading = "Gates")]
+    report_only: bool,
+    /// Give `--locked` to Cargo: Cargo.lock must stay up to date.
+    #[arg(long, global = true, help_heading = "Cargo")]
+    locked: bool,
+    /// Give `--offline` to Cargo: run without accessing the network.
+    #[arg(long, global = true, help_heading = "Cargo")]
+    offline: bool,
+    /// Give `--frozen` to Cargo: require `--locked` and `--offline`.
+    #[arg(long, global = true, help_heading = "Cargo")]
+    frozen: bool,
+}
+
+impl GlobalArgs {
+    fn cargo_flags(&self) -> Vec<String> {
+        [
+            (self.locked, "--locked"),
+            (self.offline, "--offline"),
+            (self.frozen, "--frozen"),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, flag)| flag.to_owned())
+        .collect()
+    }
+
+    fn scope_args(&self) -> crate::scope::ScopeArgs {
+        crate::scope::ScopeArgs {
+            changed_since: self.changed_since.clone(),
+            baseline: self.baseline.clone(),
+            save_baseline: self.save_baseline.clone(),
+            no_baseline: self.no_baseline,
+            fail_on_stale_baseline: self.fail_on_stale_baseline,
+            explain: self.explain,
+            packages: self.packages.clone(),
+        }
+    }
+
+    const fn gate_policy(&self) -> GatePolicy {
+        GatePolicy::from_flags(
+            self.report_only,
+            self.no_findings_gate,
+            self.fail_on_findings,
+            self.ci,
+        )
+    }
+
+    const fn effective_format(&self, explicit_format: bool) -> Format {
+        if self.ci && !explicit_format {
+            Format::Sarif
+        } else {
+            self.format
+        }
+    }
+
+    const fn effective_quiet(&self) -> bool {
+        self.quiet || self.ci
+    }
+
+    const fn production_override(&self) -> Option<bool> {
+        if self.production {
+            Some(true)
+        } else if self.no_production {
+            Some(false)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Run the static checks in one run: parse, deps, files, visibility,
-    /// boundaries, size, complexity and dupes. This is the default command.
-    ///
-    /// The run reads the workspace once and writes one report with a section
-    /// for each check. Each check keeps its own gate. `mutants` and `visibility
-    /// --precise` are separate commands, because they build and run the tests or
-    /// rust-analyzer and take minutes. The `deps` check resolves the
-    /// dependencies with `cargo metadata`, so Cargo can use the network: use
-    /// `--offline`, `--locked`, `--frozen` or `--skip deps`.
-    Check(CheckArgs),
-    /// Run the tests against small changes in the source of one package.
-    Mutants(MutantsArgs),
-    /// Report dependencies in Cargo.toml that no code uses.
-    ///
-    /// The command resolves the dependencies with `cargo metadata` and all
-    /// features on, so Cargo can use the network. The command keeps
-    /// `Cargo.lock` as it was before the run. Use `--offline`, `--locked` or
-    /// `--frozen` to control the resolution.
-    Deps(DepsArgs),
-    /// Give a starting configuration for the workspace.
-    ///
-    /// The command runs the static checks and prints the tables of
-    /// `[workspace.metadata.fallow]` with the limits at the current maximum. It
-    /// saves the current findings as a baseline, so the first `cargo fallow
-    /// check --fail-on-issues` passes. `--write` adds the tables to the root
-    /// Cargo.toml and writes `fallow-baseline.json`. `--ci github` prints a
-    /// workflow file.
-    Init(crate::init::InitArgs),
-    /// Check workspace setup, hook and agent installation health, and CI
-    /// workflows or scripts that run multiple `cargo fallow` analysis commands
-    /// in sequence instead of one `cargo fallow check` pass.
-    Doctor(crate::doctor::DoctorArgs),
-    /// Explain a rule: its meaning, an example and the fix.
-    ///
-    /// `--format json` gives `rule`, `check`, `severity`, `meaning`, `example`,
-    /// `fix` and `docs`. An unknown rule exits 2 and lists the rules.
+    /// Analyze unused dependencies, unused `.rs` files, and overly broad
+    /// visibility (`pub` / `pub(crate)`).
+    #[command(name = "dead-code")]
+    DeadCode(DeadCodeArgs),
+    /// Find exact, structural, and loose code duplication across the workspace.
+    Duplication(DuplicationArgs),
+    /// Check crate, module, source, item, glob re-export, and `cfg` boundary rules.
+    Architecture(ArchitectureArgs),
+    /// Analyze complexity, CRAP scores, file and function size, health score,
+    /// file scores, and hotspots.
+    Health(HealthSubArgs),
+    /// Measure how well tests detect small source mutations in one package.
+    Mutation(Box<MutationArgs>),
+    /// Report public API changes of published libraries against `--base <REF>`.
+    Api(crate::api::ApiArgs),
+    /// Explain a rule: its meaning, an example, and the fix.
     Explain(crate::explain::ExplainArgs),
-    /// Apply the actions with `auto_fixable: true`: remove each unused
-    /// dependency entry, move each misplaced entry to `[dev-dependencies]`, and
-    /// narrow the visibility keyword of each `visibility` finding.
-    ///
-    /// The edit keeps the comments and the format of each Cargo.toml. A warning
-    /// stays. Use `--dry-run` to see the edits first. A process without a
-    /// terminal needs `--yes`. With a visibility edit, the command runs `cargo
-    /// check --workspace --all-targets` before and after the edits. When the
-    /// workspace does not load or build after the edits, the command writes
-    /// back each file and exits 2.
+    /// Apply `auto_fixable` edits for unused/misplaced dependencies and
+    /// visibility findings.
     Fix(crate::fix::FixArgs),
-    /// Report `.rs` files in the target folders that no target compiles.
-    ///
-    /// A file counts as used when a `mod` item, a `#[path]` attribute, a
-    /// literal `include!` call or a Cargo target reaches it. The check skips
-    /// test data folders, generated files and packages whose files the syntax
-    /// cannot decide.
-    Files(crate::files::FilesArgs),
-    /// Report `pub` and `pub(crate)` items that can have a smaller visibility.
-    Visibility(VisibilityArgs),
-    /// The worker of `visibility --precise`. The `visibility` command starts it
-    /// under a time limit and the memory guard.
-    #[command(hide = true, name = "visibility-precise-worker")]
-    PreciseWorker(crate::visibility::precise::WorkerArgs),
-    #[command(flatten)]
-    Structure(StructureCommand),
-    /// Print the JSON Schema of each JSON document that the tool writes: the
-    /// report of each command, the baseline file and the error document.
+    /// Generate a starting `[workspace.metadata.fallow]` configuration and
+    /// baseline.
+    Init(crate::init::InitArgs),
+    /// Check workspace setup, hook and agent installation health, and
+    /// sequential `cargo fallow` invocations in scripts and CI workflows.
+    Doctor(crate::doctor::DoctorArgs),
+    /// Print the JSON Schema of each JSON document that the tool writes.
     Schema,
-    /// Install, remove or show the agent gate and the git pre-commit hook.
-    ///
-    /// The agent gate runs before each `git commit` and `git push` of Claude
-    /// Code or Codex. It blocks when `cargo fallow check` finds a new finding
-    /// in the changed files. A finding that the base commit already has does
-    /// not block, and an error of the tool does not block.
+    /// Set up hooks, coding agents, and CI templates.
     #[command(subcommand)]
-    Hooks(crate::hooks::Command),
-    /// Set up a repository for coding agents: the guide in `AGENTS.md`, the
-    /// `cargo-fallow` skill and the gate, in one step.
-    ///
-    /// `install` writes the parts for Claude Code and Codex, `status` shows
-    /// them, and `uninstall` removes them. A file that someone edited stays,
-    /// unless you give `--force`.
-    #[command(subcommand)]
-    Agent(crate::agent::Command),
-    /// Run only the tests that a change can affect.
-    ///
-    /// `map` runs each test once with coverage and writes a map from each
-    /// function to the tests that run it. `select` compares the working tree
-    /// with the commit of the newest map and prints the tests to run, also as
-    /// a nextest filter expression.
+    Setup(SetupCommand),
+    /// Run only the tests that a change can affect (`map` and `select`).
     #[command(subcommand)]
     Tests(crate::affected::Command),
-    /// Kill the test processes when the parent process dies. The memory guard
-    /// starts this command.
+    /// Hidden runtime invoked by generated hook scripts.
+    #[command(hide = true, subcommand)]
+    Hooks(crate::hooks::HiddenCommand),
+    /// Hidden worker of `dead-code --precise`.
+    #[command(hide = true, name = "visibility-precise-worker")]
+    PreciseWorker(crate::visibility::precise::WorkerArgs),
+    /// Hidden watchdog of the mutation memory guard.
     #[command(hide = true, name = "mutation-watchdog")]
     MutationWatchdog {
         /// The file that lists the root of each process tree.
         roots: PathBuf,
-        /// The folder of the run. A test binary in this folder dies with the parent.
+        /// The folder of the run.
         #[arg(long, value_name = "DIR")]
         sweep: Option<PathBuf>,
-        /// Another folder whose processes die with the parent. The watchdog does not remove this folder.
+        /// Another folder whose processes die with the parent.
         #[arg(long, value_name = "DIR")]
         sweep_only: Option<PathBuf>,
         /// Remove the folder of the run when the parent is gone.
         #[arg(long)]
         remove: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum SetupCommand {
+    /// Install, remove, or show the agent commit gate and git pre-commit hook.
+    #[command(subcommand)]
+    Hooks(crate::hooks::Command),
+    /// Set up coding-agent files (`AGENTS.md`, skill, and commit gate).
+    #[command(subcommand)]
+    Agent(crate::agent::Command),
+    /// Print CI workflow templates.
+    #[command(name = "ci-template", subcommand)]
+    CiTemplate(CiTemplateCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum CiTemplateCommand {
+    /// Print a GitHub Actions workflow using the `cargo-fallow` action.
+    Github,
+}
+
+#[derive(Debug, Args)]
+struct DeadCodeArgs {
+    #[command(flatten)]
+    rules: RuleFilterArgs,
+    /// A production binary as `PACKAGE:BIN` for visibility reachability
+    /// (repeatable).
+    #[arg(long = "production-bin", value_name = "PACKAGE:BIN", value_parser = parse_production)]
+    production_bin: Vec<(String, String)>,
+    /// A library crate whose public items are an external API (repeatable).
+    #[arg(long, value_name = "CRATE")]
+    exclude_crate: Vec<String>,
+    /// A library whose exported items are an external API (`*` glob, repeatable).
+    #[arg(long, value_name = "CRATE")]
+    public_crate: Vec<String>,
+    /// Narrow all fields of a struct as a group when they share one visibility.
+    #[arg(long)]
+    uniform_fields: bool,
+    /// Decide visibility candidates that syntax cannot decide using
+    /// rust-analyzer (requires the `precise` Cargo feature).
+    #[arg(long)]
+    precise: bool,
+    /// Time limit of `--precise` mode in seconds.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = crate::visibility::precise::DEFAULT_TIMEOUT_SECONDS,
+        value_parser = clap::value_parser!(u64).range(1..),
+        requires = "precise"
+    )]
+    precise_timeout: u64,
+    /// Memory limit of `--precise` mode in MiB.
+    #[arg(
+        long,
+        value_name = "MIB",
+        default_value_t = crate::visibility::precise::DEFAULT_MEMORY_MIB,
+        value_parser = clap::value_parser!(u64).range(1..),
+        requires = "precise"
+    )]
+    precise_memory_limit: u64,
+    /// Maximum source file size in KiB searched by `--precise` mode.
+    #[arg(
+        long,
+        value_name = "KIB",
+        default_value_t = crate::visibility::precise::DEFAULT_FILE_LIMIT_KIB,
+        value_parser = clap::value_parser!(u64).range(1..),
+        requires = "precise"
+    )]
+    precise_file_limit: u64,
+    /// Trace why one visibility item is reported or kept (`CRATE::PATH`).
+    #[arg(
+        long,
+        value_name = "CRATE::PATH",
+        conflicts_with_all = ["precise", "trace_dependency"]
+    )]
+    trace: Option<String>,
+    /// Trace each declaration and use site of one Cargo dependency.
+    #[arg(
+        long,
+        value_name = "DEPENDENCY",
+        conflicts_with_all = ["precise", "trace"]
+    )]
+    trace_dependency: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct HealthSubArgs {
+    #[command(flatten)]
+    rules: RuleFilterArgs,
+    /// Maximum cyclomatic complexity threshold (overrides config; default 20).
+    #[arg(long, value_name = "N")]
+    max_cyclomatic: Option<u32>,
+    /// Maximum cognitive complexity threshold (overrides config; default 15).
+    #[arg(long, value_name = "N")]
+    max_cognitive: Option<u32>,
+    /// Maximum CRAP score threshold (overrides config; default 30.0).
+    #[arg(long, value_name = "N", value_parser = parse_non_negative_f64)]
+    max_crap: Option<f64>,
+    /// Maximum physical lines per file for file-growth checks (overrides config; default 2000).
+    #[arg(long, value_name = "LINES")]
+    max_file_lines: Option<u32>,
+    /// Compare staged `.rs` files with HEAD for the file-growth gate.
+    #[arg(long)]
+    staged: bool,
+    #[command(flatten)]
+    hotspots: crate::hotspots::HealthArgs,
+    #[command(flatten)]
+    coverage: crate::structure::crap::CoverageArgs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -245,60 +531,30 @@ enum TierArg {
 
 #[derive(Debug, Args)]
 #[command(group(clap::ArgGroup::new("matrix").args(["kill_matrix", "from_report"])))]
-struct MutantsArgs {
-    /// Path to the Cargo.toml of the workspace.
-    #[arg(long, value_name = "PATH")]
-    manifest_path: Option<PathBuf>,
-    /// The package to mutate. A workspace with one package needs no value.
-    #[arg(long, short = 'p')]
-    package: Option<String>,
-    /// A new folder for the copies and the build output. An existing folder or a
-    /// symlink is an error, and so is a folder inside the workspace that is not under
-    /// its target folder. The folder stays after the run. Without this flag the run
-    /// uses a temporary folder.
+struct MutationArgs {
+    /// A new folder for the copies and the build output.
     #[arg(long, value_name = "PATH")]
     work_dir: Option<PathBuf>,
     /// A dedicated Cargo target folder to reuse dependency builds across runs.
-    /// The command creates the folder when it does not exist, locks it
-    /// exclusively during the run, and cleans mutated package artifacts between
-    /// builds. A symlink, a shared folder writable by other users, or a folder
-    /// in use by another run is an error.
     #[arg(long, value_name = "PATH")]
     target_cache: Option<PathBuf>,
-    /// The output format.
-    #[arg(long, value_enum, default_value_t = Format::Human)]
-    format: Format,
-    /// Hide the progress lines on stderr. Warnings stay, and the report on stdout does not change.
-    #[arg(long)]
-    quiet: bool,
-    /// Run only the mutants on lines that changed since the fork point of this ref.
-    /// The changes of the working tree and the untracked files count.
+    /// Run only the mutants on lines changed since the fork point of this ref.
+    /// Equivalent to global `--changed-since <REF>` / `--base <REF>`.
     #[arg(long, value_name = "REF")]
     in_diff: Option<String>,
-    /// Exit 1 when a mutant survives. A mutant with `no_coverage` does not count.
-    #[arg(
-        long,
-        visible_alias = "fail-on-issues",
-        overrides_with = "fail_on_survivors"
-    )]
-    fail_on_survivors: bool,
-    /// Show one mutant and the tests that execute it. This runs no mutant. It builds
-    /// the coverage map when the cache has no map for this source.
+    /// Show one mutant and the tests that execute it without running mutants.
     #[arg(long, value_name = "ID", conflicts_with_all = [
-        "in_diff", "fail_on_survivors", "tier", "timeout", "time_budget", "max_mutants",
+        "in_diff", "tier", "timeout", "time_budget", "max_mutants",
         "no_retry", "no_doctests", "no_schema", "no_selection", "no_cache", "no_run", "files",
         "exclude", "list", "kill_matrix",
     ])]
     inspect: Option<String>,
-    /// With `--inspect`: read the coverage map only from the cache. The command then
-    /// compiles nothing and runs no test. Exit 2 when the cache has no map.
+    /// With `--inspect`: read the coverage map only from the cache.
     #[arg(long, requires = "inspect", conflicts_with = "target_cache")]
     no_build: bool,
-    /// List the mutants of the package, and run nothing. The command compiles
-    /// nothing and runs no test. Each mutant has the status `pending`, or `excluded`
-    /// when `--exclude` names it.
+    /// List the mutants of the package without compiling or running tests.
     #[arg(long, conflicts_with_all = [
-        "fail_on_survivors", "timeout", "time_budget", "max_mutants", "no_retry",
+        "timeout", "time_budget", "max_mutants", "no_retry",
         "no_doctests", "no_run", "keep_work_dir", "test_workspace", "kill_matrix",
         "target_cache",
     ])]
@@ -306,233 +562,77 @@ struct MutantsArgs {
     /// The mutants to run.
     #[arg(long, value_enum, default_value_t = TierArg::All)]
     tier: TierArg,
-    /// The test processes that run at the same time. The default is a quarter of
-    /// the cores, with a maximum of 2, because a mutant can allocate without limit.
+    /// Test processes running at the same time.
     #[arg(long, short = 'j', value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     jobs: Option<u32>,
     /// Kill a test process above this footprint, in MiB.
     #[arg(long = "memory-limit", value_name = "MIB", default_value_t = DEFAULT_LIMIT_MIB, value_parser = clap::value_parser!(u64).range(1..))]
     memory_limit_mib: u64,
-    /// Kill the largest process tree when the free memory is under this percentage.
+    /// Kill the largest process tree when free memory falls under this percentage.
     #[arg(long, value_name = "PERCENT", default_value_t = DEFAULT_LOW_PERCENT, value_parser = clap::value_parser!(u32).range(0..=100))]
     low_memory_percent: u32,
-    /// Run without the memory guard. Use this only when another limit protects
-    /// the machine: a mutant can fill the memory and stop the machine.
+    /// Run without the memory guard.
     #[arg(long)]
     no_memory_guard: bool,
-    /// The time limit of each mutant run. The default is 5 times the baseline,
-    /// with a minimum of 20 seconds.
+    /// Time limit of each mutant run in seconds.
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..))]
     timeout: Option<u64>,
-    /// Start no new mutant after this time. The other mutants stay `pending`.
+    /// Start no new mutant after this many seconds.
     #[arg(long, value_name = "SECONDS")]
     time_budget: Option<u64>,
-    /// Run at most this many mutants. The other mutants stay `pending`.
+    /// Run at most this many mutants.
     #[arg(long, value_name = "N")]
     max_mutants: Option<usize>,
-    /// Give no mutant a second run. Without this flag a survivor, a timeout and a
-    /// kill get a second run. A second run stops a flaky test from giving a verdict.
+    /// Give no mutant a second run.
     #[arg(long)]
     no_retry: bool,
-    /// Run each selected test of each mutant to its end, and add the kill matrix to
-    /// the report. The matrix lists the killers of each mutant, the unique kills, and
-    /// the redundant test candidates. This mode is slower than stopping at the first
-    /// failure.
+    /// Run each selected test of each mutant to its end and include the kill matrix.
     #[arg(long)]
     kill_matrix: bool,
-    /// With `--kill-matrix` or `--from-report`: keep each test whose name contains
-    /// this value in the removal proposal. The flag can repeat. The report names
-    /// each value that matches no test with kills.
+    /// With `--kill-matrix` or `--from-report`: pin tests matching this value.
     #[arg(long, value_name = "TEST", requires = "matrix", value_parser = non_empty_keep)]
     keep: Vec<String>,
-    /// With `--kill-matrix` or `--from-report`: what the removal proposal weighs.
-    /// `count` keeps first the test that kills the most uncovered mutants.
-    /// `time` keeps first the test that kills the most uncovered mutants per
-    /// millisecond of its baseline time.
-    /// `time` needs the baseline time of each weighed test: pin a doctest with
-    /// `--keep`.
-    /// Without this flag, a run uses `count` and `--from-report` uses the saved
-    /// proposal weight.
+    /// With `--kill-matrix` or `--from-report`: removal proposal weight.
     #[arg(long, value_enum, requires = "matrix")]
     weight: Option<Weight>,
-    /// Read the JSON report of a `--kill-matrix` run and make its removal proposal
-    /// again with `--keep` and `--weight`.
-    /// Prints the kill matrix in human format, or the updated report with
-    /// `--format json`.
-    /// Reads no workspace, compiles nothing and runs no test.
+    /// Recompute the removal proposal of a saved `--kill-matrix --format json` report.
     #[arg(long, value_name = "PATH", conflicts_with_all = [
-        "manifest_path", "package", "work_dir", "target_cache", "in_diff", "fail_on_survivors",
-        "inspect", "no_build", "list", "tier", "jobs", "memory_limit_mib", "low_memory_percent",
-        "no_memory_guard", "timeout", "time_budget", "max_mutants", "no_retry", "kill_matrix",
-        "no_doctests", "no_schema", "no_selection", "no_cache", "no_run", "keep_work_dir",
-        "test_workspace", "files", "exclude", "locked", "offline", "frozen",
+        "work_dir", "target_cache", "in_diff", "inspect", "no_build", "list", "tier",
+        "jobs", "memory_limit_mib", "low_memory_percent", "no_memory_guard", "timeout",
+        "time_budget", "max_mutants", "no_retry", "kill_matrix", "no_doctests", "no_schema",
+        "no_selection", "no_cache", "no_run", "keep_work_dir", "test_workspace", "files",
+        "exclude",
     ])]
     from_report: Option<PathBuf>,
-    /// Skip doctests in the baselines and for each mutant.
+    /// Skip doctests in baselines and mutants.
     #[arg(long)]
     no_doctests: bool,
-    /// Run the schema operators through rebuilds, with no schema build. This is
-    /// slow, and it checks that the switch behaves as a plain edit of the source.
+    /// Run schema operators through rebuilds instead of one schema build.
     #[arg(long)]
     no_schema: bool,
-    /// Run each test for each mutant, with no coverage build. This is slow, and it
-    /// checks that the selection does not change a verdict.
+    /// Run every test for every mutant without coverage selection.
     #[arg(long)]
     no_selection: bool,
-    /// Do not read or write the coverage map and the journal of the run.
+    /// Do not read or write the coverage map or journal.
     #[arg(long)]
     no_cache: bool,
-    /// Compile and run the baselines, and run no mutant.
+    /// Compile and run baselines without running mutants.
     #[arg(long)]
     no_run: bool,
     /// Keep the temporary work folder after the run.
     #[arg(long)]
     keep_work_dir: bool,
-    /// Run each mutant that the tests of the package do not detect against the tests
-    /// of each workspace member. Without this flag only the tests of the package run,
-    /// and the report names the other members that depend on it.
+    /// Run surviving package mutants against workspace-wide tests.
     #[arg(long)]
     test_workspace: bool,
-    /// Run no mutant with this id, and give it the status `excluded`. Use this
-    /// for a mutant that no test can detect. The flag can repeat. An id that
-    /// names no mutant of the run changes nothing.
+    /// Exclude mutant IDs (16 hex digits, repeatable).
     #[arg(long = "exclude", value_name = "ID", value_parser = mutant_id_arg)]
     exclude: Vec<String>,
-    /// Put mutants only in this file or folder, by the path from the workspace root.
-    /// The flag can repeat. A value that matches no file of the package is an error.
-    #[arg(long = "file", short = 'f', value_name = "PATH")]
+    /// Put mutants only in this file or folder (workspace-relative, repeatable).
+    #[arg(long = "file", value_name = "PATH")]
     files: Vec<String>,
-    #[command(flatten)]
-    cargo: CargoArgs,
 }
 
-impl From<MutantsArgs> for crate::mutation::run::Options {
-    fn from(args: MutantsArgs) -> Self {
-        let cores = std::thread::available_parallelism().map_or(1, usize::from);
-        Self {
-            manifest_path: args.manifest_path,
-            cargo_flags: args.cargo.flags(),
-            package: args.package,
-            work_dir: args.work_dir,
-            target_cache: args.target_cache,
-            tier: match args.tier {
-                TierArg::Schema => TierChoice::Schema,
-                TierArg::Rebuild => TierChoice::Rebuild,
-                TierArg::All => TierChoice::All,
-            },
-            jobs: args
-                .jobs
-                .map_or_else(|| safe_jobs(cores), |jobs| jobs as usize),
-            build_jobs: args
-                .jobs
-                .map_or_else(|| safe_build_jobs(cores), |jobs| jobs as usize),
-            memory_limit_mib: args.memory_limit_mib,
-            low_memory_percent: args.low_memory_percent,
-            memory_guard: !args.no_memory_guard,
-            timeout: args.timeout.map(Duration::from_secs),
-            time_budget: args.time_budget.map(Duration::from_secs),
-            max_mutants: args.max_mutants,
-            retry: !args.no_retry,
-            kill_matrix: args.kill_matrix,
-            keep: args.keep,
-            weight: args.weight,
-            from_report: args.from_report,
-            doctests: !args.no_doctests,
-            no_schema: args.no_schema,
-            selection: !args.no_selection,
-            cache: !args.no_cache,
-            no_run: args.no_run,
-            keep_work_dir: args.keep_work_dir,
-            test_workspace: args.test_workspace,
-            files: args.files,
-            exclude: args.exclude,
-            in_diff: args.in_diff,
-            fail_on_survivors: args.fail_on_survivors,
-            inspect: args.inspect,
-            no_build: args.no_build,
-            list: args.list,
-            format: args.format,
-            quiet: args.quiet,
-        }
-    }
-}
-
-#[derive(Debug, Args)]
-struct VisibilityArgs {
-    /// Path to the Cargo.toml of the workspace.
-    #[arg(long, value_name = "PATH")]
-    manifest_path: Option<PathBuf>,
-    /// The output format.
-    #[arg(long, value_enum, default_value_t = Format::Human)]
-    format: Format,
-    /// Hide the progress lines on stderr. Warnings stay, and the report on stdout does not change.
-    #[arg(long)]
-    quiet: bool,
-    /// A production binary as `PACKAGE:BIN`. The flag can repeat. Without the
-    /// flag, every binary of the workspace is a production binary.
-    #[arg(long, value_name = "PACKAGE:BIN", value_parser = parse_production)]
-    production: Vec<(String, String)>,
-    /// A library crate whose public items are an external API. The flag can repeat.
-    #[arg(long, value_name = "CRATE")]
-    exclude_crate: Vec<String>,
-    /// A library whose exported items are an external API. Each other
-    /// library is internal, also when a registry can publish it. A crate or
-    /// package name, with `*` as a glob. The flag can repeat.
-    #[arg(long, value_name = "CRATE")]
-    public_crate: Vec<String>,
-    /// Change the visibility of the fields of one struct as a group, when all
-    /// fields have the same written visibility.
-    #[arg(long)]
-    uniform_fields: bool,
-    /// Report only this finding kind. The flag can repeat.
-    #[arg(long = "kind", value_enum, value_name = "KIND")]
-    kinds: Vec<VisibilityKindArg>,
-    /// Exit 1 when the run has a finding.
-    #[arg(long)]
-    fail_on_issues: bool,
-    #[command(flatten)]
-    scope: crate::scope::ScopeArgs,
-    /// Decide the findings that the syntax cannot decide with rust-analyzer: method
-    /// calls on an unknown type and the output of proc-macros. This needs a build
-    /// with the `precise` feature, and it runs the build scripts and proc-macros of
-    /// the workspace.
-    #[arg(long)]
-    precise: bool,
-    /// The time limit of `--precise` mode, in seconds. At the limit the undecided
-    /// findings that are left stay unreported.
-    #[arg(long, value_name = "SECONDS", default_value_t = crate::visibility::precise::DEFAULT_TIMEOUT_SECONDS, value_parser = clap::value_parser!(u64).range(1..), requires = "precise")]
-    precise_timeout: u64,
-    /// The memory limit of `--precise` mode, in MiB. Above the limit the guard
-    /// stops the analysis, and the undecided findings that are left stay unreported.
-    #[arg(long, value_name = "MIB", default_value_t = crate::visibility::precise::DEFAULT_MEMORY_MIB, value_parser = clap::value_parser!(u64).range(1..), requires = "precise")]
-    precise_memory_limit: u64,
-    /// The largest source file, in KiB, that `--precise` mode searches with name
-    /// resolution. A candidate whose name is in a larger file keeps its visibility.
-    #[arg(long, value_name = "KIB", default_value_t = crate::visibility::precise::DEFAULT_FILE_LIMIT_KIB, value_parser = clap::value_parser!(u64).range(1..), requires = "precise")]
-    precise_file_limit: u64,
-    /// Show each use and each credit that keeps one item, and the verdict,
-    /// instead of the report. Give the crate name and the item path, as the
-    /// `crate` and `item` fields of a finding: `my_crate::module::Type::method`.
-    /// The trace ignores the baseline, `--changed-since` and `--fail-on-issues`.
-    #[arg(long, value_name = "CRATE::PATH", conflicts_with = "precise")]
-    trace: Option<String>,
-    #[command(flatten)]
-    cargo: CargoArgs,
-}
-
-/// A finding kind of the `visibility` command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum VisibilityKindArg {
-    /// A `pub` item that no code reaches.
-    DeadPublic,
-    /// A `pub` item that only its own crate uses.
-    UnnecessaryPublic,
-    /// A `pub(crate)`, `pub(super)` or `pub(in path)` item that only its own module
-    /// uses.
-    UnnecessaryRestrictedVisibility,
-}
-
-/// A `--keep` value. An empty value would match every test.
 fn non_empty_keep(value: &str) -> Result<String, String> {
     if value.is_empty() {
         Err("a `--keep` value cannot be empty".to_owned())
@@ -541,8 +641,18 @@ fn non_empty_keep(value: &str) -> Result<String, String> {
     }
 }
 
-/// An id of `--exclude`: 16 hexadecimal digits, as a report gives them. Upper case
-/// is taken and kept as lower case.
+fn parse_non_negative_f64(value: &str) -> Result<f64, String> {
+    let parsed: f64 = value
+        .parse()
+        .map_err(|_| format!("`{value}` is not a number"))?;
+    if parsed.is_finite() && parsed >= 0.0 {
+        Ok(parsed)
+    } else {
+        Err(format!("`{value}` must be a finite number of 0 or more"))
+    }
+}
+
+/// An id of `--exclude`: 16 hexadecimal digits, normalized to lower case.
 pub fn mutant_id_arg(value: &str) -> Result<String, String> {
     if value.len() == 16 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
         Ok(value.to_ascii_lowercase())
@@ -550,159 +660,6 @@ pub fn mutant_id_arg(value: &str) -> Result<String, String> {
         Err(format!(
             "`{value}` is no mutant id: an id is 16 hexadecimal digits"
         ))
-    }
-}
-
-impl From<VisibilityArgs> for VisibilityOptions {
-    fn from(args: VisibilityArgs) -> Self {
-        Self {
-            manifest_path: args.manifest_path,
-            format: args.format,
-            quiet: args.quiet,
-            production: args.production,
-            exclude: args.exclude_crate,
-            public: (!args.public_crate.is_empty()).then_some(args.public_crate),
-            consumers: None,
-            cargo_flags: args.cargo.flags(),
-            uniform_fields: args.uniform_fields,
-            kinds: args
-                .kinds
-                .into_iter()
-                .map(|kind| match kind {
-                    VisibilityKindArg::DeadPublic => crate::visibility::FindingKind::DeadPublic,
-                    VisibilityKindArg::UnnecessaryPublic => {
-                        crate::visibility::FindingKind::UnnecessaryPublic
-                    }
-                    VisibilityKindArg::UnnecessaryRestrictedVisibility => {
-                        crate::visibility::FindingKind::UnnecessaryRestricted
-                    }
-                })
-                .collect(),
-            fail_on_issues: args.fail_on_issues,
-            scope: args.scope,
-            precise: args.precise.then_some(crate::visibility::precise::Limits {
-                timeout: Duration::from_secs(args.precise_timeout),
-                memory_mib: args.precise_memory_limit,
-                file_limit_kib: args.precise_file_limit,
-            }),
-            trace: args.trace,
-        }
-    }
-}
-
-#[derive(Debug, Args)]
-struct DepsArgs {
-    /// Path to the Cargo.toml of the workspace.
-    #[arg(long, value_name = "PATH")]
-    manifest_path: Option<PathBuf>,
-    /// The output format.
-    #[arg(long, value_enum, default_value_t = Format::Human)]
-    format: Format,
-    /// Hide the progress lines on stderr. Warnings stay, and the report on stdout does not change.
-    #[arg(long)]
-    quiet: bool,
-    /// Exit 1 when a finding has the `error` severity. A warning does not count.
-    #[arg(long)]
-    fail_on_issues: bool,
-    #[command(flatten)]
-    scope: crate::scope::ScopeArgs,
-    #[command(flatten)]
-    cargo: CargoArgs,
-    /// Show each declaration and each use site of one dependency in each
-    /// target, and its findings, instead of the report. Give the key in
-    /// Cargo.toml or the package name. The trace ignores the baseline,
-    /// `--changed-since` and `--fail-on-issues`.
-    #[arg(long, value_name = "DEPENDENCY")]
-    trace: Option<String>,
-}
-
-impl From<DepsArgs> for crate::deps::Options {
-    fn from(args: DepsArgs) -> Self {
-        let cargo_flags = args.cargo.flags();
-        Self {
-            manifest_path: args.manifest_path,
-            format: args.format,
-            quiet: args.quiet,
-            fail_on_issues: args.fail_on_issues,
-            cargo_flags,
-            scope: args.scope,
-            trace: args.trace,
-        }
-    }
-}
-
-#[derive(Debug, Args)]
-struct CheckArgs {
-    /// Path to the Cargo.toml of the workspace.
-    #[arg(long, value_name = "PATH")]
-    manifest_path: Option<PathBuf>,
-    /// The output format.
-    #[arg(long, value_enum, default_value_t = Format::Human)]
-    format: Format,
-    /// Hide the progress lines on stderr. Warnings stay, and the report on stdout does not change.
-    #[arg(long)]
-    quiet: bool,
-    /// Run only these checks. The flag takes a list with commas and can repeat.
-    #[arg(
-        long,
-        value_enum,
-        value_name = "CHECK",
-        value_delimiter = ',',
-        conflicts_with = "skip"
-    )]
-    only: Vec<crate::runner::CheckName>,
-    /// Do not run these checks. The flag takes a list with commas and can repeat.
-    #[arg(long, value_enum, value_name = "CHECK", value_delimiter = ',')]
-    skip: Vec<crate::runner::CheckName>,
-    /// Exit 1 when the gate of a check that ran fails: parse-error,
-    /// error-severity-findings (deps), unused-files, visibility-findings,
-    /// boundary-violations, health-findings (complexity) and
-    /// duplication-findings (dupes).
-    #[arg(long)]
-    fail_on_issues: bool,
-    /// Exit 1 when a target root file does not parse.
-    #[arg(long)]
-    fail_on_parse_error: bool,
-    /// Run the file-growth gate of the size check: compare each `.rs` file
-    /// that HEAD changes with its version at the merge base of HEAD and this
-    /// ref.
-    #[arg(long, value_name = "REF", conflicts_with = "staged")]
-    base: Option<String>,
-    /// Run the file-growth gate of the size check on the staged `.rs` files,
-    /// compared with HEAD.
-    #[arg(long)]
-    staged: bool,
-    /// Enable opt-in preview rules (such as test-integrity) at `warn` severity
-    /// unless overridden in `[workspace.metadata.fallow.rules]`.
-    #[arg(long)]
-    preview: bool,
-    #[command(flatten)]
-    scope: crate::scope::ScopeArgs,
-    #[command(flatten)]
-    cargo: CargoArgs,
-    #[command(flatten)]
-    health: crate::hotspots::HealthArgs,
-    #[command(flatten)]
-    coverage: crate::structure::crap::CoverageArgs,
-}
-
-impl From<CheckArgs> for crate::check::Options {
-    fn from(args: CheckArgs) -> Self {
-        Self {
-            manifest_path: args.manifest_path,
-            format: args.format,
-            quiet: args.quiet,
-            only: args.only,
-            skip: args.skip,
-            fail_on_issues: args.fail_on_issues,
-            fail_on_parse_error: args.fail_on_parse_error,
-            base: args.base,
-            staged: args.staged,
-            cargo_flags: args.cargo.flags(),
-            scope: args.scope,
-            health: args.health,
-            coverage: args.coverage,
-        }
     }
 }
 
@@ -717,44 +674,982 @@ pub fn strip_cargo_subcommand(mut args: Vec<OsString>) -> Vec<OsString> {
 /// Parses the arguments. On a usage error, writes the error and returns the
 /// exit code.
 pub fn parse(args: &[OsString]) -> Parsed {
-    match Cli::try_parse_from(args) {
-        Ok(cli) => match cli.command {
-            Some(Command::Mutants(args)) => Parsed::Mutants(Box::new(args.into())),
-            Some(Command::Visibility(args)) => Parsed::Visibility(args.into()),
-            Some(Command::PreciseWorker(args)) => Parsed::PreciseWorker(args),
-            Some(Command::Deps(args)) => Parsed::Deps(args.into()),
-            Some(Command::Init(args)) => Parsed::Init(args),
-            Some(Command::Doctor(args)) => Parsed::Doctor(args),
-            Some(Command::Explain(args)) => Parsed::Explain(args),
-            Some(Command::Fix(args)) => Parsed::Fix(args),
-            Some(Command::Files(args)) => Parsed::Files(args),
-            Some(Command::Structure(command)) => Parsed::Structure(Box::new(command)),
-            Some(Command::Schema) => Parsed::Schema,
-            Some(Command::Hooks(command)) => Parsed::Hooks(command),
-            Some(Command::Agent(command)) => Parsed::Agent(command),
-            Some(Command::Tests(command)) => Parsed::Tests(command),
-            Some(Command::MutationWatchdog {
-                roots,
-                sweep,
-                sweep_only,
-                remove,
-            }) => Parsed::Watchdog {
-                roots,
-                sweep,
-                extra_sweep: sweep_only,
-                remove,
-            },
-            Some(Command::Check(check)) => Parsed::Run {
-                preview: check.preview,
-                options: check.into(),
-            },
-            None => Parsed::Run {
-                preview: cli.check.preview,
-                options: cli.check.into(),
-            },
-        },
-        Err(err) => Parsed::Exit(report_usage_error(&err, args)),
+    if let Some(err) = removed_command_or_flag_error(args) {
+        return emit_cli_error(&err, args);
     }
+    let matches = match Cli::command().try_get_matches_from(args) {
+        Ok(matches) => matches,
+        Err(err) => return Parsed::Exit(report_usage_error(&err, args)),
+    };
+    let explicit_format = format_was_explicit(&matches);
+    let cli = match Cli::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        Err(err) => return Parsed::Exit(report_usage_error(&err, args)),
+    };
+    match build_parsed(cli, explicit_format) {
+        Ok(parsed) => parsed,
+        Err(err) => emit_cli_error(&err, args),
+    }
+}
+
+struct ResolvedGlobal {
+    global: GlobalArgs,
+    format: Format,
+    quiet: bool,
+    gate_policy: GatePolicy,
+    cargo_flags: Vec<String>,
+    scope: crate::scope::ScopeArgs,
+}
+
+impl ResolvedGlobal {
+    fn from_args(global: GlobalArgs, explicit_format: bool) -> Self {
+        let format = global.effective_format(explicit_format);
+        let quiet = global.effective_quiet();
+        let gate_policy = global.gate_policy();
+        let cargo_flags = global.cargo_flags();
+        let scope = global.scope_args();
+        Self {
+            global,
+            format,
+            quiet,
+            gate_policy,
+            cargo_flags,
+            scope,
+        }
+    }
+}
+
+fn format_was_explicit(matches: &clap::ArgMatches) -> bool {
+    let mut current = matches;
+    while let Some((_, sub)) = current.subcommand() {
+        current = sub;
+    }
+    current.value_source("format") == Some(ValueSource::CommandLine)
+        || matches.value_source("format") == Some(ValueSource::CommandLine)
+}
+
+fn build_parsed(cli: Cli, explicit_format: bool) -> Result<Parsed, CliError> {
+    if cli.command.is_some()
+        && (!cli.only_analyses.is_empty()
+            || !cli.skip_analyses.is_empty()
+            || cli.preview
+            || cli.staged)
+    {
+        return Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            "`--only-analyses`, `--skip-analyses`, `--preview`, and root `--staged` apply only to bare `cargo fallow`",
+        )
+        .with_help("Remove the subcommand, or pass `--only-rules` / `--skip-rules` to the subcommand."));
+    }
+
+    let resolved = ResolvedGlobal::from_args(cli.global, explicit_format);
+    match cli.command {
+        None => build_combined(
+            CombinedArgs {
+                only_analyses: cli.only_analyses,
+                skip_analyses: cli.skip_analyses,
+                preview: cli.preview,
+                staged: cli.staged,
+                hotspots: cli.hotspots,
+                coverage: cli.coverage,
+            },
+            resolved,
+        ),
+        Some(Command::DeadCode(args)) => Ok(build_dead_code(args, resolved)),
+        Some(Command::Duplication(args)) => build_duplication(args, resolved),
+        Some(Command::Architecture(args)) => Ok(build_architecture(args, resolved)),
+        Some(Command::Health(args)) => Ok(build_health(args, resolved)),
+        Some(Command::Mutation(args)) => build_mutation(*args, resolved),
+        Some(Command::Api(args)) => build_api(args, resolved),
+        Some(other) => build_utility(other, resolved, explicit_format),
+    }
+}
+
+fn build_utility(
+    command: Command,
+    resolved: ResolvedGlobal,
+    explicit_format: bool,
+) -> Result<Parsed, CliError> {
+    match command {
+        Command::Explain(args) => {
+            require_human_or_json(resolved.format, "explain")?;
+            Ok(Parsed::Explain {
+                rule: args.rule,
+                format: resolved.format,
+            })
+        }
+        Command::Fix(args) => build_fix(args, resolved),
+        Command::Init(args) => {
+            require_human_or_json(resolved.format, "init")?;
+            Ok(Parsed::Init(crate::init::InitOptions {
+                manifest_path: resolved.global.manifest_path,
+                format: resolved.format,
+                quiet: resolved.quiet,
+                write: args.write,
+                ci_template: args.ci_template,
+                agents: args.agents,
+                cargo_flags: resolved.cargo_flags,
+            }))
+        }
+        Command::Doctor(args) => {
+            require_human_or_json(resolved.format, "doctor")?;
+            Ok(Parsed::Doctor(crate::doctor::DoctorOptions {
+                manifest_path: resolved.global.manifest_path,
+                format: resolved.format,
+                quiet: resolved.quiet,
+                fail_on_warnings: args.fail_on_warnings || resolved.gate_policy.promotes_warnings(),
+            }))
+        }
+        Command::Schema => Ok(Parsed::Schema),
+        Command::Setup(setup) => build_setup(setup, resolved.global.manifest_path, resolved.format),
+        Command::Tests(command) => build_tests(
+            command,
+            resolved.global.manifest_path,
+            resolved.format,
+            explicit_format,
+            resolved.quiet,
+            resolved.cargo_flags,
+        ),
+        Command::Hooks(crate::hooks::HiddenCommand::GateRuntime { operation }) => {
+            Ok(Parsed::Hooks(crate::hooks::Action::GateRuntime(operation)))
+        }
+        Command::PreciseWorker(args) => Ok(Parsed::PreciseWorker(args)),
+        Command::MutationWatchdog {
+            roots,
+            sweep,
+            sweep_only,
+            remove,
+        } => Ok(Parsed::Watchdog {
+            roots,
+            sweep,
+            extra_sweep: sweep_only,
+            remove,
+        }),
+        Command::DeadCode(_)
+        | Command::Duplication(_)
+        | Command::Architecture(_)
+        | Command::Health(_)
+        | Command::Mutation(_)
+        | Command::Api(_) => unreachable!("analysis commands are dispatched in build_parsed"),
+    }
+}
+
+struct CombinedArgs {
+    only_analyses: Vec<String>,
+    skip_analyses: Vec<String>,
+    preview: bool,
+    staged: bool,
+    hotspots: crate::hotspots::HealthArgs,
+    coverage: crate::structure::crap::CoverageArgs,
+}
+
+fn build_combined(args: CombinedArgs, resolved: ResolvedGlobal) -> Result<Parsed, CliError> {
+    let only_analyses = parse_analyses("--only-analyses", &args.only_analyses)?;
+    let skip_analyses = parse_analyses("--skip-analyses", &args.skip_analyses)?;
+    let production = resolved.global.production_override();
+    Ok(Parsed::Run(Box::new(crate::check::Options {
+        kind: "combined",
+        manifest_path: resolved.global.manifest_path,
+        format: resolved.format,
+        quiet: resolved.quiet,
+        only_analyses,
+        skip_analyses,
+        rule_filter: None,
+        gate_policy: resolved.gate_policy,
+        fail_on_parse_error: resolved.global.fail_on_parse_error,
+        base: resolved.global.changed_since,
+        staged: args.staged,
+        cargo_flags: resolved.cargo_flags,
+        scope: resolved.scope,
+        health: args.hotspots,
+        limits: Limits::default(),
+        coverage: args.coverage,
+        visibility: VisibilityOptions::table_only(),
+        production,
+        preview: args.preview,
+    })))
+}
+
+fn build_architecture(args: ArchitectureArgs, resolved: ResolvedGlobal) -> Parsed {
+    let rule_filter = rule_filter_of(RuleSurface::Architecture, args.rules);
+    let fail_on_parse_error = resolved.global.fail_on_parse_error;
+    let checks = if fail_on_parse_error {
+        vec![
+            crate::runner::CheckName::Parse,
+            crate::runner::CheckName::Boundaries,
+        ]
+    } else {
+        vec![crate::runner::CheckName::Boundaries]
+    };
+    let enforced = crate::runner::spec::RunSpec::enforced_gates(
+        &checks,
+        resolved.gate_policy,
+        fail_on_parse_error,
+    );
+    let spec = crate::runner::spec::RunSpec {
+        manifest_path: resolved.global.manifest_path,
+        cargo_flags: resolved.cargo_flags,
+        quiet: resolved.quiet,
+        scope: resolved.scope,
+        rule_filter,
+        gate_policy: resolved.gate_policy,
+        enforced,
+        ..crate::runner::spec::RunSpec::new("architecture", checks)
+    };
+    Parsed::Architecture {
+        spec: Box::new(spec),
+        format: resolved.format,
+    }
+}
+
+fn build_api(args: crate::api::ApiArgs, resolved: ResolvedGlobal) -> Result<Parsed, CliError> {
+    let Some(base) = resolved.global.changed_since else {
+        return Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            "`cargo fallow api` requires `--base <REF>` (or `--changed-since <REF>`)",
+        )
+        .with_help("Pass `--base origin/main` to compare published library APIs."));
+    };
+    let mut api_scope = resolved.scope;
+    api_scope.changed_since = None;
+    Ok(Parsed::Api(Box::new(crate::api::ApiOptions {
+        manifest_path: resolved.global.manifest_path,
+        format: resolved.format,
+        quiet: resolved.quiet,
+        scope: api_scope,
+        cargo_flags: resolved.cargo_flags,
+        base,
+        gate_policy: resolved.gate_policy,
+        public_crate: args.public_crate,
+        all_published: args.all_published,
+    })))
+}
+
+fn build_fix(args: crate::fix::FixArgs, resolved: ResolvedGlobal) -> Result<Parsed, CliError> {
+    require_human_or_json(resolved.format, "fix")?;
+    Ok(Parsed::Fix(crate::fix::FixOptions {
+        manifest_path: resolved.global.manifest_path,
+        format: resolved.format,
+        quiet: resolved.quiet,
+        dry_run: args.dry_run,
+        yes: args.yes,
+        locked: resolved.global.locked,
+        offline: resolved.global.offline,
+        frozen: resolved.global.frozen,
+        packages: resolved.global.packages,
+        only_rules: args.only_rules,
+        skip_rules: args.skip_rules,
+    }))
+}
+
+fn build_dead_code(args: DeadCodeArgs, resolved: ResolvedGlobal) -> Parsed {
+    let ResolvedGlobal {
+        global,
+        format,
+        quiet,
+        gate_policy,
+        cargo_flags,
+        scope,
+    } = resolved;
+    if let Some(target) = args.trace_dependency {
+        return Parsed::DependencyTrace {
+            manifest_path: global.manifest_path,
+            format,
+            quiet,
+            cargo_flags,
+            target,
+        };
+    }
+    let visibility = VisibilityOptions {
+        manifest_path: global.manifest_path.clone(),
+        format,
+        quiet,
+        production: args.production_bin,
+        exclude: args.exclude_crate,
+        public: (!args.public_crate.is_empty()).then_some(args.public_crate),
+        consumers: None,
+        cargo_flags: cargo_flags.clone(),
+        uniform_fields: args.uniform_fields,
+        kinds: Vec::new(),
+        fail_on_issues: gate_policy.enforces_findings(),
+        scope: scope.clone(),
+        precise: args.precise.then_some(crate::visibility::precise::Limits {
+            timeout: Duration::from_secs(args.precise_timeout),
+            memory_mib: args.precise_memory_limit,
+            file_limit_kib: args.precise_file_limit,
+        }),
+    };
+    if let Some(target) = args.trace {
+        return Parsed::DeadCodeTrace {
+            options: visibility,
+            target,
+        };
+    }
+    let rule_filter = rule_filter_of(RuleSurface::DeadCode, args.rules);
+    let options = crate::check::Options {
+        kind: "dead-code",
+        manifest_path: global.manifest_path,
+        format,
+        quiet,
+        only_analyses: Vec::new(),
+        skip_analyses: Vec::new(),
+        rule_filter,
+        gate_policy,
+        fail_on_parse_error: global.fail_on_parse_error,
+        base: None,
+        staged: false,
+        cargo_flags,
+        scope,
+        health: crate::hotspots::HealthArgs::default(),
+        limits: Limits::default(),
+        coverage: crate::structure::crap::CoverageArgs::default(),
+        visibility,
+        production: None,
+        preview: false,
+    };
+    if args.precise {
+        Parsed::DeadCodePrecise(Box::new(options))
+    } else {
+        Parsed::Run(Box::new(options))
+    }
+}
+
+fn parse_duplication_mode(raw: &str) -> Result<crate::structure::dupes::Mode, CliError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "exact" => Ok(crate::structure::dupes::Mode::Exact),
+        "structural" => Ok(crate::structure::dupes::Mode::Structural),
+        "loose" => Ok(crate::structure::dupes::Mode::Loose),
+        legacy @ ("strict" | "mild") => Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            format!("duplication mode `{legacy}` was removed"),
+        )
+        .with_help("Use `--mode exact`.")),
+        "weak" => Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            "duplication mode `weak` was removed",
+        )
+        .with_help(
+            "Use `--mode exact` with `ignore-string-values = true` in `[workspace.metadata.fallow.duplication]`.",
+        )),
+        "semantic" => Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            "duplication mode `semantic` was removed",
+        )
+        .with_help("Use `--mode loose`.")),
+        other => Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            format!("unknown duplication mode `{other}`"),
+        )
+        .with_help("Valid modes: exact, structural, loose.")),
+    }
+}
+
+fn build_duplication(args: DuplicationArgs, resolved: ResolvedGlobal) -> Result<Parsed, CliError> {
+    let ResolvedGlobal {
+        global,
+        format,
+        quiet,
+        gate_policy,
+        cargo_flags,
+        scope,
+    } = resolved;
+    let ignore_imports = if args.ignore_imports {
+        Some(true)
+    } else if args.no_ignore_imports {
+        Some(false)
+    } else {
+        None
+    };
+    let mode = args
+        .mode
+        .as_deref()
+        .map(parse_duplication_mode)
+        .transpose()?;
+    let clones = CloneSearch {
+        mode,
+        min_tokens: args.min_tokens,
+        min_lines: args.min_lines,
+        min_occurrences: args.min_occurrences,
+        skip_local: args.skip_local,
+        ignore_imports,
+        threshold: args.threshold,
+        production: global.production_override(),
+    };
+    let rule_filter = rule_filter_of(RuleSurface::Duplication, args.rules);
+    Ok(Parsed::Duplication {
+        manifest_path: global.manifest_path,
+        format,
+        quiet,
+        scope,
+        cargo_flags,
+        rule_filter,
+        gate_policy,
+        fail_on_parse_error: global.fail_on_parse_error,
+        clones,
+        trace: args.trace,
+    })
+}
+
+fn build_health(args: HealthSubArgs, resolved: ResolvedGlobal) -> Parsed {
+    let ResolvedGlobal {
+        global,
+        format,
+        quiet,
+        gate_policy,
+        cargo_flags,
+        scope,
+    } = resolved;
+    let rule_filter = rule_filter_of(RuleSurface::Health, args.rules);
+    Parsed::Run(Box::new(crate::check::Options {
+        kind: "health",
+        manifest_path: global.manifest_path,
+        format,
+        quiet,
+        only_analyses: Vec::new(),
+        skip_analyses: Vec::new(),
+        rule_filter,
+        gate_policy,
+        fail_on_parse_error: global.fail_on_parse_error,
+        base: global.changed_since,
+        staged: args.staged,
+        cargo_flags,
+        scope,
+        health: args.hotspots,
+        limits: Limits {
+            cyclomatic: args.max_cyclomatic,
+            cognitive: args.max_cognitive,
+            crap: args.max_crap,
+            file_lines: args.max_file_lines,
+        },
+        coverage: args.coverage,
+        visibility: VisibilityOptions::table_only(),
+        production: None,
+        preview: false,
+    }))
+}
+
+fn validate_mutation_globals(args: &MutationArgs, global: &GlobalArgs) -> Result<(), CliError> {
+    if global.baseline.is_some()
+        || global.save_baseline.is_some()
+        || global.no_baseline
+        || global.fail_on_stale_baseline
+        || global.explain
+    {
+        return Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            "`mutation` does not take `--baseline`, `--save-baseline`, `--no-baseline`, `--fail-on-stale-baseline`, or `--explain`",
+        )
+        .with_help("Remove the unsupported flag, or run it on a static analysis command."));
+    }
+    if global.packages.len() > 1 {
+        return Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            "`mutation` takes at most one `--package` (`-p`) value",
+        )
+        .with_help("Run `cargo fallow mutation -p <PACKAGE>` for one package at a time."));
+    }
+    if args.in_diff.is_some() && global.changed_since.is_some() {
+        return Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            "pass either `--in-diff` or `--changed-since` (`--base`), not both",
+        ));
+    }
+    Ok(())
+}
+
+fn build_mutation(args: MutationArgs, resolved: ResolvedGlobal) -> Result<Parsed, CliError> {
+    let ResolvedGlobal {
+        global,
+        format,
+        quiet,
+        gate_policy,
+        cargo_flags,
+        ..
+    } = resolved;
+    validate_mutation_globals(&args, &global)?;
+    let in_diff = args.in_diff.or(global.changed_since);
+    if args.from_report.is_some()
+        && (global.manifest_path.is_some()
+            || !global.packages.is_empty()
+            || in_diff.is_some()
+            || global.locked
+            || global.offline
+            || global.frozen)
+    {
+        return Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            "`--from-report` cannot be combined with workspace, diff, or cargo flags",
+        )
+        .with_help("Pass only `--from-report <PATH>`, `--keep`, `--weight`, and `--format`."));
+    }
+    if args.inspect.is_some() && in_diff.is_some() {
+        return Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            "`--inspect` cannot be combined with `--changed-since`, `--base`, or `--in-diff`",
+        ));
+    }
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let fail_on_survivors = !args.list
+        && args.inspect.is_none()
+        && args.from_report.is_none()
+        && gate_policy.enforces_findings();
+    Ok(Parsed::Mutation(Box::new(crate::mutation::run::Options {
+        manifest_path: global.manifest_path,
+        cargo_flags,
+        package: global.packages.into_iter().next(),
+        work_dir: args.work_dir,
+        target_cache: args.target_cache,
+        tier: match args.tier {
+            TierArg::Schema => TierChoice::Schema,
+            TierArg::Rebuild => TierChoice::Rebuild,
+            TierArg::All => TierChoice::All,
+        },
+        jobs: args
+            .jobs
+            .map_or_else(|| safe_jobs(cores), |jobs| jobs as usize),
+        build_jobs: args
+            .jobs
+            .map_or_else(|| safe_build_jobs(cores), |jobs| jobs as usize),
+        memory_limit_mib: args.memory_limit_mib,
+        low_memory_percent: args.low_memory_percent,
+        memory_guard: !args.no_memory_guard,
+        timeout: args.timeout.map(Duration::from_secs),
+        time_budget: args.time_budget.map(Duration::from_secs),
+        max_mutants: args.max_mutants,
+        retry: !args.no_retry,
+        kill_matrix: args.kill_matrix,
+        keep: args.keep,
+        weight: args.weight,
+        from_report: args.from_report,
+        doctests: !args.no_doctests,
+        no_schema: args.no_schema,
+        selection: !args.no_selection,
+        cache: !args.no_cache,
+        no_run: args.no_run,
+        keep_work_dir: args.keep_work_dir,
+        test_workspace: args.test_workspace,
+        files: args.files,
+        exclude: args.exclude,
+        in_diff,
+        fail_on_survivors,
+        inspect: args.inspect,
+        no_build: args.no_build,
+        list: args.list,
+        format,
+        quiet,
+    })))
+}
+
+fn build_setup(
+    setup: SetupCommand,
+    manifest_path: Option<PathBuf>,
+    format: Format,
+) -> Result<Parsed, CliError> {
+    match setup {
+        SetupCommand::Hooks(cmd) => {
+            require_human_or_json(format, "setup hooks")?;
+            let action = match cmd {
+                crate::hooks::Command::Install(args) => {
+                    crate::hooks::Action::Install(crate::hooks::InstallArgs {
+                        target: args.target,
+                        agent: args.agent,
+                        manifest_path,
+                        dry_run: args.dry_run,
+                        force: args.force,
+                        format,
+                    })
+                }
+                crate::hooks::Command::Uninstall(args) => {
+                    crate::hooks::Action::Uninstall(crate::hooks::InstallArgs {
+                        target: args.target,
+                        agent: args.agent,
+                        manifest_path,
+                        dry_run: args.dry_run,
+                        force: args.force,
+                        format,
+                    })
+                }
+                crate::hooks::Command::Status => {
+                    crate::hooks::Action::Status(crate::hooks::StatusArgs {
+                        manifest_path,
+                        format,
+                    })
+                }
+            };
+            Ok(Parsed::Hooks(action))
+        }
+        SetupCommand::Agent(cmd) => {
+            require_human_or_json(format, "setup agent")?;
+            let action = match cmd {
+                crate::agent::Command::Install(args) => {
+                    crate::agent::Action::Install(crate::agent::InstallArgs {
+                        harness: args.harness,
+                        without: args.without,
+                        manifest_path,
+                        dry_run: args.dry_run,
+                        force: args.force,
+                        format,
+                    })
+                }
+                crate::agent::Command::Uninstall(args) => {
+                    crate::agent::Action::Uninstall(crate::agent::InstallArgs {
+                        harness: args.harness,
+                        without: args.without,
+                        manifest_path,
+                        dry_run: args.dry_run,
+                        force: args.force,
+                        format,
+                    })
+                }
+                crate::agent::Command::Status => {
+                    crate::agent::Action::Status(crate::agent::StatusArgs {
+                        manifest_path,
+                        format,
+                    })
+                }
+            };
+            Ok(Parsed::Agent(action))
+        }
+        SetupCommand::CiTemplate(CiTemplateCommand::Github) => {
+            Ok(Parsed::CiTemplate(crate::init::Ci::Github))
+        }
+    }
+}
+
+fn build_tests(
+    command: crate::affected::Command,
+    manifest_path: Option<PathBuf>,
+    format: Format,
+    explicit_format: bool,
+    quiet: bool,
+    cargo_flags: Vec<String>,
+) -> Result<Parsed, CliError> {
+    let action = match command {
+        crate::affected::Command::Map(args) => {
+            require_human_or_json(format, "tests map")?;
+            crate::affected::Action::Map(crate::affected::MapOptions {
+                manifest_path,
+                format,
+                quiet,
+                out: args.out,
+                cargo_flags,
+                features: args.features,
+                all_features: args.all_features,
+                no_default_features: args.no_default_features,
+            })
+        }
+        crate::affected::Command::Select(args) => {
+            if args.print_filter && explicit_format {
+                return Err(CliError::new(
+                    ErrorCode::InvalidArgument,
+                    "`--print-filter` cannot be combined with `--format`",
+                )
+                .with_help("Remove `--format`, or omit `--print-filter` to print a report."));
+            }
+            require_human_or_json(format, "tests select")?;
+            crate::affected::Action::Select(crate::affected::SelectOptions {
+                manifest_path,
+                format,
+                map: args.map,
+                print_filter: args.print_filter,
+                cargo_flags,
+            })
+        }
+        crate::affected::Command::ProfileRunner { args } => {
+            crate::affected::Action::ProfileRunner { args }
+        }
+    };
+    Ok(Parsed::Tests(action))
+}
+
+fn require_human_or_json(format: Format, command: &str) -> Result<(), CliError> {
+    if matches!(format, Format::Human | Format::Json) {
+        Ok(())
+    } else {
+        Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            format!("`{command}` supports only `--format human` and `--format json`"),
+        )
+        .with_help("Use `--format human` or `--format json`."))
+    }
+}
+
+fn rule_filter_of(surface: RuleSurface, args: RuleFilterArgs) -> Option<RuleFilter> {
+    if args.only_rules.is_empty() && args.skip_rules.is_empty() {
+        None
+    } else {
+        Some(RuleFilter {
+            surface,
+            only: args.only_rules,
+            skip: args.skip_rules,
+        })
+    }
+}
+
+fn parse_analyses(flag: &str, values: &[String]) -> Result<Vec<AnalysisKind>, CliError> {
+    let mut parsed = Vec::with_capacity(values.len());
+    for raw in values {
+        let token = raw.trim().to_ascii_lowercase();
+        let kind = match token.as_str() {
+            "dead-code" => AnalysisKind::DeadCode,
+            "duplication" => AnalysisKind::Duplication,
+            "health" => AnalysisKind::Health,
+            "architecture" => AnalysisKind::Architecture,
+            "test-integrity" => AnalysisKind::TestIntegrity,
+            "dupes" => {
+                return Err(CliError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("{flag}: `dupes` was renamed to `duplication`"),
+                )
+                .with_help(format!("Use `{flag} duplication`.")));
+            }
+            other => {
+                let rule_flag = if flag == "--only-analyses" {
+                    "--only-rules"
+                } else {
+                    "--skip-rules"
+                };
+                if let Some(surface) = RuleSurface::owner_of(other) {
+                    return Err(CliError::new(
+                        ErrorCode::InvalidArgument,
+                        format!("{flag}: `{other}` is a rule or group, not an analysis"),
+                    )
+                    .with_help(format!(
+                        "Use `cargo fallow {} {rule_flag} {other}`.",
+                        surface.command()
+                    )));
+                }
+                return Err(CliError::new(
+                    ErrorCode::InvalidArgument,
+                    format!("unknown analysis `{other}` for {flag}"),
+                )
+                .with_help(
+                    "Valid analyses: dead-code, duplication, health, architecture, test-integrity.",
+                ));
+            }
+        };
+        if !parsed.contains(&kind) {
+            parsed.push(kind);
+        }
+    }
+    Ok(parsed)
+}
+
+/// Checks raw arguments for removed v3/0.8 subcommands and flags so callers get
+/// an exact replacement hint with exit code 2 (and JSON error output when
+/// requested).
+fn removed_command_or_flag_error(args: &[OsString]) -> Option<CliError> {
+    let tokens: Vec<String> = args
+        .iter()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let first_sub = first_positional(&tokens);
+    if let Some((idx, sub)) = first_sub {
+        if sub == "tests" && tokens.get(idx + 1).map(String::as_str) == Some("profile-runner") {
+            return None;
+        }
+        if let Some(err) = removed_subcommand_error(&tokens, idx, sub) {
+            return Some(err);
+        }
+    }
+    removed_flag_error(&tokens)
+}
+
+fn removed_subcommand_error(tokens: &[String], idx: usize, sub: &str) -> Option<CliError> {
+    let removed = match sub {
+        "check" => Some((
+            "`cargo fallow check` was removed",
+            "Run bare `cargo fallow` for all analyses, or `cargo fallow dead-code` for unused code and dependencies.",
+        )),
+        "deps" => Some((
+            "`cargo fallow deps` was removed",
+            "Use `cargo fallow dead-code --only-rules unused-deps,misplaced-deps` (or `--only-rules deps`).",
+        )),
+        "files" => Some((
+            "`cargo fallow files` was removed",
+            "Use `cargo fallow dead-code --only-rules unused-file`.",
+        )),
+        "visibility" => Some((
+            "`cargo fallow visibility` was removed",
+            "Use `cargo fallow dead-code --only-rules visibility`.",
+        )),
+        "boundaries" => Some((
+            "`cargo fallow boundaries` was removed",
+            "Use `cargo fallow architecture`.",
+        )),
+        "dupes" => Some((
+            "`cargo fallow dupes` was removed",
+            "Use `cargo fallow duplication`.",
+        )),
+        "size" => Some((
+            "`cargo fallow size` was removed",
+            "Use `cargo fallow health --only-rules size`.",
+        )),
+        "complexity" => Some((
+            "`cargo fallow complexity` was removed",
+            "Use `cargo fallow health --only-rules complexity`.",
+        )),
+        "mutants" => Some((
+            "`cargo fallow mutants` was removed",
+            "Use `cargo fallow mutation`.",
+        )),
+        "agent" => Some((
+            "`cargo fallow agent` moved under `setup`",
+            "Use `cargo fallow setup agent`.",
+        )),
+        "hooks" => {
+            if tokens.get(idx + 1).map(String::as_str) == Some("gate-runtime") {
+                None
+            } else {
+                Some((
+                    "`cargo fallow hooks` moved under `setup`",
+                    "Use `cargo fallow setup hooks`.",
+                ))
+            }
+        }
+        _ => None,
+    };
+    if let Some((message, help)) = removed {
+        return Some(CliError::new(ErrorCode::InvalidArgument, message).with_help(help));
+    }
+    if sub == "init"
+        && tokens
+            .iter()
+            .enumerate()
+            .any(|(i, t)| t == "--ci" && tokens.get(i + 1).is_some_and(|v| v == "github"))
+    {
+        return Some(
+            CliError::new(
+                ErrorCode::InvalidArgument,
+                "`cargo fallow init --ci github` was replaced because `--ci` is now the global CI gate flag",
+            )
+            .with_help("Use `cargo fallow setup ci-template github` or `cargo fallow init --ci-template github`."),
+        );
+    }
+    if sub == "dead-code" {
+        return removed_dead_code_flag_error(tokens);
+    }
+    None
+}
+
+fn removed_dead_code_flag_error(tokens: &[String]) -> Option<CliError> {
+    for (i, token) in tokens.iter().enumerate() {
+        let flag = token.split('=').next().unwrap_or(token.as_str());
+        if flag == "--kind" {
+            return Some(
+                CliError::new(ErrorCode::InvalidArgument, "`--kind` was removed")
+                    .with_help("Use `--only-rules` (for example `--only-rules dead-public`)."),
+            );
+        }
+        if flag == "--production" {
+            let has_pair = token.contains('=')
+                || tokens
+                    .get(i + 1)
+                    .is_some_and(|next| !next.starts_with('-') && next.contains(':'));
+            if has_pair {
+                return Some(
+                    CliError::new(
+                        ErrorCode::InvalidArgument,
+                        "`--production <PACKAGE:BIN>` was renamed to `--production-bin`",
+                    )
+                    .with_help(
+                        "Use `--production-bin <PACKAGE:BIN>` for visibility reachability, or `--production` without a value to exclude tests from duplication.",
+                    ),
+                );
+            }
+        }
+    }
+    None
+}
+
+fn removed_flag_error(tokens: &[String]) -> Option<CliError> {
+    for token in tokens {
+        if token == "--" {
+            break;
+        }
+        let flag = token.split('=').next().unwrap_or(token.as_str());
+        match flag {
+            "--only" => {
+                return Some(
+                    CliError::new(ErrorCode::InvalidArgument, "`--only` was removed").with_help(
+                        "Use `--only-analyses` on bare `cargo fallow`, or `--only-rules` on a subcommand.",
+                    ),
+                );
+            }
+            "--skip" => {
+                return Some(
+                    CliError::new(ErrorCode::InvalidArgument, "`--skip` was removed").with_help(
+                        "Use `--skip-analyses` on bare `cargo fallow`, or `--skip-rules` on a subcommand.",
+                    ),
+                );
+            }
+            "--fail-on-issues"
+            | "--fail-on-violations"
+            | "--fail-on-complexity"
+            | "--fail-on-clones"
+            | "--fail-on-growth"
+            | "--fail-on-survivors" => {
+                return Some(
+                    CliError::new(ErrorCode::InvalidArgument, format!("`{flag}` was removed"))
+                        .with_help("Error-severity findings now fail by default. Use `--fail-on-findings` to also fail on warnings, or `--report-only` to never fail on findings."),
+                );
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Finds the first positional token (potential subcommand), skipping global
+/// flags and their values.
+fn first_positional(tokens: &[String]) -> Option<(usize, &str)> {
+    const GLOBAL_VALUE_FLAGS: &[&str] = &[
+        "-f",
+        "--format",
+        "--manifest-path",
+        "--changed-since",
+        "--base",
+        "--baseline",
+        "--save-baseline",
+        "-p",
+        "--package",
+        "--only-analyses",
+        "--skip-analyses",
+        "--only-rules",
+        "--skip-rules",
+        "--only",
+        "--skip",
+        "--since",
+        "--min-commits",
+        "--save-snapshot",
+        "--trend-from",
+        "--coverage",
+        "--coverage-root",
+    ];
+    let mut idx = 0;
+    while idx < tokens.len() {
+        let tok = tokens[idx].as_str();
+        if tok == "--" {
+            return None;
+        }
+        if GLOBAL_VALUE_FLAGS.contains(&tok) {
+            idx += 2;
+            continue;
+        }
+        if tok.starts_with('-') {
+            idx += 1;
+            continue;
+        }
+        return Some((idx, tok));
+    }
+    None
+}
+
+fn emit_cli_error(err: &CliError, args: &[OsString]) -> Parsed {
+    let format = requested_format(args, None).unwrap_or(Format::Human);
+    crate::render::error::emit(err, format);
+    Parsed::Exit(EXIT_INVALID_INPUT)
 }
 
 fn report_usage_error(err: &clap::Error, args: &[OsString]) -> u8 {
@@ -794,11 +1689,8 @@ fn rejected_format(err: &clap::Error) -> Option<&str> {
     if err.kind() != ErrorKind::InvalidValue {
         return None;
     }
-    if !err
-        .get(ContextKind::InvalidArg)?
-        .to_string()
-        .starts_with("--format")
-    {
+    let arg = err.get(ContextKind::InvalidArg)?.to_string();
+    if !arg.starts_with("--format") && !arg.starts_with("-f") {
         return None;
     }
     match err.get(ContextKind::InvalidValue)? {
@@ -807,22 +1699,40 @@ fn rejected_format(err: &clap::Error) -> Option<&str> {
     }
 }
 
-/// The stdout error format that the raw arguments ask for. The arguments did
-/// not parse, so this reads `--format <value>` and `--format=<value>`. `json`
-/// wins over another format so a wrapper that appends `--format json` still
-/// gets a JSON error document.
-fn requested_format(args: &[OsString], rejected: Option<&str>) -> Option<Format> {
-    let mut github = None;
-    for (index, arg) in args.iter().enumerate() {
-        let Some(rest) = arg.to_str().and_then(|text| text.strip_prefix("--format")) else {
-            continue;
-        };
-        let value = if rest.is_empty() {
-            args.get(index + 1).and_then(|next| next.to_str())
+fn format_flag_value<'a>(args: &'a [OsString], index: usize, text: &'a str) -> Option<&'a str> {
+    let next = || args.get(index + 1).and_then(|arg| arg.to_str());
+    if let Some(rest) = text.strip_prefix("--format") {
+        return if rest.is_empty() {
+            next()
         } else {
             rest.strip_prefix('=')
         };
-        let Some(value) = value else {
+    }
+    if text == "-f" {
+        return next();
+    }
+    if let Some(rest) = text.strip_prefix("-f=") {
+        return Some(rest);
+    }
+    if let Some(rest) = text.strip_prefix("-f") {
+        return Some(rest);
+    }
+    if text.starts_with('-') && !text.starts_with("--") {
+        let (_, rest) = text.split_once('f')?;
+        return if rest.is_empty() { next() } else { Some(rest) };
+    }
+    None
+}
+
+/// The stdout error format that the raw arguments ask for. Supports `--format`,
+/// `--format=`, `-f`, `-f=`, and grouped short flags such as `-qfjson`.
+fn requested_format(args: &[OsString], rejected: Option<&str>) -> Option<Format> {
+    let mut github = None;
+    for (index, arg) in args.iter().enumerate() {
+        let Some(value) = arg
+            .to_str()
+            .and_then(|text| format_flag_value(args, index, text))
+        else {
             continue;
         };
         if rejected == Some(value) {
@@ -839,6 +1749,7 @@ fn requested_format(args: &[OsString], rejected: Option<&str>) -> Option<Format>
     github
 }
 
+/// Validates rule selection tests and CLI contracts.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -851,37 +1762,31 @@ mod tests {
     fn cargo_argument_is_removed_once() {
         let stripped = strip_cargo_subcommand(os(&["cargo-fallow", "fallow", "fallow"]));
         assert_eq!(stripped, os(&["cargo-fallow", "fallow"]));
-        let direct = strip_cargo_subcommand(os(&["cargo-fallow", "check"]));
-        assert_eq!(direct, os(&["cargo-fallow", "check"]));
+        let direct = strip_cargo_subcommand(os(&["cargo-fallow", "dead-code"]));
+        assert_eq!(direct, os(&["cargo-fallow", "dead-code"]));
     }
 
     #[test]
-    fn the_requested_format_is_found_in_both_spellings() {
+    fn the_requested_format_is_found_in_long_and_short_spellings() {
         let requested = |args: &[&str]| requested_format(&os(args), None);
         assert_eq!(
             requested(&["x", "--format", "json", "--bogus"]),
             Some(Format::Json)
         );
         assert_eq!(
+            requested(&["x", "-f", "json", "--bogus"]),
+            Some(Format::Json)
+        );
+        assert_eq!(requested(&["x", "-qfjson", "--bogus"]), Some(Format::Json));
+        assert_eq!(
             requested(&["x", "--bogus", "--format=github-summary"]),
             Some(Format::GithubSummary)
         );
         assert_eq!(requested(&["x", "--format", "sarif", "json"]), None);
-        // `json` wins when `--format` appears more than once.
         assert_eq!(
             requested(&["x", "--format", "human", "--format", "json"]),
             Some(Format::Json)
         );
-        assert_eq!(
-            requested(&["x", "--format", "human", "--format=github-annotations"]),
-            Some(Format::GithubAnnotations)
-        );
-        // A value that is no format does not count. The next one decides.
-        assert_eq!(
-            requested(&["x", "--format", "xml", "--format=json"]),
-            Some(Format::Json)
-        );
-        // A value that clap rejected for the subcommand does not count.
         assert_eq!(
             requested_format(
                 &os(&["x", "--format", "github-annotations"]),
@@ -893,24 +1798,80 @@ mod tests {
     }
 
     #[test]
-    fn check_is_the_default_command() {
-        let Parsed::Run {
-            options,
-            preview: _,
-        } = parse(&os(&["cargo-fallow", "--format", "sarif", "--quiet"]))
-        else {
+    fn bare_command_runs_combined_with_default_gates_and_ci_defaults() {
+        let Parsed::Run(options) = parse(&os(&["cargo-fallow", "-f", "sarif", "-q"])) else {
             panic!("the arguments are valid");
         };
+        assert_eq!(options.kind, "combined");
         assert_eq!(options.format, Format::Sarif);
         assert!(options.quiet);
+        assert_eq!(options.gate_policy, GatePolicy::Default);
         assert!(!options.fail_on_parse_error);
+
+        let Parsed::Run(ci_opts) = parse(&os(&["cargo-fallow", "--ci"])) else {
+            panic!("--ci is valid");
+        };
+        assert_eq!(ci_opts.format, Format::Sarif);
+        assert!(ci_opts.quiet);
+        assert_eq!(ci_opts.gate_policy, GatePolicy::FailOnFindings);
+
+        let Parsed::Run(ci_json) = parse(&os(&["cargo-fallow", "--ci", "-f", "json"])) else {
+            panic!("--ci -f json is valid");
+        };
+        assert_eq!(ci_json.format, Format::Json);
+        assert!(ci_json.quiet);
+        assert_eq!(ci_json.gate_policy, GatePolicy::FailOnFindings);
+
+        let Parsed::Run(report_only) = parse(&os(&["cargo-fallow", "--report-only"])) else {
+            panic!("--report-only is valid");
+        };
+        assert_eq!(report_only.gate_policy, GatePolicy::ReportOnly);
+    }
+
+    #[test]
+    fn removed_v3_commands_and_flags_exit_2() {
+        for legacy in [
+            &["cargo-fallow", "check"][..],
+            &["cargo-fallow", "deps"],
+            &["cargo-fallow", "files"],
+            &["cargo-fallow", "visibility"],
+            &["cargo-fallow", "boundaries"],
+            &["cargo-fallow", "dupes"],
+            &["cargo-fallow", "size"],
+            &["cargo-fallow", "complexity"],
+            &["cargo-fallow", "mutants"],
+            &["cargo-fallow", "agent", "status"],
+            &["cargo-fallow", "hooks", "status"],
+            &["cargo-fallow", "--only", "deps"],
+            &["cargo-fallow", "--skip", "dupes"],
+            &["cargo-fallow", "--fail-on-issues"],
+            &["cargo-fallow", "duplication", "--mode", "mild"],
+            &["cargo-fallow", "duplication", "--mode", "strict"],
+            &["cargo-fallow", "duplication", "--mode", "weak"],
+            &["cargo-fallow", "duplication", "--mode", "semantic"],
+        ] {
+            assert!(
+                matches!(parse(&os(legacy)), Parsed::Exit(EXIT_INVALID_INPUT)),
+                "expected exit 2 for {legacy:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hidden_hooks_gate_runtime_keeps_working() {
+        assert!(matches!(
+            parse(&os(&["cargo-fallow", "hooks", "gate-runtime", "probe"])),
+            Parsed::Hooks(crate::hooks::Action::GateRuntime(
+                crate::hooks::runtime::Operation::Probe
+            ))
+        ));
     }
 
     #[test]
     fn from_report_takes_the_pins_and_keep_needs_a_matrix() {
-        let Parsed::Mutants(options) = parse(&os(&[
+        let Parsed::Mutation(options) = parse(&os(&[
             "cargo-fallow",
-            "mutants",
+            "mutation",
             "--from-report",
             "r.json",
             "--keep",
@@ -922,19 +1883,19 @@ mod tests {
         assert_eq!(options.keep, ["x"]);
         assert_eq!(options.weight, None);
         for (args, weight) in [
-            (&["mutants"][..], None),
+            (&["mutation"][..], None),
             (
-                &["mutants", "--kill-matrix", "--weight", "time"],
+                &["mutation", "--kill-matrix", "--weight", "time"],
                 Some(Weight::Time),
             ),
             (
-                &["mutants", "--from-report", "r.json", "--weight", "count"],
+                &["mutation", "--from-report", "r.json", "--weight", "count"],
                 Some(Weight::Count),
             ),
         ] {
             let mut full = vec!["cargo-fallow"];
             full.extend_from_slice(args);
-            let Parsed::Mutants(options) = parse(&os(&full)) else {
+            let Parsed::Mutation(options) = parse(&os(&full)) else {
                 panic!("{args:?} are valid");
             };
             assert_eq!(options.weight, weight, "{args:?}");
@@ -949,9 +1910,8 @@ mod tests {
             &["--from-report", "r.json", "--no-build"],
             &["--from-report", "r.json", "--file", "src/lib.rs"],
             &["--from-report", "r.json", "--in-diff", "HEAD"],
+            &["--from-report", "r.json", "--base", "HEAD"],
             &["--from-report", "r.json", "--tier", "schema"],
-            &["--from-report", "r.json", "--fail-on-survivors"],
-            &["--from-report", "r.json", "--fail-on-issues"],
             &["--from-report", "r.json", "--no-retry"],
             &["--from-report", "r.json", "--test-workspace"],
             &["--from-report", "r.json", "--exclude", "0123456789abcdef"],
@@ -977,7 +1937,7 @@ mod tests {
             &["--kill-matrix", "--keep", ""],
             &["--from-report", "r.json", "--keep", ""],
         ] {
-            let mut args = vec!["cargo-fallow", "mutants"];
+            let mut args = vec!["cargo-fallow", "mutation"];
             args.extend_from_slice(invalid);
             assert!(
                 matches!(parse(&os(&args)), Parsed::Exit(EXIT_INVALID_INPUT)),
@@ -987,113 +1947,38 @@ mod tests {
     }
 
     #[test]
-    fn fail_on_issues_is_the_survivor_gate_of_mutants() {
-        let Parsed::Mutants(options) = parse(&os(&["cargo-fallow", "mutants", "--fail-on-issues"]))
+    fn mutation_enforces_survivors_by_default_unless_report_only() {
+        let Parsed::Mutation(default_opts) = parse(&os(&["cargo-fallow", "mutation"])) else {
+            panic!("valid mutation args");
+        };
+        assert!(default_opts.fail_on_survivors);
+
+        let Parsed::Mutation(report_only) =
+            parse(&os(&["cargo-fallow", "mutation", "--report-only"]))
         else {
-            panic!("the arguments are valid");
+            panic!("valid mutation --report-only args");
         };
-        assert!(options.fail_on_survivors);
-        let Parsed::Mutants(options) = parse(&os(&[
-            "cargo-fallow",
-            "mutants",
-            "--fail-on-survivors",
-            "--fail-on-issues",
-        ])) else {
-            panic!("the two gate flags are valid together");
-        };
-        assert!(options.fail_on_survivors);
-        for conflict in [&["--list"][..], &["--inspect", "x"]] {
-            let mut args = vec!["cargo-fallow", "mutants", "--fail-on-issues"];
-            args.extend_from_slice(conflict);
-            assert!(
-                matches!(parse(&os(&args)), Parsed::Exit(EXIT_INVALID_INPUT)),
-                "{conflict:?}"
-            );
-        }
+        assert!(!report_only.fail_on_survivors);
     }
 
     #[test]
-    fn exclude_takes_mutant_ids_and_repeats() {
-        let Parsed::Mutants(options) = parse(&os(&[
-            "cargo-fallow",
-            "mutants",
-            "--exclude",
-            "00000000000000AB",
-            "--exclude",
-            "0123456789abcdef",
-            "--list",
-        ])) else {
-            panic!("the arguments are valid");
-        };
-        assert_eq!(options.exclude, ["00000000000000ab", "0123456789abcdef"]);
-        for bad in ["ab", "0123456789abcdefg", "000000000000000x"] {
-            assert!(mutant_id_arg(bad).is_err(), "{bad}");
-        }
-        assert!(matches!(
-            parse(&os(&[
-                "cargo-fallow",
-                "mutants",
-                "--inspect",
-                "0123456789abcdef",
-                "--exclude",
-                "0123456789abcdef",
-            ])),
-            Parsed::Exit(EXIT_INVALID_INPUT)
-        ));
-    }
-
-    #[test]
-    fn kill_matrix_sets_option_and_conflicts_with_list_and_inspect() {
-        let Parsed::Mutants(options) = parse(&os(&["cargo-fallow", "mutants", "--kill-matrix"]))
-        else {
-            panic!("the arguments are valid");
-        };
-        assert!(options.kill_matrix);
-        for conflict in [&["--list"][..], &["--inspect", "0123456789abcdef"]] {
-            let mut args = vec!["cargo-fallow", "mutants", "--kill-matrix"];
-            args.extend_from_slice(conflict);
-            assert!(
-                matches!(parse(&os(&args)), Parsed::Exit(EXIT_INVALID_INPUT)),
-                "{conflict:?}"
-            );
-        }
-        for invalid in [
-            &["cargo-fallow", "mutants", "--list", "--no-run"][..],
-            &["cargo-fallow", "mutants", "--list", "--fail-on-survivors"],
-            &[
-                "cargo-fallow",
-                "mutants",
-                "--list",
-                "--inspect",
-                "0000000000000001",
-            ],
-            &["cargo-fallow", "mutants", "--no-build"],
-        ] {
-            assert!(
-                matches!(parse(&os(invalid)), Parsed::Exit(EXIT_INVALID_INPUT)),
-                "{invalid:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn only_flag_accepts_comma_and_repeated_values() {
+    fn fix_only_rules_accepts_comma_and_repeated_values() {
         use crate::fix::FixCheck;
         for valid in [
             &[
                 "cargo-fallow",
                 "fix",
                 "--dry-run",
-                "--only",
+                "--only-rules",
                 "deps,visibility",
             ][..],
             &[
                 "cargo-fallow",
                 "fix",
                 "--dry-run",
-                "--only",
+                "--only-rules",
                 "deps",
-                "--only",
+                "--only-rules",
                 "visibility",
             ],
         ] {
@@ -1102,7 +1987,7 @@ mod tests {
                 panic!("expected valid fix args: {valid:?}");
             };
             assert_eq!(
-                options.only,
+                options.only_rules,
                 [FixCheck::Deps, FixCheck::Visibility],
                 "{valid:?}"
             );

@@ -1,0 +1,16 @@
+cargo fallow health: 2 members, 3 targets
+Checks: size, complexity
+Health (rust): no score. The run did not include deps, visibility, boundaries, duplication.
+No issues found
+
+== size ==
+cargo fallow size: 3 files, limits 2000 lines for a file and 60 for a function
+Growth rule: not run. Add `--changed-since <ref>` or `--staged` to `cargo fallow health` or `cargo fallow`.
+
+== complexity ==
+cargo fallow complexity: 3 files, 3 functions, limits cyclomatic 20 and cognitive 15
+No function is over a limit
+
+Gates:
+  file-growth: skipped, not enforced
+  health-findings: pass

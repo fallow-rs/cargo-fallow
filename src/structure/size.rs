@@ -238,7 +238,7 @@ pub fn section(inputs: &Inputs<'_>) -> Result<Checked<Report<Summary, Finding>>,
         let counted = report
             .findings
             .iter()
-            .filter(|finding| scope.rules().counts(&[rule(finding.kind)], true))
+            .filter(|finding| scope.counts_for_gate(&[rule(finding.kind)], true))
             .count();
         count_gate(counted, enforced)
     } else {
@@ -447,7 +447,7 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
             }
         }
         None => text.push_str(
-            "Growth rule: not run. Add `--base <ref>` or `--staged` to `cargo fallow size` or `cargo fallow check`.\n",
+            "Growth rule: not run. Add `--changed-since <ref>` or `--staged` to `cargo fallow health` or `cargo fallow`.\n",
         ),
     }
     hotspots(

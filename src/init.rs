@@ -34,7 +34,7 @@ pub const BASELINE_FILE: &str = "fallow-baseline.json";
 const DEFAULT_CYCLOMATIC: u32 = 20;
 const DEFAULT_COGNITIVE: u32 = 15;
 
-/// A CI system for `--ci`.
+/// A CI system for `setup ci-template` or `init --ci-template`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Ci {
     /// A GitHub Actions workflow that uses the cargo-fallow action.
@@ -44,35 +44,42 @@ pub enum Ci {
 /// The flags of `init`.
 #[derive(Debug, Clone, Args)]
 pub struct InitArgs {
-    /// Path to the Cargo.toml of the workspace.
-    #[arg(long, value_name = "PATH")]
-    manifest_path: Option<PathBuf>,
-    /// The output format: `human` or `json`.
-    #[arg(long, default_value = "human", value_parser = crate::format::human_or_json())]
-    format: Format,
-    /// Hide the progress lines on stderr. Warnings stay, and the report on stdout does not change.
-    #[arg(long)]
-    quiet: bool,
     /// Add the tables to the root Cargo.toml and write the baseline file. A key
     /// that the manifest has keeps its value.
     #[arg(long)]
-    write: bool,
+    pub write: bool,
     /// Print a CI workflow file that runs the checks, instead of the tables.
-    #[arg(long, value_enum, value_name = "SYSTEM")]
-    ci: Option<Ci>,
+    #[arg(long = "ci-template", value_enum, value_name = "SYSTEM")]
+    pub ci_template: Option<Ci>,
     /// Set up the repository for coding agents instead: the same as `cargo
-    /// fallow agent install`.
-    #[arg(long, conflicts_with_all = ["write", "ci"])]
-    agents: bool,
-    #[command(flatten)]
-    cargo: crate::workspace::CargoArgs,
+    /// fallow setup agent install`.
+    #[arg(long, conflicts_with_all = ["write", "ci_template"])]
+    pub agents: bool,
 }
 
-impl InitArgs {
-    /// The output format.
-    pub const fn format(&self) -> Format {
-        self.format
-    }
+/// Resolved options for running `init`.
+#[derive(Debug, Clone)]
+pub struct InitOptions {
+    /// Path to the Cargo.toml of the workspace.
+    pub manifest_path: Option<PathBuf>,
+    /// The output format (`human` or `json`).
+    pub format: Format,
+    /// Hide progress lines on stderr.
+    pub quiet: bool,
+    /// Add the tables to the root Cargo.toml and write the baseline file.
+    pub write: bool,
+    /// Print a CI workflow file instead of the tables.
+    pub ci_template: Option<Ci>,
+    /// Set up the repository for coding agents.
+    pub agents: bool,
+    /// Cargo flags (`--locked`, `--offline`, `--frozen`).
+    pub cargo_flags: Vec<String>,
+}
+
+/// Prints the GitHub Actions workflow template to stdout.
+pub fn write_github_workflow() -> Result<u8, CliError> {
+    console::write_stdout(github_workflow().trim_end()).map_err(|err| CliError::output(&err))?;
+    Ok(EXIT_OK)
 }
 
 /// The report of `init`. The field order is the wire order.
@@ -105,17 +112,15 @@ struct Limits {
 }
 
 /// Runs `init` and returns the process exit code.
-pub fn run(args: &InitArgs) -> Result<u8, CliError> {
+pub fn run(args: &InitOptions) -> Result<u8, CliError> {
     if args.agents {
         return crate::agent::install(&crate::agent::InstallArgs::defaults(
             args.manifest_path.clone(),
             args.format,
         ));
     }
-    if args.ci == Some(Ci::Github) {
-        console::write_stdout(github_workflow().trim_end())
-            .map_err(|err| CliError::output(&err))?;
-        return Ok(EXIT_OK);
+    if args.ci_template == Some(Ci::Github) {
+        return write_github_workflow();
     }
     let progress = Progress::new(args.quiet);
     progress.step("Running each static check");
@@ -133,7 +138,7 @@ pub fn run(args: &InitArgs) -> Result<u8, CliError> {
     if args.write {
         if fs::symlink_metadata(&path).is_ok() {
             console::warn(&format!(
-                "kept the baseline `{baseline}` that exists. Run `cargo fallow check \
+                "kept the baseline `{baseline}` that exists. Run `cargo fallow \
                  --save-baseline {baseline}` to save the current findings."
             ));
         } else {
@@ -185,7 +190,10 @@ fn limits(report: &runner::Report) -> Limits {
         }) => (*worst_cyclomatic, *worst_cognitive),
         _ => (None, None),
     };
-    let percentage = match report.facts(CheckName::Dupes).map(|facts| &facts.detail) {
+    let percentage = match report
+        .facts(CheckName::Duplication)
+        .map(|facts| &facts.detail)
+    {
         Some(crate::section::Detail::Dupes {
             duplication_percentage,
         }) => *duplication_percentage,
@@ -245,20 +253,20 @@ fn temp_dir() -> Result<tempfile::TempDir, CliError> {
 /// baseline of `check`. The `--save-baseline` flag also keeps the run from
 /// reading a configured baseline.
 fn run_check(
-    args: &InitArgs,
+    args: &InitOptions,
     save_to: &Path,
     limits: runner::spec::Limits,
 ) -> Result<runner::Report, CliError> {
     runner::run(&RunSpec {
         limits,
         manifest_path: args.manifest_path.clone(),
-        cargo_flags: args.cargo.flags(),
+        cargo_flags: args.cargo_flags.clone(),
         quiet: true,
         scope: ScopeArgs {
             save_baseline: Some(save_to.to_path_buf()),
             ..ScopeArgs::default()
         },
-        ..RunSpec::new("check", CheckName::ALL.to_vec())
+        ..RunSpec::new("combined", CheckName::ALL.to_vec())
     })
 }
 
@@ -301,16 +309,19 @@ fn merge(root: &Path, limits: &Limits) -> Result<Merged, CliError> {
     })?;
     let fallow = table(&mut doc, &["workspace", "metadata", "fallow"])?;
     keep_or_set(fallow, "baseline", value(BASELINE_FILE));
-    let complexity = table(&mut doc, &["workspace", "metadata", "fallow", "complexity"])?;
-    let mut add_limit = |key: &str, limit: u32| {
-        keep_or_set(complexity, key, value(i64::from(limit))).then_some(limit)
-    };
+    let health = table(&mut doc, &["workspace", "metadata", "fallow", "health"])?;
+    let mut add_limit =
+        |key: &str, limit: u32| keep_or_set(health, key, value(i64::from(limit))).then_some(limit);
     let new_limits = runner::spec::Limits {
-        max_cyclomatic: add_limit("max-cyclomatic", limits.max_cyclomatic),
-        max_cognitive: add_limit("max-cognitive", limits.max_cognitive),
+        cyclomatic: add_limit("max-cyclomatic", limits.max_cyclomatic),
+        cognitive: add_limit("max-cognitive", limits.max_cognitive),
+        ..runner::spec::Limits::default()
     };
-    let dupes = table(&mut doc, &["workspace", "metadata", "fallow", "dupes"])?;
-    keep_or_set(dupes, "threshold", value(limits.threshold));
+    let duplication = table(
+        &mut doc,
+        &["workspace", "metadata", "fallow", "duplication"],
+    )?;
+    keep_or_set(duplication, "threshold", value(limits.threshold));
     Ok(Merged {
         before,
         doc,
@@ -409,29 +420,29 @@ fn human(report: &InitReport, write: bool) -> String {
         (_, Some(findings)) => writeln!(
             text,
             "\n# The baseline `{baseline}` holds {findings} entries for the current findings, so the\n\
-             # first `cargo fallow check --fail-on-issues` passes. A new finding fails it.\n\
+             # first `cargo fallow` passes. A new finding fails it.\n\
              # For pull requests or local branches, run one changed-scope pass:\n\
-             #   cargo fallow check --changed-since origin/main --fail-on-issues"
+             #   cargo fallow --changed-since origin/main"
         ),
         (true, None) => writeln!(
             text,
             "\n# The baseline `{baseline}` exists, so the command kept it as it was.\n\
              # Run one single-pass gate on the workspace or only on changed files:\n\
-             #   cargo fallow check --fail-on-issues\n\
-             #   cargo fallow check --changed-since origin/main --fail-on-issues"
+             #   cargo fallow\n\
+             #   cargo fallow --changed-since origin/main"
         ),
         (false, None) => writeln!(
             text,
             "\n# `cargo fallow init --write` also saves the current findings to `{baseline}`,\n\
-             # so the first `cargo fallow check --fail-on-issues` passes. A new finding fails it.\n\
+             # so the first `cargo fallow` passes. A new finding fails it.\n\
              # For pull requests or local branches, run one changed-scope pass:\n\
-             #   cargo fallow check --changed-since origin/main --fail-on-issues"
+             #   cargo fallow --changed-since origin/main"
         ),
     };
     text
 }
 
-/// A GitHub Actions workflow that runs `check` on each pull request and push.
+/// A GitHub Actions workflow that runs cargo-fallow on each pull request and push.
 fn github_workflow() -> String {
     "# .github/workflows/cargo-fallow.yml
 # Pin each action to a commit before you use this file.
@@ -453,7 +464,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: fallow-rs/cargo-fallow@v0
         with:
-          command: check
           auto-changed-since: 'true'
 "
     .to_owned()
@@ -481,12 +491,9 @@ mod tests {
             .expect("the tables parse");
         let fallow = &doc["workspace"]["metadata"]["fallow"];
         assert_eq!(fallow["baseline"].as_str(), Some(BASELINE_FILE));
-        assert_eq!(
-            fallow["complexity"]["max-cyclomatic"].as_integer(),
-            Some(31)
-        );
+        assert_eq!(fallow["health"]["max-cyclomatic"].as_integer(), Some(31));
         assert!(fallow.get("size").is_none());
-        assert_eq!(fallow["dupes"]["threshold"].as_float(), Some(3.5));
+        assert_eq!(fallow["duplication"]["threshold"].as_float(), Some(3.5));
         assert!(doc.get("package").is_none());
     }
 
@@ -502,11 +509,11 @@ mod tests {
     #[test]
     fn a_second_write_changes_nothing_and_a_kept_key_stays() {
         let dir = tempfile::tempdir().expect("a temporary directory");
-        let manifest = "[workspace]\nmembers = []\n\n[workspace.metadata.fallow.complexity]\nmax-cyclomatic = 50 # kept\n";
+        let manifest = "[workspace]\nmembers = []\n\n[workspace.metadata.fallow.health]\nmax-cyclomatic = 50 # kept\n";
         fs::write(dir.path().join("Cargo.toml"), manifest).expect("write the manifest");
         let limits = merge(dir.path(), &LIMITS).expect("merge").new_limits;
-        assert_eq!(limits.max_cyclomatic, None);
-        assert_eq!(limits.max_cognitive, Some(LIMITS.max_cognitive));
+        assert_eq!(limits.cyclomatic, None);
+        assert_eq!(limits.cognitive, Some(LIMITS.max_cognitive));
         let write = || {
             merge(dir.path(), &LIMITS)
                 .and_then(|merged| merged.write(dir.path()))

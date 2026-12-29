@@ -1,8 +1,8 @@
 # Visibility
 
-`cargo fallow visibility` reports items whose visibility is larger than their
-uses need. The command treats the workspace as the only user of its
-libraries, with two exceptions:
+`cargo fallow dead-code --only-rules visibility` reports items whose visibility
+is larger than their uses need. The command treats the workspace as the only
+user of its libraries, with two exceptions:
 
 - A library that a registry can publish: `publish` is not `false` in its
   manifest. Users outside the workspace can use its exported items.
@@ -44,23 +44,23 @@ hawk, for example `dead_public`, names the same rule in the rules table, in
 ids did not change, so a saved baseline still matches.
 
 ```bash
-cargo fallow visibility
-cargo fallow visibility --format json --quiet --kind dead-public
-cargo fallow visibility --production my-cli:my-cli --exclude-crate my_api --fail-on-issues
-cargo fallow visibility --precise
+cargo fallow dead-code --only-rules visibility
+cargo fallow dead-code --only-rules dead-public --format json --quiet
+cargo fallow dead-code --only-rules visibility --production-bin my-cli:my-cli --exclude-crate my_api
+cargo fallow dead-code --only-rules visibility --precise
 ```
 
 | Flag | Meaning |
 | --- | --- |
-| `--production <PACKAGE:BIN>` | A production binary. The flag can repeat. Without the flag, each binary is a production binary. Tests, benches, examples and doctests are roots of a different kind. An item that only these roots use has `test_only: true`, except for an `unnecessary-restricted-visibility` finding on a `#[cfg(test)]` item. Such an item already has `#[cfg(test)]`, so its step is the keyword change. |
+| `--production-bin <PACKAGE:BIN>` | A production binary. The flag can repeat. Without the flag, each binary is a production binary. Tests, benches, examples and doctests are roots of a different kind. An item that only these roots use has `test_only: true`, except for an `unnecessary-restricted-visibility` finding on a `#[cfg(test)]` item. Such an item already has `#[cfg(test)]`, so its step is the keyword change. |
 | `--exclude-crate <CRATE>` | A library whose public items are an external API. The flag can repeat. |
 | `--public-crate <CRATE>` | A library whose exported items are an external API. Each other library is internal. The flag can repeat. |
 | `--uniform-fields` | When all fields of a struct have the same written visibility, the command changes them as a group. |
-| `--kind <KIND>` | Report only this kind: `dead-public`, `unnecessary-public` or `unnecessary-restricted-visibility`. The flag can repeat. |
-| `--fail-on-issues` | Exit 1 when a finding has the `error` severity. |
+| `--only-rules <RULE>,...`, `--skip-rules <RULE>,...` | Select visibility rules (`visibility`, `dead-public`, `unnecessary-public`, `unnecessary-restricted-visibility`). |
+| `--report-only`, `--no-findings-gate`, `--fail-on-findings`, `--ci` | Control gate enforcement. Error-severity findings fail by default. |
 | `--locked`, `--offline`, `--frozen` | Give the flag to `cargo metadata`. |
-| `--changed-since <REF>` | Report only the findings in the files that changed since the fork point of `REF`. See [Changed files](adoption.md#changed-files). |
-| `--save-baseline <PATH>`, `--baseline <PATH>`, `--fail-on-stale-baseline` | Save the findings, or leave out the saved findings. See [Baselines](adoption.md#baselines). |
+| `--changed-since <REF>`, `--base <REF>` | Report only the findings in the files that changed since the fork point of `REF`. See [Changed files](adoption.md#changed-files). |
+| `--save-baseline <PATH>`, `--baseline <PATH>`, `--no-baseline`, `--fail-on-stale-baseline` | Save findings, leave out saved findings, or bypass a configured baseline. See [Baselines](adoption.md#baselines). |
 | `--package <NAME>`, `-p <NAME>` | Report only the findings of this workspace member. The flag can repeat. See [Packages](adoption.md#packages). |
 | `--precise` | Decide the undecided candidates with rust-analyzer. See below. |
 | `--trace <CRATE::PATH>` | Show each use and each credit that keeps one item, instead of the report. See [Trace](trace.md). |
@@ -258,8 +258,8 @@ command puts those items in `undecided`, not in `findings`. `summary.held` count
 them.
 
 If the package has a build script, the code of an `include!` can name only the
-dependencies that the build script names as `name::`. `cargo fallow deps` uses
-the same rule.
+dependencies that the build script names as `name::`. `dead-code` dependency
+analysis uses the same rule.
 
 The code of a `macro-include` is often alone in its module. It can then name the
 items of its own crate only when the build script writes a path with `crate::`,
@@ -383,9 +383,9 @@ stay undecided. In that case:
 - The command writes a warning to stderr.
 - The SARIF log has `executionSuccessful: false` and a notification with the
   id `visibility-precise`.
-- With `--fail-on-issues`, the run stops with exit code 2 and the code
-  `CARGO_FALLOW_PRECISE_FAILED`, because the worker checked only part of the
-  candidates and the gate result would be incomplete.
+- By default (without `--report-only`), the run stops with exit code 2 and the
+  code `CARGO_FALLOW_PRECISE_FAILED`, because the worker checked only part of
+  the candidates and the gate result would be incomplete.
 
 `type_aware.enabled` is `true` when the worker decided a candidate, also when a
 limit stopped the worker later. `type_aware.version` is then the version of the

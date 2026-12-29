@@ -99,9 +99,9 @@ pub fn text(single: &Single, format: Format) -> Result<String, CliError> {
         }
         Format::Badge => Err(CliError::new(
             ErrorCode::InvalidArgument,
-            "`--format badge` needs the health score of `cargo fallow check`",
+            "`--format badge` needs the health score of `cargo fallow`",
         )
-        .with_help("Run `cargo fallow check --format badge`.")),
+        .with_help("Run `cargo fallow --format badge`.")),
     }
 }
 

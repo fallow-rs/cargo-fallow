@@ -302,7 +302,10 @@ fn build_checked(
 
     let error_count = shared_findings
         .iter()
-        .filter(|finding| finding.severity == Severity::Error)
+        .filter(|finding| {
+            finding.severity == Severity::Error
+                || (scope.fail_on_findings() && finding.severity == Severity::Warn)
+        })
         .count();
     let gates = BTreeMap::from([(
         Gate::TestIntegrityFindings,

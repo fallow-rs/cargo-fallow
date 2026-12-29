@@ -26,22 +26,22 @@ const BODY: &str = "## cargo-fallow
 
 This repository uses `cargo fallow` for the analysis of the Rust code. Run it
 with `--format json --quiet`, and read the JSON on stdout. Use one single-pass
-`cargo fallow check` command instead of running `deps`, `files`, `visibility`
-or structure subcommands in sequence. Exit code 1 means that an enforced gate
-failed. Exit code 2 means an error.
+`cargo fallow` command instead of running `dead-code`, `duplication`, `health`
+or `architecture` subcommands in sequence. Exit code 1 means that an enforced
+gate failed. Exit code 2 means an error.
 
 | Task | Command |
 | --- | --- |
-| Gate the changed files | `cargo fallow check --changed-since origin/main --fail-on-issues --format json --quiet` |
-| Gate the workspace | `cargo fallow check --fail-on-issues --format json --quiet` |
+| Gate the changed files | `cargo fallow --changed-since origin/main --format json --quiet` |
+| Gate the workspace | `cargo fallow --format json --quiet` |
 | Check setup and CI scripts | `cargo fallow doctor --format json --quiet` |
 | Explain a rule | `cargo fallow explain <rule> --format json` |
 | Preview the fixes | `cargo fallow fix --dry-run --format json --quiet` |
 
-A gate runs `cargo fallow check` before each `git commit` and `git push` of
-an agent. It blocks only on a new finding in the changed files. When it
-blocks, fix each finding that it lists, then run the command again. Do not
-skip the gate. The `cargo-fallow` skill has the details.";
+A gate runs `cargo fallow` before each `git commit` and `git push` of an
+agent. It blocks only on a new finding in the changed files. When it blocks,
+fix each finding that it lists, then run the command again. Do not skip the
+gate. The `cargo-fallow` skill has the details.";
 
 /// The file of the block, relative to the install root.
 pub const FILE: &str = "AGENTS.md";

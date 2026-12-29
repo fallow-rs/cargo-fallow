@@ -1,6 +1,6 @@
 # Corpus regression check
 
-`verdicts.json` holds the verdict of each finding of `cargo fallow check` on
+`verdicts.json` holds the verdict of each finding of `cargo fallow` on
 seven public workspaces at pinned commits. The weekly `Corpus` workflow runs
 the check on each workspace and compares the finding ids with this file. A
 finding without a verdict fails the job, so a false positive cannot come back

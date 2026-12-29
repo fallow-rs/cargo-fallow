@@ -211,7 +211,7 @@ fn git_hook_script(manifest: &str) -> String {
         r#"#!/bin/sh
 {MARKER}
 # Installer version: {TOOL_VERSION}
-# A git pre-commit hook. It blocks a commit when `cargo fallow check` finds a
+# A git pre-commit hook. It blocks a commit when `cargo fallow` finds a
 # new finding in the changed files. A finding that HEAD already has does not
 # block. An error of the tool does not block. Skip the hook for one commit
 # with `git commit --no-verify`.
@@ -460,8 +460,8 @@ impl HooksReport {
             );
         } else if self.action == "install" && !self.dry_run {
             text.push_str(match self.target {
-                "agent" => "\nThe gate blocks a `git commit` or `git push` of the agent when `cargo fallow check` finds a new finding in the changed files.\n",
-                _ => "\nThe hook blocks a commit when `cargo fallow check` finds a new finding in the changed files. Skip it for one commit with `git commit --no-verify`.\n",
+                "agent" => "\nThe gate blocks a `git commit` or `git push` of the agent when `cargo fallow` finds a new finding in the changed files.\n",
+                _ => "\nThe hook blocks a commit when `cargo fallow` finds a new finding in the changed files. Skip it for one commit with `git commit --no-verify`.\n",
             });
         }
         text

@@ -4,9 +4,8 @@
 //!
 //! ```toml
 //! [workspace.metadata.fallow.boundaries]
-//! [workspace.metadata.fallow.size]
-//! [workspace.metadata.fallow.complexity]
-//! [workspace.metadata.fallow.dupes]
+//! [workspace.metadata.fallow.health]
+//! [workspace.metadata.fallow.duplication]
 //! ```
 //!
 //! Cargo already parses the manifest, so `cargo metadata` gives the tables as
@@ -16,10 +15,11 @@
 //! limit must not pass without notice.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::str::FromStr;
 
-use clap::ValueEnum;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
 
 use crate::error::{CliError, ErrorCode};
 use crate::workspace::Workspace;
@@ -47,6 +47,50 @@ pub fn section<T: DeserializeOwned + Default>(
         )
         .with_help("Correct the table in the root Cargo.toml.")
     })
+}
+
+/// Rejects removed v3/0.8 configuration tables with migration guidance.
+pub fn reject_removed_table(
+    workspace: &Workspace,
+    old_key: &str,
+    new_key: &str,
+) -> Result<(), CliError> {
+    let present = workspace
+        .metadata
+        .get(ROOT_KEY)
+        .and_then(|root| root.get(old_key))
+        .is_some();
+    if present {
+        return Err(CliError::new(
+            ErrorCode::InvalidConfig,
+            format!(
+                "`[workspace.metadata.{ROOT_KEY}.{old_key}]` was replaced by `[workspace.metadata.{ROOT_KEY}.{new_key}]`"
+            ),
+        )
+        .with_help(format!(
+            "Move the keys to `[workspace.metadata.{ROOT_KEY}.{new_key}]` in the root Cargo.toml."
+        )));
+    }
+    Ok(())
+}
+
+/// Reads `[workspace.metadata.fallow.health]` and rejects legacy `size` and
+/// `complexity` tables.
+pub fn health_section(workspace: &Workspace) -> Result<HealthConfig, CliError> {
+    reject_removed_table(workspace, "complexity", "health")?;
+    reject_removed_table(workspace, "size", "health")?;
+    let config: HealthConfig = section(workspace, "health")?;
+    config.validate()?;
+    Ok(config)
+}
+
+/// Reads `[workspace.metadata.fallow.duplication]` and rejects the legacy
+/// `dupes` table.
+pub fn duplication_section(workspace: &Workspace) -> Result<Duplication, CliError> {
+    reject_removed_table(workspace, "dupes", "duplication")?;
+    let config: Duplication = section(workspace, "duplication")?;
+    config.validate()?;
+    Ok(config)
 }
 
 /// `[workspace.metadata.fallow.boundaries]`.
@@ -247,7 +291,80 @@ pub struct ModuleRule {
     pub message: Option<String>,
 }
 
-/// `[workspace.metadata.fallow.size]`.
+/// `[workspace.metadata.fallow.health]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct HealthConfig {
+    /// A function over this cyclomatic complexity is a finding.
+    pub max_cyclomatic: u32,
+    /// A function over this cognitive complexity is a finding.
+    pub max_cognitive: u32,
+    /// With `--coverage`, a function with a CRAP score at or over this value
+    /// is a finding. The value 0 turns the CRAP check off.
+    pub max_crap: f64,
+    /// How the `max-cyclomatic` limit counts the cyclomatic complexity.
+    pub cyclomatic_policy: CyclomaticPolicy,
+    /// A file over this line count must not grow.
+    pub max_file_lines: u32,
+    /// A function over this line count is a hotspot.
+    #[serde(alias = "max-unit-size")]
+    pub max_function_lines: u32,
+    /// The folders and files that the health check skips.
+    pub exclude: Vec<String>,
+}
+
+impl Default for HealthConfig {
+    fn default() -> Self {
+        Self {
+            max_cyclomatic: 20,
+            max_cognitive: 15,
+            max_crap: 30.0,
+            cyclomatic_policy: CyclomaticPolicy::Standard,
+            max_file_lines: 2000,
+            max_function_lines: 60,
+            exclude: Vec::new(),
+        }
+    }
+}
+
+impl HealthConfig {
+    /// Stops a run with a CRAP limit that is not a finite value of 0 or more.
+    pub fn validate(&self) -> Result<(), CliError> {
+        if self.max_crap.is_finite() && self.max_crap >= 0.0 {
+            return Ok(());
+        }
+        Err(CliError::new(
+            ErrorCode::InvalidConfig,
+            format!(
+                "`[workspace.metadata.{ROOT_KEY}.health]` is not valid: `max-crap` is {}, but it must be 0 or more",
+                self.max_crap
+            ),
+        )
+        .with_help("Set `max-crap` to a number, for example 30. The value 0 turns the CRAP check off."))
+    }
+
+    /// The size settings derived from `[workspace.metadata.fallow.health]`.
+    pub fn to_size(&self) -> Size {
+        Size {
+            max_file_lines: self.max_file_lines,
+            max_function_lines: self.max_function_lines,
+            exclude: self.exclude.clone(),
+        }
+    }
+
+    /// The complexity settings derived from `[workspace.metadata.fallow.health]`.
+    pub fn to_complexity(&self) -> Complexity {
+        Complexity {
+            max_cyclomatic: self.max_cyclomatic,
+            max_cognitive: self.max_cognitive,
+            max_crap: self.max_crap,
+            cyclomatic_policy: self.cyclomatic_policy,
+            exclude: self.exclude.clone(),
+        }
+    }
+}
+
+/// The size settings of `health`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Size {
@@ -269,7 +386,7 @@ impl Default for Size {
     }
 }
 
-/// `[workspace.metadata.fallow.complexity]`.
+/// The complexity settings of `health`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Complexity {
@@ -307,7 +424,7 @@ impl Complexity {
         Err(CliError::new(
             ErrorCode::InvalidConfig,
             format!(
-                "`[workspace.metadata.{ROOT_KEY}.complexity]` is not valid: `max-crap` is {}, but it must be 0 or more",
+                "`[workspace.metadata.{ROOT_KEY}.health]` is not valid: `max-crap` is {}, but it must be 0 or more",
                 self.max_crap
             ),
         )
@@ -328,34 +445,80 @@ pub enum CyclomaticPolicy {
     FlatMatch,
 }
 
+/// Replacement hint for a v3 duplication mode name removed in v4.
+pub fn removed_v3_mode_replacement(mode: &str) -> Option<&'static str> {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "strict" | "mild" => Some("exact"),
+        "weak" => Some("exact with ignore-string-values = true"),
+        "semantic" => Some("loose"),
+        _ => None,
+    }
+}
+
 /// The token normalization of the clone search.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ValueEnum)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mode {
-    /// Each token must be the same.
-    Strict,
-    /// The same as `strict` for Rust.
+    /// Compare tokens with their names and literals intact.
     #[default]
-    Mild,
-    /// String and character literals match each other.
-    Weak,
-    /// Names, strings and numbers match each other.
-    Semantic,
+    Exact,
+    /// Allow consistent local variable renames while preserving API names and
+    /// literals.
+    Structural,
+    /// Normalize all identifiers, lifetimes, strings and numeric literals.
+    Loose,
 }
 
 impl Mode {
     /// The wire spelling.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Strict => "strict",
-            Self::Mild => "mild",
-            Self::Weak => "weak",
-            Self::Semantic => "semantic",
+            Self::Exact => "exact",
+            Self::Structural => "structural",
+            Self::Loose => "loose",
         }
     }
 }
 
-/// `[workspace.metadata.fallow.dupes]`.
+impl fmt::Display for Mode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Mode {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "exact" => Ok(Self::Exact),
+            "structural" => Ok(Self::Structural),
+            "loose" => Ok(Self::Loose),
+            other => {
+                if let Some(replacement) = removed_v3_mode_replacement(other) {
+                    Err(format!(
+                        "duplication mode `{other}` was removed in v4. Use `{replacement}`."
+                    ))
+                } else {
+                    Err(format!(
+                        "unknown duplication mode `{other}`; use `exact`, `structural`, or `loose`"
+                    ))
+                }
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Mode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        raw.parse::<Self>().map_err(serde::de::Error::custom)
+    }
+}
+
+/// `[workspace.metadata.fallow.duplication]`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Duplication {
@@ -367,12 +530,16 @@ pub struct Duplication {
     pub min_lines: u32,
     /// The smallest number of instances of a clone group.
     pub min_occurrences: u32,
-    /// The largest duplicated line percentage. Zero means no limit.
-    pub threshold: f64,
+    /// The largest duplicated line percentage (0 to 100). `None` turns the
+    /// threshold gate off; `0.0` permits no duplication.
+    pub threshold: Option<f64>,
     /// Skip a clone group when all instances are in one folder.
     pub skip_local: bool,
     /// Leave `use` items and `extern crate` items out of the token streams.
     pub ignore_imports: bool,
+    /// Blind string and character literal values in `exact` and `structural`
+    /// modes.
+    pub ignore_string_values: bool,
     /// Leave out test code: test targets, test modules
     /// and items with a test attribute.
     pub production: bool,
@@ -383,13 +550,14 @@ pub struct Duplication {
 impl Default for Duplication {
     fn default() -> Self {
         Self {
-            mode: Mode::Mild,
+            mode: Mode::Exact,
             min_tokens: 50,
             min_lines: 5,
             min_occurrences: 2,
-            threshold: 0.0,
+            threshold: None,
             skip_local: false,
             ignore_imports: true,
+            ignore_string_values: false,
             production: false,
             exclude: Vec::new(),
         }
@@ -397,20 +565,22 @@ impl Default for Duplication {
 }
 
 impl Duplication {
-    /// Stops a run with a threshold that is not a finite value of 0 or more.
+    /// Stops a run with a threshold that is not a finite value between 0 and 100.
     pub fn validate(&self) -> Result<(), CliError> {
-        if self.threshold.is_finite() && self.threshold >= 0.0 {
+        let Some(threshold) = self.threshold else {
+            return Ok(());
+        };
+        if threshold.is_finite() && (0.0..=100.0).contains(&threshold) {
             return Ok(());
         }
         Err(CliError::new(
             ErrorCode::InvalidConfig,
             format!(
-                "`[workspace.metadata.{ROOT_KEY}.dupes]` is not valid: `threshold` is {}, but it must be 0 or more",
-                self.threshold
+                "`[workspace.metadata.{ROOT_KEY}.duplication]` is not valid: `threshold` is {threshold}, but it must be between 0 and 100"
             ),
         )
         .with_help(
-            "Set `threshold` to a finite number of 0 or more. The value 0 turns the threshold gate off.",
+            "Set `threshold` to a finite number between 0 and 100, or omit it to turn the threshold gate off.",
         ))
     }
 }
@@ -432,49 +602,73 @@ mod tests {
 
     #[test]
     fn a_missing_table_gives_the_defaults() {
-        let size: Size = section(&workspace(serde_json::Value::Null), "size").unwrap_or_default();
-        assert_eq!(size.max_file_lines, 2000);
+        let health = health_section(&workspace(serde_json::Value::Null)).unwrap_or_default();
+        assert_eq!(health.max_file_lines, 2000);
         let other = workspace(json!({ "fallow": { "unused-dependencies": { "x": 1 } } }));
-        let size: Size = section(&other, "size").unwrap_or_default();
-        assert_eq!(size.max_function_lines, 60);
+        let health = health_section(&other).unwrap_or_default();
+        assert_eq!(health.max_function_lines, 60);
     }
 
     #[test]
     fn a_table_overrides_the_defaults_in_kebab_case() {
-        let ws = workspace(json!({ "fallow": { "size": { "max-file-lines": 10 } } }));
-        let size: Size = section(&ws, "size").unwrap_or_default();
-        assert_eq!((size.max_file_lines, size.max_function_lines), (10, 60));
+        let ws = workspace(
+            json!({ "fallow": { "health": { "max-file-lines": 10, "max-unit-size": 40 } } }),
+        );
+        let health = health_section(&ws).unwrap_or_default();
+        assert_eq!((health.max_file_lines, health.max_function_lines), (10, 40));
     }
 
     #[test]
     fn an_unknown_key_is_an_invalid_config_error() {
-        let ws = workspace(json!({ "fallow": { "size": { "max-lines": 10 } } }));
-        let Err(err) = section::<Size>(&ws, "size") else {
+        let ws = workspace(json!({ "fallow": { "health": { "max-lines": 10 } } }));
+        let Err(err) = health_section(&ws) else {
             panic!("an unknown key is an error");
         };
         assert_eq!(err.code, ErrorCode::InvalidConfig);
         assert!(err.message.contains("max-lines"), "{}", err.message);
 
-        let dupes_ws = workspace(json!({ "fallow": { "dupes": { "min-token": 30 } } }));
-        let Err(err) = section::<Duplication>(&dupes_ws, "dupes") else {
-            panic!("an unknown dupes key is an error");
+        let dupes_ws = workspace(json!({ "fallow": { "duplication": { "min-token": 30 } } }));
+        let Err(err) = duplication_section(&dupes_ws) else {
+            panic!("an unknown duplication key is an error");
         };
         assert_eq!(err.code, ErrorCode::InvalidConfig);
         assert!(err.message.contains("min-token"), "{}", err.message);
     }
 
     #[test]
-    fn dupes_threshold_must_be_finite_and_non_negative() {
-        for valid in [0.0, 0.5, 100.0] {
+    fn removed_legacy_tables_and_v3_modes_report_replacements() {
+        let legacy_dupes = workspace(json!({ "fallow": { "dupes": { "min-tokens": 30 } } }));
+        let Err(err) = duplication_section(&legacy_dupes) else {
+            panic!("legacy dupes table must fail");
+        };
+        assert_eq!(err.code, ErrorCode::InvalidConfig);
+        assert!(err.message.contains("duplication"), "{}", err.message);
+
+        for (old, expected) in [
+            ("strict", "exact"),
+            ("mild", "exact"),
+            ("weak", "ignore-string-values"),
+            ("semantic", "loose"),
+        ] {
+            let Err(err) = old.parse::<Mode>() else {
+                panic!("expected `{old}` to fail parsing as a v4 duplication mode");
+            };
+            assert!(err.contains(expected), "{old}: {err}");
+        }
+    }
+
+    #[test]
+    fn duplication_threshold_must_be_finite_and_between_zero_and_hundred() {
+        for valid in [None, Some(0.0), Some(0.5), Some(100.0)] {
             let settings = Duplication {
                 threshold: valid,
                 ..Duplication::default()
             };
-            assert!(settings.validate().is_ok(), "{valid}");
+            assert!(settings.validate().is_ok(), "{valid:?}");
         }
-        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.1] {
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.1, 100.1] {
             let settings = Duplication {
-                threshold: invalid,
+                threshold: Some(invalid),
                 ..Duplication::default()
             };
             let Err(err) = settings.validate() else {

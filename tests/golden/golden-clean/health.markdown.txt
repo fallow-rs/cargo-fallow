@@ -1,0 +1,16 @@
+## cargo fallow health: no issues found
+
+Health (rust): no score. The run did not include deps, visibility, boundaries, duplication.
+
+| Gate | Status | Enforced |
+| --- | --- | --- |
+| `file-growth` | skipped | no |
+| `health-findings` | pass | yes |
+
+### size (0)
+
+No issues.
+
+### complexity (0)
+
+No issues.

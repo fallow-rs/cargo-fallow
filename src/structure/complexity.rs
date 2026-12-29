@@ -660,7 +660,7 @@ pub fn section(
     let counted = report
         .findings
         .iter()
-        .filter(|finding| scope.rules().counts(&[finding.rule()], true))
+        .filter(|finding| scope.counts_for_gate(&[finding.rule()], true))
         .count();
     report
         .gate_outcomes

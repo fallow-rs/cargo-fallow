@@ -524,7 +524,7 @@ fn inspect_command(options: &Options, package: &str) -> String {
         .map_or_else(String::new, |path| {
             format!(" --manifest-path {}", shell_word(&path.to_string_lossy()))
         });
-    format!("cargo fallow mutants --package {package}{manifest} --inspect")
+    format!("cargo fallow mutation --package {package}{manifest} --inspect")
 }
 
 /// One word for a POSIX shell.
@@ -554,7 +554,7 @@ pub fn inspect(options: &Options, id: &str) -> Result<InspectReport, CliError> {
             ErrorCode::InvalidArgument,
             format!("`{id}` is not a mutant id: an id has {ID_DIGITS} hexadecimal digits"),
         )
-        .with_help("The `id` field of a `cargo fallow mutants` report has the value."));
+        .with_help("The `id` field of a `cargo fallow mutation` report has the value."));
     }
     let workspace = workspace::load(options.manifest_path.as_deref(), &options.cargo_flags)?;
     let (member, files, planned) = locate(&workspace, options.package.as_deref(), id)?;
@@ -693,7 +693,7 @@ fn locate<'a>(
         format!("the source has no mutant `{id}`"),
     )
     .with_help(
-        "An id changes when the text of its code changes. Run `cargo fallow mutants` again.",
+        "An id changes when the text of its code changes. Run `cargo fallow mutation` again.",
     ))
 }
 

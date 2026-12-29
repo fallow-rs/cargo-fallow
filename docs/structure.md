@@ -1,42 +1,38 @@
 # Structure checks
 
-The `boundaries`, `size`, `complexity` and `dupes` commands check the
-structure of the workspace. They have these flags:
+The `architecture`, `health` and `duplication` commands check the structure of
+the workspace. They share these global flags:
 
-- `--manifest-path`, `--format human|json|sarif|codeclimate|compact|markdown|github-annotations|github-summary` and `--quiet`,
-- [`--changed-since <REF>`](adoption.md#changed-files) and [`--package`](adoption.md#packages),
-- the [baseline](adoption.md#baselines) flags,
+- `--manifest-path`, `-f`/`--format human|json|sarif|codeclimate|compact|markdown|github-annotations|github-summary` and `-q`/`--quiet`,
+- [`--changed-since <REF>`](adoption.md#changed-files) (alias `--base <REF>`) and [`--package`](adoption.md#packages),
+- the [baseline](adoption.md#baselines) flags (`--baseline`, `--save-baseline`, `--no-baseline`, `--fail-on-stale-baseline`),
+- `--report-only`, `--no-findings-gate`, `--fail-on-findings` and `--ci`,
 - `--locked`, `--offline` and `--frozen`, which go to `cargo metadata`.
 
-Each finding has the `error` severity, because it counts for the gate of
-the command. See [Rule severity](adoption.md#rule-severity).
+Error-severity findings fail the run with exit code 1 by default (for
+`architecture` and `health`). `code-duplication` defaults to `warn` (use
+`--threshold` to gate duplication percentage or `--fail-on-findings` to fail on
+any clone group). See [Rule severity](adoption.md#rule-severity).
 
-Each command also has its own gate. The report always shows the gate, but the
-gate fails the run only when you give its flag. `--fail-on-issues` is the
-gate flag of each command. The older gate flag of a command, for example
-`--fail-on-violations`, does the same thing, with one exception for `size`.
+`architecture`, `health` and `duplication` read each file of the module tree of
+each target. A `mod name;` in the tokens of a macro call, such as
+`cfg_unix! { mod signal; }`, and an `automod::dir!` call add their files too.
 
-The `boundaries`, `size`, `complexity` and `dupes` commands read each file of
-the module tree of each target. A `mod name;` in the tokens of a macro call,
-such as `cfg_unix! { mod signal; }`, and an `automod::dir!` call add their
-files too.
+Without `--changed-since` (`--base`) or `--staged`, the `file-growth` gate of
+`health` is `skipped`.
 
-Without `--base` or `--staged`, the growth gate of `size` does not run. Thus
-`size --fail-on-issues` alone exits 0. `size --fail-on-growth` alone exits 2,
-because that flag asks for the growth gate.
+| Command | Reports | Gate |
+| --- | --- | --- |
+| `cargo fallow architecture` | Violations of crate, source, module, item, glob re-export and `cfg` boundary rules | `boundary-violations` |
+| `cargo fallow health` | Functions over cyclomatic, cognitive or CRAP limits (`--coverage`), files and functions over line limits, and growth of large files (with `--changed-since`/`--base` or `--staged`) | `health-findings`, `file-growth` |
+| `cargo fallow duplication` | Clone groups on normalized token streams (`--mode exact\|structural\|loose`) | `duplication-findings`, `duplication-threshold` |
 
-| Command | Reports | Gate flag | Gate |
-| --- | --- | --- | --- |
-| `cargo fallow boundaries` | Violations of the crate, source, module, item, glob re-export and `cfg` rules | `--fail-on-issues` or `--fail-on-violations` | `boundary-violations` |
-| `cargo fallow size` | Files and functions over the line limits, and growth of a large file | `--fail-on-issues` or `--fail-on-growth`. The gate needs `--base <REF>` or `--staged`, also in `cargo fallow check` | `file-growth` |
-| `cargo fallow complexity` | Functions over the cyclomatic or the cognitive limit. With `--coverage <LCOV>`, also functions at or over the CRAP limit | `--fail-on-issues` or `--fail-on-complexity` | `health-findings` |
-| `cargo fallow dupes` | Clone groups on normalized token streams | `--fail-on-issues` or `--fail-on-clones`, and `--threshold <PERCENT>` | `duplication-findings`, `duplication-threshold` |
-
-You configure the checks in the root `Cargo.toml`, with one table for each
-check. A table has the name of its command. cargo-fallow reads the tables
+You configure these checks in the root `Cargo.toml` under
+`[workspace.metadata.fallow.boundaries]`, `[workspace.metadata.fallow.health]`
+and `[workspace.metadata.fallow.duplication]`. cargo-fallow reads the tables
 from the output of `cargo metadata`, because Cargo already parses the
-manifest. An unknown key gives an error with the code
-`CARGO_FALLOW_INVALID_CONFIG`.
+manifest. Legacy table names (`size`, `complexity`, `dupes`) and unknown keys
+give an error with the code `CARGO_FALLOW_INVALID_CONFIG`.
 
 ```toml
 [workspace.metadata.fallow.boundaries.groups]
@@ -102,24 +98,21 @@ deny = ["app_types"]
 rule = "miri-build-compiles"
 builds = [["test"], ["test", "miri"]]
 
-[workspace.metadata.fallow.size]
+[workspace.metadata.fallow.health]
 max-file-lines = 2000     # a file over this must not grow
 max-function-lines = 60
-exclude = []              # folders and files that the check skips
-
-[workspace.metadata.fallow.complexity]
 max-cyclomatic = 20
 max-cognitive = 15
 cyclomatic-policy = "standard"  # or "flat-match"
 max-crap = 30.0           # only with --coverage; 0 turns the CRAP check off
 exclude = []              # folders and files that the check skips
 
-[workspace.metadata.fallow.dupes]
-mode = "mild"             # strict, mild, weak or semantic
+[workspace.metadata.fallow.duplication]
+mode = "structural"       # exact, structural or loose
 min-tokens = 50
 min-lines = 5
 min-occurrences = 2       # the smallest number of places of a clone group
-threshold = 0.0           # 0 means no limit
+# threshold = 5.0         # optional duplication percentage limit (0.0 allows zero duplication)
 skip-local = false        # true skips a group with all places in one folder
 ignore-imports = true     # false keeps `use` and `extern crate` items
 production = false        # true leaves out test code
@@ -163,7 +156,7 @@ item, those trailing tokens are not part of the group for any instance. As in
 other token-based matches, shared tokens at the end of a preceding item can
 shift where each instance starts.
 
-With `production = true`, or with `cargo fallow dupes --production`, the
+With `production = true`, or with `cargo fallow duplication --production`, the
 clone search leaves out test code. Test code is a test target, a file below
 a test module declaration, and an item with a test attribute, for example
 `#[cfg(test)] mod tests` or `#[test]`. Bench and example targets stay in the
@@ -173,8 +166,8 @@ when the table sets `production = true`. A clone never spans a test item that
 the search leaves out. A file that production code and test code both reach
 counts as production code. The summary has `production: true`. This is the
 `production` option of fallow for JavaScript for the duplication check.
-`cargo fallow check` reads the same table key, and the key changes only the
-duplication part of `check`. The test attributes are `#[cfg(test)]` and the
+Bare `cargo fallow` reads the same table key, and the key changes only the
+duplication part of the combined run. The test attributes are `#[cfg(test)]` and the
 test macros `test`, `rstest`, `test_case` and `quickcheck`, also with a
 path, for example `#[tokio::test]`. The built-in `#[bench]` and
 `#[test::bench]` are test attributes too. A `bench` macro of another crate,
@@ -228,18 +221,17 @@ syntax cannot read that crate. The rule finds the error of
 `scripts/check-miri-cfg.mjs` in fallow when the rule has the builds `["test"]`
 and `["test", "miri"]`.
 
-When the table sets `threshold`, the report shows the
-`duplication-threshold` gate. As with the other gates, this gate fails the
-run only when you give a flag. The flag is `--threshold` for `dupes`, or
-`--fail-on-issues` for `check`. The gate does not follow the level of the
-`code-duplication` rule. To gate the percentage only, set
-`code-duplication = "off"`: the report then has no clone group, and the gate
-and the health penalty still use the percentage of the whole workspace. The
-compact and annotation formats show findings only, so read the gate in the
-human, markdown or JSON output.
+When the table sets `threshold` or you pass `--threshold <PERCENT>`, the
+report shows and enforces the `duplication-threshold` gate by default (use
+`--report-only` to report without failing). `threshold = 0` allows zero
+duplication. The gate does not follow the level of the `code-duplication` rule.
+To gate the percentage only, set `code-duplication = "off"`: the report then
+has no clone group, and the gate and the health penalty still use the
+percentage of the whole workspace. The compact and annotation formats show
+findings only, so read the gate in the human, markdown or JSON output.
 
-`cargo fallow dupes --trace <FINGERPRINT>` shows the instances of one clone
-group. See [Trace](trace.md).
+`cargo fallow duplication --trace <FINGERPRINT>` shows the instances of one
+clone group. See [Trace](trace.md).
 
 ### Clone groups in a baseline
 
@@ -416,8 +408,8 @@ do not infer types.
 
 Use a regular UTF-8 file of at most 512 MiB for `--coverage`.
 
-`complexity --coverage <LCOV>` and `check --coverage <LCOV>` read an LCOV
-file and give each function a CRAP score (change risk anti-pattern). The
+`health --coverage <LCOV>` and bare `cargo fallow --coverage <LCOV>` read an
+LCOV file and give each function a CRAP score (change risk anti-pattern). The
 score is high for a function with high complexity and low test coverage. The
 formula is the same as in fallow for JavaScript:
 
@@ -434,7 +426,7 @@ the last line of that unit count for both. Make the LCOV file with
 
 ```bash
 cargo llvm-cov --lcov --output-path lcov.info
-cargo fallow complexity --coverage lcov.info
+cargo fallow health --coverage lcov.info
 ```
 
 - A function with a score at or over `max-crap` (default 30) is a finding

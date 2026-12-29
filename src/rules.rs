@@ -12,13 +12,361 @@
 //! code-duplication = "off"
 //! ```
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{Finding, Severity};
 use crate::workspace::Workspace;
+
+/// The command surface that accepts `--only-rules` and `--skip-rules`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleSurface {
+    /// `dead-code`: unused dependencies, unused files and visibility rules.
+    DeadCode,
+    /// `architecture`: boundary rules.
+    Architecture,
+    /// `health`: complexity and size rules.
+    Health,
+    /// `duplication`: clone rules.
+    Duplication,
+}
+
+/// Rule group expansions accepted by `--only-rules` and `--skip-rules`.
+const RULE_GROUPS: &[(&str, RuleSurface, &[&str])] = &[
+    (
+        "unused-deps",
+        RuleSurface::DeadCode,
+        &[
+            "unused-dependency",
+            "unused-dev-dependency",
+            "unused-build-dependency",
+            "unused-workspace-dependency",
+            "unused-optional-dependency",
+            "feature-only-dependency",
+            "unused-feature",
+            "feature-unification-drift",
+            "redundant-ignore",
+        ],
+    ),
+    (
+        "misplaced-deps",
+        RuleSurface::DeadCode,
+        &["misplaced-dependency"],
+    ),
+    (
+        "deps",
+        RuleSurface::DeadCode,
+        &[
+            "unused-dependency",
+            "unused-dev-dependency",
+            "unused-build-dependency",
+            "unused-workspace-dependency",
+            "misplaced-dependency",
+            "unused-optional-dependency",
+            "feature-only-dependency",
+            "unused-feature",
+            "feature-unification-drift",
+            "redundant-ignore",
+        ],
+    ),
+    ("files", RuleSurface::DeadCode, &["unused-file"]),
+    (
+        "visibility",
+        RuleSurface::DeadCode,
+        &[
+            "dead-public",
+            "unnecessary-public",
+            "unnecessary-restricted-visibility",
+        ],
+    ),
+    (
+        "boundaries",
+        RuleSurface::Architecture,
+        &[
+            "crate-dependency",
+            "source-pattern",
+            "module-path",
+            "item-path",
+            "glob-reexport",
+            "cfg-path",
+            "allow-entry",
+        ],
+    ),
+    (
+        "complexity",
+        RuleSurface::Health,
+        &["complexity", "complexity-crap"],
+    ),
+    (
+        "size",
+        RuleSurface::Health,
+        &["grown-file", "new-large-file"],
+    ),
+];
+
+impl RuleSurface {
+    /// The CLI subcommand name of this surface.
+    pub const fn command(self) -> &'static str {
+        match self {
+            Self::DeadCode => "dead-code",
+            Self::Architecture => "architecture",
+            Self::Health => "health",
+            Self::Duplication => "duplication",
+        }
+    }
+
+    /// True when the check belongs to this surface.
+    pub fn owns_check(self, check: &str) -> bool {
+        match self {
+            Self::DeadCode => matches!(check, "deps" | "files" | "visibility"),
+            Self::Architecture => matches!(check, "boundaries"),
+            Self::Health => matches!(check, "size" | "complexity"),
+            Self::Duplication => matches!(check, "duplication"),
+        }
+    }
+
+    /// Valid group and rule names accepted by this surface.
+    pub fn valid_names(self) -> Vec<&'static str> {
+        let mut names: Vec<&'static str> = RULE_GROUPS
+            .iter()
+            .filter(|(_, surface, _)| *surface == self)
+            .map(|(name, _, _)| *name)
+            .collect();
+        names.push("suppressions");
+        for rule in crate::registry::RULES {
+            if self.owns_check(rule.check) && rule.id != "boundaries" {
+                names.push(rule.id);
+            }
+        }
+        names.push(crate::suppress::STALE_RULE);
+        names
+    }
+
+    /// Expands one group or rule name on this surface, if known.
+    fn expand(self, token: &str) -> Option<Vec<&'static str>> {
+        if token == "suppressions" || token == crate::suppress::STALE_RULE {
+            return Some(vec![crate::suppress::STALE_RULE]);
+        }
+        if let Some((_, _, members)) = RULE_GROUPS
+            .iter()
+            .find(|(name, surface, _)| *surface == self && *name == token)
+        {
+            return Some(members.to_vec());
+        }
+        crate::registry::RULES
+            .iter()
+            .find(|rule| rule.id == token && self.owns_check(rule.check))
+            .map(|rule| vec![rule.id])
+    }
+
+    /// The surface that owns `token`, for cross-command hints.
+    pub fn owner_of(token: &str) -> Option<Self> {
+        let normalized = normalize(token);
+        [
+            Self::DeadCode,
+            Self::Architecture,
+            Self::Health,
+            Self::Duplication,
+        ]
+        .into_iter()
+        .find(|surface| surface.expand(&normalized).is_some())
+    }
+}
+
+/// Active rule filter from `--only-rules` or `--skip-rules`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RuleSelection {
+    /// Keep all rules of the command.
+    #[default]
+    All,
+    /// Keep only these normalized rule IDs (an empty set keeps nothing).
+    Only(BTreeSet<String>),
+    /// Keep all rules except these normalized rule IDs.
+    Skip(BTreeSet<String>),
+}
+
+impl RuleSelection {
+    /// Parses `--only-rules` or `--skip-rules` values for `surface`.
+    /// `custom_rules` are configured boundary rule names for `architecture`.
+    pub fn resolve(
+        surface: RuleSurface,
+        only: &[String],
+        skip: &[String],
+        custom_rules: &[String],
+    ) -> Result<Self, CliError> {
+        if only.is_empty() && skip.is_empty() {
+            return Ok(Self::All);
+        }
+        let (flag, values, is_only) = if only.is_empty() {
+            ("--skip-rules", skip, false)
+        } else {
+            ("--only-rules", only, true)
+        };
+        if values.len() == 1 && values[0].is_empty() {
+            return Ok(if is_only {
+                Self::Only(BTreeSet::new())
+            } else {
+                Self::Skip(BTreeSet::new())
+            });
+        }
+        let custom: BTreeSet<String> = custom_rules.iter().map(|rule| normalize(rule)).collect();
+        let mut set = BTreeSet::new();
+        for raw in values {
+            resolve_rule_token(surface, flag, raw, &custom, &mut set)?;
+        }
+        Ok(if is_only {
+            Self::Only(set)
+        } else {
+            Self::Skip(set)
+        })
+    }
+
+    /// True when no rule filter is active.
+    pub const fn is_all(&self) -> bool {
+        matches!(self, Self::All)
+    }
+
+    /// True when a finding with any of `names` (rule ID, or boundary rule name
+    /// plus kind) passes the selection.
+    pub fn keeps(&self, names: &[&str]) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(allowed) => names.iter().any(|name| allowed.contains(&normalize(name))),
+            Self::Skip(excluded) => !names.iter().any(|name| excluded.contains(&normalize(name))),
+        }
+    }
+
+    /// True when stale-suppression checks should run for the selected rules.
+    ///
+    /// `--only-rules` keeps stale-suppression active for the selected rules
+    /// (unless empty); `--skip-rules stale-suppression` (or `suppressions`)
+    /// turns it off.
+    pub fn keeps_stale_suppression(&self) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(allowed) => !allowed.is_empty(),
+            Self::Skip(excluded) => !excluded.contains(crate::suppress::STALE_RULE),
+        }
+    }
+
+    /// True when `--only-rules` selected only `stale-suppression`.
+    pub fn is_stale_suppression_only(&self) -> bool {
+        match self {
+            Self::Only(allowed) => {
+                allowed.len() == 1 && allowed.contains(crate::suppress::STALE_RULE)
+            }
+            Self::All | Self::Skip(_) => false,
+        }
+    }
+
+    /// True when every rule belonging to `check` is active under this selection.
+    pub fn keeps_all_of_check(&self, check: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(allowed) => {
+                self.is_stale_suppression_only()
+                    || crate::registry::RULES
+                        .iter()
+                        .filter(|rule| rule.check == check && rule.id != "boundaries")
+                        .all(|rule| allowed.contains(rule.id))
+            }
+            Self::Skip(excluded) => crate::registry::RULES
+                .iter()
+                .filter(|rule| rule.check == check && rule.id != "boundaries")
+                .all(|rule| !excluded.contains(rule.id)),
+        }
+    }
+
+    /// True when a check can still produce findings under this selection.
+    pub fn needs_check(&self, check: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(allowed) => {
+                allowed.contains(crate::suppress::STALE_RULE)
+                    || crate::registry::RULES
+                        .iter()
+                        .any(|rule| rule.check == check && allowed.contains(rule.id))
+            }
+            Self::Skip(excluded) => {
+                !excluded.contains(crate::suppress::STALE_RULE)
+                    || crate::registry::RULES
+                        .iter()
+                        .any(|rule| rule.check == check && !excluded.contains(rule.id))
+            }
+        }
+    }
+}
+
+fn resolve_rule_token(
+    surface: RuleSurface,
+    flag: &str,
+    raw: &str,
+    custom: &BTreeSet<String>,
+    set: &mut BTreeSet<String>,
+) -> Result<(), CliError> {
+    let token = normalize(raw.trim());
+    if token.is_empty() {
+        return Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            format!("{flag}: empty rule name"),
+        )
+        .with_help("Remove the empty entry from the comma-separated list."));
+    }
+    if let Some(members) = surface.expand(&token) {
+        set.extend(members.into_iter().map(str::to_owned));
+        return Ok(());
+    }
+    if surface == RuleSurface::Architecture && custom.contains(&token) {
+        set.insert(token);
+        return Ok(());
+    }
+    Err(unknown_rule_error(flag, &token, surface))
+}
+
+fn unknown_rule_error(flag: &str, token: &str, surface: RuleSurface) -> CliError {
+    if token == "dupes" {
+        return CliError::new(
+            ErrorCode::InvalidArgument,
+            format!("{flag}: `dupes` was renamed to `duplication`"),
+        )
+        .with_help("Use `--only-analyses duplication` or `--skip-analyses duplication`.");
+    }
+    if matches!(
+        token,
+        "dead-code" | "architecture" | "health" | "duplication" | "test-integrity"
+    ) {
+        return CliError::new(
+            ErrorCode::InvalidArgument,
+            format!("{flag}: `{token}` is an analysis, not a rule"),
+        )
+        .with_help(format!(
+            "Use `--only-analyses {token}` or `--skip-analyses {token}` on bare `cargo fallow`."
+        ));
+    }
+    if let Some(owner) = RuleSurface::owner_of(token) {
+        return CliError::new(
+            ErrorCode::InvalidArgument,
+            format!("{flag}: `{token}` belongs to `{}`", owner.command()),
+        )
+        .with_help(format!(
+            "Use `cargo fallow {} {flag} {token}`.",
+            owner.command()
+        ));
+    }
+    CliError::new(
+        ErrorCode::InvalidArgument,
+        format!(
+            "{flag}: `{token}` is not a rule or group of `{}`",
+            surface.command()
+        ),
+    )
+    .with_help(format!(
+        "Valid names: {}.",
+        surface.valid_names().join(", ")
+    ))
+}
 
 /// The configured level of a rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,13 +460,19 @@ impl Rules {
         self.level(names) == Some(Level::Off)
     }
 
-    /// True when a finding counts for the gate of its check. `default` is
-    /// the count of a rule that the table does not name.
-    pub fn counts(&self, names: &[&str], default: bool) -> bool {
+    /// True when a finding counts for its gate, promoting `warn` findings when
+    /// `fail_on_findings` is active.
+    pub fn counts_with_promotion(
+        &self,
+        names: &[&str],
+        default: bool,
+        fail_on_findings: bool,
+    ) -> bool {
         match self.level(names) {
             Some(Level::Error) => true,
-            Some(Level::Warn | Level::Off) => false,
-            None => default,
+            Some(Level::Warn) => fail_on_findings,
+            Some(Level::Off) => false,
+            None => default || fail_on_findings,
         }
     }
 
@@ -172,9 +526,10 @@ mod tests {
     #[test]
     fn a_level_changes_the_count_and_the_severity() {
         let rules = rules(&[("dead_public", Level::Error), ("complexity", Level::Warn)]);
-        assert!(rules.counts(&["dead-public"], false));
-        assert!(!rules.counts(&["complexity"], true));
-        assert!(rules.counts(&["code-duplication"], true));
+        assert!(rules.counts_with_promotion(&["dead-public"], false, false));
+        assert!(!rules.counts_with_promotion(&["complexity"], true, false));
+        assert!(rules.counts_with_promotion(&["complexity"], true, true));
+        assert!(rules.counts_with_promotion(&["code-duplication"], true, false));
         assert_eq!(
             rules.severity(&["dead_public"], Severity::Error),
             Severity::Error

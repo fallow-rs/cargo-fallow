@@ -1,4 +1,4 @@
-//! The memory guard flag of a `mutants` run in a test.
+//! The memory guard flag of a `mutation` run in a test.
 
 /// The flags that a run with `flags` needs on this system.
 ///

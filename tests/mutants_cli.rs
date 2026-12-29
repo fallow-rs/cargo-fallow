@@ -125,7 +125,7 @@ fn mutants(dir: &Path, flags: &[&str]) -> Output {
         // The cache of a fixture goes to the target folder. A shared folder of the
         // outer run gives a map from an earlier run.
         .env_remove("CARGO_TARGET_DIR")
-        .args(["mutants", "--quiet", "--jobs", "2", "--manifest-path"])
+        .args(["mutation", "--quiet", "--jobs", "2", "--manifest-path"])
         .arg(dir.join("Cargo.toml"))
         .args(flags)
         .args(guard_flags(flags))
@@ -158,15 +158,15 @@ fn by_status<'a>(report: &'a Value, status: &str) -> Vec<&'a Value> {
 #[test]
 fn survivors_exit_0_without_the_gate_and_1_with_the_gate_in_each_format() {
     let source = fixture(&[("src/lib.rs", KNOWN)]);
-    let open = mutants(source.path(), &with(&["--format", "human"]));
+    let open = mutants(
+        source.path(),
+        &with(&["--format", "human", "--report-only"]),
+    );
     assert_eq!(open.code, Some(0), "human: {}", open.stderr);
     assert_survivor_is_shown("human", &open, false);
 
     for format in ["human", "json", "sarif"] {
-        let gated = mutants(
-            source.path(),
-            &with(&["--format", format, "--fail-on-survivors"]),
-        );
+        let gated = mutants(source.path(), &with(&["--format", format]));
         assert_eq!(gated.code, Some(1), "{format}: {}", gated.stderr);
         assert_survivor_is_shown(format, &gated, true);
     }
@@ -218,10 +218,7 @@ fn assert_survivor_is_shown(format: &str, output: &Output, enforced: bool) {
 fn a_killed_mutant_passes_the_gate_in_each_format() {
     let source = fixture(&[("src/lib.rs", ONLY_KILLED)]);
     for format in ["json", "sarif"] {
-        let run = mutants(
-            source.path(),
-            &with(&["--format", format, "--fail-on-survivors"]),
-        );
+        let run = mutants(source.path(), &with(&["--format", format]));
         assert_eq!(run.code, Some(0), "{format}: {}", run.stderr);
         if format == "json" {
             let report = run.json();
@@ -294,10 +291,10 @@ fn inspect_conflicts_with_a_flag_of_a_run() {
 #[test]
 fn json_has_the_report_contract_and_one_object_for_each_mutant() {
     let source = fixture(&[("src/lib.rs", KNOWN)]);
-    let report = mutants(source.path(), &with(&["--format", "json"])).json();
+    let report = mutants(source.path(), &with(&["--format", "json", "--report-only"])).json();
     assert_eq!(report["schema_version"], 1, "{report}");
     assert_eq!(report["version"], env!("CARGO_PKG_VERSION"), "{report}");
-    assert_eq!(report["kind"], "mutants", "{report}");
+    assert_eq!(report["kind"], "mutation", "{report}");
     assert_eq!(report["language"], "rust", "{report}");
     assert_eq!(report["package"], "fixture", "{report}");
     assert_eq!(report["package_version"], "0.1.0", "{report}");
@@ -333,7 +330,7 @@ fn json_has_the_report_contract_and_one_object_for_each_mutant() {
     assert!(action["description"].is_string(), "{action}");
     let command = action["command"].as_str().expect("the command");
     let id = survived["id"].as_str().expect("the id");
-    let start = "cargo fallow mutants --package fixture --manifest-path ";
+    let start = "cargo fallow mutation --package fixture --manifest-path ";
     assert!(command.starts_with(start), "{command}");
     assert!(command.ends_with(&format!(" --inspect {id}")), "{command}");
 
@@ -368,14 +365,14 @@ fn human_output_has_the_summary_first_and_groups_survivors_by_file() {
         ("src/a.rs", KNOWN),
         ("src/b.rs", KNOWN),
     ]);
-    let run = mutants(source.path(), &SCHEMA);
+    let run = mutants(source.path(), &with(&["--report-only"]));
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     let text = &run.stdout;
     assert!(!text.contains('\u{1b}'), "no color in a pipe: {text}");
     let mut lines = text.lines();
     assert_eq!(
         lines.next(),
-        Some("cargo fallow mutants: fixture 0.1.0"),
+        Some("cargo fallow mutation: fixture 0.1.0"),
         "{text}"
     );
     assert_eq!(
@@ -393,7 +390,7 @@ fn human_output_has_the_summary_first_and_groups_survivors_by_file() {
     let (first, second) = (first.expect("file a"), second.expect("file b"));
     assert!(header < first && first < second, "{text}");
     assert!(
-        text.contains("Inspect a mutant: cargo fallow mutants --inspect <id>"),
+        text.contains("Inspect a mutant: cargo fallow mutation --inspect <id>"),
         "{text}"
     );
 }
@@ -401,7 +398,7 @@ fn human_output_has_the_summary_first_and_groups_survivors_by_file() {
 #[test]
 fn human_output_sorts_a_file_by_position_over_both_tiers() {
     let source = fixture(&[("src/lib.rs", KNOWN)]);
-    let run = mutants(source.path(), &[]);
+    let run = mutants(source.path(), &["--report-only"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     let section = run
         .stdout
@@ -423,13 +420,7 @@ fn human_output_sorts_a_file_by_position_over_both_tiers() {
 #[test]
 fn a_run_with_pending_mutants_warns_and_does_not_pass_the_gate() {
     let source = fixture(&[("src/lib.rs", ONLY_KILLED)]);
-    let flags = with(&[
-        "--format",
-        "json",
-        "--fail-on-survivors",
-        "--max-mutants",
-        "0",
-    ]);
+    let flags = with(&["--format", "json", "--max-mutants", "0"]);
     let run = mutants(source.path(), &flags);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     let report = run.json();
@@ -441,7 +432,7 @@ fn a_run_with_pending_mutants_warns_and_does_not_pass_the_gate() {
 #[test]
 fn no_run_skips_the_gate() {
     let source = fixture(&[("src/lib.rs", KNOWN)]);
-    let flags = with(&["--format", "json", "--fail-on-survivors", "--no-run"]);
+    let flags = with(&["--format", "json", "--no-run"]);
     let run = mutants(source.path(), &flags);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     let report = run.json();
@@ -471,7 +462,7 @@ fn inspect_shows_the_mutation_and_the_tests_that_cover_it() {
     // No run came first, so the command builds the map and keeps it.
     let report = mutants(source.path(), &["--inspect", &id, "--format", "json"]).json();
     assert_eq!(report["schema_version"], 1, "{report}");
-    assert_eq!(report["kind"], "mutants-inspect", "{report}");
+    assert_eq!(report["kind"], "mutation-inspect", "{report}");
     assert_eq!(report["language"], "rust", "{report}");
     assert_eq!(report["package"], "fixture", "{report}");
     let mutant = &report["mutant"];
@@ -620,13 +611,7 @@ fn in_diff_keeps_only_the_mutants_on_changed_lines() {
     repository(source.path());
     let edited = KNOWN.replace("a == 2", "a == 9");
     fs::write(source.path().join("src/lib.rs"), edited).expect("edit the source");
-    let flags = with(&[
-        "--format",
-        "json",
-        "--in-diff",
-        "HEAD",
-        "--fail-on-survivors",
-    ]);
+    let flags = with(&["--format", "json", "--in-diff", "HEAD"]);
     let run = mutants(source.path(), &flags);
     assert_eq!(run.code, Some(1), "{}", run.stderr);
     let report = run.json();
@@ -675,13 +660,7 @@ fn in_diff_also_limits_the_rebuild_mutants() {
 fn in_diff_with_no_changed_mutant_reports_nothing_and_builds_nothing() {
     let source = fixture(&[("src/lib.rs", KNOWN)]);
     repository(source.path());
-    let flags = with(&[
-        "--format",
-        "json",
-        "--in-diff",
-        "HEAD",
-        "--fail-on-survivors",
-    ]);
+    let flags = with(&["--format", "json", "--in-diff", "HEAD"]);
     let run = mutants(source.path(), &flags);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     let report = run.json();
@@ -772,7 +751,7 @@ fn a_list_has_compact_and_markdown_output_and_inspect_has_neither() {
     let markdown = mutants(source.path(), &["--list", "--format", "markdown"]);
     assert_eq!(markdown.code, Some(0), "{}", markdown.stderr);
     assert!(
-        markdown.stdout.starts_with("## cargo fallow mutants: "),
+        markdown.stdout.starts_with("## cargo fallow mutation: "),
         "{}",
         markdown.stdout
     );
@@ -809,7 +788,7 @@ fn set_lock_file(root: &Path, present: bool) {
     }
 }
 
-/// Runs `mutants` with `flag` and the logging `cargo`, and returns the logged
+/// Runs `mutation` with `flag` and the logging `cargo`, and returns the logged
 /// cargo calls.
 fn cargo_calls(source: &Path, cargo: &Path, flag: &str) -> String {
     let bin = cargo.parent().expect("the folder of cargo");
@@ -831,7 +810,7 @@ fn cargo_calls(source: &Path, cargo: &Path, flag: &str) -> String {
         .env_remove("CARGO_NET_OFFLINE")
         .env("CARGO", cargo)
         .args([
-            "mutants",
+            "mutation",
             "--quiet",
             "--jobs",
             "2",
@@ -926,7 +905,6 @@ fn excluding_each_survivor_passes_the_gate() {
         &[
             "--tier",
             "schema",
-            "--fail-on-survivors",
             "--exclude",
             &survivor,
             "--format",
@@ -955,7 +933,6 @@ fn excluding_each_survivor_passes_the_gate() {
         &[
             "--tier",
             "schema",
-            "--fail-on-survivors",
             "--exclude",
             &survivor,
             "--format",
@@ -1071,7 +1048,10 @@ mod tests {
 #[test]
 fn kill_matrix_records_each_killer_finds_candidates_and_respects_exclude() {
     let source = fixture(&[("src/lib.rs", KILL_MATRIX_LIB)]);
-    let json_run = mutants(source.path(), &["--kill-matrix", "--format", "json"]);
+    let json_run = mutants(
+        source.path(),
+        &["--kill-matrix", "--report-only", "--format", "json"],
+    );
     assert_eq!(
         json_run.code,
         Some(0),
@@ -1106,7 +1086,10 @@ fn kill_matrix_records_each_killer_finds_candidates_and_respects_exclude() {
         ]
     );
 
-    let human = mutants(source.path(), &["--kill-matrix", "--format", "human"]);
+    let human = mutants(
+        source.path(),
+        &["--kill-matrix", "--report-only", "--format", "human"],
+    );
     assert_eq!(human.code, Some(0), "{}\n{}", human.stdout, human.stderr);
     for needle in [
         "Kill matrix (complete): 2 tests with kills, 1 with a unique kill",
@@ -1127,7 +1110,14 @@ fn kill_matrix_records_each_killer_finds_candidates_and_respects_exclude() {
         .expect("other mutant");
     let excluded = mutants(
         source.path(),
-        &["--kill-matrix", "--exclude", other_id, "--format", "json"],
+        &[
+            "--kill-matrix",
+            "--report-only",
+            "--exclude",
+            other_id,
+            "--format",
+            "json",
+        ],
     );
     assert_eq!(
         excluded.code,
@@ -1184,7 +1174,7 @@ fn from_report_runs_outside_workspace_and_enforces_format_and_json_errors() {
             .expect("the binary exists")
             .current_dir(outside.path())
             .arg("fallow")
-            .arg("mutants")
+            .arg("mutation")
             .args(args)
             .output()
             .expect("run cargo-fallow");

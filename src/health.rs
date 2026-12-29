@@ -140,7 +140,7 @@ pub struct Penalties {
     /// From `boundaries`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub boundary_violations: Option<f64>,
-    /// From `dupes`.
+    /// From `duplication`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duplication: Option<f64>,
 }
@@ -155,7 +155,7 @@ impl Penalties {
         "boundaries",
         "size",
         "complexity",
-        "dupes",
+        "duplication",
     ];
 
     fn values(&self) -> [Option<f64>; 6] {
@@ -496,7 +496,7 @@ mod tests {
                 "boundaries",
                 "size",
                 "complexity",
-                "dupes"
+                "duplication"
             ])
         );
     }

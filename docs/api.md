@@ -4,7 +4,7 @@
 published libraries of the workspace. A published library is a library whose
 `publish` is not `false`. The command compares the working tree with the merge
 base of HEAD and the ref, so changes that are not committed count. On this page,
-the version of HEAD is the version in the working tree. `cargo fallow check`
+the version of HEAD is the version in the working tree. Bare `cargo fallow`
 does not run the command.
 
 The command reads the same libraries that `visibility` treats as an external
@@ -30,7 +30,7 @@ A pattern of HEAD that matches no library is an error with the code
 ```bash
 cargo fallow api --base origin/main
 cargo fallow api --base origin/main -p app-core --format json
-cargo fallow api --base origin/main --fail-on-issues
+cargo fallow api --base origin/main --report-only
 ```
 
 ## How the command compares
@@ -40,7 +40,7 @@ from the merge base. It runs `cargo metadata --no-deps` on that copy.
 It builds a module graph for each version. The command leaves the index,
 refs and work tree unchanged.
 
-The command uses the [same dependency rules as `check --skip deps`](check.md).
+The command uses the [same dependency rules as `--skip-rules deps`](check.md).
 It compares the package name and the path or version requirement.
 A compatible version can refer to a local `[patch]` or a registry package.
 
@@ -109,8 +109,8 @@ The `api-removals` gate counts each `removed`, `crate-removed` and
 did not change. The breaking part is the same as for Cargo: the major version
 from 1.0, the minor version from 0.1, and the patch version for 0.0.x. Thus a removal in `0.3.1 -> 0.3.2` counts, and a
 removal in `0.3.1 -> 0.4.0` does not count. Each such finding has
-`breaking: true`. Only `--fail-on-issues` enforces the gate. A `changed`
-finding does not count.
+`breaking: true`. The gate fails by default unless `--report-only` or
+`--no-findings-gate` is set. A `changed` finding does not count.
 
 ## Output
 

@@ -95,13 +95,13 @@ fn repository() -> TempDir {
     dir
 }
 
-/// Runs `cargo fallow check` in `root` and returns the exit code, the JSON
+/// Runs `cargo fallow health` in `root` and returns the exit code, the JSON
 /// report and the stderr text.
 fn check(root: &Path, args: &[&str]) -> (Option<i32>, Value, String) {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
         .current_dir(root)
-        .args(["check", "--format", "json", "--quiet"])
+        .args(["health", "--format", "json", "--quiet"])
         .args(args)
         .output()
         .expect("run the binary");
@@ -126,7 +126,7 @@ fn paths(list: &Value) -> Vec<&str> {
 #[test]
 fn hotspots_rank_the_complex_files_that_change_most() {
     let dir = repository();
-    let (code, report, stderr) = check(dir.path(), &["--only", "complexity", "--hotspots"]);
+    let (code, report, stderr) = check(dir.path(), &["--only-rules", "complexity", "--hotspots"]);
     assert_eq!(code, Some(0), "{stderr}");
     // `once.rs` has one commit, under the default `--min-commits` of 3.
     assert_eq!(
@@ -141,13 +141,19 @@ fn hotspots_rank_the_complex_files_that_change_most() {
     let calm = report["hotspots"][1]["score"].as_f64().expect("a score");
     assert!(calm > 0.0 && calm < 100.0, "{report:#}");
     let summary = &report["hotspot_summary"];
-    assert_eq!(summary["since"], "6m");
+    assert_eq!(summary["since"], "12m");
     assert_eq!(summary["min_commits"], 3);
     assert_eq!(summary["shallow_clone"], false);
 
     let (_, report, _) = check(
         dir.path(),
-        &["--only", "complexity", "--hotspots", "--min-commits", "1"],
+        &[
+            "--only-rules",
+            "complexity",
+            "--hotspots",
+            "--min-commits",
+            "1",
+        ],
     );
     // `lib.rs` has no function, so it is not a hotspot.
     let mut all = paths(&report["hotspots"]);
@@ -168,7 +174,7 @@ fn a_shallow_clone_gives_a_warning_and_no_hotspots() {
         &["clone", "--quiet", "--depth", "1", &source, "shallow"],
     );
     let root = clone.path().join("shallow");
-    let (code, report, stderr) = check(&root, &["--only", "complexity", "--hotspots"]);
+    let (code, report, stderr) = check(&root, &["--only-rules", "complexity", "--hotspots"]);
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(report["hotspots"], Value::Array(Vec::new()), "{report:#}");
     assert_eq!(report["hotspot_summary"]["shallow_clone"], true);
@@ -178,7 +184,8 @@ fn a_shallow_clone_gives_a_warning_and_no_hotspots() {
 #[test]
 fn file_scores_put_the_least_maintainable_file_first() {
     let dir = repository();
-    let (code, report, stderr) = check(dir.path(), &["--only", "complexity", "--file-scores"]);
+    let (code, report, stderr) =
+        check(dir.path(), &["--only-rules", "complexity", "--file-scores"]);
     assert_eq!(code, Some(0), "{stderr}");
     let scores = &report["file_scores"];
     let order = paths(scores);
@@ -196,11 +203,15 @@ fn file_scores_put_the_least_maintainable_file_first() {
 }
 
 #[test]
-fn hotspots_need_the_complexity_check() {
+fn hotspots_enable_function_metrics_even_when_size_rules_are_selected() {
     let dir = repository();
-    let (code, report, _) = check(dir.path(), &["--only", "size", "--hotspots"]);
-    assert_eq!(code, Some(2), "{report:#}");
-    assert_eq!(report["error"], true);
+    let (code, report, stderr) = check(dir.path(), &["--only-rules", "size", "--hotspots"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        paths(&report["hotspots"]),
+        ["app/src/busy.rs", "app/src/calm.rs"],
+        "{report:#}"
+    );
 }
 
 #[test]
@@ -208,7 +219,7 @@ fn an_invalid_since_value_is_an_input_error() {
     let dir = repository();
     let (code, report, _) = check(
         dir.path(),
-        &["--only", "complexity", "--hotspots", "--since", "6x"],
+        &["--only-rules", "complexity", "--hotspots", "--since", "6x"],
     );
     assert_eq!(code, Some(2), "{report:#}");
 }
@@ -219,10 +230,7 @@ fn a_trend_compares_the_run_with_a_saved_snapshot() {
     let root = dir.path();
     let snapshot = root.join("snapshot.json");
     let snapshot = snapshot.to_str().expect("UTF-8");
-    let (code, _, stderr) = check(
-        root,
-        &["--only", "complexity,size", "--save-snapshot", snapshot],
-    );
+    let (code, _, stderr) = check(root, &["--save-snapshot", snapshot]);
     assert_eq!(code, Some(0), "{stderr}");
     let saved: Value =
         serde_json::from_str(&fs::read_to_string(snapshot).expect("read the snapshot"))
@@ -239,10 +247,7 @@ fn a_trend_compares_the_run_with_a_saved_snapshot() {
         "app/src/calm.rs",
         &format!("pub fn long() {{\n{long}}}\n"),
     );
-    let (_, report, stderr) = check(
-        root,
-        &["--only", "complexity,size", "--trend-from", snapshot],
-    );
+    let (_, report, stderr) = check(root, &["--trend-from", snapshot]);
     let trend = &report["health_trend"];
     assert_eq!(trend["snapshots_loaded"], 1, "{report:#}\n{stderr}");
     let unit_size = trend["metrics"]
@@ -259,13 +264,13 @@ fn a_trend_compares_the_run_with_a_saved_snapshot() {
 fn a_default_snapshot_is_the_base_of_the_next_trend() {
     let dir = repository();
     let root = dir.path();
-    let (code, _, stderr) = check(root, &["--only", "complexity", "--save-snapshot"]);
+    let (code, _, stderr) = check(root, &["--only-rules", "complexity", "--save-snapshot"]);
     assert_eq!(code, Some(0), "{stderr}");
     let saved: Vec<_> = fs::read_dir(root.join(".fallow/snapshots"))
         .expect("the snapshot folder")
         .collect();
     assert_eq!(saved.len(), 1);
-    let (_, report, stderr) = check(root, &["--only", "complexity", "--trend"]);
+    let (_, report, stderr) = check(root, &["--only-rules", "complexity", "--trend"]);
     assert_eq!(
         report["health_trend"]["snapshots_loaded"], 1,
         "{report:#}\n{stderr}"
@@ -276,7 +281,7 @@ fn a_default_snapshot_is_the_base_of_the_next_trend() {
 #[test]
 fn a_trend_without_a_snapshot_gives_a_warning() {
     let dir = repository();
-    let (code, report, stderr) = check(dir.path(), &["--only", "complexity", "--trend"]);
+    let (code, report, stderr) = check(dir.path(), &["--only-rules", "complexity", "--trend"]);
     assert_eq!(code, Some(0), "{stderr}");
     assert!(report.get("health_trend").is_none(), "{report:#}");
     assert!(stderr.contains("snapshot"), "{stderr}");
@@ -288,17 +293,20 @@ fn the_human_text_lists_the_hotspots_the_file_scores_and_the_trend() {
     let root = dir.path();
     let snapshot = root.join("snapshot.json");
     let snapshot = snapshot.to_str().expect("UTF-8");
-    let (code, _, stderr) = check(root, &["--only", "complexity", "--save-snapshot", snapshot]);
+    let (code, _, stderr) = check(
+        root,
+        &["--only-rules", "complexity", "--save-snapshot", snapshot],
+    );
     assert_eq!(code, Some(0), "{stderr}");
     let output = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
         .current_dir(root)
         .args([
-            "check",
+            "health",
             "--format",
             "human",
             "--quiet",
-            "--only",
+            "--only-rules",
             "complexity",
         ])
         .args(["--hotspots", "--file-scores", "--trend-from", snapshot])
@@ -308,7 +316,7 @@ fn the_human_text_lists_the_hotspots_the_file_scores_and_the_trend() {
     assert_eq!(output.status.code(), Some(0), "{text}");
     assert!(
         text.contains(
-            "Hotspots (since 6m, 3 or more commits): 2 files\n  100.0  app/src/busy.rs  4 commits, density 0.44, "
+            "Hotspots (since 12m, 3 or more commits): 2 files\n  100.0  app/src/busy.rs  4 commits, density 0.44, "
         ),
         "{text}"
     );

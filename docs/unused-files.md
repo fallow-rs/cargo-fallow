@@ -1,16 +1,16 @@
 # Unused files
 
-`cargo fallow files` reports each `.rs` file in a target folder of a package
-that no target compiles. The code in such a file is dead, because the
-compiler does not read it. The other checks do not analyze the file either.
+`cargo fallow dead-code --only-rules files` reports each `.rs` file in a target
+folder of a package that no target compiles. The code in such a file is dead,
+because the compiler does not read it. The other checks do not analyze the file
+either.
 
 ```bash
-cargo fallow files
-cargo fallow files --format json --fail-on-issues
+cargo fallow dead-code --only-rules files
+cargo fallow dead-code --only-rules files --format json
 ```
 
-The command has the flags of the [structure checks](structure.md), and
-`--fail-on-issues`.
+The command shares the global flags of `dead-code` (see [Adoption](adoption.md)).
 
 The command starts at each target root and follows these links to other
 files. A file that the command gets to is a used file:
@@ -85,8 +85,8 @@ declares. Add such a file to `exclude`.
 
 Each finding has the rule `unused-file`, the `error` severity and a
 `delete-file` action with `auto_fixable: false`. The `unused-files` gate fails
-the run only when you give `--fail-on-issues`. The findings do not change the
-health score.
+the run by default unless `--report-only` or `--no-findings-gate` is set. The
+findings do not change the health score.
 
 ```toml
 [workspace.metadata.fallow.files]

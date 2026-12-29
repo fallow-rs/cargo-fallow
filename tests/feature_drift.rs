@@ -73,17 +73,30 @@ fn run(dir: &TempDir) -> (Option<i32>, Value) {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["deps", "--format", "json", "--quiet", "--offline"])
+        .args([
+            "dead-code",
+            "--only-rules",
+            "deps",
+            "--format",
+            "json",
+            "--quiet",
+            "--offline",
+        ])
         .output()
         .expect("run the binary");
-    let report = serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
         panic!(
             "the output is JSON: {err}\n{}\n{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         )
     });
-    (output.status.code(), report)
+    let value = if report.get("sections").and_then(|s| s.get("deps")).is_some() {
+        report["sections"]["deps"].clone()
+    } else {
+        report
+    };
+    (output.status.code(), value)
 }
 
 fn drift(report: &Value) -> Vec<&Value> {
@@ -104,7 +117,7 @@ const STALE_LOCK: &str = "# stale\nversion = 4\n";
 fn a_feature_that_only_the_workspace_build_turns_on_is_drift() {
     let dir = workspace(UNIFY, "");
     let (code, report) = run(&dir);
-    assert_eq!(code, Some(0), "{report:#}");
+    assert_eq!(code, Some(1), "{report:#}");
     let found = drift(&report);
     assert_eq!(found.len(), 1, "{report:#}");
     assert_eq!(found[0]["package"], "app");

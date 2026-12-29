@@ -26,7 +26,7 @@ use crate::modules::matches_prefix;
 use crate::structure::source::Loaded;
 
 /// The default history window of the hotspots.
-pub const DEFAULT_SINCE: &str = "6m";
+pub const DEFAULT_SINCE: &str = "12m";
 /// The default least number of commits for a hotspot.
 pub const DEFAULT_MIN_COMMITS: u32 = 3;
 /// A file under this many lines gets a smaller density weight in the
@@ -49,8 +49,8 @@ pub struct HealthArgs {
     /// the git history.
     #[arg(long)]
     pub hotspots: bool,
-    /// The git history window of `--hotspots`: a duration (`6m`, `90d`,
-    /// `2w`, `1y`) or a date (`2025-06-01`). The default is `6m`.
+    /// The git history window of `--hotspots`: a duration (`12m`, `6m`, `90d`,
+    /// `2w`, `1y`) or a date (`2025-06-01`). The default is `12m`.
     #[arg(long, value_name = "DURATION", requires = "hotspots")]
     pub since: Option<String>,
     /// The least number of commits in the window for a hotspot. The default

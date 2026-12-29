@@ -98,7 +98,7 @@ fn cargo_fallow(dir: &Path, args: &[&str]) -> Output {
 }
 
 fn install(root: &Path) {
-    let output = cargo_fallow(root, &["hooks", "install", "--target", "agent"]);
+    let output = cargo_fallow(root, &["setup", "hooks", "install", "--target", "agent"]);
     assert!(output.status.success(), "{output:?}");
 }
 
@@ -195,7 +195,7 @@ fn a_commit_with_a_new_unused_dependency_is_blocked() {
     );
     let report: Value =
         serde_json::from_str(&fs::read_to_string(report).expect("read the report")).expect("JSON");
-    assert_eq!(report["kind"], "check");
+    assert_eq!(report["kind"], "combined");
     assert_eq!(
         fs::read_to_string(dir.path().join(".fallow/.gitignore"))
             .ok()
@@ -452,13 +452,17 @@ fn an_edited_script_is_not_replaced_without_force() {
     let mut edited = fs::read_to_string(&script).expect("read");
     edited.push_str("# my change\n");
     fs::write(&script, &edited).expect("write");
-    let output = cargo_fallow(dir.path(), &["hooks", "install", "--target", "agent"]);
+    let output = cargo_fallow(
+        dir.path(),
+        &["setup", "hooks", "install", "--target", "agent"],
+    );
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert_eq!(fs::read_to_string(&script).ok().as_deref(), Some(&*edited));
 
     let output = cargo_fallow(
         dir.path(),
         &[
+            "setup",
             "hooks",
             "uninstall",
             "--target",
@@ -474,7 +478,7 @@ fn an_edited_script_is_not_replaced_without_force() {
 
     let output = cargo_fallow(
         dir.path(),
-        &["hooks", "install", "--target", "agent", "--force"],
+        &["setup", "hooks", "install", "--target", "agent", "--force"],
     );
     assert!(output.status.success(), "{output:?}");
     assert_ne!(fs::read_to_string(&script).ok().as_deref(), Some(&*edited));
@@ -494,7 +498,9 @@ fn install_and_uninstall_keep_the_other_hooks() {
     fs::create_dir_all(dir.path().join(".codex")).expect("a folder");
     let output = cargo_fallow(
         dir.path(),
-        &["hooks", "install", "--target", "agent", "--format", "json"],
+        &[
+            "setup", "hooks", "install", "--target", "agent", "--format", "json",
+        ],
     );
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).expect("JSON");
@@ -513,12 +519,18 @@ fn install_and_uninstall_keep_the_other_hooks() {
             ".codex/hooks.json"
         ]
     );
-    let status = cargo_fallow(dir.path(), &["hooks", "status", "--format", "json"]);
+    let status = cargo_fallow(
+        dir.path(),
+        &["setup", "hooks", "status", "--format", "json"],
+    );
     let status: Value = serde_json::from_slice(&status.stdout).expect("JSON");
     assert_eq!(status["surfaces"][0]["state"], "installed", "{status}");
     assert_eq!(status["surfaces"][1]["state"], "installed", "{status}");
 
-    let output = cargo_fallow(dir.path(), &["hooks", "uninstall", "--target", "agent"]);
+    let output = cargo_fallow(
+        dir.path(),
+        &["setup", "hooks", "uninstall", "--target", "agent"],
+    );
     assert!(output.status.success(), "{output:?}");
     let after: Value =
         serde_json::from_str(&fs::read_to_string(&settings).expect("read")).expect("JSON");
@@ -530,7 +542,10 @@ fn install_and_uninstall_keep_the_other_hooks() {
 #[test]
 fn the_git_hook_blocks_a_commit_with_a_new_finding() {
     let dir = repo();
-    let output = cargo_fallow(dir.path(), &["hooks", "install", "--target", "git"]);
+    let output = cargo_fallow(
+        dir.path(),
+        &["setup", "hooks", "install", "--target", "git"],
+    );
     assert!(output.status.success(), "{output:?}");
     let hook = dir.path().join(".git/hooks/pre-commit");
     assert!(hook.is_file());
@@ -570,7 +585,10 @@ fn the_git_hook_blocks_a_commit_with_a_new_finding() {
     let clean = commit("bump");
     assert!(clean.status.success(), "{clean:?}");
 
-    let output = cargo_fallow(dir.path(), &["hooks", "uninstall", "--target", "git"]);
+    let output = cargo_fallow(
+        dir.path(),
+        &["setup", "hooks", "uninstall", "--target", "git"],
+    );
     assert!(output.status.success(), "{output:?}");
     assert!(!hook.exists());
 }
@@ -581,7 +599,9 @@ fn a_hook_manager_gets_a_step_and_no_file() {
     write(dir.path(), "hk.pkl", "");
     let output = cargo_fallow(
         dir.path(),
-        &["hooks", "install", "--target", "git", "--format", "json"],
+        &[
+            "setup", "hooks", "install", "--target", "git", "--format", "json",
+        ],
     );
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).expect("JSON");
@@ -598,6 +618,7 @@ fn the_manager_command_checks_a_workspace_below_the_git_top_level() {
     let output = cargo_fallow(
         &top,
         &[
+            "setup",
             "hooks",
             "install",
             "--target",
@@ -676,6 +697,7 @@ fn a_workspace_below_the_git_top_level_is_checked_and_its_name_runs_nothing() {
     let output = cargo_fallow(
         &top,
         &[
+            "setup",
             "hooks",
             "install",
             "--target",
@@ -769,6 +791,7 @@ fn the_recorded_manifest_does_not_apply_to_another_repository() {
     let output = cargo_fallow(
         &top,
         &[
+            "setup",
             "hooks",
             "install",
             "--target",

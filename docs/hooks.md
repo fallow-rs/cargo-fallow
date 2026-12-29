@@ -1,15 +1,15 @@
 # Hooks: the agent gate and the git pre-commit hook
 
-`cargo fallow hooks` installs a check that runs before a commit. The check
-blocks a commit only when `cargo fallow check` finds a new finding in the
+`cargo fallow setup hooks` installs a check that runs before a commit. The
+check blocks a commit only when `cargo fallow` finds a new finding in the
 changed files. A finding that the base commit already has does not block. An
 error of the tool does not block.
 
 ```bash
-cargo fallow hooks install --target agent   # Claude Code and Codex
-cargo fallow hooks install --target git     # the git pre-commit hook
-cargo fallow hooks status
-cargo fallow hooks uninstall --target agent
+cargo fallow setup hooks install --target agent   # Claude Code and Codex
+cargo fallow setup hooks install --target git     # the git pre-commit hook
+cargo fallow setup hooks status
+cargo fallow setup hooks uninstall --target agent
 ```
 
 | Flag | Meaning |
@@ -60,8 +60,7 @@ For each shell command of the agent, the gate does these steps:
    session, or in a linked worktree. The check runs `cargo metadata` in the
    folder, so a folder of another repository is not checked.
 3. If no file changed since the base, the gate passes immediately. Otherwise
-   it runs `cargo fallow check --fail-on-issues --offline` on the files that
-   changed since the base:
+   it runs `cargo fallow --offline` on the files that changed since the base:
    - A commit compares with `HEAD`. Staged, unstaged and untracked changes
      count.
    - A push compares with the upstream of the branch, else with
@@ -100,8 +99,8 @@ The gate needs bash. On Windows, use Git Bash or WSL.
 The script needs LF line ends. With CRLF line ends, bash can stop with a syntax
 error, and the harness then blocks each shell command. When git writes CRLF
 files in a checkout (`core.autocrlf=true`), add `*.sh text eol=lf` to
-`.gitattributes`. Then run `cargo fallow hooks install --target agent` again: it
-writes the script with LF line ends.
+`.gitattributes`. Then run `cargo fallow setup hooks install --target agent`
+again: it writes the script with LF line ends.
 
 On a workspace of about 1800 `.rs` files, a release build took 17 seconds for
 a clean commit (work tree only) or a retry with the cache, and 34 seconds for
@@ -149,7 +148,7 @@ findings, and an error of the tool does not block. Skip it for one commit with
 
 ## Status
 
-`cargo fallow hooks status` gives the state of `claude`, `codex` and `git`:
+`cargo fallow setup hooks status` gives the state of `claude`, `codex` and `git`:
 
 | State | Meaning |
 | --- | --- |
@@ -161,22 +160,22 @@ findings, and an error of the tool does not block. Skip it for one commit with
 
 ## Agent setup in one step
 
-`cargo fallow agent install` writes three parts for each harness:
+`cargo fallow setup agent install` writes three parts for each harness:
 
 | Part | Files |
 | --- | --- |
 | `guide` | A block in `AGENTS.md` between `<!-- cargo-fallow:agents:start -->` and `<!-- cargo-fallow:agents:end -->`, with a short task table. The block of fallow for JavaScript stays. |
 | `skill` | `.claude/skills/cargo-fallow/SKILL.md` (Claude Code) and `.agents/skills/cargo-fallow/SKILL.md` (Codex), from [`skills/cargo-fallow/SKILL.md`](../skills/cargo-fallow/SKILL.md). |
-| `gate` | The files of `hooks install --target agent`. |
+| `gate` | The files of `setup hooks install --target agent`. |
 
 | Flag | Meaning |
 | --- | --- |
 | `--harness claude\|codex` | Only this harness. The default is each harness whose folder exists, else Claude Code. |
 | `--without guide,skill,gate` | Leave out these parts. |
-| `--manifest-path <PATH>`, `--dry-run`, `--force`, `--format human\|json` | The same as for `hooks install`. |
+| `--manifest-path <PATH>`, `--dry-run`, `--force`, `--format human\|json` | The same as for `setup hooks install`. |
 
-`cargo fallow init --agents` runs `agent install` with the defaults.
-`cargo fallow agent status` shows the guide, the state of each skill
-(`current`, `outdated`, `edited` or `absent`) and the gate. `cargo fallow agent
-uninstall` removes the parts, and keeps a skill that someone edited unless you
-give `--force`. The JSON documents are `agent` and `agent-status`.
+`cargo fallow init --agents` runs `setup agent install` with the defaults.
+`cargo fallow setup agent status` shows the guide, the state of each skill
+(`current`, `outdated`, `edited` or `absent`) and the gate. `cargo fallow setup
+agent uninstall` removes the parts, and keeps a skill that someone edited unless
+you give `--force`. The JSON documents are `agent` and `agent-status`.

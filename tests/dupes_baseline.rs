@@ -37,7 +37,7 @@ fn workspace() -> TempDir {
     write(
         root,
         "Cargo.toml",
-        "[package]\nname = \"copies\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[workspace.metadata.fallow.dupes]\nmin-tokens = 30\nmin-lines = 3\n",
+        "[package]\nname = \"copies\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[workspace.metadata.fallow.duplication]\nmin-tokens = 30\nmin-lines = 3\n",
     );
     write(
         root,
@@ -69,7 +69,7 @@ fn dupes(dir: &TempDir, args: &[&str]) -> (i32, Value) {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
-        .args(["fallow", "dupes", "--format", "json", "--quiet"])
+        .args(["fallow", "duplication", "--format", "json", "--quiet"])
         .args(args)
         .output()
         .expect("run the binary");
@@ -84,14 +84,14 @@ fn groups(dir: &TempDir, args: &[&str]) -> usize {
     report["findings"].as_array().map_or(0, Vec::len)
 }
 
-/// Runs with the baseline and `--fail-on-issues`.
+/// Runs with the baseline and `--fail-on-findings`.
 fn gated(dir: &TempDir) -> (i32, Value) {
     dupes(
         dir,
         &[
             "--baseline",
             BASELINE,
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--fail-on-stale-baseline",
         ],
     )

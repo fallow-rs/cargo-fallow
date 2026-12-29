@@ -15,8 +15,8 @@ The action is defined in `action.yml` at the root of this repository.
 
 - Install a Rust toolchain before the action step, because each command runs
   `cargo metadata`.
-- `mutants` also needs `cargo-nextest` and the `llvm-tools` component.
-- When you use `base` with `size`, `api` or `mutants`, the checkout needs the
+- `mutation` also needs `cargo-nextest` and the `llvm-tools` component.
+- When you use `base` with `health`, `api` or `mutation`, the checkout needs the
   history of the base ref. Set `fetch-depth: 0` on the checkout step.
 - `api` needs `base`. When `base: auto` finds no commit, for example on the
   first push of a branch, the `api` step fails. The comment shows the
@@ -28,7 +28,7 @@ The action is defined in `action.yml` at the root of this repository.
 
 ## Examples
 
-This example runs `deps` as a check on each pull request:
+This example runs `dead-code` (dependency rules only) as a check on each pull request:
 
 ```yaml
 jobs:
@@ -45,7 +45,8 @@ jobs:
           toolchain: stable
       - uses: fallow-rs/cargo-fallow@<sha>
         with:
-          command: deps
+          command: dead-code
+          args: --only-rules deps
 ```
 
 This example runs the mutation tests on the changed lines of a pull request:
@@ -64,13 +65,13 @@ This example runs the mutation tests on the changed lines of a pull request:
           tool: cargo-nextest
       - uses: fallow-rs/cargo-fallow@<sha>
         with:
-          command: mutants
+          command: mutation
           base: auto
-          mutants-package: my-crate
-          mutants-time-budget: '1800'
+          mutation-package: my-crate
+          mutation-time-budget: '1800'
 ```
 
-With this configuration, the complexity findings go to code scanning, and the job
+With this configuration, the health findings go to code scanning, and the job
 does not fail on them:
 
 ```yaml
@@ -81,8 +82,8 @@ does not fail on them:
       # checkout and toolchain as above
       - uses: fallow-rs/cargo-fallow@<sha>
         with:
-          command: complexity
-          fail-on-issues: 'false'
+          command: health
+          report-only: 'true'
           sarif: 'true'
 ```
 
@@ -90,14 +91,16 @@ does not fail on them:
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `command` | `check` | `check`, `deps`, `files`, `visibility`, `boundaries`, `size`, `complexity`, `dupes`, `mutants` or `api`. |
+| `command` | empty | Empty or `combined` for all static analyses, or `dead-code`, `duplication`, `architecture`, `health`, `mutation` or `api`. |
 | `working-directory` | `.` | The folder in which the command runs. |
 | `manifest-path` | empty | The `Cargo.toml` of the workspace, relative to `working-directory`. |
 | `format` | `human` | The format of the report in the log and in the `report` output: `human`, `json` or `sarif`. |
-| `sarif-output` | `always` | `when-needed` can omit the SARIF log for a clean `check` with no SARIF consumer. See [How the action runs a command](#how-the-action-runs-a-command). |
-| `fail-on-issues` | `true` | Pass the gate flag to the command, so a failed gate fails the job. See [Gate flags](#gate-flags). |
+| `sarif-output` | `always` | `when-needed` can omit the SARIF log for a clean combined run with no SARIF consumer. See [How the action runs a command](#how-the-action-runs-a-command). |
+| `report-only` | `false` | Pass `--report-only`: report findings and gate verdicts without failing the job. |
+| `findings-gate` | `true` | Enforce error-severity findings gates by default. Set `false` to pass `--no-findings-gate`. |
+| `fail-on-findings` | `false` | Pass `--fail-on-findings`: promote warning-severity findings to gate failures. |
 | `args` | empty | More arguments, separated by spaces. The action does not expand them in a shell. The action rejects `--format` and `--quiet`, because it sets them itself. For example, `--changed-since origin/main` reports only the findings in the changed files. |
-| `base` | empty | The ref to compare with. The action passes it as `--base` to `check`, `size` and `api`, and as `--in-diff` to `mutants`. `check --base` needs a cargo-fallow version after 0.1.0. `auto` uses the base commit of the pull request, or on a push, the commit before the push. See [Base](#base). |
+| `base` | empty | The ref to compare with. The action passes it as `--base` to combined, `health` and `api`, and as `--in-diff` to `mutation`. `auto` uses the base commit of the pull request, or on a push, the commit before the push. See [Base](#base). |
 | `install` | `auto` | See [Install](#install). |
 | `version` | empty | The version for `install: release` and `install: cargo`. When empty, the action uses the version of its own ref. |
 | `sarif` | `false` | Upload the SARIF log to code scanning. The action does not upload for a pull request from a fork, because the token of that run is read-only. |
@@ -113,16 +116,16 @@ does not fail on them:
 | `comment-key` | empty | The key of the sticky comment. Use letters, digits, `.`, `-` and `_`. When empty, the action uses the command name. Give each call its own key when two calls run the same command. |
 | `artifacts-dir` | empty | The folder for the report files. When empty, the action makes a new folder in `RUNNER_TEMP` for each call. |
 | `github-token` | `github.token` | The token for the code scanning check, the SARIF upload and the pull request comment. |
-| `mutants-package` | empty | `--package` |
-| `mutants-max-mutants` | empty | `--max-mutants` |
-| `mutants-time-budget` | empty | `--time-budget`, in seconds |
-| `mutants-jobs` | empty | `--jobs` |
-| `mutants-timeout` | empty | `--timeout`, in seconds |
+| `mutation-package` | empty | `--package` |
+| `mutation-max-mutants` | empty | `--max-mutants` |
+| `mutation-time-budget` | empty | `--time-budget`, in seconds |
+| `mutation-jobs` | empty | `--jobs` |
+| `mutation-timeout` | empty | `--timeout`, in seconds |
 
-The `mutants-*` inputs apply only to `command: mutants`. For other flags, use
+The `mutation-*` inputs apply only to `command: mutation`. For other flags, use
 `args`. The `changed-since`, `auto-changed-since`, `baseline` and `save-baseline`
-inputs apply only to the static commands. A `mutants` run ignores them and writes
-a warning.
+inputs apply only to the static commands. A `mutation` run ignores them and
+writes a warning.
 
 ### Base
 
@@ -131,8 +134,8 @@ a warning.
 - On a pull request, it uses the base commit of the pull request.
 - On a push, it uses the commit before the push (`github.event.before`).
 - The push of a new branch or tag has no commit before it. The run then compares
-  with no base and writes a notice. `check` and `size` then have no growth gate,
-  and `mutants` runs each mutant.
+  with no base and writes a notice. Combined and `health` runs then have no
+  growth gate, and `mutation` runs each mutant.
 - On another event, for example `workflow_dispatch`, `schedule` or
   `merge_group`, there is no commit to use, so the run also compares with no base.
 
@@ -144,10 +147,10 @@ full comparison.
 When the action cannot read the commit, or the event gives a value that is not a
 commit SHA, the result depends on the command:
 
-- `check`, `size` and `mutants` need the base for a gate. Without it, the growth
-  gate or the in-diff selection passes without a check. So the step fails with an
-  error that tells you to use `fetch-depth: 0`. After a force push the old commit
-  is gone, so set `base` to a ref, for example `origin/main`.
+- Combined, `health` and `mutation` need the base for a gate. Without it, the
+  growth gate or the in-diff selection passes without a check. So the step fails
+  with an error that tells you to use `fetch-depth: 0`. After a force push the
+  old commit is gone, so set `base` to a ref, for example `origin/main`.
 - Each other command ignores the base, so the run writes a notice and goes on.
 
 The cases with no commit to read (no pull request base and no push, or the push
@@ -178,7 +181,6 @@ does not change, the action does not update it.
           fetch-depth: 0
       - uses: fallow-rs/cargo-fallow@<sha>
         with:
-          command: check
           auto-changed-since: 'true'
           comment: 'true'
 ```
@@ -199,23 +201,16 @@ does not change, the action does not update it.
 
 ### Gate flags
 
-The action passes `--fail-on-issues` to each command. The commands in this table
-also accept an older flag for the same gate. When `args` has the older flag or
-`--fail-on-issues`, the action does not add `--fail-on-issues`.
+Every command enforces error-severity findings gates by default. Set
+`report-only: 'true'` to pass `--report-only`, `findings-gate: 'false'` to pass
+`--no-findings-gate`, or `fail-on-findings: 'true'` to pass `--fail-on-findings`.
+When `args` already passes one of those flags, the action keeps it and does not
+add a second gate flag.
 
-| Command | Older flag |
-| --- | --- |
-| `boundaries` | `--fail-on-violations` |
-| `size` | `--fail-on-growth` |
-| `complexity` | `--fail-on-complexity` |
-| `dupes` | `--fail-on-clones` |
-| `mutants` | `--fail-on-survivors` |
+Combined and `health` runs check file growth only with `--changed-since` (or
+`--base`) or `--staged`. To enable the gate, set the `base` input.
 
-`size` and `check` have a growth gate only with `--base` or `--staged`. To enable
-the gate, set the `base` input.
-
-An execution error (exit code 2) fails the job, also with
-`fail-on-issues: false`.
+An execution error (exit code 2) fails the job, also with `report-only: 'true'`.
 
 ### Without the action
 
@@ -223,14 +218,14 @@ An execution error (exit code 2) fails the job, also with
 that looks the same in GitHub:
 
 ```yaml
-- run: cargo fallow check --format github-annotations --quiet
-- run: cargo fallow check --format github-summary --quiet >> "$GITHUB_STEP_SUMMARY"
+- run: cargo fallow --format github-annotations --quiet
+- run: cargo fallow --format github-summary --quiet >> "$GITHUB_STEP_SUMMARY"
 ```
 
 The action does not use these two formats. It builds the annotations and the
 summary with jq, from the JSON report and the SARIF log. A second run of
-`cargo fallow mutants` takes minutes, so the action does not run the binary again
-for each format.
+`cargo fallow mutation` takes minutes, so the action does not run the binary
+again for each format.
 
 ## Outputs
 
@@ -239,10 +234,10 @@ for each format.
 | `exit-code` | The exit code of the JSON run: `0`, `1` or `2`. |
 | `results` | The path of the JSON report, or of the JSON error document. |
 | `sarif` | The path of the SARIF log. The paths in the log are relative to the repository root. Empty when the run has no SARIF log. |
-| `report` | The path of the report in the `format` input. After an execution error, or for `mutants` with `format: human`, this is the path of the JSON report. |
+| `report` | The path of the report in the `format` input. After an execution error, or for `mutation` with `format: human`, this is the path of the JSON report. |
 | `issues` | The `total_issues` value of the report. |
 | `gates-failed`, `gates-warned`, `gates-passed`, `gates-skipped` | The names of the gates with each status, separated by commas. |
-| `mutation-score` | For `mutants` only, the mutation score in percent, with one decimal. |
+| `mutation-score` | For `mutation` only, the mutation score in percent, with one decimal. |
 | `error-code` | The `code` of the JSON error document, else empty. |
 | `install-method` | `path`, `release`, `cargo` or `source`. |
 
@@ -280,8 +275,8 @@ The action checks the signature first, and then the checksum:
 The action first runs the command with `--format json`. The action uses the exit
 code of that run to pass or fail the job. For a static command, the action runs the command
 again for the SARIF log by default. When `format` is `human`, it runs the command a third
-time for the human report. `mutants` runs the tests of each mutant, so the action
-runs `mutants` only one time. The SARIF log of `mutants` comes from
+time for the human report. `mutation` runs the tests of each mutant, so the action
+runs `mutation` only one time. The SARIF log of `mutation` comes from
 `action/jq/mutants-sarif.jq`. `action/tests/run.sh` compares the output of that
 filter with the SARIF output of a real run.
 
@@ -295,7 +290,7 @@ a clean result:
           sarif-output: when-needed
 ```
 
-This mode omits SARIF only for `command: check` with exit code zero, no
+This mode omits SARIF only for combined runs with exit code zero, no
 findings or stale suppressions, and no warning or failed gate. Unknown report
 schemas keep SARIF. `format: sarif`, `annotations: true` or `sarif: true`
 always requests SARIF, including for a clean run. Other commands keep their

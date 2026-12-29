@@ -20,7 +20,7 @@ include = ["/src/**/*.rs", "/src/hooks/gate.sh", "/skills/cargo-fallow/SKILL.md"
 [workspace]
 exclude = ["tests/fixtures", "fuzz"]
 
-# The module rules of this repository. `cargo fallow boundaries` reads them,
+# The module rules of this repository. `cargo fallow architecture` reads them,
 # and the `boundaries` step of github-action.yml fails on a violation.
 #
 # Each of the next four modules uses only the modules in `allow`, so it cannot
@@ -237,7 +237,7 @@ libc = "0.2"
 mimalloc = { version = "0.1.52", default-features = false }
 
 [features]
-# `--precise` mode of `cargo fallow visibility`: rust-analyzer as a library,
+# `--precise` mode of `cargo fallow dead-code`: rust-analyzer as a library,
 # about 150 more crates. The default build has no `ra_ap_*` crate beyond the
 # parser.
 precise = [

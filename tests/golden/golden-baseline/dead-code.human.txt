@@ -1,0 +1,28 @@
+cargo fallow dead-code: 3 members, 3 targets
+Checks: deps, files, visibility
+Baseline: `fallow-baseline.json`, 8 findings left out, 1 stale
+2 issues
+
+== deps ==
+cargo fallow deps: 3 members
+No issues found
+
+== files ==
+cargo fallow files: 3 packages, 5 files in the target folders, 0 unused
+No unused files
+
+== visibility ==
+cargo fallow visibility (fast mode)
+  crates/process/src/lib.rs:14:8 dead-public function `fresh`: pub -> pub(crate)
+1 findings: 1 dead-public, 0 unnecessary-public, 0 unnecessary-restricted-visibility
+
+  stale-suppression: crates/app/src/engine.rs:1 (visibility)
+
+Gates:
+  error-severity-findings: pass
+  stale-baseline: fail
+  unused-files: pass
+  visibility-findings: fail (1 file)
+
+Failed: stale-baseline (1), visibility-findings (1)
+Next: `cargo fallow explain <rule>` explains a rule.

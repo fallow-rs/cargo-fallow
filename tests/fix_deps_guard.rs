@@ -90,7 +90,7 @@ fn fix(dir: &TempDir, env: &[(&str, &str)]) -> (i32, Value, String) {
         &[
             "fix",
             "--yes",
-            "--only",
+            "--only-rules",
             "deps",
             "--offline",
             "--format",
@@ -347,7 +347,7 @@ fn the_human_line_of_a_guarded_edit_holds_in_a_dry_run() {
     let dir = workspace("", &manifest, "mac::plain!();\n");
     let (code, stdout, stderr) = run(
         &dir,
-        &["fix", "--dry-run", "--only", "deps", "--quiet"],
+        &["fix", "--dry-run", "--only-rules", "deps", "--quiet"],
         &[],
     );
     assert_eq!(code, 0, "{stderr}");

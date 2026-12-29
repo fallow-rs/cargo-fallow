@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// Compare the findings of `cargo fallow check` on the corpus workspaces with
+// Compare the findings of `cargo fallow` on the corpus workspaces with
 // the verdict file. A finding with no verdict fails the check, so a new false
 // positive cannot come back unseen. A true positive that is gone also fails
 // the check. See tests/corpus/README.md.
@@ -23,7 +23,7 @@ const USAGE = `Usage: node scripts/corpus-check.mjs --verdicts <file> --results 
 
   --verdicts <file>  The verdict file, tests/corpus/verdicts.json.
   --results <dir>    A folder with <workspace>.json, the output of
-                     \`cargo fallow check --format json\` in each workspace.
+                     \`cargo fallow --format json\` in each workspace.
   --write            Add each new finding with the verdict "baseline", and
                      remove each finding that the run no longer reports. A
                      true positive stays, and the command exits 1 when one is
@@ -79,7 +79,7 @@ export const compare = (found, verdicts) => {
  */
 export const reportProblems = (report, checks) => {
   if (!Array.isArray(report?.findings) || !Array.isArray(report?.checks)) {
-    return ["the result is not a `cargo fallow check` report"];
+    return ["the result is not a `cargo fallow` combined report"];
   }
   if (report.schema_version !== 1) {
     return [`the report has the unknown schema_version ${report.schema_version}`];

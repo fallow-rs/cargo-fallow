@@ -43,7 +43,7 @@ pub fn human_body(report: &Report) -> String {
     // A write to a `String` cannot fail.
     let _ = writeln!(
         out,
-        "cargo fallow mutants: {} {}",
+        "cargo fallow mutation: {} {}",
         printable(&report.package),
         printable(&report.package_version)
     );
@@ -61,7 +61,7 @@ pub fn human_body(report: &Report) -> String {
 /// The text after the gate block: the next step when a mutant survived.
 pub const fn closing(report: &Report) -> &'static str {
     if report.total_issues > 0 {
-        "\nInspect a mutant: cargo fallow mutants --inspect <id>\n"
+        "\nInspect a mutant: cargo fallow mutation --inspect <id>\n"
     } else {
         ""
     }
@@ -205,7 +205,7 @@ pub fn replay_human(replay: &Replay) -> String {
             .map_or_else(|| "?".to_owned(), printable)
     };
     let mut out = format!(
-        "cargo fallow mutants: {} {}, the kill matrix of a saved report\n",
+        "cargo fallow mutation: {} {}, the kill matrix of a saved report\n",
         field("package"),
         field("package_version")
     );
@@ -384,7 +384,7 @@ pub fn findings(report: &Report) -> Vec<crate::finding::Finding> {
     survivors(report)
         .map(|row| {
             Finding::new(Draft {
-                check: "mutants",
+                check: "mutation",
                 rule: SURVIVING_RULE,
                 severity: SURVIVOR_SEVERITY,
                 message: survivor_message(row),
@@ -536,7 +536,7 @@ mod tests {
             protocol_version: crate::report::PROTOCOL_VERSION,
             schema_version: 1,
             version: "0.0.0",
-            kind: "mutants",
+            kind: "mutation",
             language: "rust",
             package: "core-x".to_owned(),
             package_version: "0.1.0".to_owned(),
@@ -602,11 +602,11 @@ mod tests {
         let message = "Each test passed when `+` became `-` (binary).";
         assert_eq!(
             text(Format::Human),
-            "cargo fallow mutants: core-x 0.1.0\n\
+            "cargo fallow mutation: core-x 0.1.0\n\
              1 mutant, score 0.0%: 1 survived\n\n\
              Survived (1)\n  src/lib.rs\n    :3:7 binary `+` -> `-` [a1b2]\n\n\
              Gates:\n  surviving-mutants: fail (1 file)\n\n\
-             Inspect a mutant: cargo fallow mutants --inspect <id>\n"
+             Inspect a mutant: cargo fallow mutation --inspect <id>\n"
         );
         assert_eq!(text(Format::Json), json);
         let log = Log {
@@ -648,7 +648,7 @@ mod tests {
                 "description": message,
                 "categories": ["Bug Risk"],
                 "severity": "major",
-                "fingerprint": "443b84d9ac08af0b",
+                "fingerprint": "a82a2d10c191e054",
                 "location": { "path": "src/lib.rs", "lines": { "begin": 3 } },
             }])
         );
@@ -659,10 +659,10 @@ mod tests {
         assert_eq!(
             text(Format::Markdown),
             format!(
-                "## cargo fallow mutants: 1 issue\n\n\
+                "## cargo fallow mutation: 1 issue\n\n\
                  | Gate | Status | Enforced |\n| --- | --- | --- |\n\
                  | `surviving-mutants` | **fail** | yes |\n\n\
-                 ### mutants (1)\n\n\
+                 ### mutation (1)\n\n\
                  | Location | Rule | Message |\n| --- | --- | --- |\n\
                  | `src/lib.rs:3` | `surviving-mutant` | {message} |\n"
             )
@@ -676,7 +676,7 @@ mod tests {
         assert_eq!(
             text(Format::GithubSummary),
             format!(
-                "### cargo fallow mutants\n\n1 issue, exit code 1.\n\n\
+                "### cargo fallow mutation\n\n1 issue, exit code 1.\n\n\
                  Mutation score 0%: 0 killed, 1 survived, 0 no coverage, 0 timeout, 0 pending.\n\n\
                  | Gate | Status | Enforced | Observed |\n| --- | --- | --- | --- |\n\
                  | `surviving-mutants` | fail | yes | 1 |\n\n\
@@ -730,7 +730,7 @@ mod tests {
         };
         let out = replay_human(&replay);
         assert!(out.starts_with(
-            "cargo fallow mutants: p 0.1.0, the kill matrix of a saved report\n\nKill matrix (complete)"
+            "cargo fallow mutation: p 0.1.0, the kill matrix of a saved report\n\nKill matrix (complete)"
         ));
         assert!(!out.contains("own line"));
         assert!(out.ends_with("  p::b a\n  p::b b\n  p::b c\n"));

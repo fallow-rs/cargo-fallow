@@ -96,7 +96,7 @@ From version 2, the score and the grade need all six checks:
 
 ```bash
 for ws in fallow ripgrep typos git-cliff taplo mdbook gitui; do
-  (cd "$CORPUS/$ws" && cargo fallow check --format json --quiet > "$OUT/$ws.json")
+  (cd "$CORPUS/$ws" && cargo fallow --report-only --format json --quiet > "$OUT/$ws.json")
 done
 jq '.health.metrics | {size_functions, large_functions}' "$OUT"/*.json
 ```

@@ -238,7 +238,7 @@ fn entry(krate: &str, change: &str, path: &str) -> (String, String, String) {
 #[test]
 fn api_reports_the_changes_of_each_published_library() {
     let repo = Repo::new("0.3.2");
-    let (code, report) = repo.json(&["api", "--base", "main"]);
+    let (code, report) = repo.json(&["api", "--base", "main", "--report-only"]);
     assert_eq!(code, 0, "{report:#}");
     let mut expected = vec![
         entry("demo", "added", "demo::Draw::outline"),
@@ -275,21 +275,21 @@ fn api_reports_the_changes_of_each_published_library() {
     let gate = &report["gate_outcomes"]["api-removals"];
     assert_eq!(gate["status"], "fail", "{report:#}");
     assert_eq!(gate["observed"], 5.0, "{report:#}");
-    let (code, _) = repo.json(&["api", "--base", "main", "--fail-on-issues"]);
+    let (code, _) = repo.json(&["api", "--base", "main"]);
     assert_eq!(code, 1);
 }
 
 #[test]
 fn a_breaking_version_bump_lets_the_removals_pass_the_gate() {
     let repo = Repo::new("0.4.0");
-    let (code, report) = repo.json(&["api", "--base", "main", "--fail-on-issues"]);
+    let (code, report) = repo.json(&["api", "--base", "main"]);
     // `legacy` is gone from the published crates, which no bump covers.
     assert_eq!(
         report["gate_outcomes"]["api-removals"]["observed"], 1.0,
         "{report:#}"
     );
     assert_eq!(code, 1);
-    let (code, report) = repo.json(&["api", "--base", "main", "-p", "demo", "--fail-on-issues"]);
+    let (code, report) = repo.json(&["api", "--base", "main", "-p", "demo"]);
     assert_eq!(code, 0, "{report:#}");
 }
 
@@ -299,7 +299,7 @@ fn a_missing_base_exits_2_and_check_does_not_run_api() {
     let (code, report) = repo.json(&["api", "--base", "nothing"]);
     assert_eq!(code, 2);
     assert_eq!(report["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
-    let (_, report) = repo.json(&["check", "--skip", "deps"]);
+    let (_, report) = repo.json(&["--skip-analyses", "dead-code"]);
     assert!(report["sections"].get("api").is_none(), "{report:#}");
 }
 
@@ -456,7 +456,7 @@ fn public_crates_selects_the_libraries_of_api() {
         .expect("write the manifest");
     };
     with("\"fresh\", \"internal\"");
-    let (code, report) = repo.json(&["api", "--base", "main", "--fail-on-issues"]);
+    let (code, report) = repo.json(&["api", "--base", "main"]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(
         changes(&report),
@@ -498,7 +498,7 @@ fn a_library_removed_with_its_public_crates_name_is_crate_removed() {
     write_root("\"a\"", "\"a\"");
     repo.git(&["add", "-A"]);
     repo.git(&["commit", "-q", "-m", "head"]);
-    let (code, report) = repo.json(&["api", "--base", "main"]);
+    let (code, report) = repo.json(&["api", "--base", "main", "--report-only"]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(
         changes(&report),
@@ -523,7 +523,7 @@ fn the_flags_and_exclude_crates_select_the_libraries() {
     )
     .expect("write the manifest");
     let crates = |args: &[&str]| -> Value {
-        let mut all = vec!["api", "--base", "main"];
+        let mut all = vec!["api", "--base", "main", "--report-only"];
         all.extend_from_slice(args);
         let (code, report) = repo.json(&all);
         assert_eq!(code, 0, "{report:#}");
@@ -588,7 +588,7 @@ fn an_unread_file_at_head_gives_no_removal() {
     fs::write(root.join("other/src/lib.rs"), "").expect("write lib.rs");
     repo.git(&["commit", "-q", "-am", "head"]);
 
-    let demo = ["api", "--base", "main", "-p", "demo", "--fail-on-issues"];
+    let demo = ["api", "--base", "main", "-p", "demo"];
     let (code, report) = repo.json(&demo);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(changes(&report), [], "{report:#}");
@@ -601,7 +601,7 @@ fn an_unread_file_at_head_gives_no_removal() {
     assert!(human.contains("skipped package demo: "), "{human}");
     assert!(!human.contains("No API change"), "{human}");
 
-    let (code, report) = repo.json(&["api", "--base", "main", "-p", "other", "--fail-on-issues"]);
+    let (code, report) = repo.json(&["api", "--base", "main", "-p", "other"]);
     assert_eq!(code, 1, "{report:#}");
     assert_eq!(
         changes(&report),
@@ -655,7 +655,7 @@ fn a_module_in_an_inaccessible_folder_gives_no_removal() {
     repo.git(&["add", "-A"]);
     repo.git(&["commit", "-q", "-m", "base"]);
 
-    let args = ["api", "--base", "main", "--fail-on-issues"];
+    let args = ["api", "--base", "main"];
     let restore = Restore(
         &folder,
         folder.metadata().expect("read the mode").permissions(),
@@ -726,7 +726,7 @@ fn an_unread_file_of_a_dependency_keeps_the_manifest_findings() {
     .expect("write lib.rs");
     repo.git(&["commit", "-q", "-am", "head"]);
 
-    let (code, report) = repo.json(&["api", "--base", "main", "--fail-on-issues"]);
+    let (code, report) = repo.json(&["api", "--base", "main"]);
     assert_eq!(code, 1, "{report:#}");
     assert_eq!(
         changes(&report),
@@ -778,7 +778,7 @@ fn an_unread_member_only_skips_its_dependents() {
     fs::write(root.join("itoa/src/lib.rs"), too_deep()).expect("write itoa");
     fs::write(root.join("app/src/lib.rs"), "").expect("write app");
 
-    let (code, report) = repo.json(&["api", "--base", "HEAD", "--offline"]);
+    let (code, report) = repo.json(&["api", "--base", "HEAD", "--offline", "--report-only"]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(skipped(&report), ["direct", "patched"], "{report:#}");
     assert_eq!(
@@ -904,7 +904,7 @@ fn moving_an_item_into_a_literal_include_file_is_not_a_removal() {
     fs::write(root.join("src/lib.rs"), "include!(\"part.rs\");\n").expect("write lib.rs");
     fs::write(root.join("src/part.rs"), "pub fn kept() {}\n").expect("write part.rs");
 
-    let (code, report) = repo.json(&["api", "--base", "main", "--fail-on-issues"]);
+    let (code, report) = repo.json(&["api", "--base", "main"]);
     assert_eq!(code, 0, "{report:#}");
     assert!(changes(&report).is_empty(), "{report:#}");
 }
@@ -936,7 +936,7 @@ fn unresolvable_include_holds_removals_only_when_new_or_changed() {
         "include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n",
     )
     .expect("write lib.rs");
-    let (code, report) = repo.json(&["api", "--base", "main", "--fail-on-issues"]);
+    let (code, report) = repo.json(&["api", "--base", "main"]);
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(report["summary"]["removed"], 0, "{report:#}");
 
@@ -955,7 +955,7 @@ fn unresolvable_include_holds_removals_only_when_new_or_changed() {
         "include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\npub fn kept() {}\n",
     )
     .expect("write lib.rs");
-    let (code, report) = repo.json(&["api", "--base", "with-gen", "--fail-on-issues"]);
+    let (code, report) = repo.json(&["api", "--base", "with-gen"]);
     assert_eq!(code, 1, "{report:#}");
     assert_eq!(
         changes(&report),
@@ -991,7 +991,7 @@ fn reexport_through_alias_in_include_file_reports_removal() {
     )
     .expect("write lib.rs");
 
-    let (code, report) = repo.json(&["api", "--base", "main", "--fail-on-issues"]);
+    let (code, report) = repo.json(&["api", "--base", "main"]);
     assert_eq!(code, 1, "{report:#}");
     assert_eq!(
         changes(&report),
@@ -1028,7 +1028,7 @@ fn cyclic_include_files_terminate_without_looping() {
     repo.git(&["checkout", "-q", "-b", "feature"]);
     fs::write(root.join("src/b.rs"), "include!(\"a.rs\");\n").expect("write b.rs");
 
-    let (code, report) = repo.json(&["api", "--base", "main", "--fail-on-issues"]);
+    let (code, report) = repo.json(&["api", "--base", "main"]);
     assert_eq!(code, 1, "{report:#}");
     assert_eq!(
         changes(&report),
@@ -1086,7 +1086,7 @@ fn include_edge_cases_for_modules_non_rs_and_opaque_calls() {
     fs::write(root.join("src/part.in"), "pub fn from_in() {}\n").expect("write part.in");
     fs::write(root.join("src/expr.rs"), "1\n").expect("write expr.rs");
 
-    let (code, report) = repo.json(&["api", "--base", "main", "--fail-on-issues"]);
+    let (code, report) = repo.json(&["api", "--base", "main"]);
     assert_eq!(code, 1, "{report:#}");
     assert_eq!(
         changes(&report),

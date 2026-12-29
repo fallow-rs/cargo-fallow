@@ -182,7 +182,10 @@ fn run_utility(parsed: Parsed) -> u8 {
 }
 
 fn write_schema() -> u8 {
-    match console::write_stdout(schema::text().trim_end()) {
+    match schema::text()
+        .map_err(std::io::Error::other)
+        .and_then(|text| console::write_stdout(&text))
+    {
         Ok(()) => EXIT_OK,
         Err(err) => {
             render::error::emit(&CliError::output(&err), Format::Human);

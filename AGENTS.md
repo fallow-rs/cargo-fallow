@@ -88,7 +88,7 @@ See "Module layers" in `CONTRIBUTING.md` for the nine-layer import order and its
   a report: `--changed-since`, `--baseline` and the suppression comments.
 - `src/rules.rs` holds the severity of each rule, `src/rule_texts.rs` its prose
   and `_meta` builder, `src/explain.rs` the `explain` command, and
-  `src/schema.rs` the JSON Schema of each JSON document.
+  `src/schema/` the JSON Schema of each JSON document.
 - `src/hotspots/` holds the file scores, the hotspots, the snapshots and the
   trend of `check`. `src/trace/` holds the shared parts of `--trace`.
 - `src/test_integrity/` holds the preview `test-integrity` rules on the syntax

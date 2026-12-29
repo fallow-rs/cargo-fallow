@@ -1,0 +1,74 @@
+//! The JSON Schema of the CLI. The tests derive the definitions from the
+//! report types so the binary only needs the data and the JSON printer.
+
+mod a_to_l;
+#[cfg(test)]
+mod generate;
+mod m_to_z;
+
+use serde_json::{Map, Value, json};
+
+/// The `$id` of the schema.
+const SCHEMA_ID: &str =
+    "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/output-schema.json";
+
+/// The JSON documents, keyed by the name of their definition: the `kind` of a
+/// report, or a name for a document with no `kind`.
+const DOCUMENTS: [&str; 32] = [
+    "combined",
+    "dead-code",
+    "health",
+    "deps",
+    "fix",
+    "visibility",
+    "inspect",
+    "guard",
+    "path-trace",
+    "visibility-trace",
+    "deps-trace",
+    "duplication-trace",
+    "files",
+    "architecture",
+    "size",
+    "complexity",
+    "duplication",
+    "api",
+    "mutation",
+    "mutation-inspect",
+    "baseline",
+    "health-snapshot",
+    "explain",
+    "init",
+    "doctor",
+    "hooks",
+    "hooks-status",
+    "agent",
+    "agent-status",
+    "tests-map",
+    "tests-select",
+    "error",
+];
+
+fn document(defs: Map<String, Value>) -> Value {
+    let any_of: Vec<_> = DOCUMENTS
+        .iter()
+        .map(|name| json!({"$ref": format!("#/$defs/document-{name}")}))
+        .collect();
+    let mut schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": SCHEMA_ID,
+        "title": "cargo-fallow JSON output",
+        "description": "Each document-<name> definition describes one JSON document that cargo-fallow writes. The definitions include command reports, inspect, guard, path-trace, other traces, baselines, snapshots and errors.",
+        "anyOf": any_of,
+    });
+    schema["$defs"] = Value::Object(defs);
+    schema
+}
+
+/// The same pretty JSON as `docs/output-schema.json`.
+pub fn text() -> Result<String, serde_json::Error> {
+    let mut defs: Map<String, Value> = serde_json::from_str(a_to_l::DEFINITIONS)?;
+    let rest: Map<String, Value> = serde_json::from_str(m_to_z::DEFINITIONS)?;
+    defs.extend(rest);
+    serde_json::to_string_pretty(&document(defs))
+}

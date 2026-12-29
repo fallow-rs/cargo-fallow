@@ -182,9 +182,17 @@ formats, it writes the error to stderr.
     `enabled` is `true`, and `version` is the version of its `ra_ap_*` crates.
 - When a change removes a field or changes the type of a field, the
   maintainers increment the `schema_version` of that report.
-- A test generates the schema and compares it with the file. When a report
-  changes and the schema file does not, CI fails. To write the file again, run
-  the tests with `CARGO_FALLOW_UPDATE_SCHEMA=1`.
+- The CLI embeds the schema definitions to keep the binary small.
+  A test derives the definitions from the Rust report types.
+  It checks the embedded definitions and the published schema.
+  A separate test checks the exact output of `cargo fallow schema`.
+
+After a change to a report type, update the schema and check the CLI output.
+
+```bash
+CARGO_FALLOW_UPDATE_SCHEMA=1 cargo test --locked --lib the_embedded_definitions_match_the_report_types
+cargo test --locked --test schema
+```
 
 ## Explain a rule
 

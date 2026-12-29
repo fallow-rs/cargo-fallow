@@ -204,7 +204,9 @@ fn read_payload(input: &mut impl Read) -> Result<Payload, String> {
             "the tool input is over the limit of {MAX_PAYLOAD_BYTES} bytes"
         ));
     }
-    serde_json::from_slice(&bytes).map_err(|err| format!("invalid tool input ({err})"))
+    // `from_slice` compiles a second JSON decoder, and all other reads use text.
+    let text = String::from_utf8(bytes).map_err(|err| format!("invalid tool input ({err})"))?;
+    serde_json::from_str(&text).map_err(|err| format!("invalid tool input ({err})"))
 }
 
 /// The session folder: the `cwd` of the payload when it is a folder, else the

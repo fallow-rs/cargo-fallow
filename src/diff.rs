@@ -439,6 +439,21 @@ pub fn is_shallow(root: &Path) -> bool {
         .is_ok_and(|output| output.trim_ascii() == b"true")
 }
 
+/// The files that `HEAD` changed since the fork point of a ref: NUL-separated
+/// paths, relative to the workspace root.
+#[derive(Debug, Default)]
+pub struct CommittedFiles(Vec<u8>);
+
+impl CommittedFiles {
+    /// True when `HEAD` changed the file at `path`. The comparison uses bytes,
+    /// so a path that is not UTF-8 text is not equal to another path.
+    pub fn contains(&self, path: &str) -> bool {
+        self.0
+            .split(|&byte| byte == 0)
+            .any(|name| name == path.as_bytes())
+    }
+}
+
 /// The files that the working tree changed since the fork point of a ref.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct ChangedFiles {
@@ -470,18 +485,10 @@ impl ChangedFiles {
         Ok(Self::new(workspace, reference, base, changed_files))
     }
 
-    /// The files that differ between the fork point and `HEAD`, relative to
-    /// the workspace root. The working tree does not count. A path that is not
-    /// UTF-8 text is left out: with a replacement character, it could be equal
-    /// to the path of another file. `flag` names the flag in the messages.
-    pub fn committed(&self, root: &Path, flag: &str) -> Result<BTreeSet<String>, CliError> {
-        let output = diff_names(root, flag, &[self.base.as_str(), "HEAD"])?;
-        Ok(output
-            .split(|&byte| byte == 0)
-            .filter(|field| !field.is_empty())
-            .filter_map(|field| std::str::from_utf8(field).ok())
-            .map(str::to_owned)
-            .collect())
+    /// The files that differ between the fork point and `HEAD`. The working
+    /// tree does not count. `flag` names the flag in the messages.
+    pub fn committed(&self, root: &Path, flag: &str) -> Result<CommittedFiles, CliError> {
+        diff_names(root, flag, &[self.base.as_str(), "HEAD"]).map(CommittedFiles)
     }
 
     /// The changed files with the manifests that own them.

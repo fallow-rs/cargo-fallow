@@ -13,13 +13,13 @@ use clap::Args;
 use serde_json::Value;
 
 use crate::baseline::{self, Entry, Loaded, Recorder};
-use crate::diff::{ChangedFiles, member_dirs, owner};
+use crate::diff::{ChangedFiles, CommittedFiles, member_dirs, owner};
 use crate::error::{CliError, ErrorCode};
 use crate::finding::Finding;
 use crate::rules::Rules;
 use crate::section::{Detail, Facts, Section};
 use crate::suppress::{Registry, Stale};
-use crate::workspace::Workspace;
+use crate::workspace::{Workspace, text_map};
 
 /// The flag that scopes a run to the changed files.
 pub const CHANGED_SINCE_FLAG: &str = "--changed-since";
@@ -264,17 +264,13 @@ impl Scope {
             rules: Rules::load(workspace, &boundary_rules(workspace))?,
             suppressions: Registry::new(workspace.root.as_std_path(), boundary_rules(workspace)),
             marked_files: marked_files(workspace),
-            member_folders: workspace
-                .members
-                .iter()
-                .map(|member| {
-                    let folder = member
-                        .manifest_path
-                        .rsplit_once('/')
-                        .map_or("", |(folder, _)| folder);
-                    (member.name.clone(), folder.to_owned())
-                })
-                .collect(),
+            member_folders: text_map(&mut workspace.members.iter().map(|member| {
+                let folder = member
+                    .manifest_path
+                    .rsplit_once('/')
+                    .map_or("", |(folder, _)| folder);
+                (member.name.clone(), folder.to_owned())
+            })),
         })
     }
 
@@ -444,9 +440,9 @@ impl Scope {
 
     /// The files that `HEAD` changed since the fork point of `--changed-since`,
     /// or no file without the flag.
-    pub fn committed_files(&self, root: &Path) -> Result<BTreeSet<String>, CliError> {
+    pub fn committed_files(&self, root: &Path) -> Result<CommittedFiles, CliError> {
         self.changed.as_ref().map_or_else(
-            || Ok(BTreeSet::new()),
+            || Ok(CommittedFiles::default()),
             |changed| changed.committed(root, CHANGED_SINCE_FLAG),
         )
     }

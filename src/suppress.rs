@@ -232,10 +232,10 @@ pub struct Registry {
 #[derive(Debug, Default)]
 struct State {
     files: BTreeMap<String, Arc<Markers>>,
-    /// The markers of a file version that is not in the working tree, as
-    /// `(check, path)`. They replace the markers of the working file for the
+    /// The markers of a file version that is not in the working tree, by
+    /// [`version_key`]. They replace the markers of the working file for the
     /// findings of that check.
-    versions: BTreeMap<(String, String), Arc<Markers>>,
+    versions: BTreeMap<String, Arc<Markers>>,
     /// The markers that hid a finding, as `(path, line, check)`.
     used: BTreeSet<(String, u32, String)>,
     /// The number of hidden findings of each check.
@@ -278,11 +278,7 @@ impl Registry {
         path: &str,
         lines: Option<&std::ops::RangeInclusive<u32>>,
     ) -> bool {
-        let version = self
-            .lock()
-            .versions
-            .get(&(check.to_owned(), path.to_owned()))
-            .cloned();
+        let version = self.lock().versions.get(&version_key(check, path)).cloned();
         let in_working_tree = version.is_none();
         let markers = version.unwrap_or_else(|| self.markers(path));
         let rule = normalize(rule);
@@ -324,7 +320,7 @@ impl Registry {
         let markers = Arc::new(Markers::of_rust(text));
         self.lock()
             .versions
-            .insert((check.to_owned(), path.to_owned()), markers);
+            .insert(version_key(check, path), markers);
     }
 
     /// The number of findings of `check` that a marker hid.
@@ -433,6 +429,12 @@ impl Registry {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// The key of the markers of `check` in a version of `path`. A check name has no
+/// `:`, so two pairs do not give the same key.
+fn version_key(check: &str, path: &str) -> String {
+    format!("{check}:{path}")
 }
 
 /// The static name of a check, for the shared finding shape.

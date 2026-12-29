@@ -293,11 +293,12 @@ pub fn run(args: &ApiArgs) -> Result<(Scope, Checked<Report<Summary, Finding>>),
 /// The libraries that have an unread file in one of the trees, with the reason.
 /// The reason of HEAD goes before the reason of the merge base.
 fn unread_libraries(before: &Surface, after: &Surface) -> BTreeMap<String, String> {
-    let mut unread: BTreeMap<String, String> = before
-        .unread
-        .iter()
-        .map(|(name, reason)| (name.clone(), format!("at the merge base, {reason}")))
-        .collect();
+    let mut unread = crate::workspace::text_map(
+        &mut before
+            .unread
+            .iter()
+            .map(|(name, reason)| (name.clone(), format!("at the merge base, {reason}"))),
+    );
     unread.extend(after.unread.clone());
     unread
 }

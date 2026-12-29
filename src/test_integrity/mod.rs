@@ -554,13 +554,10 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
 
 /// The SARIF rule descriptions.
 pub fn sarif_rules() -> BTreeMap<String, String> {
-    Rule::ALL
-        .iter()
-        .map(|rule| {
-            (
-                rule.as_str().to_owned(),
-                rule.sarif_description().to_owned(),
-            )
-        })
-        .collect()
+    crate::workspace::text_map(&mut Rule::ALL.iter().map(|rule| {
+        (
+            rule.as_str().to_owned(),
+            rule.sarif_description().to_owned(),
+        )
+    }))
 }

@@ -1,5 +1,6 @@
 //! The workspace model, built from `cargo metadata`.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -279,6 +280,12 @@ static LOADED_ROOT: OnceLock<PathBuf> = OnceLock::new();
 /// root.
 pub fn loaded_root() -> Option<&'static Path> {
     LOADED_ROOT.get().map(PathBuf::as_path)
+}
+
+/// The map of the `pairs`. Each other iterator type compiles its own copy of the
+/// sort behind `collect`, so the callers share this function.
+pub fn text_map(pairs: &mut dyn Iterator<Item = (String, String)>) -> BTreeMap<String, String> {
+    pairs.collect()
 }
 
 /// Sorts the members by name and then by manifest path.

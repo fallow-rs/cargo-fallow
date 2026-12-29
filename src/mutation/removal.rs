@@ -24,6 +24,9 @@ pub const MAX_ROUNDS: u32 = 15;
 /// mutants takes 5 builds, so this is enough for a search in 13 of the full rounds.
 const MAX_TOTAL_ROUNDS: u32 = 80;
 
+/// The maximum number of candidates that one search in functions confirms.
+const MAX_CONFIRMED: usize = 8;
+
 /// One compiler error.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CompilerError {
@@ -443,11 +446,7 @@ where
             .filter(|id| smallest.enabled.contains(id) && !self.compiled.contains(id))
             .filter(|id| !function.contains(id))
             .collect();
-        if function.is_empty() {
-            self.bisect(Vec::new(), suspects, smallest.error)
-        } else {
-            self.bisect(suspects, function, smallest.error)
-        }
+        self.bisect(function, suspects, smallest.error)
     }
 
     /// Finds one mutant that breaks the build. The proof is a set that compiles and
@@ -457,18 +456,24 @@ where
     /// change the place of the error. The search sets such a mutant aside and goes on
     /// without it. A later full round then removes all mutants that still have a span.
     ///
-    /// The first trial has all mutants of `unlikely`, and at least half of all mutants.
+    /// The search tries the mutants in `likely` before the mutants in `others`.
     fn bisect(
         &mut self,
-        mut unlikely: Vec<u64>,
-        suspects: Vec<u64>,
+        likely: Vec<u64>,
+        others: Vec<u64>,
         mut last_error: CompilerError,
     ) -> io::Result<Selection> {
         let (mut aside, mut suspects): (Vec<u64>, Vec<u64>) =
-            suspects.into_iter().partition(|id| self.aside.contains(id));
-        aside.extend(unlikely.extract_if(.., |id| self.aside.contains(id)));
-        let mut first = unlikely.len();
-        suspects.splice(..0, unlikely);
+            likely.into_iter().partition(|id| self.aside.contains(id));
+        // The number of suspects that come from `likely`.
+        let mut likely = suspects.len();
+        for id in others {
+            if self.aside.contains(&id) {
+                aside.push(id);
+            } else {
+                suspects.push(id);
+            }
+        }
         let mut use_spans = true;
         let start = suspects.first().copied();
         // Broken mutants are often next to each other. So the next mutant gets a trial
@@ -482,8 +487,8 @@ where
         while suspects.len() > 1 || !fails {
             let count = match suspects.len() {
                 rest @ (0 | 1) => rest,
-                many if first > 0 => std::mem::take(&mut first).max(many / 2),
                 _ if std::mem::take(&mut single) => 1,
+                many if 0 < likely && likely < many => likely.div_ceil(2),
                 many => many / 2,
             };
             let mut trial = self.compiled.clone();
@@ -505,6 +510,7 @@ where
                     if use_spans {
                         aside.extend(suspects.extract_if(.., |id| self.aside.contains(id)));
                     }
+                    likely = likely.saturating_sub(aside.len() - known);
                     fails = aside.len() == known;
                     if fails {
                         suspects.truncate(count);
@@ -517,6 +523,7 @@ where
             if passed {
                 self.compiled = trial;
                 suspects.drain(..count);
+                likely = likely.saturating_sub(count);
                 if suspects.is_empty() {
                     // Only a mutant with a span can be the cause.
                     suspects = std::mem::take(&mut aside);
@@ -620,7 +627,8 @@ where
     }
 
     /// Searches in all functions with one build for each step, and finds at most one
-    /// mutant for each function. The mutants outside these functions stay enabled.
+    /// mutant for each function. The other mutants stay out of the builds, because they
+    /// can add errors that the failed build did not have.
     ///
     /// An error in a function can have its cause in another function, and one error
     /// can hide another. So the steps only find candidates. The proof is a build that
@@ -631,13 +639,11 @@ where
         failing: &mut Failing,
         mut groups: Vec<Suspects>,
     ) -> io::Result<Option<Selection>> {
-        let enabled = failing.enabled.clone();
         loop {
-            let mut trial: BTreeSet<u64> = enabled.difference(&self.aside).copied().collect();
+            let mut trial = self.compiled.clone();
             for group in &groups {
-                for id in &group.ids[group.middle()..] {
-                    trial.remove(id);
-                }
+                let prefix = &group.ids[..group.middle()];
+                trial.extend(prefix.iter().filter(|id| !self.aside.contains(id)));
             }
             let last = groups.iter().all(|group| group.middle() == group.low);
             if trial.is_empty() {
@@ -686,9 +692,11 @@ where
     }
 
     /// Adds each candidate to the compiled set and keeps the ones that break the build.
+    /// A valid candidate shows that one mutant can cause the errors of many functions.
+    /// So the next full round then comes first, and it also comes after some trials.
     fn confirm(&mut self, groups: Vec<Suspects>) -> io::Result<Selection> {
         let mut selected = Vec::new();
-        for group in groups {
+        for group in groups.into_iter().take(MAX_CONFIRMED) {
             let id = group.ids[group.low];
             let mut trial = self.compiled.clone();
             trial.insert(id);
@@ -697,7 +705,10 @@ where
             };
             if build.success {
                 self.compiled = trial;
-                continue;
+                if selected.is_empty() {
+                    continue;
+                }
+                break;
             }
             // The error in the function can come from another candidate.
             let error = build.errors.into_iter().next().unwrap_or(group.error);

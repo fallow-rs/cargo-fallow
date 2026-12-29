@@ -471,7 +471,7 @@ pub fn removed_v3_mode_replacement(mode: &str) -> Option<&'static str> {
 }
 
 /// The token normalization of the clone search.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Mode {
     /// Compare tokens with their names and literals intact.
     #[default]

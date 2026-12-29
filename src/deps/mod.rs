@@ -49,7 +49,7 @@ use report::DepsReport;
 const ERROR_SEVERITY: &str = "error";
 
 /// Runs the `feature-unification-drift` rule for validated `members` under
-/// one shared `Cargo.lock` guard.
+/// one shared [`workspace::keep_lock`], because the runs of Cargo are parallel.
 pub fn run_feature_drift(
     workspace: &workspace::Workspace,
     members: &[String],
@@ -60,12 +60,20 @@ pub fn run_feature_drift(
         return drift::Drift::default();
     }
     let root = workspace.root.as_std_path();
-    workspace::with_lock_guard(root, || {
-        drift::check(workspace, members, |scope| {
-            workspace::cargo_tree(manifest_path, root, cargo_flags, scope)
-        })
-    })
-    .unwrap_or_else(|reason| drift::skipped_all(members, &reason))
+    let result = workspace::keep_lock(root, cargo_flags, |flags| {
+        let drift = drift::check(workspace, members, |scope| {
+            workspace::cargo_tree(manifest_path, root, flags, scope)
+        });
+        if drift.skipped.is_empty() {
+            Ok(drift)
+        } else {
+            Err(drift)
+        }
+    });
+    match result {
+        Ok(Ok(drift) | Err(drift)) => drift,
+        Err(err) => drift::skipped_all(members, &err.message),
+    }
 }
 
 /// Checks the dependencies of a resolved workspace. The graph can have any

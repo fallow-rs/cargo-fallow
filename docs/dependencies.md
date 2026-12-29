@@ -59,17 +59,23 @@ To resolve the dependencies, the command runs `cargo metadata` with all
 features and without `--no-deps`. The resolve gives the library name and the
 `links` key of each dependency. Cargo can use the network for the resolve. To
 prevent network access, use `--offline` or `--frozen`. Each command that
-analyzes the workspace accepts the three flags, but only `dead-code` (when
-`deps` runs), bare `cargo fallow`, `fix` and `init` resolve the dependencies.
+analyzes the workspace accepts the three flags, but only these resolve the
+dependencies: `dead-code` (when `deps` runs), bare `cargo fallow`, `watch`,
+`lsp`, `fix`, `init`, `inspect`, `trace`, and the `analyze`, `inspect` and
+`trace` tools of `mcp`.
 
 The graph uses the package ID that Cargo selects for each dependency.
 A registry package and a workspace member can have the same name and version.
 In that case, only the dependency on the workspace member links to its library.
 
-If Cargo creates a lock file, the command removes it. If Cargo changes
-`Cargo.lock`, the command restores the original bytes. For a regular file,
-the command first tries a rename. Only a permission error makes the command
-try to write the bytes in place.
+When `Cargo.lock` exists, the command first gives `--locked` to Cargo, so
+Cargo does not write the file. When the file is missing or that run fails,
+Cargo runs without the flag, unless you gave `--locked` or `--frozen`. If
+Cargo then creates a lock file, the command removes it. If Cargo changes
+`Cargo.lock`, the command restores the original bytes. A `cargo update` during
+the run without the flag is lost. For a regular file, the command first tries
+a rename. Only a permission error makes the command try to write the bytes in
+place.
 
 If you mount `Cargo.lock` as a separate file, use `--locked`. The file system
 can let Cargo change the file but refuse the rename. If the restore fails,

@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use cargo_metadata::camino::{Utf8Path, Utf8PathBuf};
 use cargo_metadata::semver::Version;
@@ -120,20 +120,54 @@ pub fn load(manifest_path: Option<&Path>, cargo_flags: &[String]) -> Result<Work
 /// Reads the workspace and resolves the dependencies with all features on.
 /// Cargo can use the network. `cargo_flags` go to both `cargo metadata`
 /// calls, the `--no-deps` call and the resolve, for example `--offline`.
-/// `Cargo.lock` stays as it was before the call: the function removes a new lock file and writes back the old bytes of a
-/// changed one. The raw metadata has the library names and the `links` keys
-/// of the dependencies.
+/// `Cargo.lock` stays as it was before the call, see [`keep_lock`]. The raw
+/// metadata has the library names and the `links` keys of the dependencies.
 pub fn load_resolved(
     manifest_path: Option<&Path>,
     cargo_flags: &[String],
 ) -> Result<(Workspace, cargo_metadata::Metadata), CliError> {
     let root = metadata(manifest_path, false, cargo_flags)?.workspace_root;
-    let lock = LockGuard::new(root.join(LOCK_FILE).into_std_path_buf())?;
-    let resolved = metadata(manifest_path, true, cargo_flags);
-    lock.restore()?;
-    let metadata = resolved?;
+    let metadata = keep_lock(root.as_std_path(), cargo_flags, |flags| {
+        metadata(manifest_path, true, flags)
+    })??;
     Ok((model(&metadata), metadata))
 }
+
+/// Runs Cargo through `run` with `cargo_flags` and keeps `Cargo.lock` as it is.
+///
+/// The first run has `--locked`, so Cargo does not write the file, and a
+/// `cargo update` at the same moment stays. A run without the flag follows when
+/// the lock file is missing or the first run fails. The text of the error does
+/// not decide this, because it can change with the version of Cargo. The second
+/// run removes a new lock file and writes back the old bytes of a changed one.
+pub fn keep_lock<T, E>(
+    root: &Path,
+    cargo_flags: &[String],
+    run: impl Fn(&[String]) -> Result<T, E>,
+) -> Result<Result<T, E>, CliError> {
+    if cargo_flags
+        .iter()
+        .any(|flag| flag == LOCKED || flag == "--frozen")
+    {
+        return Ok(run(cargo_flags));
+    }
+    let path = root.join(LOCK_FILE);
+    if path.exists() {
+        let mut locked = cargo_flags.to_vec();
+        locked.push(LOCKED.to_owned());
+        let result = run(&locked);
+        if result.is_ok() {
+            return Ok(result);
+        }
+    }
+    let lock = LockGuard::new(path)?;
+    let result = run(cargo_flags);
+    lock.restore()?;
+    Ok(result)
+}
+
+/// The flag that stops Cargo from a write of the lock file.
+const LOCKED: &str = "--locked";
 
 /// The name of the lock file in the workspace root.
 const LOCK_FILE: &str = "Cargo.lock";
@@ -243,14 +277,56 @@ pub fn run_metadata(
     command.exec()
 }
 
-/// The root of the first workspace that the run read.
-static LOADED_ROOT: OnceLock<PathBuf> = OnceLock::new();
+/// The folders of the first workspace that the run read.
+#[derive(Debug, Clone)]
+pub struct Loaded {
+    pub root: Arc<Path>,
+    pub target_dir: PathBuf,
+}
 
-/// The root of the first workspace that the run read, or `None` before the
-/// first read. The GitHub formats rebase each path from it to the repository
-/// root.
-pub fn loaded_root() -> Option<&'static Path> {
-    LOADED_ROOT.get().map(PathBuf::as_path)
+static LOADED: Mutex<Option<Loaded>> = Mutex::new(None);
+
+fn lock_loaded() -> MutexGuard<'static, Option<Loaded>> {
+    LOADED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The folders of the first workspace that the run read, or `None` before the
+/// first read. The GitHub formats rebase each path from its root to the
+/// repository root.
+pub fn loaded() -> Option<Loaded> {
+    lock_loaded().clone()
+}
+
+/// Starts the next run of a long session. Its workspace can have other
+/// folders, and an equal root gets a new pointer.
+pub fn forget_loaded() {
+    *lock_loaded() = None;
+}
+
+/// The absolute target folder without `.`, `..` and links, in the form of the
+/// paths under `root`. Cargo keeps the dots of a relative setting, and the
+/// folder does not always exist. When a link has no target, the place is not
+/// known and the path stays as it is.
+pub fn target_dir(root: &Path, setting: &Path) -> PathBuf {
+    let mut folder = PathBuf::new();
+    for part in setting.components() {
+        match part {
+            Component::ParentDir => {
+                folder.pop();
+            }
+            Component::CurDir => {}
+            _ => folder.push(part),
+        }
+        if let Ok(real) = crate::fsio::canonical(&folder) {
+            folder = real;
+        } else if folder.is_symlink() {
+            return setting.to_path_buf();
+        }
+    }
+    let inside = crate::fsio::canonical(root)
+        .ok()
+        .and_then(|real| Some(root.join(folder.strip_prefix(real).ok()?)));
+    inside.unwrap_or(folder)
 }
 
 /// The map of the `pairs`. Each other iterator type compiles its own copy of the
@@ -270,7 +346,10 @@ pub fn sort_members(members: &mut [Member]) {
 
 fn model(metadata: &cargo_metadata::Metadata) -> Workspace {
     let root = metadata.workspace_root.clone();
-    LOADED_ROOT.get_or_init(|| root.clone().into_std_path_buf());
+    lock_loaded().get_or_insert_with(|| Loaded {
+        root: Arc::from(root.as_std_path()),
+        target_dir: target_dir(root.as_std_path(), metadata.target_directory.as_std_path()),
+    });
     let mut members = members(&metadata.workspace_packages(), Origin::Workspace(metadata));
     sort_members(&mut members);
     Workspace {
@@ -648,21 +727,10 @@ const TREE_ARGS: [&str; 6] = [
     "{p} [{f}]",
 ];
 
-/// Runs `work` while keeping `Cargo.lock` in its initial state.
-///
-/// Multiple `cargo` subprocesses inside `work` can run concurrently without
-/// racing to restore the lock file.
-pub fn with_lock_guard<T>(root: &Path, work: impl FnOnce() -> T) -> Result<T, String> {
-    let lock = LockGuard::new(root.join(LOCK_FILE)).map_err(|err| err.message)?;
-    let result = work();
-    lock.restore().map_err(|err| err.message)?;
-    Ok(result)
-}
-
 /// Runs `cargo tree` with the scope arguments, for example `--workspace`, and
 /// the arguments of the `feature-unification-drift` rule. Returns the output,
 /// or the first error line of cargo. Callers wrap one or more calls in
-/// [`with_lock_guard`] so `Cargo.lock` stays as it was before the run.
+/// [`keep_lock`] so `Cargo.lock` stays as it was before the run.
 pub fn cargo_tree(
     manifest_path: Option<&Path>,
     root: &Path,

@@ -258,7 +258,7 @@ impl Options {
 /// Runs a combined, `dead-code`, or `health` command and returns the exit code.
 pub fn run(options: &Options, output: &crate::render::output::Output) -> u8 {
     execute_with_options(options, true)
-        .and_then(|report| report.write(options.format, output))
+        .and_then(|(_, report)| report.write(options.format, output))
         .unwrap_or_else(|err| {
             crate::render::error::emit(&err, options.format);
             EXIT_INVALID_INPUT
@@ -267,20 +267,25 @@ pub fn run(options: &Options, output: &crate::render::output::Output) -> u8 {
 
 /// Runs the selected checks and joins their sections.
 pub fn execute(options: &Options) -> Result<report::CheckReport, CliError> {
+    execute_with_root(options).map(|(_, report)| report)
+}
+
+/// The same as [`execute`], with the workspace root of the paths in the report.
+pub fn execute_with_root(options: &Options) -> Result<(PathBuf, report::CheckReport), CliError> {
     execute_with_options(options, true)
 }
 
 /// Runs the selected checks without reading a configured baseline from
 /// `[workspace.metadata.fallow]`.
 pub fn execute_without_config_baseline(options: &Options) -> Result<report::CheckReport, CliError> {
-    execute_with_options(options, false)
+    execute_with_options(options, false).map(|(_, report)| report)
 }
 
 /// Runs the selected checks and joins their sections.
 fn execute_with_options(
     options: &Options,
     reads_baseline: bool,
-) -> Result<report::CheckReport, CliError> {
+) -> Result<(PathBuf, report::CheckReport), CliError> {
     let mut spec = options.spec()?;
     spec.reads_baseline = reads_baseline;
     let run = runner::run(&spec)?;
@@ -292,7 +297,8 @@ fn execute_with_options(
     };
     let report = report::CheckReport::new(options.kind, run.workspace, run.parts, health)?
         .with_policy(run.policy);
-    hotspots::attach(report, &root, &options.health, run.scores, run.churn)
+    let report = hotspots::attach(report, &root, &options.health, run.scores, run.churn)?;
+    Ok((root, report))
 }
 
 /// The health part of the report. The penalties count the whole workspace, so

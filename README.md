@@ -23,6 +23,7 @@
   <a href="docs/README.md">Docs</a> ·
   <a href="#install">Install</a> ·
   <a href="#in-your-terminal">Terminal</a> ·
+  <a href="#in-your-editor">Editor</a> ·
   <a href="#in-pull-requests">Pull requests</a> ·
   <a href="#mutation-testing">Mutation testing</a> ·
   <a href="#with-scripts-and-coding-agents">Agents</a>
@@ -57,6 +58,7 @@ compile the workspace first.
 | What does a change affect? | [Items, references, complexity, hotspots and findings](docs/lookup.md) | `cargo fallow inspect --file src/lib.rs` |
 | Which rules apply to a new file? | [Boundary rules for a path](docs/lookup.md#check-the-rules-for-file-paths) | `cargo fallow guard src/new.rs` |
 | How does one file reach another? | [Shortest import path](docs/trace.md) | `cargo fallow trace --path src/app.rs src/db.rs` |
+| Which findings does my edit add or fix? | [The analysis again after each change](docs/watch.md), and [diagnostics with quick fixes in the editor](docs/editors.md) | `cargo fallow watch`, `cargo fallow lsp` |
 | Which public API does a change remove? | [Added, removed and changed items of each published library](docs/api.md) against a base ref | `cargo fallow api --base <REF>` |
 | Do the tests detect a code change? | [Mutation testing](docs/mutation-testing.md) with test selection from a coverage map (opt-in, runs the tests) | `cargo fallow mutation` |
 | Which tests can a change affect? | [A map from each function to the tests that run it](docs/test-selection.md), and a nextest filter for the changes since the map (opt-in, runs the tests) | `cargo fallow tests select` |
@@ -105,6 +107,7 @@ cargo fallow -p my-core --only-analyses dead-code     # one member, one analysis
 cargo fallow dead-code --only-rules unused-deps       # only unused dependency rules
 cargo fallow fix --dry-run                            # show the edits, then run `fix --yes`
 cargo fallow explain unused-dependency                # the meaning and the fix of a rule
+cargo fallow watch                                    # run again after each change
 cargo fallow doctor                                   # check setup and sequential CI calls
 ```
 
@@ -151,6 +154,14 @@ warning-severity findings to errors, or `--ci` for `--format sarif
 
 In a script that reads the JSON output, treat `0` and `1` as a complete run.
 Do not hide exit code `2` with `|| true`.
+
+## In your editor
+
+`cargo fallow lsp` is a language server. It shows the findings as diagnostics
+and offers the edits of `cargo fallow fix` as quick fixes. The
+[editor guide](docs/editors.md) has the setup for VS Code, Neovim, Zed and
+JetBrains IDEs. `cargo fallow mcp` is an [MCP server](docs/mcp.md) with the
+read-only commands as tools.
 
 ## In pull requests
 

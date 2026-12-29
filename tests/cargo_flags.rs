@@ -117,3 +117,42 @@ fn the_flag_reaches_the_cargo_metadata_call_of_each_command() {
         );
     }
 }
+
+/// A long session such as `watch` can run at the same time as `cargo update`.
+#[test]
+fn a_lock_file_that_another_program_writes_during_the_run_stays() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let lock = dir.path().join("Cargo.lock");
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .expect("write the manifest");
+    fs::create_dir_all(dir.path().join("src")).expect("create a folder");
+    fs::write(dir.path().join("src/lib.rs"), "pub fn f() {}\n").expect("write a file");
+    fs::write(
+        &lock,
+        "version = 4\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("write the lock file");
+    let tools = tempfile::tempdir().expect("create a temporary directory");
+    let real = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let cargo = sh_program(
+        &tools.path().join("updating-cargo"),
+        &format!(
+            "#!/bin/sh\n\"{real}\" \"$@\" || exit\n\
+             case \" $* \" in *\" --all-features \"*) echo '# updated' >> \"{}\" ;; esac\n",
+            lock.display()
+        ),
+    );
+    let output = Command::cargo_bin("cargo-fallow")
+        .expect("the binary exists")
+        .current_dir(dir.path())
+        .env("CARGO", &cargo)
+        .args(["dead-code", "--offline", "--quiet"])
+        .output()
+        .expect("run the binary");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let text = fs::read_to_string(&lock).expect("read the lock file");
+    assert!(text.ends_with("# updated\n"), "{text}");
+}

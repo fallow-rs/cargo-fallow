@@ -25,7 +25,7 @@ use crate::workspace::Workspace;
 use crate::workspace::parse_edition;
 
 /// What a load computes for each file.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Needs {
     /// The functions with their size and complexity.
     pub functions: bool,

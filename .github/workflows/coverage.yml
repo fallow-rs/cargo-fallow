@@ -1,0 +1,71 @@
+name: Coverage
+
+# Line coverage of the test suite, with a floor. It runs on main, and the
+# release gate needs a run on each release commit. A pull request runs it only
+# when it changes this file.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - '.github/workflows/coverage.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+# Each main commit has a run of its own, because the release gate reads the
+# result for the release commit.
+concurrency:
+  group: coverage-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          components: llvm-tools
+          cache-key: coverage
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest,cargo-llvm-cov
+      # The three mutation test binaries build their own coverage maps, which
+      # clash with the instrumentation of this run. CI runs them without it.
+      - name: Run the tests with coverage
+        env:
+          # Pool the raw profiles. One file for each of the many spawned
+          # processes uses too much disk space.
+          LLVM_PROFILE_FILE_NAME: cargo-fallow-%8m.profraw
+        run: |
+          mkdir -p coverage
+          cargo llvm-cov nextest --profile ci --locked --lcov --output-path coverage/lcov.info \
+            -E 'not (binary(mutation) | binary(mutation_verdicts) | binary(mutants_cli))'
+      # Raise the floor when the coverage rises. Never lower it.
+      - name: Check the coverage floor
+        env:
+          FLOOR: '80.0'
+        run: |
+          set -euo pipefail
+          coverage="$(awk -F: '/^LF:/ { total += $2 } /^LH:/ { hit += $2 } END { printf "%.1f", total ? hit / total * 100 : 0 }' coverage/lcov.info)"
+          echo "Line coverage: ${coverage}% (floor ${FLOOR}%)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if awk -v c="$coverage" -v f="$FLOOR" 'BEGIN { exit !(c < f) }'; then
+            echo "::error::The line coverage ${coverage}% is below the floor of ${FLOOR}%"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage
+          path: coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 14

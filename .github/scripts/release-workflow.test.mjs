@@ -130,7 +130,8 @@ test("the jobs run in the release order", () => {
   const expected = {
     plan: null,
     build: "plan",
-    attest: "[plan, build]",
+    sbom: "plan",
+    attest: "[plan, build, sbom]",
     sign: "[plan, build]",
     "publish-crate": "[plan, build, attest, sign]",
     "release-assets": "[plan, publish-crate]",
@@ -160,11 +161,12 @@ test("release-assets uploads the complete flat asset set as one artifact", () =>
   const assets = job("release-assets");
   assert.ok(assets.split("\n").includes(RELEASE_IF));
   assert.match(assets, /pattern: binary-\*/u);
+  assert.match(assets, /pattern: sbom-\*/u);
   assert.match(assets, /name: signatures/u);
   assert.match(assets, /cat \.\/\*\.sha256 > SHA256SUMS/u);
   assert.match(assets, /name: release-assets\n\s+path: release-assets\//u);
   assert.match(assets, /if-no-files-found: error/u);
-  assert.match(assets, /expected=\$\(\( 5 \* 3 \+ 1 \)\)/u);
+  assert.match(assets, /expected=\$\(\( 5 \* 4 \+ 1 \)\)/u);
 });
 
 test("release-assets and release-ready require the tag to stay absent", () => {
@@ -252,6 +254,7 @@ test("each job has exactly the permissions it needs", () => {
   const expected = {
     plan: ["actions: read", "contents: read"],
     build: ["contents: read"],
+    sbom: ["contents: read"],
     attest: ["attestations: write", "contents: read", "id-token: write"],
     sign: ["contents: read"],
     "publish-crate": ["contents: read", "id-token: write"],
@@ -280,7 +283,7 @@ test("each job after the build runs only for a release", () => {
   for (const name of ["attest", "sign", "publish-crate", "release-assets", "release-ready"]) {
     assert.ok(job(name).split("\n").includes(RELEASE_IF), name);
   }
-  for (const name of ["plan", "build"]) {
+  for (const name of ["plan", "build", "sbom"]) {
     assert.doesNotMatch(job(name), /^ {4}if:/mu, name);
   }
 });
@@ -400,4 +403,18 @@ test("a published version stops the release when it has another commit", (t) => 
     });
     assert.equal(result.status, expected, `${sha}: ${result.stdout}${result.stderr}`);
   }
+});
+
+test("each build target has an SBOM", () => {
+  const targets = (name) =>
+    Array.from(job(name).matchAll(/^ {10}- target: (\S+)$/gmu), (match) => match[1]);
+  assert.equal(targets("build").length, 5);
+  assert.deepEqual(targets("sbom"), targets("build"));
+});
+
+test("the action of a published release runs with the release binary on each system", () => {
+  const smoke = block(PUBLISHED, "action-smoke", 2);
+  assert.deepEqual(jobPermissions(smoke), ["contents: read"]);
+  assert.match(smoke, /install: release/u);
+  assert.match(smoke, /os: \[ubuntu-26\.04, macos-latest, windows-latest\]/u);
 });

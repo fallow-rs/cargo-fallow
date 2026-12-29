@@ -44,11 +44,25 @@ jobs:
       - name: Install commitlint
         run: npm ci --ignore-scripts
 
+      # A squash merge appends " (#<number>)" to its subject, and the push check
+      # of main lints that subject, so this check lints it too. The subject is
+      # the title, or the commit subject when the pull request has one commit
+      # (the COMMIT_OR_PR_TITLE setting of the repository). The Dependabot
+      # automation writes the subject of a bot pull request.
       - name: Lint pull request title
         if: github.event_name == 'pull_request' && github.event.pull_request.user.type != 'Bot'
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: printf '%s\n' "$PR_TITLE" | npm run commitlint -- --verbose
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_COMMITS: ${{ github.event.pull_request.commits }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          printf '%s (#%s)\n' "$PR_TITLE" "$PR_NUMBER" | npm run commitlint -- --verbose
+          if [ "$PR_COMMITS" = "1" ]; then
+            subject="$(git log -1 --format=%s "$PR_HEAD_SHA")"
+            printf '%s (#%s)\n' "$subject" "$PR_NUMBER" | npm run commitlint -- --verbose
+          fi
 
       # Every commit in a pull request needs a Signed-off-by line (DCO). A push
       # to main is a squash commit that GitHub writes, so only pull requests

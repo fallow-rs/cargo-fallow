@@ -1,0 +1,7 @@
+rules:
+  dangerous-triggers:
+    ignore:
+      # Calls the org-wide Dependabot workflow in fallow-rs/.github, pinned by
+      # SHA. That workflow acts only on dependabot/** branches of this
+      # repository and loads its scripts from its own commit.
+      - dependabot.yml

@@ -42,11 +42,14 @@ import { parseArgs } from "node:util";
  */
 export const REQUIRED_WORKFLOWS = Object.freeze([
   { name: "CI", file: "ci.yml", fullRunEvent: "workflow_dispatch" },
+  { name: "CodeQL", file: "codeql.yml" },
   { name: "Commitlint", file: "commitlint.yml", dispatchable: false },
   { name: "Corpus", file: "corpus.yml", onPush: false },
+  { name: "Coverage", file: "coverage.yml" },
   { name: "Fuzz Smoke", file: "fuzz-smoke.yml" },
   { name: "GitHub Action", file: "github-action.yml" },
   { name: "GitLab template", file: "gitlab-template.yml", dispatchable: false },
+  { name: "Scorecard", file: "scorecard.yml" },
 ]);
 
 const WORKFLOW_DIR = ".github/workflows/";

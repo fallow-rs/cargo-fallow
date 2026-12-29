@@ -10,7 +10,7 @@ This skill runs `docs/release-procedure.md` from the first check to the
 Marketplace check. The procedure is canonical. When this skill and the
 procedure disagree, follow the procedure and update this skill.
 
-release-contract: 0046f71a7aa2cf09a831334be5ef376fd71b9b7057a5ee7ee1fb8204db6e9af9
+release-contract: 1447cb2f23a55b4af04bf2083ed043083dada6332aa75dec59a45d124444d288
 
 `.github/scripts/release-skill.test.mjs` fails when a contract file changes
 and this pin stays the same. Read the change, update the steps below, then
@@ -39,7 +39,8 @@ ls changelog.d/*.md | grep -v README.md
 
 The status must be empty, and the CI check must pass. The check starts a
 `Corpus` run and a full `CI` run on `main`, because a weekly run does not
-count and a push run of `CI` has only two jobs. Step 8 of the
+count and a push run of `CI` has only two jobs. It also waits for the
+`CodeQL`, `Coverage` and `Scorecard` runs of the push. Step 8 of the
 procedure gives the fix for each cause of a failed `Corpus` run. The last command
 lists the fragments of the release. At least one fragment must exist, except
 in a resume: `Cargo.toml` already has the new version, `CHANGELOG.md` has its
@@ -115,7 +116,8 @@ Done when: `Release ready for signed tag` is `success` on a run whose
 
 Run `scripts/publish-github-release.mjs` from the procedure, first with
 `--check-only`, then without it. Make sure that the `release-published.yml`
-run passes.
+run passes. It checks the title and the body, and it runs the Action with the
+published binary on Linux, macOS and Windows.
 
 Done when: `gh release view $TAG` shows the release with all assets.
 

@@ -64,6 +64,7 @@ const writeAssets = (dir, change = (files) => files) => {
     files.set(archive, content);
     files.set(`${archive}.sha256`, line);
     files.set(`${archive}.sig`, "signature");
+    files.set(`cargo-fallow-0.2.0-${target}.cdx.json`, "{}");
     sums.push(line);
   }
   files.set("SHA256SUMS", sums.join(""));
@@ -270,7 +271,7 @@ test("a correct release tags the run commit, pushes the tag and creates the rele
   );
   assert.equal(
     actions[3].split(" ").filter((part) => part.includes("/cargo-fallow-0.2.0-")).length,
-    15,
+    20,
   );
   assert.match(actions[3], /\/SHA256SUMS(?: |$)/u);
   const verified = fake.calls.filter((call) =>

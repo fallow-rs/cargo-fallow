@@ -1,0 +1,45 @@
+name: Dependabot
+
+# Calls the org-wide Dependabot workflow in fallow-rs/.github. After a failed
+# run on a Dependabot pull request it reruns, repairs or hands off. After a
+# successful run it merges when every check passed, but never a major update.
+# The repair reads .github/dependabot-repair.md from main.
+on:
+  workflow_run:
+    workflows: [CI, CodeQL, Commitlint, Coverage, GitHub Action, GitLab template, Hawk]
+    types: [completed]
+    branches: ['dependabot/**']
+  schedule:
+    - cron: '37 */3 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+# Failed runs share one group per branch, so two repairs never race. A
+# successful run gets its own group, so it cannot replace a pending repair.
+concurrency:
+  group: dependabot-${{ github.event.workflow_run.head_branch || github.event_name }}-${{ github.event.workflow_run.conclusion == 'failure' && 'repair' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  dependabot:
+    # Pass no secret to a run that a fork or another event started.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'pull_request')
+    uses: fallow-rs/.github/.github/workflows/dependabot.yml@84d283cda262521671db10fac02e62257b8d0250 # main
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      issues: write
+      pull-requests: write
+      statuses: read
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      DEPENDABOT_APP_PRIVATE_KEY: ${{ secrets.DEPENDABOT_APP_PRIVATE_KEY }}
+    with:
+      # These jobs only repeat the results of the other jobs.
+      ignore-jobs: '^(CI|Action checks passed)$'

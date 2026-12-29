@@ -135,8 +135,7 @@ each of `hotspots` and `file_scores`. Use the full file for `report --from`.
   and the right side of the diff. GitLab uses text positions.
   The caller supplies the GitLab commit IDs and selects lines in the diff.
 
-[`audit`](audit.md#output) writes these formats with its verdict and the base
-commit. Its marker is `<!-- fallow-id: cargo-fallow-audit -->`, and its review
+[`audit`](audit.md#output) writes its own form of these formats. Its marker is `<!-- fallow-id: cargo-fallow-audit -->`, and its review
 has comments only on the lines that the change adds.
 
 These formats do not post comments. Use `--mutation-report` on `report` to

@@ -31,10 +31,12 @@ module in the same package. One finding of the base commit makes one finding inh
 are more findings than before, one with an unchanged source line is inherited
 first. These cases have their own rules:
 
-- **Renamed file**: the match uses the old path. A visibility
-  finding also stays inherited when only the module or the package of its item
-  gets another name and its source line stays the same.
+- **Renamed file**: the match uses the old path. A visibility finding also
+  stays inherited when only the module of its item gets the name of the new file
+  and its source line stays the same.
   The result is the same before and after `git add`.
+- **Renamed package**: an item with the same module path and a dependency
+  finding stay inherited.
 - **Parse error**: a file with another reason than before is introduced.
 - **Clone group**: a group matches after an edit of its copies, the same as
   with [`--baseline`](adoption.md). A group with one more copy is introduced.
@@ -119,7 +121,9 @@ takes the place of a baseline.
 ## Review brief
 
 `--brief` prints facts for the reviewer and exits 0 with each verdict. Two runs
-on the same commits give the same text.
+on the same commits and the same working tree give the same text. An untracked
+file is part of the change, so write the brief outside the repository or to a path
+that git ignores.
 
 - `triage`: the number of files, hunks and net lines, with a risk class. The
   class is `high` from 20 files or 500 net lines, and `medium` from 5 files or
@@ -158,14 +162,14 @@ An inherited finding stays visible, but does not look like a new one:
 | `compact` | `[inherited]` at the end of the line |
 | `github-annotations` | A notice |
 
-The [comment and review formats](output.md#comments-and-reviews) have the
-verdict and the base commit:
+The [comment and review formats](output.md#comments-and-reviews) name
+the base commit:
 
 | Format | Output |
 | --- | --- |
-| `pr-comment-github`, `pr-comment-gitlab` | One markdown comment. Its first line is a hidden marker, so a script can find the comment and update it. |
-| `review-github` | JSON for a GitHub review, with `event`, `body` and `comments`. |
-| `review-gitlab` | JSON with one `position` for each merge request discussion. The commits come from `CI_MERGE_REQUEST_DIFF_BASE_SHA` and `CI_COMMIT_SHA` when they are set. |
+| `pr-comment-github`, `pr-comment-gitlab` | One markdown comment with the verdict. Its first line is a hidden marker, so a script can find the comment and update it. |
+| `review-github` | JSON for a GitHub review, with `event`, `body` and `comments`. `meta.check_conclusion` gives the verdict as `success`, `neutral` or `failure`. |
+| `review-gitlab` | JSON with one `position` for each merge request discussion. The commits come from `CI_MERGE_REQUEST_DIFF_BASE_SHA` and `CI_COMMIT_SHA` when they are set. It has no verdict. Add `--json-file` to get the verdict from the same run. |
 
 A review has a comment only for a finding that counts, on a line that the
 change adds. `omitted_findings` counts the other ones, and the review has at most
@@ -180,7 +184,8 @@ cargo fallow audit --format review-github --quiet > review.json
 
 The [file options](output.md#save-and-reuse-a-report) `--output-file`,
 `--json-file`, `--sarif-file` and `--pretty` also work here. The run exits 2 with
-`--lean`, and with `--sarif-file` next to `--brief` or `--decisions`.
+`--lean`, with `--sarif-file` next to `--brief` or `--decisions`, and when an
+output file is a manifest, `Cargo.lock` or the configured baseline.
 `report --from` does not read an `audit` report.
 
 ## Differences from fallow for JavaScript

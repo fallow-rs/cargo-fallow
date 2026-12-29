@@ -46,12 +46,15 @@ impl Diff {
         let lines = ["--unified=0", "--inter-hunk-context=0", "--no-prefix"];
         let mut patch = read(&lines, &[])?;
         // An attribute can hide the lines of a file from a diff. The checks
-        // still read each Rust file.
+        // still read each Rust file, and a `path` attribute can name any file.
         let numbers = read(&["--numstat", "-z"], &[])?;
         let hidden: Vec<&str> = listed
             .iter()
-            .filter(|(path, _)| Path::new(path).extension().is_some_and(|ext| ext == "rs"))
             .filter(|(path, old)| hides_lines(&numbers, path, old))
+            .filter(|(path, _)| {
+                Path::new(path).extension().is_some_and(|ext| ext == "rs")
+                    || is_text(&root.join(path))
+            })
             .flat_map(|(path, old)| [path.as_str(), old.as_str()])
             .collect();
         if !hidden.is_empty() {
@@ -108,6 +111,11 @@ impl Diff {
             .find(|(first, last)| *first <= end && start <= *last)
             .map(|(first, _)| start.max(*first))
     }
+}
+
+/// True for a UTF-8 file with no null byte. Another file has no Rust code.
+fn is_text(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|text| !text.contains('\0'))
 }
 
 /// True when `git diff --numstat -z` has no line numbers for a file.

@@ -12,6 +12,7 @@ use crate::error::{CliError, ErrorCode};
 use crate::finding::{Finding, Location, fingerprint, id_rule};
 use crate::hooks::base::Export;
 use crate::suppress::STALE_RULE;
+use crate::workspace::crate_name;
 
 /// The variable that names the base ref when no flag does.
 const BASE_VARIABLE: &str = "FALLOW_AUDIT_BASE";
@@ -307,7 +308,7 @@ impl Traits<'_> {
     fn same(&self, other: &Self) -> bool {
         let (one, two) = (self.finding, other.finding);
         self.same_rule(other)
-            && self.identity == other.identity
+            && (self.identity == other.identity || self.same_renamed_item(other))
             && self.same_package(other)
             && (one.check != PARSE || one.message == two.message)
     }
@@ -326,27 +327,65 @@ impl Traits<'_> {
         self.line.is_some() && self.line == other.line
     }
 
-    /// The name of an item without its modules, and its kind.
-    fn item(&self) -> Option<(&str, &str)> {
+    /// The crate, the module path with the name, and the kind of an item.
+    fn item(&self) -> Option<(&str, &str, &str)> {
         match self.identity.as_slice() {
-            [_, item, kind] if self.finding.check == "visibility" => {
-                Some((item.rsplit("::").next().unwrap_or(item), kind))
-            }
+            [krate, item, kind] if self.finding.check == "visibility" => Some((krate, item, kind)),
             _ => None,
         }
     }
 
-    /// True when only the new path of the file or the new name of the package
-    /// changes the identity of an item.
+    /// True when only the new name of the package changes the identity of an
+    /// item. The name of the crate follows the package, or the item is in the
+    /// same file.
+    fn same_renamed_item(&self, new: &Self) -> bool {
+        let (Some(old_name), Some(new_name)) = (&new.old_package, &new.finding.package) else {
+            return false;
+        };
+        let (Some(one), Some(two)) = (self.item(), new.item()) else {
+            return false;
+        };
+        let follows = one.0 == crate_name(old_name) && two.0 == crate_name(new_name);
+        (one.1, one.2) == (two.1, two.2) && (follows || self.path == new.path)
+    }
+
+    /// True when only the new path of the file changes the module of an item.
     fn same_moved_item(&self, new: &Self) -> bool {
-        (new.moved || new.old_package.is_some())
+        let (Some((_, one, kind)), Some((_, two, new_kind))) = (self.item(), new.item()) else {
+            return false;
+        };
+        let same_name = match (
+            in_file(one, self.path),
+            in_file(two, &new.finding.location.path),
+        ) {
+            (Some(one), Some(two)) => one == two,
+            // A `path` attribute gives the module another name than its file.
+            _ => one.rsplit("::").next() == two.rsplit("::").next(),
+        };
+        new.moved
             && self.same_package(new)
             && self.path == new.path
             && self.same_rule(new)
-            && self.item().is_some()
-            && self.item() == new.item()
+            && kind == new_kind
+            && same_name
             && self.same_source(new)
     }
+}
+
+/// The path of an item from the module of its file. `None` when the item path
+/// does not have the name of the file.
+fn in_file<'a>(item: &'a str, path: &str) -> Option<&'a str> {
+    let path = Path::new(path);
+    let stem = match path.file_stem()?.to_str()? {
+        "lib" | "main" => return Some(item),
+        "mod" => path.parent()?.file_name()?.to_str()?,
+        stem => stem,
+    };
+    let module = format!("{stem}::");
+    let (at, _) = item
+        .rmatch_indices(&module)
+        .find(|&(at, _)| at == 0 || item[..at].ends_with("::"))?;
+    Some(&item[at + module.len()..])
 }
 
 /// The index of the identity part that an edit above the finding changes: a
@@ -453,23 +492,38 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
     let renamed = renamed_packages(head, root);
     let now: Vec<Traits<'_>> = now
         .iter()
-        .map(|finding| Traits {
-            old_package: finding
-                .package
-                .as_ref()
-                .and_then(|name| renamed.get(name).cloned()),
-            ..sources.traits(finding, &head.diff.renames)
+        .map(|finding| {
+            let mut traits = sources.traits(finding, &head.diff.renames);
+            let package = finding.package.as_ref();
+            traits.old_package = package.and_then(|name| renamed.get(name).cloned());
+            if finding.check == "deps" {
+                // The package of the manifest, and the dependency.
+                for part in [1, 4] {
+                    if let Some(name) = traits.identity.get_mut(part)
+                        && let Some(old) = renamed.get(name)
+                    {
+                        name.clone_from(old);
+                    }
+                }
+            }
+            traits
         })
         .collect();
     let paths: BTreeSet<&str> = now.iter().map(|new| new.path).collect();
     let ids: BTreeSet<&str> = now.iter().map(|new| new.finding.id.as_str()).collect();
+    let items: BTreeSet<&str> = now.iter().filter_map(Traits::item).map(|i| i.1).collect();
     let mut sources = Sources::new(root);
     let mut open: Vec<Traits<'_>> = base
         .iter()
         .filter(|finding| !is_clone(finding))
-        // An item can move to another file and keep its id.
+        // An item can move to another file and keep its name.
         .filter(|finding| {
-            paths.contains(finding.location.path.as_str()) || ids.contains(finding.id.as_str())
+            paths.contains(finding.location.path.as_str())
+                || ids.contains(finding.id.as_str())
+                || finding
+                    .identity
+                    .get(1)
+                    .is_some_and(|item| items.contains(item.as_str()))
         })
         .map(|finding| sources.traits(finding, &unchanged))
         .collect();

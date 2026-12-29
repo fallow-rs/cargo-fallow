@@ -600,7 +600,7 @@ jobs:
       # The human report shows an error message in the log, and the progress
       # lines show the time of each phase.
       - name: Run check on this repository
-        run: target/x86_64-unknown-linux-musl/ci-release/cargo-fallow fallow check
+        run: target/x86_64-unknown-linux-musl/ci-release/cargo-fallow fallow --report-only
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'

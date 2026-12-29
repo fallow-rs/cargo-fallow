@@ -11,7 +11,6 @@
 //! original operands, and only the default arm holds the switches of nested
 //! sites. The text then grows with the nesting depth, not exponentially.
 
-use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::ops::Range;
@@ -62,28 +61,26 @@ impl Rendered {
     /// offset inside a switch gives the start of its site. `sites` holds the sites
     /// of the file.
     pub fn original_offset(&self, sites: &[Site], offset: usize) -> usize {
-        let mut switches: Vec<&Region> = self
-            .regions
-            .iter()
-            .filter(|region| region.mutant.is_none())
-            .collect();
-        switches.sort_by_key(|region| (region.range.start, Reverse(region.range.end)));
+        // The lengths of the outermost switches before the offset, in each text.
         let (mut generated, mut original) = (0, 0);
-        for region in switches {
-            if region.range.start < generated {
-                // The switch is inside the previous one.
+        // The writer closes a switch after the switches inside it. So in reverse order,
+        // an outer switch comes first, and the switches after it start before it.
+        let mut next = usize::MAX;
+        for region in self.regions.iter().rev() {
+            if region.mutant.is_some() || region.range.start >= next {
                 continue;
             }
-            if offset < region.range.start {
-                break;
-            }
+            next = region.range.start;
             let site = &sites[region.site].range;
-            if offset < region.range.end {
+            if region.range.contains(&offset) {
                 return site.start;
             }
-            (generated, original) = (region.range.end, site.end);
+            if region.range.end <= offset {
+                generated += region.range.len();
+                original += site.len();
+            }
         }
-        original + (offset - generated)
+        offset - generated + original
     }
 }
 

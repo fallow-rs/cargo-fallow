@@ -107,7 +107,7 @@ pub fn schema_mutants(files: &[CrateFile]) -> Vec<Planned> {
                             id: mutant.id,
                             operator: mutant.operator,
                             range: &report_range,
-                            position: operator_position(&file.original, site),
+                            position: operator_position(site),
                             replacement,
                             under_cfg: site.under_cfg,
                         },
@@ -197,12 +197,9 @@ struct RowInput<'a> {
 /// The offset of the operator of a binary site, else the start of the site. A chain
 /// such as `a && b && c` has some sites with one start, so only the operator tells
 /// them apart.
-fn operator_position(text: &str, site: &Site) -> usize {
+fn operator_position(site: &Site) -> usize {
     match site.shape {
-        Shape::Binary { lhs_end, rhs_start } => {
-            let between = &text[lhs_end..rhs_start];
-            lhs_end + (between.len() - between.trim_start().len())
-        }
+        Shape::Binary { operator_start, .. } => operator_start,
         Shape::Condition | Shape::Splice { .. } | Shape::Block | Shape::ArmGuard { .. } => {
             site.report_range().start
         }
@@ -280,7 +277,16 @@ mod tests {
 
     #[test]
     fn a_binary_site_points_at_its_operator() {
-        let text = "fn f(a: bool, b: bool, c: bool) -> bool {\n    a\n    && b\n    && c\n}\n";
+        let text = concat!(
+            "fn f(a: bool, b: bool, c: bool) -> bool {\n",
+            "    a\n",
+            "    && b\n",
+            "    && c /* left */\n",
+            "        && a // && b\n",
+            "        && b /* a /* && */ c */  // left\r\n",
+            "    /* é */ && c\n",
+            "}\n",
+        );
         let Ok(found) = crate::mutation::sites::find_sites(
             text,
             crate::parse::Edition::Edition2021,
@@ -291,9 +297,9 @@ mod tests {
         let places: Vec<(usize, usize)> = found
             .sites
             .iter()
-            .map(|site| line_and_column(text, operator_position(text, site)))
+            .map(|site| line_and_column(text, operator_position(site)))
             .collect();
-        assert_eq!(places, [(4, 5), (3, 5)]);
+        assert_eq!(places, [(7, 14), (6, 9), (5, 9), (4, 5), (3, 5)]);
     }
 
     #[test]

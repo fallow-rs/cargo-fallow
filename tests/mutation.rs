@@ -263,17 +263,20 @@ fn schema_mutants_are_killed_or_survive() {
 /// The switch must select the same behavior as the plain edit of the source.
 #[test]
 fn a_schema_mutant_has_the_same_result_in_a_rebuild() {
-    let schema = run(&[("src/lib.rs", CHECK)], &["--tier", "schema"]);
-    let rebuild = run(
-        &[("src/lib.rs", CHECK)],
-        &["--tier", "schema", "--no-schema"],
-    );
+    let source = CHECK.replace("a == 1", "a /* left */\n        == 1");
+    let files = [("src/lib.rs", source.as_str())];
+    let schema = run(&files, &["--tier", "schema"]);
+    let rebuild = run(&files, &["--tier", "schema", "--no-schema"]);
     assert_eq!(schema.code, Some(0), "{}", schema.stderr);
     assert_eq!(rebuild.code, Some(0), "{}", rebuild.stderr);
     assert!(!schema.mutants().is_empty(), "{}", schema.report);
     assert_eq!(schema.mutants().len(), rebuild.mutants().len());
+    assert_eq!(schema.mutants()[0]["line"], 5);
+    assert_eq!(schema.mutants()[0]["column"], 9);
     for (a, b) in schema.mutants().iter().zip(rebuild.mutants()) {
         assert_eq!(a["id"], b["id"], "{a} {b}");
+        assert_eq!(a["line"], b["line"], "{a} {b}");
+        assert_eq!(a["column"], b["column"], "{a} {b}");
         assert_eq!(a["status"], b["status"], "{a} {b}");
         assert_eq!(a["tier"], "schema");
         assert_eq!(b["tier"], "rebuild");

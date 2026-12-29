@@ -420,7 +420,9 @@ pub fn mutated_text(original: &str, site: &Site, mutant: &Mutant) -> String {
         // The writer of an arm writes no mutated text.
         Shape::ArmGuard { .. } => String::new(),
         Shape::Condition => format!("!({})", &original[site.range.clone()]),
-        Shape::Binary { lhs_end, rhs_start } => {
+        Shape::Binary {
+            lhs_end, rhs_start, ..
+        } => {
             let lhs = &original[site.range.start..lhs_end];
             let rhs = &original[rhs_start..site.range.end];
             // `x as usize < y` is a syntax error: the parser reads `<` as the

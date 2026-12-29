@@ -27,6 +27,8 @@ pub enum Shape {
     Binary {
         /// The original offset where the left operand ends.
         lhs_end: usize,
+        /// The original offset where the operator starts.
+        operator_start: usize,
         /// The original offset where the right operand starts.
         rhs_start: usize,
     },
@@ -181,8 +183,8 @@ impl OffsetMap {
 struct Pending {
     /// The range in the normalized text.
     range: Range<usize>,
-    /// The operands, in normalized offsets, or `None` for a condition.
-    operands: Option<(usize, usize)>,
+    /// The shape with offsets in the original source.
+    shape: Shape,
     replacements: &'static [&'static str],
     grouped: bool,
     under_cfg: bool,
@@ -257,13 +259,14 @@ impl Walk<'_> {
             self.found.skipped.let_chain += 1;
             return;
         }
-        let operands = (
-            usize::from(lhs.syntax().text_range().end()),
-            usize::from(rhs.syntax().text_range().start()),
-        );
+        let original = |offset| self.offsets.original(usize::from(offset));
         self.pending.push(Pending {
             range: range_of(binary.syntax()),
-            operands: Some(operands),
+            shape: Shape::Binary {
+                lhs_end: original(lhs.syntax().text_range().end()),
+                operator_start: original(token.text_range().start()),
+                rhs_start: original(rhs.syntax().text_range().start()),
+            },
             replacements,
             grouped: needs_group(binary.syntax(), replacements[0]),
             under_cfg,
@@ -287,7 +290,7 @@ impl Walk<'_> {
         }
         self.pending.push(Pending {
             range: range_of(condition.syntax()),
-            operands: None,
+            shape: Shape::Condition,
             replacements: &[NEGATE],
             grouped: false,
             under_cfg,
@@ -373,7 +376,7 @@ impl Walk<'_> {
             (
                 site.range.start,
                 std::cmp::Reverse(site.range.end),
-                site.operands.is_some(),
+                matches!(site.shape, Shape::Binary { .. }),
             )
         });
         let mut occurrences: BTreeMap<(&str, &str), u32> = BTreeMap::new();
@@ -404,12 +407,7 @@ impl Walk<'_> {
             self.found.sites.push(Site {
                 range: self.offsets.original(site.range.start)
                     ..self.offsets.original(site.range.end),
-                shape: site
-                    .operands
-                    .map_or(Shape::Condition, |(lhs_end, rhs_start)| Shape::Binary {
-                        lhs_end: self.offsets.original(lhs_end),
-                        rhs_start: self.offsets.original(rhs_start),
-                    }),
+                shape: site.shape,
                 mutants,
                 under_cfg: site.under_cfg,
                 origin: None,
@@ -1014,7 +1012,10 @@ mod tests {
         let source = "fn f(a: u8) -> bool {\r\n    let _ = \"x\r\ny\";\r\n    a == 1\r\n}\r\n";
         let sites = file(source).sites;
         assert_eq!(&source[sites[0].range.clone()], "a == 1");
-        let Shape::Binary { lhs_end, rhs_start } = sites[0].shape else {
+        let Shape::Binary {
+            lhs_end, rhs_start, ..
+        } = sites[0].shape
+        else {
             panic!("a binary site");
         };
         assert_eq!(&source[lhs_end..rhs_start], " == ");

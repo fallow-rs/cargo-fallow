@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::mutation::files::{CrateFile, normalize};
 use crate::mutation::schema::{Mode, Owner, PROBE_PREFIX, Rendered, render};
-use crate::mutation::sites::function_ranges;
+use crate::mutation::sites::{Site, function_ranges};
 
 /// The maximum number of full builds in one removal loop.
 pub const MAX_ROUNDS: u32 = 15;
@@ -273,6 +273,7 @@ where
         round: 0,
         compiled: BTreeSet::new(),
         aside: BTreeSet::new(),
+        last_cause: None,
         by_function: true,
         helper_checked: false,
         functions: BTreeMap::new(),
@@ -290,6 +291,8 @@ struct LoopState<'a, B> {
     compiled: BTreeSet<u64>,
     /// The mutants that an error span of a trial selected. See [`Self::bisect`].
     aside: BTreeSet<u64>,
+    /// The mutant that the last search over all mutants found.
+    last_cause: Option<u64>,
     /// False after a search in the functions of the errors gave no proof.
     by_function: bool,
     /// True when the helper module compiled with no mutant.
@@ -437,10 +440,20 @@ where
         let (mut aside, mut suspects): (Vec<u64>, Vec<u64>) =
             suspects.into_iter().partition(|id| self.aside.contains(id));
         let mut use_spans = true;
+        // Mutants of one expression often fail for the same reason, so the next mutant
+        // of the last cause gets a trial of its own.
+        let mut single = matches!(
+            (self.last_cause, suspects.first()),
+            (Some(last), Some(&next)) if self.overlap(last, next)
+        );
         // True when the compiled set is known to fail with all suspects.
         let mut fails = aside.is_empty();
         while suspects.len() > 1 || !fails {
-            let count = suspects.len().div_ceil(2);
+            let count = match suspects.len() {
+                rest @ (0 | 1) => rest,
+                _ if std::mem::take(&mut single) => 1,
+                many => many / 2,
+            };
             let mut trial = self.compiled.clone();
             trial.extend(&suspects[..count]);
             let mut passed = count == 0;
@@ -483,11 +496,26 @@ where
         if self.compiled.is_empty() && !self.helper_compiles()? {
             return Ok(Vec::new());
         }
-        Ok(suspects
-            .first()
-            .map(|&id| (id, Via::Bisection, last_error))
+        self.last_cause = suspects.first().copied();
+        Ok(self
+            .last_cause
+            .map(|id| (id, Via::Bisection, last_error))
             .into_iter()
             .collect())
+    }
+
+    /// True when the sites of the two mutants overlap.
+    fn overlap(&self, left: u64, right: u64) -> bool {
+        let has = |site: &Site, id| site.mutants.iter().any(|mutant| mutant.id == id);
+        self.files.iter().any(|file| {
+            let sites = &file.found.sites;
+            let (left, right) = (
+                sites.iter().find(|site| has(site, left)),
+                sites.iter().find(|site| has(site, right)),
+            );
+            matches!((left, right), (Some(left), Some(right))
+                if left.range.start < right.range.end && right.range.start < left.range.end)
+        })
     }
 
     /// Compiles the helper module with no mutant. Each schema holds the helper, so

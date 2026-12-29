@@ -15,6 +15,20 @@ pub fn sh_program(path: &Path, script: &str) -> PathBuf {
     path.to_path_buf()
 }
 
+/// The `sh` of Git for Windows. An installation can have only `git` on the `PATH`.
+#[cfg(windows)]
+pub fn git_sh() -> PathBuf {
+    let output = std::process::Command::new("git")
+        .arg("--exec-path")
+        .output()
+        .expect("run git");
+    PathBuf::from(String::from_utf8_lossy(&output.stdout).trim())
+        .ancestors()
+        .map(|folder| folder.join("bin/sh.exe"))
+        .find(|sh| sh.is_file())
+        .expect("Git for Windows has a shell")
+}
+
 /// Writes a program that runs `script` and returns the path to start it.
 ///
 /// `path` has no extension. Windows does not start a script file, and a search
@@ -36,7 +50,7 @@ pub fn sh_program(path: &Path, script: &str) -> PathBuf {
 const LAUNCHER: &str = r#"
 fn main() {
     let script = std::env::current_exe().unwrap().with_extension("sh");
-    let status = std::process::Command::new("sh")
+    let status = std::process::Command::new(SH)
         .arg(script)
         .args(std::env::args_os().skip(1))
         .env("MSYS", "noglob")
@@ -54,8 +68,9 @@ fn main() {
 fn launcher() -> PathBuf {
     use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
+    let text = format!("const SH: &str = {:?};{LAUNCHER}", git_sh());
     let mut hasher = DefaultHasher::new();
-    LAUNCHER.hash(&mut hasher);
+    text.hash(&mut hasher);
     let shared = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("sh-launcher-{:016x}.exe", hasher.finish()));
     if shared.is_file() {
@@ -64,7 +79,7 @@ fn launcher() -> PathBuf {
     let build = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("create a build folder");
     let source = build.path().join("launcher.rs");
     let program = build.path().join("launcher.exe");
-    std::fs::write(&source, LAUNCHER).expect("write the launcher");
+    std::fs::write(&source, text).expect("write the launcher");
     let output = std::process::Command::new("rustc")
         .args(["--edition", "2024", "-o"])
         .args([&program, &source])

@@ -111,16 +111,7 @@ fn bash() -> PathBuf {
 /// The bash of Git for Windows. A plain `bash` can start WSL.
 #[cfg(windows)]
 fn bash() -> PathBuf {
-    let output = Command::new("git")
-        .arg("--exec-path")
-        .output()
-        .expect("run git");
-    let exec_path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
-    exec_path
-        .ancestors()
-        .map(|folder| folder.join("bin/bash.exe"))
-        .find(|bash| bash.is_file())
-        .expect("Git for Windows has a bash")
+    sh_program::git_sh().with_file_name("bash.exe")
 }
 
 /// The `PATH` of this process with `folder` in front.
@@ -130,9 +121,15 @@ fn path_with(folder: &Path) -> std::ffi::OsString {
     std::env::join_paths(folders).expect("a valid PATH")
 }
 
-/// A path as a word of a shell command, where a `\` is an escape character.
+/// A path as a word of a shell command, where a `\` is an escape character. On
+/// Windows, the word has `/` separators.
 fn shell_word(path: &Path) -> String {
-    path.display().to_string().replace('\\', "/")
+    let text = path.display().to_string();
+    if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text
+    }
 }
 
 /// Runs the gate script with a payload. `bin` is the binary that the script
@@ -619,7 +616,12 @@ fn the_manager_command_checks_a_workspace_below_the_git_top_level() {
     add_unused_dependency(&workspace);
     let bin_dir = Path::new(BIN).parent().expect("the binary folder");
     let path = path_with(bin_dir);
-    let run = Command::new("sh")
+    let sh = if cfg!(windows) {
+        bash().with_file_name("sh.exe")
+    } else {
+        PathBuf::from("sh")
+    };
+    let run = Command::new(sh)
         .args(["-c", command])
         .current_dir(&top)
         .env("PATH", &path)

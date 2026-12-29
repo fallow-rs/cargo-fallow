@@ -868,7 +868,7 @@ pub fn classify(
 /// Gives the file path of a doctest name `/` separators. The path ends at the last
 /// ` - ` before the line number, because a folder name can also hold ` - `.
 fn slash_file_path(name: &str) -> String {
-    let head = name.split("(line ").next().unwrap_or(name);
+    let head = name.rsplit_once("(line ").map_or(name, |(head, _)| head);
     let (file, rest) = name.split_at(head.rfind(" - ").unwrap_or(0));
     format!("{}{rest}", file.replace('\\', "/"))
 }

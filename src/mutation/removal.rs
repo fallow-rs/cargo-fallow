@@ -20,8 +20,9 @@ use crate::mutation::sites::{Site, function_ranges};
 /// The maximum number of full builds in one removal loop.
 pub const MAX_ROUNDS: u32 = 15;
 
-/// Bound the cost of repeated searches when no prefix compiles.
-const MAX_TOTAL_ROUNDS: u32 = 64;
+/// The maximum number of builds of both types in one removal loop. A search over 32
+/// mutants takes 5 builds, so this is enough for a search in 13 of the full rounds.
+const MAX_TOTAL_ROUNDS: u32 = 80;
 
 /// One compiler error.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -291,8 +292,9 @@ struct LoopState<'a, B> {
     compiled: BTreeSet<u64>,
     /// The mutants that an error span of a trial selected. See [`Self::bisect`].
     aside: BTreeSet<u64>,
-    /// The mutant that the last search over all mutants found.
-    last_cause: Option<u64>,
+    /// The mutant that the last search over all mutants found, and true when it was
+    /// the first suspect.
+    last_cause: Option<(u64, bool)>,
     /// False after a search in the functions of the errors gave no proof.
     by_function: bool,
     /// True when the helper module compiled with no mutant.
@@ -303,6 +305,13 @@ struct LoopState<'a, B> {
 
 /// The index of a file and the original range of a function in it.
 type Function = (usize, Range<usize>);
+
+/// A set of mutants that does not compile.
+struct Failing {
+    enabled: BTreeSet<u64>,
+    /// The first error of its build.
+    error: CompilerError,
+}
 
 /// The mutants of one function that can be the cause of an error in it.
 struct Suspects {
@@ -416,8 +425,13 @@ where
         if self.by_function {
             groups = self.suspects_by_function(enabled, failed, rendered);
         }
+        let mut smallest = Failing {
+            enabled: enabled.clone(),
+            error: failed.errors.first().cloned().unwrap_or_default(),
+        };
         if groups.len() > 1 {
-            if let Some(selected) = self.bisect_functions(enabled, std::mem::take(&mut groups))? {
+            let groups = std::mem::take(&mut groups);
+            if let Some(selected) = self.bisect_functions(&mut smallest, groups)? {
                 return Ok(selected);
             }
             self.by_function = false;
@@ -426,13 +440,13 @@ where
         let suspects: Vec<u64> = order
             .iter()
             .copied()
-            .filter(|id| enabled.contains(id) && !self.compiled.contains(id))
+            .filter(|id| smallest.enabled.contains(id) && !self.compiled.contains(id))
             .filter(|id| !function.contains(id))
             .collect();
         if function.is_empty() {
-            self.bisect(Vec::new(), suspects, failed)
+            self.bisect(Vec::new(), suspects, smallest.error)
         } else {
-            self.bisect(suspects, function, failed)
+            self.bisect(suspects, function, smallest.error)
         }
     }
 
@@ -443,34 +457,32 @@ where
     /// change the place of the error. The search sets such a mutant aside and goes on
     /// without it. A later full round then removes all mutants that still have a span.
     ///
-    /// The first trial has all mutants of `unlikely`. When it passes, the cause is in
-    /// `suspects`.
+    /// The first trial has all mutants of `unlikely`, and at least half of all mutants.
     fn bisect(
         &mut self,
         mut unlikely: Vec<u64>,
         suspects: Vec<u64>,
-        failed: &Build,
+        mut last_error: CompilerError,
     ) -> io::Result<Selection> {
-        let mut last_error = failed.errors.first().cloned().unwrap_or_default();
         let (mut aside, mut suspects): (Vec<u64>, Vec<u64>) =
             suspects.into_iter().partition(|id| self.aside.contains(id));
         aside.extend(unlikely.extract_if(.., |id| self.aside.contains(id)));
         let mut first = unlikely.len();
         suspects.splice(..0, unlikely);
         let mut use_spans = true;
-        // Mutants of one expression often fail for the same reason, so the next mutant
-        // of the last cause gets a trial of its own. The same is true when no mutant
-        // before the last cause compiled.
-        let mut single = matches!(
-            (self.last_cause, suspects.first()),
-            (Some(last), Some(&next)) if self.compiled.is_empty() || self.overlap(last, next)
-        );
+        let start = suspects.first().copied();
+        // Broken mutants are often next to each other. So the next mutant gets a trial
+        // of its own after a cause at the start of a search, or in the same expression.
+        let mut single = match (self.last_cause, start) {
+            (Some((last, at_start)), Some(next)) => at_start || self.overlap(last, next),
+            _ => false,
+        };
         // True when the compiled set is known to fail with all suspects.
         let mut fails = aside.is_empty();
         while suspects.len() > 1 || !fails {
             let count = match suspects.len() {
                 rest @ (0 | 1) => rest,
-                _ if first > 0 => std::mem::take(&mut first),
+                many if first > 0 => std::mem::take(&mut first).max(many / 2),
                 _ if std::mem::take(&mut single) => 1,
                 many => many / 2,
             };
@@ -516,9 +528,9 @@ where
         if self.compiled.is_empty() && !self.helper_compiles()? {
             return Ok(Vec::new());
         }
-        self.last_cause = suspects.first().copied();
-        Ok(self
-            .last_cause
+        let cause = suspects.first().copied();
+        self.last_cause = cause.map(|id| (id, cause == start));
+        Ok(cause
             .map(|id| (id, Via::Bisection, last_error))
             .into_iter()
             .collect())
@@ -613,12 +625,13 @@ where
     /// An error in a function can have its cause in another function, and one error
     /// can hide another. So the steps only find candidates. The proof is a build that
     /// passes with the largest good prefix of each function, and then a build that
-    /// fails when it gets one candidate more. The result is `None` without that proof.
+    /// fails when it gets one candidate more. The result is `None` without that proof. Then `failing` holds the last trial that failed.
     fn bisect_functions(
         &mut self,
-        enabled: &BTreeSet<u64>,
+        failing: &mut Failing,
         mut groups: Vec<Suspects>,
     ) -> io::Result<Option<Selection>> {
+        let enabled = failing.enabled.clone();
         loop {
             let mut trial: BTreeSet<u64> = enabled.difference(&self.aside).copied().collect();
             for group in &groups {
@@ -644,6 +657,8 @@ where
                         self.aside.extend(spans.into_iter().map(|(id, ..)| id));
                         continue;
                     }
+                    failing.enabled = trial;
+                    failing.error = build.errors.first().cloned().unwrap_or_default();
                     for error in &build.errors {
                         let function = self.function_of(&rendered, error);
                         let group = groups

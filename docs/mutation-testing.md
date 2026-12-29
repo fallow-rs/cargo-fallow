@@ -300,7 +300,7 @@ that compiles, and removes only a mutant that breaks that build. Else, the loop
 searches the whole candidate list for one mutant. If no part
 compiles, the loop compiles the schema with no mutant. When that build also
 fails, the search stops and no mutant gets the blame. These builds count only
-toward the total limit of 64 builds per loop. The report includes both types of
+toward the total limit of 80 builds per loop. The report includes both types of
 build in `schema.round_log`.
 
 `--tier schema` keeps only the type-safe operators. `--tier rebuild` runs only the

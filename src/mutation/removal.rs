@@ -24,7 +24,7 @@ pub const MAX_ROUNDS: u32 = 15;
 /// mutants takes 5 builds, so this is enough for a search in 13 of the full rounds.
 const MAX_TOTAL_ROUNDS: u32 = 80;
 
-/// The maximum number of candidates that one search in functions confirms.
+/// The maximum number of candidates that one search confirms.
 const MAX_CONFIRMED: usize = 8;
 
 /// One compiler error.
@@ -425,6 +425,10 @@ where
         failed: &Build,
         rendered: &[Rendered],
     ) -> io::Result<Selection> {
+        let selected = self.confirm_aside(order, enabled)?;
+        if !selected.is_empty() {
+            return Ok(selected);
+        }
         let mut groups = Vec::new();
         if self.by_function {
             groups = self.suspects_by_function(enabled, failed, rendered);
@@ -544,6 +548,23 @@ where
             .collect())
     }
 
+    /// Adds each mutant that an earlier search set aside to the compiled set, and keeps
+    /// the ones that break the build. The full round did not judge these mutants,
+    /// because another error hides their errors. Without this step, each full round
+    /// removes only one of them, and the loop can use all its full rounds.
+    fn confirm_aside(&mut self, order: &[u64], enabled: &BTreeSet<u64>) -> io::Result<Selection> {
+        if self.compiled.is_empty() {
+            return Ok(Vec::new());
+        }
+        let candidates: Vec<(u64, CompilerError)> = order
+            .iter()
+            .filter(|id| self.aside.contains(id) && enabled.contains(id))
+            .filter(|id| !self.compiled.contains(id))
+            .map(|id| (*id, CompilerError::default()))
+            .collect();
+        self.confirm(candidates)
+    }
+
     /// True when the sites of the two mutants overlap.
     fn overlap(&self, left: u64, right: u64) -> bool {
         let has = |site: &Site, id| site.mutants.iter().any(|mutant| mutant.id == id);
@@ -634,7 +655,8 @@ where
     /// An error in a function can have its cause in another function, and one error
     /// can hide another. So the steps only find candidates. The proof is a build that
     /// passes with the largest good prefix of each function, and then a build that
-    /// fails when it gets one candidate more. The result is `None` without that proof. Then `failing` holds the last trial that failed.
+    /// fails when it gets one candidate more. The result is `None` without that proof.
+    /// Then `failing` holds the last trial that failed.
     fn bisect_functions(
         &mut self,
         failing: &mut Failing,
@@ -692,17 +714,26 @@ where
             }
             groups.iter_mut().for_each(Suspects::halve);
         }
-        let selected = self.confirm(groups)?;
+        let candidates: Vec<_> = groups
+            .into_iter()
+            .map(|group| (group.ids[group.low], group.error))
+            .take(MAX_CONFIRMED)
+            .collect();
+        let count = candidates.len();
+        let selected = self.confirm(candidates)?;
+        if selected.len() < count {
+            // One mutant can cause the errors of many functions.
+            self.by_function = false;
+        }
         Ok((!selected.is_empty()).then_some(selected))
     }
 
     /// Adds each candidate to the compiled set and keeps the ones that break the build.
-    /// A valid candidate shows that one mutant can cause the errors of many functions.
-    /// So the next full round then comes first, and it also comes after some trials.
-    fn confirm(&mut self, groups: Vec<Suspects>) -> io::Result<Selection> {
+    /// It stops at a valid candidate, because the other candidates are then often valid
+    /// too. A candidate has the error to report when its build gives none.
+    fn confirm(&mut self, candidates: Vec<(u64, CompilerError)>) -> io::Result<Selection> {
         let mut selected = Vec::new();
-        for group in groups.into_iter().take(MAX_CONFIRMED) {
-            let id = group.ids[group.low];
+        for (id, error) in candidates.into_iter().take(MAX_CONFIRMED) {
             let mut trial = self.compiled.clone();
             trial.insert(id);
             let Some((build, _)) = self.compile(&trial, "bisection")? else {
@@ -710,14 +741,10 @@ where
             };
             if build.success {
                 self.compiled = trial;
-                self.by_function = false;
-                if selected.is_empty() {
-                    continue;
-                }
                 break;
             }
             // The error in the function can come from another candidate.
-            let error = build.errors.into_iter().next().unwrap_or(group.error);
+            let error = build.errors.into_iter().next().unwrap_or(error);
             selected.push((id, Via::Bisection, error));
         }
         Ok(selected)
@@ -1245,6 +1272,30 @@ mod tests {
             result.rounds.is_some_and(|rounds| rounds <= 12),
             "{result:?}"
         );
+    }
+
+    #[test]
+    fn errors_that_each_full_round_hides_do_not_use_all_full_rounds() {
+        let files = comparisons(48);
+        let broken: Vec<String> = (0..20).map(|n| format!("a != {n})")).collect();
+        let result = run_loop(&files, |rendered| {
+            let text = &rendered[0].text;
+            let errors: Vec<_> = broken
+                .iter()
+                .filter(|arm| text.contains(*arm))
+                .map(|arm| error_at(text, arm))
+                .collect();
+            if errors.is_empty() {
+                pass()
+            } else if (20..48).any(|n| text.contains(&format!("a != {n})"))) {
+                // A type error hides the borrow errors until all their mutants are out.
+                fail(vec![CompilerError::default()])
+            } else {
+                fail(errors)
+            }
+        });
+        assert_eq!(result.kept.len(), 28);
+        assert!(result.rounds.is_some(), "{result:?}");
     }
 
     #[test]

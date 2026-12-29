@@ -17,7 +17,7 @@ use serde_json::Value;
 use super::KillMatrix;
 use super::proposal::Weight;
 use crate::mutation::report::KIND;
-use crate::report::{NO_TYPE_ANALYSIS, PROTOCOL_VERSION};
+use crate::report::{NO_TYPE_ANALYSIS, PROTOCOL_VERSION, SCHEMA_VERSION};
 
 /// The largest saved report file that `--from-report` reads (128 MiB).
 const MAX_REPORT_BYTES: u64 = 128 * 1024 * 1024;
@@ -86,6 +86,9 @@ fn add_header(report: &mut Value) -> Result<(), String> {
         members
             .entry("protocol_version")
             .or_insert_with(|| PROTOCOL_VERSION.into());
+        members
+            .entry("schema_version")
+            .or_insert_with(|| SCHEMA_VERSION.into());
         members.entry("type_aware").or_insert(type_aware);
     }
     Ok(())
@@ -129,6 +132,7 @@ mod tests {
     fn saved(matrix: &KillMatrix) -> Value {
         json!({
             "protocol_version": 1,
+            "schema_version": 1,
             "kind": "mutants",
             "type_aware": { "enabled": false, "version": null },
             "package": "p",

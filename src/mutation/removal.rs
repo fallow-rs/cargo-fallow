@@ -1,8 +1,9 @@
 //! The removal loop: compile, remove the mutants that break the build, repeat.
 //!
 //! A compiler error span selects a mutant through the regions of the generated
-//! file. When no error span selects a mutant, a bisection finds the cause: it
-//! compiles a prefix of the possible mutants and halves the range until one mutant
+//! file. The loop checks the spans in separate builds when another switch can
+//! cause the error. If no span identifies the cause, the loop uses bisection.
+//! It compiles a prefix of the possible mutants and halves the range until one mutant
 //! stays. When each error is inside a function, one build does a step of the
 //! bisection in each of these functions. Else, the bisection goes over all mutants.
 
@@ -466,53 +467,144 @@ where
                 self.result.last_errors.clear();
                 break;
             }
-            let selected = select(self.files, &rendered, &enabled, &build.errors);
-            let selected = if selected.is_empty() && full < MAX_ROUNDS {
-                self.search(order, &enabled, &build, &rendered)?
-            } else {
-                selected
-            };
+            if enabled.is_empty() || full == MAX_ROUNDS || self.round == MAX_TOTAL_ROUNDS {
+                break;
+            }
+            let mut round = self.round;
+            let mut selected = select(self.files, &rendered, &enabled, &build.errors);
+            if !selected.is_empty() && enabled.len() > 1 && !self.check_switches(&mut selected)? {
+                break;
+            }
+            if selected.is_empty() {
+                selected = self.search(order, &enabled, &build, &rendered)?;
+                round = self.round;
+            }
             if selected.is_empty() {
                 break;
             }
-            self.remove(selected);
+            self.remove(selected, round);
         }
         Ok(())
     }
 
+    /// One switch can cause errors in other switches of the same function (#440).
+    /// Check the suspects in two groups. If some errors disappear, split the
+    /// smaller set again. Return false if the helper itself fails.
+    fn check_switches(&mut self, selected: &mut Selection) -> io::Result<bool> {
+        for step in 0..MAX_CONFIRMED {
+            let trials = self.switch_trials(selected);
+            if trials.is_empty() || (step > 0 && trials.len() == 1) {
+                break;
+            }
+            if self.compiled.is_empty() && !self.helper_compiles()? {
+                return Ok(false);
+            }
+            let before = selected.len();
+            for trial in trials {
+                self.check_trial(selected, trial)?;
+            }
+            if selected.len() <= 1 || selected.len() == before {
+                break;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Keep a switch in the schema if its error disappears in this trial.
+    fn check_trial(&mut self, selected: &mut Selection, trial: BTreeSet<u64>) -> io::Result<()> {
+        // Reserve a build for the full schema.
+        if self.round + 1 >= MAX_TOTAL_ROUNDS {
+            return Ok(());
+        }
+        let Some((build, rendered)) = self.compile(&trial, "bisection")? else {
+            return Ok(());
+        };
+        let errors = select(self.files, &rendered, &trial, &build.errors);
+        let mut keep = trial;
+        for (id, ..) in errors {
+            keep.remove(&id);
+        }
+        selected.retain(|(id, ..)| !keep.contains(id));
+        Ok(())
+    }
+
+    /// Split the suspects of each function across the same two builds. A
+    /// function with one enabled switch cannot have an error from another
+    /// switch. A function with just one suspect can still have such an error.
+    fn switch_trials(&mut self, selected: &Selection) -> Vec<BTreeSet<u64>> {
+        let ids: BTreeSet<_> = selected.iter().map(|&(id, ..)| id).collect();
+        let mut trials = [BTreeSet::new(), BTreeSet::new()];
+        for (index, file) in self.files.iter().enumerate() {
+            let mut groups = BTreeMap::<_, Vec<_>>::new();
+            for site in &file.found.sites {
+                if !site
+                    .mutants
+                    .iter()
+                    .any(|m| self.result.kept.contains(&m.id))
+                {
+                    continue;
+                }
+                let functions = self
+                    .functions
+                    .entry(index)
+                    .or_insert_with(|| function_ranges(&file.original, file.edition));
+                let at = site.range.start;
+                let function = functions.partition_point(|range| range.end <= at);
+                let key = functions
+                    .get(function)
+                    .filter(|range| range.contains(&at))
+                    .map(|range| range.start);
+                groups.entry(key).or_default().push(site);
+            }
+            for group in groups.into_values().filter(|group| group.len() > 1) {
+                let suspects = group
+                    .into_iter()
+                    .filter(|site| site.mutants.iter().any(|m| ids.contains(&m.id)));
+                for (i, site) in suspects.enumerate() {
+                    let switch = site
+                        .mutants
+                        .iter()
+                        .map(|m| m.id)
+                        .filter(|id| ids.contains(id));
+                    trials[i % 2].extend(switch);
+                }
+            }
+        }
+        trials
+            .into_iter()
+            .filter(|trial| !trial.is_empty())
+            .collect()
+    }
+
+    /// Runs one build and records it. The result is `None` at the total limit.
     fn compile(
         &mut self,
         enabled: &BTreeSet<u64>,
         phase: &'static str,
     ) -> io::Result<Option<(Build, Vec<Rendered>)>> {
-        let rendered = render_all(self.files, enabled, Mode::Schema);
-        let build = self.compile_rendered(&rendered, enabled.len(), phase)?;
-        Ok(build.map(|build| (build, rendered)))
-    }
-
-    /// Runs one build and records it. The result is `None` at the total limit.
-    fn compile_rendered(
-        &mut self,
-        rendered: &[Rendered],
-        mutants: usize,
-        phase: &'static str,
-    ) -> io::Result<Option<Build>> {
         if self.round >= MAX_TOTAL_ROUNDS {
             return Ok(None);
         }
+        // Even the last build with no switches must compile the helper. Otherwise
+        // a name conflict can look like an error in every switch (#439).
+        let rendered = render_files(self.files, enabled, true, Mode::Schema);
         self.round += 1;
-        let build = (self.build)(rendered)?;
+        let build = (self.build)(&rendered)?;
         self.result.log.push(RoundRecord {
             round: self.round,
             phase,
-            mutants,
+            mutants: enabled.len(),
             errors: build.errors.len(),
             success: build.success,
         });
         if !build.success {
             self.result.last_errors.clone_from(&build.errors);
+            if enabled.is_empty() {
+                let removed = self.result.removed.drain(..);
+                self.result.kept.extend(removed.map(|removal| removal.id));
+            }
         }
-        Ok(Some(build))
+        Ok(Some((build, rendered)))
     }
 
     /// Finds mutants that break the build when no error selects one. The search in
@@ -663,8 +755,7 @@ where
     /// when this build fails, no schema compiles and no mutant is the cause.
     fn helper_compiles(&mut self) -> io::Result<bool> {
         if !self.helper_checked {
-            let rendered = render_files(self.files, &BTreeSet::new(), true, Mode::Schema);
-            let Some(build) = self.compile_rendered(&rendered, 0, "bisection")? else {
+            let Some((build, _)) = self.compile(&BTreeSet::new(), "bisection")? else {
                 return Ok(false);
             };
             self.helper_checked = build.success;
@@ -856,7 +947,7 @@ where
         Ok(selected)
     }
 
-    fn remove(&mut self, selected: Selection) {
+    fn remove(&mut self, selected: Selection, round: u32) {
         for (id, how, error) in selected {
             if self.result.kept.remove(&id) {
                 if self.compiled.contains(&id) {
@@ -864,7 +955,7 @@ where
                 }
                 self.result.removed.push(Removal {
                     id,
-                    round: self.round,
+                    round,
                     how,
                     code: error.code,
                     message: error.message,
@@ -997,6 +1088,104 @@ mod tests {
         assert_eq!(result.rounds, Some(1));
         assert_eq!(result.kept.len(), 1);
         assert!(result.removed.is_empty());
+    }
+
+    #[test]
+    fn a_full_round_with_a_broken_helper_blames_no_switch() {
+        let files = files("mod __fallow_schema {}\nfn f(a: u8) -> bool { a == 1 }");
+        let result = run_loop(&files, |rendered| {
+            let text = &rendered[0].text;
+            if text.contains("crate::__fallow_schema::active()") {
+                fail(vec![error_at(text, "crate::__fallow_schema::active()")])
+            } else if text.matches("mod __fallow_schema").count() > 1 {
+                fail(vec![error_at(text, "mod __fallow_schema")])
+            } else {
+                pass()
+            }
+        });
+        assert_eq!(result.rounds, None);
+        assert!(result.removed.is_empty());
+        assert_eq!(result.kept.len(), 1);
+        assert_eq!(result.log.len(), 2);
+        assert!(!result.last_errors.is_empty());
+    }
+
+    #[test]
+    fn a_full_round_keeps_a_switch_with_an_error_from_another_mutant() {
+        let files = files("fn f(a: u8) -> [bool; 3] { [a == 1, a == 2, a == 3] }");
+        let arms = ["a != 1", "a != 2", "a != 3"];
+        for (index, broken) in arms.iter().enumerate() {
+            let result = run_loop(&files, |rendered| {
+                let text = &rendered[0].text;
+                if text.contains(broken) {
+                    let errors = arms.iter().filter(|arm| text.contains(**arm));
+                    fail(errors.map(|arm| error_at(text, arm)).collect())
+                } else {
+                    pass()
+                }
+            });
+            assert!(result.rounds.is_some());
+            assert_eq!(result.kept.len(), arms.len() - 1);
+            assert_eq!(result.removed.len(), 1);
+            assert_eq!(result.removed[0].round, 1);
+            assert_eq!(
+                result.removed[0].id,
+                files[0].found.sites[index].mutants[0].id
+            );
+        }
+    }
+
+    #[test]
+    fn a_full_round_checks_many_switches_together() {
+        let terms: Vec<_> = (0..100).map(|n| format!("a == {n}")).collect();
+        let files = files(&format!(
+            "fn f(a: u8) {{ g([{}]) }}\nfn h(a: u8) -> bool {{ a == 101 }}",
+            terms.join(", ")
+        ));
+        let arms: Vec<_> = (0..100).map(|n| format!("a != {n})")).collect();
+        for broken_helper in [false, true] {
+            let result = run_loop(&files, |rendered| {
+                let text = &rendered[0].text;
+                let mut errors: Vec<_> = arms
+                    .iter()
+                    .filter(|arm| text.contains(*arm))
+                    .map(|arm| error_at(text, arm))
+                    .collect();
+                if broken_helper && text.contains("mod __fallow_schema") {
+                    errors.push(error_at(text, "mod __fallow_schema"));
+                }
+                if errors.is_empty() {
+                    pass()
+                } else {
+                    fail(errors)
+                }
+            });
+            if broken_helper {
+                assert!(result.rounds.is_none());
+                assert!(result.removed.is_empty(), "{}", result.removed.len());
+            } else {
+                assert!(result.rounds.is_some(), "{}", result.log.len());
+                assert_eq!(result.kept.len(), 1);
+            }
+            assert!(result.log.len() <= 6);
+        }
+    }
+
+    #[test]
+    fn a_full_round_keeps_the_only_switch_with_an_error_span() {
+        let files = files("fn f(a: u8) -> (bool, bool) { (a == 1, a == 2) }");
+        let result = run_loop(&files, |rendered| {
+            let text = &rendered[0].text;
+            if !text.contains("a != 1") {
+                pass()
+            } else if text.contains("a != 2") {
+                fail(vec![error_at(text, "a != 2")])
+            } else {
+                fail(vec![error_at(text, "fn f")])
+            }
+        });
+        assert!(result.rounds.is_some());
+        assert_eq!(result.kept, [mutant_of(&files, 1)].into());
     }
 
     #[test]

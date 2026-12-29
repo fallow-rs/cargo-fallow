@@ -327,6 +327,36 @@ fn an_item_that_moves_to_a_file_of_its_module_stays_inherited() {
 }
 
 #[test]
+fn a_renamed_package_keeps_only_the_items_with_the_same_module() {
+    let dir = repo();
+    let root = dir.path();
+    let live = "pub fn used() -> u32 {\n    1\n}\n";
+    let items = "pub fn dead() {}\npub fn gone() {}\n";
+    git(root, &["checkout", "-q", "main"]);
+    let text = format!("{live}pub mod old {{\n{items}}}\n");
+    write(root, "engine/src/lib.rs", &text);
+    commit(root);
+    git(root, &["checkout", "-q", "-B", "feature"]);
+    write(root, "engine/Cargo.toml", &manifest("motor", ""));
+    let dependency = "\n[dependencies]\nmotor = { path = \"../engine\" }\n";
+    write(root, "app/Cargo.toml", &manifest("app", dependency));
+    let main = "fn main() {\n    let _ = motor::used();\n    motor::old::gone();\n}\n";
+    write(root, "app/src/main.rs", main);
+    // `old::dead` moves to a file, and only `new::gone` is new.
+    write(root, "engine/src/old.rs", items);
+    let text = format!("{live}pub mod old;\npub mod new {{\npub fn gone() {{}}\n}}\n");
+    write(root, "engine/src/lib.rs", &text);
+    let (report, code) = json(root, &["--base", "main"]);
+    let found = marks(&report, "dead-public");
+    for (message, introduced) in &found {
+        assert_eq!(introduced, !message.contains("old::dead"), "{report:#}");
+    }
+    assert!(found.iter().any(|found| found.1 == true), "{report:#}");
+    assert!(found.iter().any(|found| found.1 == false), "{report:#}");
+    assert_eq!(code, Some(1));
+}
+
+#[test]
 fn a_package_filter_leaves_out_the_change_of_another_package() {
     let dir = repo();
     let root = dir.path();
@@ -698,6 +728,7 @@ fn each_format_marks_the_inherited_finding() {
     for wrong in [
         &["--lean", "--format", "json"][..],
         &["--brief", "--sarif-file", "b"],
+        &["--json-file", "Cargo.toml"],
     ] {
         let output = audit(root, &[&["--base", "main"], wrong].concat());
         assert_eq!(output.status.code(), Some(2), "{output:?}");

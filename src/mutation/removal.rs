@@ -348,6 +348,106 @@ impl Suspects {
     }
 }
 
+/// The next action after one build of a search in functions.
+enum Step {
+    /// Each group can read the result of the build.
+    Read,
+    /// The build set mutants aside, so the same step runs again without them.
+    Repeat,
+    /// The cause is not in the functions of the errors.
+    NoProof,
+    /// The helper module does not compile.
+    BrokenHelper,
+}
+
+/// The state of one search over all mutants.
+struct Candidates {
+    /// The mutants that can be the cause.
+    suspects: Vec<u64>,
+    /// The number of suspects at the start of the list that are the most likely.
+    likely: usize,
+    /// The mutants that wait until all suspects compile.
+    aside: Vec<u64>,
+    /// True when the next trial holds one suspect.
+    single: bool,
+    /// True while a span in a trial sets a mutant aside.
+    use_spans: bool,
+    /// True when the compiled set is known to fail with all suspects.
+    fails: bool,
+    /// The error of the last build that failed.
+    error: CompilerError,
+}
+
+impl Candidates {
+    fn new(
+        likely: Vec<u64>,
+        others: Vec<u64>,
+        set_aside: &BTreeSet<u64>,
+        error: CompilerError,
+    ) -> Self {
+        let is_aside = |id: &u64| set_aside.contains(id);
+        let (mut aside, mut suspects): (Vec<u64>, Vec<u64>) =
+            likely.into_iter().partition(is_aside);
+        let likely = suspects.len();
+        let (other_aside, others): (Vec<u64>, Vec<u64>) = others.into_iter().partition(is_aside);
+        aside.extend(other_aside);
+        suspects.extend(others);
+        Self {
+            fails: aside.is_empty(),
+            suspects,
+            likely,
+            aside,
+            single: false,
+            use_spans: true,
+            error,
+        }
+    }
+
+    /// The number of suspects in the next trial, or `None` when the search is complete.
+    fn next_count(&mut self) -> Option<usize> {
+        let many = self.suspects.len();
+        if many <= 1 {
+            return (!self.fails).then_some(many);
+        }
+        Some(if std::mem::take(&mut self.single) {
+            1
+        } else if 0 < self.likely && self.likely < many {
+            self.likely.div_ceil(2)
+        } else {
+            many / 2
+        })
+    }
+
+    /// Reads a trial that failed with the first `count` suspects.
+    fn failed(&mut self, count: usize, build: Build, set_aside: &BTreeSet<u64>) {
+        let known = self.aside.len();
+        if self.use_spans {
+            let moved = self.suspects.extract_if(.., |id| set_aside.contains(id));
+            self.aside.extend(moved);
+        }
+        self.likely = self.likely.saturating_sub(self.aside.len() - known);
+        self.fails = self.aside.len() == known;
+        if self.fails {
+            self.suspects.truncate(count);
+            if let Some(error) = build.errors.into_iter().next() {
+                self.error = error;
+            }
+        }
+    }
+
+    /// Reads a trial that compiled with the first `count` suspects.
+    fn passed(&mut self, count: usize) {
+        self.suspects.drain(..count);
+        self.likely = self.likely.saturating_sub(count);
+        if self.suspects.is_empty() {
+            // Only a mutant with a span can be the cause.
+            self.suspects = std::mem::take(&mut self.aside);
+            self.use_spans = false;
+            self.fails = true;
+        }
+    }
+}
+
 /// The mutants that one set of errors selects.
 type Selection = Vec<(u64, Via, CompilerError)>;
 
@@ -429,22 +529,27 @@ where
         if !selected.is_empty() {
             return Ok(selected);
         }
-        let mut groups = Vec::new();
-        if self.by_function {
-            groups = self.suspects_by_function(enabled, failed, rendered);
-        }
+        let groups = if self.by_function {
+            self.suspects_by_function(enabled, failed, rendered)
+        } else {
+            Vec::new()
+        };
         let mut smallest = Failing {
             enabled: enabled.clone(),
             error: failed.errors.first().cloned().unwrap_or_default(),
         };
-        if groups.len() > 1 {
-            let groups = std::mem::take(&mut groups);
+        let function = if groups.len() > 1 {
             if let Some(selected) = self.bisect_functions(&mut smallest, groups)? {
                 return Ok(selected);
             }
             self.by_function = false;
-        }
-        let function = groups.pop().map(|group| group.ids).unwrap_or_default();
+            Vec::new()
+        } else {
+            groups
+                .into_iter()
+                .next()
+                .map_or_else(Vec::new, |group| group.ids)
+        };
         let suspects: Vec<u64> = order
             .iter()
             .copied()
@@ -466,103 +571,78 @@ where
         &mut self,
         likely: Vec<u64>,
         others: Vec<u64>,
-        mut last_error: CompilerError,
+        error: CompilerError,
     ) -> io::Result<Selection> {
-        let (mut aside, mut suspects): (Vec<u64>, Vec<u64>) =
-            likely.into_iter().partition(|id| self.aside.contains(id));
-        // The number of suspects that come from `likely`.
-        let mut likely = suspects.len();
-        for id in others {
-            if self.aside.contains(&id) {
-                aside.push(id);
-            } else {
-                suspects.push(id);
-            }
-        }
-        let mut use_spans = true;
-        let start = suspects.first().copied();
-        // Broken mutants are often next to each other. So the next mutant gets a trial
-        // of its own after a cause at the start of a search, or in the same expression.
-        let mut single = match (self.last_cause, start) {
-            (Some((last, at_start)), Some(next)) => at_start || self.overlap(last, next),
-            _ => false,
-        };
-        // True when the compiled set is known to fail with all suspects.
-        let mut fails = aside.is_empty();
-        while suspects.len() > 1 || !fails {
-            let count = match suspects.len() {
-                rest @ (0 | 1) => rest,
-                _ if std::mem::take(&mut single) => 1,
-                many if 0 < likely && likely < many => likely.div_ceil(2),
-                many => many / 2,
-            };
+        let mut candidates = Candidates::new(likely, others, &self.aside, error);
+        let start = candidates.suspects.first().copied();
+        candidates.single = start.is_some_and(|next| self.is_likely_next(next));
+        while let Some(count) = candidates.next_count() {
             let mut trial = self.compiled.clone();
-            trial.extend(&suspects[..count]);
-            let mut passed = count == 0;
-            if !passed {
+            trial.extend(&candidates.suspects[..count]);
+            if count > 0 {
                 let Some((build, rendered)) = self.compile(&trial, "bisection")? else {
                     return Ok(Vec::new());
                 };
-                passed = build.success;
-                if !passed {
-                    let spans = if use_spans {
-                        select(self.files, &rendered, &trial, &build.errors)
-                    } else {
-                        Vec::new()
-                    };
-                    self.aside.extend(spans.into_iter().map(|(id, ..)| id));
-                    let known = aside.len();
-                    if use_spans {
-                        aside.extend(suspects.extract_if(.., |id| self.aside.contains(id)));
+                if !build.success {
+                    if candidates.use_spans {
+                        self.set_aside(&trial, &build, &rendered);
                     }
-                    likely = likely.saturating_sub(aside.len() - known);
-                    fails = aside.len() == known;
-                    if fails {
-                        suspects.truncate(count);
-                        if let Some(error) = build.errors.into_iter().next() {
-                            last_error = error;
-                        }
-                    }
+                    candidates.failed(count, build, &self.aside);
+                    continue;
                 }
             }
-            if passed {
-                self.compiled = trial;
-                suspects.drain(..count);
-                likely = likely.saturating_sub(count);
-                if suspects.is_empty() {
-                    // Only a mutant with a span can be the cause.
-                    suspects = std::mem::take(&mut aside);
-                    use_spans = false;
-                    fails = true;
-                }
-            }
+            self.compiled = trial;
+            candidates.passed(count);
         }
         if self.compiled.is_empty() && !self.helper_compiles()? {
             return Ok(Vec::new());
         }
-        let cause = suspects.first().copied();
+        let cause = candidates.suspects.first().copied();
         self.last_cause = cause.map(|id| (id, cause == start));
         Ok(cause
-            .map(|id| (id, Via::Bisection, last_error))
+            .map(|id| (id, Via::Bisection, candidates.error))
             .into_iter()
             .collect())
+    }
+
+    /// Sets aside each mutant that an error span of a trial selects. The result is true
+    /// for a new mutant. A mutant of the compiled set stays in each trial.
+    fn set_aside(&mut self, trial: &BTreeSet<u64>, build: &Build, rendered: &[Rendered]) -> bool {
+        let known = self.aside.len();
+        let spans = select(self.files, rendered, trial, &build.errors);
+        let new = spans.into_iter().map(|(id, ..)| id);
+        self.aside
+            .extend(new.filter(|id| !self.compiled.contains(id)));
+        self.aside.len() > known
     }
 
     /// Adds each mutant that an earlier search set aside to the compiled set, and keeps
     /// the ones that break the build. The full round did not judge these mutants,
     /// because another error hides their errors. Without this step, each full round
     /// removes only one of them, and the loop can use all its full rounds.
+    ///
+    /// While another mutant is not in the compiled set, it can be the cause. Without it,
+    /// one full round can judge all mutants that are set aside, so the search for it
+    /// comes first.
     fn confirm_aside(&mut self, order: &[u64], enabled: &BTreeSet<u64>) -> io::Result<Selection> {
-        if self.compiled.is_empty() {
+        let open: Vec<u64> = order
+            .iter()
+            .copied()
+            .filter(|id| enabled.contains(id) && !self.compiled.contains(id))
+            .collect();
+        if self.compiled.is_empty() || !open.iter().all(|id| self.aside.contains(id)) {
             return Ok(Vec::new());
         }
-        let candidates: Vec<(u64, CompilerError)> = order
-            .iter()
-            .filter(|id| self.aside.contains(id) && enabled.contains(id))
-            .filter(|id| !self.compiled.contains(id))
-            .map(|id| (*id, CompilerError::default()))
-            .collect();
-        self.confirm(candidates)
+        let error = CompilerError::default();
+        self.confirm(open.into_iter().map(|id| (id, error.clone())).collect())
+    }
+
+    /// True when the first suspect gets a trial of its own. Broken mutants are often
+    /// next to each other, so this applies after a cause at the start of a search, or
+    /// after a cause in the same expression.
+    fn is_likely_next(&self, next: u64) -> bool {
+        self.last_cause
+            .is_some_and(|(last, at_start)| at_start || self.overlap(last, next))
     }
 
     /// True when the sites of the two mutants overlap.
@@ -669,50 +749,13 @@ where
                 trial.extend(prefix.iter().filter(|id| !self.aside.contains(id)));
             }
             let last = groups.iter().all(|group| group.middle() == group.low);
-            if trial.is_empty() {
-                // The helper is in no build yet, so it can be the cause.
-                if !self.helper_compiles()? {
-                    return Ok(Some(Vec::new()));
-                }
-            } else if !(last && self.compiled == trial) {
-                let Some((build, rendered)) = self.compile(&trial, "bisection")? else {
-                    return Ok(None);
-                };
-                if build.success {
-                    self.compiled = trial;
-                } else {
-                    let spans = select(self.files, &rendered, &trial, &build.errors);
-                    let known = self.aside.len();
-                    // A mutant of the compiled set stays in each trial.
-                    let new = spans.into_iter().map(|(id, ..)| id);
-                    self.aside
-                        .extend(new.filter(|id| !self.compiled.contains(id)));
-                    if self.aside.len() > known {
-                        continue;
-                    }
-                    failing.enabled = trial;
-                    failing.error = build.errors.first().cloned().unwrap_or_default();
-                    for error in &build.errors {
-                        let function = self.function_of(&rendered, error);
-                        let group = groups
-                            .iter_mut()
-                            .find(|group| Some(&group.function) == function.as_ref());
-                        match group {
-                            // The error stays without the mutants of the function.
-                            Some(group) if group.middle() == group.low => return Ok(None),
-                            Some(group) => group.failed = Some(error.clone()),
-                            None => return Ok(None),
-                        }
-                    }
-                    if last || build.errors.is_empty() {
-                        return Ok(None);
-                    }
-                }
+            match self.function_step(failing, &mut groups, trial, last)? {
+                Step::Repeat => {}
+                Step::NoProof => return Ok(None),
+                Step::BrokenHelper => return Ok(Some(Vec::new())),
+                Step::Read if last => break,
+                Step::Read => groups.iter_mut().for_each(Suspects::halve),
             }
-            if last {
-                break;
-            }
-            groups.iter_mut().for_each(Suspects::halve);
         }
         let candidates: Vec<_> = groups
             .into_iter()
@@ -726,6 +769,69 @@ where
             self.by_function = false;
         }
         Ok((!selected.is_empty()).then_some(selected))
+    }
+
+    /// Runs one build of a search in functions. `last` is true when `trial` holds only
+    /// good prefixes.
+    fn function_step(
+        &mut self,
+        failing: &mut Failing,
+        groups: &mut [Suspects],
+        trial: BTreeSet<u64>,
+        last: bool,
+    ) -> io::Result<Step> {
+        if trial.is_empty() {
+            // The helper is in no build yet, so it can be the cause.
+            return Ok(if self.helper_compiles()? {
+                Step::Read
+            } else {
+                Step::BrokenHelper
+            });
+        }
+        if last && self.compiled == trial {
+            return Ok(Step::Read);
+        }
+        let Some((build, rendered)) = self.compile(&trial, "bisection")? else {
+            return Ok(Step::NoProof);
+        };
+        if build.success {
+            self.compiled = trial;
+            return Ok(Step::Read);
+        }
+        if self.set_aside(&trial, &build, &rendered) {
+            return Ok(Step::Repeat);
+        }
+        failing.enabled = trial;
+        failing.error = build.errors.first().cloned().unwrap_or_default();
+        let explained = !build.errors.is_empty()
+            && build
+                .errors
+                .iter()
+                .all(|error| self.record_error(groups, error, &rendered));
+        Ok(if explained && !last {
+            Step::Read
+        } else {
+            Step::NoProof
+        })
+    }
+
+    /// Gives the error to the group of its function. The result is false when no
+    /// mutant of the trial in that function can be the cause.
+    fn record_error(
+        &mut self,
+        groups: &mut [Suspects],
+        error: &CompilerError,
+        rendered: &[Rendered],
+    ) -> bool {
+        let function = self.function_of(rendered, error);
+        let group = groups
+            .iter_mut()
+            .filter(|group| group.middle() > group.low)
+            .find(|group| Some(&group.function) == function.as_ref());
+        group.is_some_and(|group| {
+            group.failed = Some(error.clone());
+            true
+        })
     }
 
     /// Adds each candidate to the compiled set and keeps the ones that break the build.
@@ -1295,6 +1401,30 @@ mod tests {
             }
         });
         assert_eq!(result.kept.len(), 28);
+        assert!(result.rounds.is_some(), "{result:?}");
+    }
+
+    #[test]
+    fn a_library_error_comes_before_the_mutants_that_are_set_aside() {
+        let files = comparisons(26);
+        let result = run_loop(&files, |rendered| {
+            let text = &rendered[0].text;
+            let has = |n: &u32| text.contains(&format!("a != {n})"));
+            if (0..13).any(|n| has(&n)) {
+                // An error in the library hides the errors in the binary.
+                return fail(vec![CompilerError::default()]);
+            }
+            let errors: Vec<_> = (13..25)
+                .filter(has)
+                .map(|n| error_at(text, &format!("a != {n})")))
+                .collect();
+            if errors.is_empty() {
+                pass()
+            } else {
+                fail(errors)
+            }
+        });
+        assert_eq!(result.kept.len(), 1);
         assert!(result.rounds.is_some(), "{result:?}");
     }
 

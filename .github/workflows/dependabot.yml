@@ -22,12 +22,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # From the release commit until its tag, main must not change. A merge in
+  # that time stops the release. When this check fails, nothing merges.
+  freeze:
+    name: Release freeze
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      active: ${{ steps.check.outputs.active }}
+    steps:
+      - name: Look for a release commit without a tag
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          active=false
+          subject="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq '.commit.message | split("\n")[0]')"
+          if [[ "$subject" =~ ^chore:\ release\ (v[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            tag="${BASH_REMATCH[1]}"
+            tags="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')"
+            if ! grep -qxF "refs/tags/$tag" <<< "$tags"; then
+              active=true
+              echo "::notice::The release $tag is in progress. The next run after its tag continues."
+            fi
+          fi
+          echo "active=$active" >> "$GITHUB_OUTPUT"
+
   dependabot:
+    needs: freeze
     # Pass no secret to a run that a fork or another event started.
     if: >-
-      github.event_name != 'workflow_run' ||
+      needs.freeze.outputs.active == 'false' &&
+      (github.event_name != 'workflow_run' ||
       (github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.event == 'pull_request')
+      github.event.workflow_run.event == 'pull_request'))
     uses: fallow-rs/.github/.github/workflows/dependabot.yml@84d283cda262521671db10fac02e62257b8d0250 # main
     permissions:
       actions: write

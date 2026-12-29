@@ -12,11 +12,12 @@ on:
 permissions: {}
 
 # Pull requests share one group per branch, so a new push or a title edit
-# cancels the old run.
+# cancels the old run. A bot pull request gets one group per run: the Dependabot
+# automation holds a pull request that has a cancelled check.
 # A push to main gets one group per commit, so a main run is never cancelled or
 # dropped while queued.
 concurrency:
-  group: commitlint-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: commitlint-${{ github.event_name }}-${{ github.event_name == 'pull_request' && (github.event.pull_request.user.type == 'Bot' && github.run_id || github.ref) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # fallow also checks deferred work in the pull request description with

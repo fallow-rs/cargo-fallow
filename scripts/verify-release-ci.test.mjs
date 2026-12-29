@@ -155,6 +155,14 @@ test("a weekly run on the release commit does not count", () => {
   assert.equal(evaluateRuns(runs).state, "pass");
 });
 
+test("a failed Dependabot run on the release commit does not count", () => {
+  const runs = [
+    ...allPassed(),
+    run("dependabot.yml", { event: "workflow_run", conclusion: "failure" }),
+  ];
+  assert.equal(evaluateRuns(runs).state, "pass");
+});
+
 test("a timeout writes the step summary", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "release-ci-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

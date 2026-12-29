@@ -101,7 +101,9 @@ commit collects the fragments.
 From the merge of the release pull request until the tag push, `main` must
 not change. The `plan` job and `scripts/publish-github-release.mjs` stop when
 `origin/main` is not the release commit. Before step 1, stop each other
-session and pull request that can merge to `main`, also auto-merge.
+session and pull request that can merge to `main`, also auto-merge. The
+`freeze` job of `dependabot.yml` stops the Dependabot automation while the
+HEAD of `main` is a release commit without a tag.
 
 1. Make a branch from the newest `main`: `git switch -c chore/release-vX.Y.Z`.
 2. Run `node scripts/changelog-fragments.mjs collect`. The command moves each

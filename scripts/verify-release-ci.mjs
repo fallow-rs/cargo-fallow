@@ -63,8 +63,10 @@ const IGNORED_EVENTS = new Set([
   "dynamic",
   "schedule",
 ]);
-// An earlier failed release attempt must not block a new attempt.
-const IGNORED_FILES = new Set(["release.yml", "release-published.yml"]);
+// An earlier failed release attempt must not block a new attempt. A
+// `workflow_run` run of the Dependabot automation has the SHA of main, but it
+// checks a pull request.
+const IGNORED_FILES = new Set(["release.yml", "release-published.yml", "dependabot.yml"]);
 const PASSING_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
 const MAX_API_ERRORS = 5;
 const MAIN = "main";

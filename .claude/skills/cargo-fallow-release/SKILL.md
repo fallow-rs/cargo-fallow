@@ -10,7 +10,7 @@ This skill runs `docs/release-procedure.md` from the first check to the
 Marketplace check. The procedure is canonical. When this skill and the
 procedure disagree, follow the procedure and update this skill.
 
-release-contract: 1447cb2f23a55b4af04bf2083ed043083dada6332aa75dec59a45d124444d288
+release-contract: 47ce2ed7e0f27da0904821dbb4e03d7a10a350b6489b0e55c4a646b47d32141d
 
 `.github/scripts/release-skill.test.mjs` fails when a contract file changes
 and this pin stays the same. Read the change, update the steps below, then

@@ -123,7 +123,7 @@ fn run_cli(args: Vec<OsString>) -> ExitCode {
 }
 
 fn write_schema() -> u8 {
-    match console::write_stdout(schema::text().trim_end()) {
+    match console::write_stdout(schema::TEXT.trim_end()) {
         Ok(()) => EXIT_OK,
         Err(err) => {
             render::error::emit(&CliError::output(&err), Format::Human);

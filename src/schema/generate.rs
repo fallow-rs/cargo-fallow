@@ -1,8 +1,5 @@
-//! The JSON Schema of each JSON document that the tool writes.
-//!
-//! `cargo fallow schema` prints the schema. `docs/output-schema.json` holds a
-//! copy, and a test fails when the copy and the generated schema differ. So a
-//! change of a report field needs a change of the published schema.
+//! Generates the JSON Schema from the report types. A change of a report field
+//! thus needs a change of the published schema.
 
 use schemars::generate::SchemaSettings;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
@@ -235,17 +232,29 @@ fn structure<S: JsonSchema, F: JsonSchema>(generator: &mut SchemaGenerator) -> S
     generator.subschema_for::<Report<S, F>>()
 }
 
-/// The schema as pretty JSON.
-pub fn text() -> String {
-    serde_json::to_string_pretty(&document()).unwrap_or_default()
-}
-
-#[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
     use crate::runner::CheckName;
+
+    /// Set this variable to write the generated schema to the published file.
+    const UPDATE: &str = "CARGO_FALLOW_UPDATE_SCHEMA";
+
+    #[test]
+    fn the_published_schema_equals_the_generated_schema() {
+        let mut text = serde_json::to_string_pretty(&document()).unwrap_or_default();
+        text.push('\n');
+        if std::env::var_os(UPDATE).is_some() {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/output-schema.json");
+            assert!(std::fs::write(path, &text).is_ok(), "write {path}");
+            return;
+        }
+        assert!(
+            super::super::TEXT == text,
+            "docs/output-schema.json differs from the report types. Run the tests with {UPDATE}=1 to write it."
+        );
+    }
 
     #[test]
     fn the_sections_schema_names_each_check_with_a_report() {

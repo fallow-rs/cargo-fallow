@@ -737,9 +737,14 @@ fn a_linked_worktree_of_the_same_repository_is_checked() {
         ],
     );
     add_unused_dependency(&linked);
-    let command = format!("git -C {} commit -am x", shell_word(&linked));
-    let (code, stderr) = gate(dir.path(), &command);
-    assert_eq!(code, 2, "{stderr}");
+    // The gate splits a command at each space, so an absolute path with a space
+    // is not a target.
+    let absolute = Some(shell_word(&linked)).filter(|path| !path.contains(' '));
+    for target in std::iter::once("wt".to_owned()).chain(absolute) {
+        let command = format!("git -C {target} commit -am x");
+        let (code, stderr) = gate(dir.path(), &command);
+        assert_eq!(code, 2, "{command}: {stderr}");
+    }
 }
 
 /// Unix only: a symlink on Windows needs a privilege.

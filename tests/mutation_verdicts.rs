@@ -59,7 +59,6 @@ impl Run {
     }
 
     /// The status of each mutant, sorted.
-    #[cfg(unix)]
     fn statuses(&self) -> Vec<String> {
         let mut statuses: Vec<String> = self
             .mutants()
@@ -141,11 +140,18 @@ fn run_with_env(files: &[(&str, &str)], flags: &[&str], envs: &[(&str, &str)]) -
     run_in_with_env(".", &all, flags, envs)
 }
 
+/// Runs a crate whose tests need a switch that allocates nothing and reads no
+/// environment variable. The switch on Windows does both, so the run there uses
+/// `--no-schema`, as `docs/mutation-testing.md` says.
+fn run_switched(files: &[(&str, &str)], flags: &[&str]) -> Run {
+    let mut all = flags.to_vec();
+    if cfg!(windows) {
+        all.push("--no-schema");
+    }
+    run(files, &all)
+}
+
 /// A switch that allocates fails a test that counts allocations.
-///
-/// Unix only: Windows reads the mutant from an environment variable, and that
-/// read allocates.
-#[cfg(unix)]
 #[test]
 fn a_test_that_counts_allocations_kills_no_schema_mutant() {
     let lib = r"
@@ -180,7 +186,7 @@ mod tests {
     }
 }
 ";
-    let run = run(
+    let run = run_switched(
         &[("src/lib.rs", lib)],
         &[
             "--tier",
@@ -196,10 +202,6 @@ mod tests {
 
 /// A site in a global allocator runs while the switch reads its value. A switch
 /// that allocates in that read hangs each test.
-///
-/// Unix only: Windows reads the mutant from an environment variable, and that
-/// read allocates.
-#[cfg(unix)]
 #[test]
 fn a_site_in_a_global_allocator_does_not_hang_the_tests() {
     let lib = r"
@@ -231,7 +233,7 @@ fn big_counts() {
     assert!(BIG.load(Ordering::Relaxed) > before);
 }
 ";
-    let run = run(
+    let run = run_switched(
         &[("src/lib.rs", lib)],
         &[
             "--tier",
@@ -260,10 +262,6 @@ fn big_counts() {
 }
 
 /// A child process with an empty environment still selects the mutant.
-///
-/// Unix only: Windows gives the mutant in an environment variable, and
-/// the test removes it.
-#[cfg(unix)]
 #[test]
 fn a_child_with_an_empty_environment_runs_the_mutant() {
     let main = r#"
@@ -281,14 +279,10 @@ fn prints() {
 }
 "#;
     let files = [("src/main.rs", main), ("tests/cli.rs", test)];
-    run(&files, &["--tier", "schema", "--no-selection", "-j", "1"]).assert_all("killed");
+    run_switched(&files, &["--tier", "schema", "--no-selection", "-j", "1"]).assert_all("killed");
 }
 
 /// A parallel test that steals a default-name profile does not hide the binary test.
-///
-/// Unix only: Windows gives the mutant in an environment variable, and
-/// the test removes it.
-#[cfg(unix)]
 #[test]
 fn a_parallel_child_with_an_empty_environment_runs_the_mutant() {
     let main = r#"
@@ -350,7 +344,7 @@ fn other() {
 }
 "#;
     let files = [("src/main.rs", main), ("tests/cli.rs", test)];
-    let got = run(&files, &["--tier", "schema", "-j", "2"]);
+    let got = run_switched(&files, &["--tier", "schema", "-j", "2"]);
     got.assert_all("killed");
     assert_eq!(got.report["selection"]["tests_mapped"], 1, "{}", got.report);
     assert_eq!(
@@ -362,10 +356,6 @@ fn other() {
 }
 
 /// A test that removes each environment variable still runs the mutant.
-///
-/// Unix only: Windows gives the mutant in an environment variable, and
-/// the test removes it.
-#[cfg(unix)]
 #[test]
 fn a_test_that_clears_the_environment_runs_the_mutant() {
     let lib = r"
@@ -380,7 +370,7 @@ fn isolated_env() {
     assert!(!f(2));
 }
 ";
-    let run = run(
+    let run = run_switched(
         &[("src/lib.rs", lib)],
         &["--tier", "schema", "--no-selection", "-j", "1"],
     );

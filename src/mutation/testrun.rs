@@ -781,14 +781,12 @@ fn parse_doctests(stdout: &str) -> Suite {
             result if result.starts_with("ignored") => Outcome::Ignored,
             _ => continue,
         };
-        // The line number goes last: the name of a crate doctest is `src/lib.rs - (line 1)`.
-        let name = match name.split_once(" - ") {
-            Some((file, item)) if cfg!(windows) => {
-                strip_line_number(&format!("{} - {item}", file.replace('\\', "/")))
-            }
-            _ => strip_line_number(name),
+        let name = if cfg!(windows) {
+            slash_file_path(name)
+        } else {
+            name.to_owned()
         };
-        suite.record(&name, outcome);
+        suite.record(&strip_line_number(&name), outcome);
     }
     suite
 }
@@ -865,6 +863,14 @@ pub fn classify(
         Status::RuntimeError,
         format!("{runner} ended with {text} and no failed test"),
     ))
+}
+
+/// Gives the file path of a doctest name `/` separators. The path ends at the last
+/// ` - ` before the line number, because a folder name can also hold ` - `.
+fn slash_file_path(name: &str) -> String {
+    let head = name.split("(line ").next().unwrap_or(name);
+    let (file, rest) = name.split_at(head.rfind(" - ").unwrap_or(0));
+    format!("{}{rest}", file.replace('\\', "/"))
 }
 
 /// `src/lib.rs - f (line 12) - compile fail` gives `src/lib.rs - f - compile fail`.
@@ -1140,16 +1146,24 @@ mod tests {
                       test src/lib.rs - g (line 12) - compile fail ... FAILED\n\
                       test src/lib.rs - h (line 14) ... ignored, reason\n\
                       test result: FAILED. 3 passed; 1 failed\n";
-        let stdout = if cfg!(windows) {
-            stdout.replace("src/lib.rs", r"src\lib.rs")
-        } else {
-            stdout.to_owned()
-        };
-        let parsed = parse_doctests(&stdout);
+        let parsed = parse_doctests(stdout);
         assert_eq!((parsed.pass, parsed.fail, parsed.ignored), (3, 1, 1));
         assert_eq!(parsed.passes.get("src/lib.rs -"), Some(&1));
         assert_eq!(parsed.passes.get("src/lib.rs - f"), Some(&2));
         assert_eq!(parsed.passes.get("src/lib.rs - g - compile fail"), Some(&0));
+    }
+
+    #[test]
+    fn the_file_path_of_a_doctest_name_gets_slashes() {
+        for (name, expected) in [
+            (r"src\lib.rs - (line 1)", "src/lib.rs - (line 1)"),
+            (
+                r"src\a - b\mod.rs - f (line 3) - compile",
+                "src/a - b/mod.rs - f (line 3) - compile",
+            ),
+        ] {
+            assert_eq!(slash_file_path(name), expected);
+        }
     }
 
     #[test]

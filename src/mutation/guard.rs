@@ -893,7 +893,6 @@ mod tests {
 
     use super::*;
     use crate::mutation::process::shell;
-    #[cfg(unix)]
     use crate::mutation::process::{Exit, run_to_files};
 
     const LIMITS: Limits = Limits::new(100, 25);
@@ -1069,13 +1068,11 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     fn sleep_under(guard: &Guard, scope: Scope, limit: Duration) -> Exit {
         let Ok(dir) = tempfile::tempdir() else {
             panic!("a temporary directory");
         };
-        let mut command = new_command("sh");
-        command.args(["-c", "sleep 30 & wait"]);
+        let command = shell("sleep 30 & wait", "ping -n 30 127.0.0.1");
         let Ok(exit) = run_to_files(
             command,
             &dir.path().join("out"),
@@ -1084,16 +1081,13 @@ mod tests {
             guard,
             scope,
         ) else {
-            panic!("sh must start");
+            panic!("the shell must start");
         };
         exit
     }
 
-    #[cfg(unix)]
     const LONG: Duration = Duration::from_secs(25);
 
-    /// Unix only: the guard stops and kills through POSIX signals.
-    #[cfg(unix)]
     #[test]
     fn the_thread_kills_a_tree_over_the_limit() {
         let guard = Guard::with_probe(LIMITS, FakeProbe::new(OVER, Ok(OVER), 80));
@@ -1111,7 +1105,8 @@ mod tests {
     /// grow by GiBs in that time. The RSS thread stops the process at the first
     /// table over the limit, before the slow read of the footprint ends.
     ///
-    /// Unix only: the guard stops and kills through POSIX signals.
+    /// Unix only: Windows has no stop signal, and the RSS thread finds the process in
+    /// the process table of the system, which has no reader there.
     #[cfg(unix)]
     #[test]
     fn the_rss_thread_stops_a_process_before_a_slow_read_of_top_ends() {
@@ -1160,8 +1155,6 @@ mod tests {
         );
     }
 
-    /// Unix only: the guard stops and kills through POSIX signals.
-    #[cfg(unix)]
     #[test]
     fn the_thread_fails_closed_when_it_cannot_read_a_footprint() {
         let guard = Guard::with_probe(LIMITS, FakeProbe::new(OVER, Err(()), 80));
@@ -1321,8 +1314,6 @@ mod tests {
         assert_eq!(probe.table_reads.load(Ordering::SeqCst), 0);
     }
 
-    /// Unix only: the guard stops and kills through POSIX signals.
-    #[cfg(unix)]
     #[test]
     fn a_tree_under_low_memory_is_killed() {
         let guard = Guard::with_probe(LIMITS, FakeProbe::new(1, Ok(1), 10));

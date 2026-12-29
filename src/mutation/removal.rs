@@ -423,8 +423,9 @@ where
         self.bisect(&suspects, failed)
     }
 
-    /// Finds one mutant that breaks the build. A build of a prefix can also
-    /// give an error that selects a mutant: then the search stops there.
+    /// Finds one mutant that breaks the build. The proof is a prefix that compiles and
+    /// that fails with this mutant more. An error span in a prefix is no proof, because
+    /// a mutant outside the prefix can change the place of the error.
     fn bisect(&mut self, suspects: &[u64], failed: &Build) -> io::Result<Selection> {
         let (mut low, mut high) = (0, suspects.len());
         let base = self.compiled.clone();
@@ -433,17 +434,13 @@ where
             let middle = low + (high - low) / 2;
             let mut enabled = base.clone();
             enabled.extend(&suspects[..middle]);
-            let Some((build, rendered)) = self.compile(&enabled, "bisection")? else {
+            let Some((build, _)) = self.compile(&enabled, "bisection")? else {
                 return Ok(Vec::new());
             };
             if build.success {
                 low = middle;
                 self.compiled = enabled;
                 continue;
-            }
-            let selected = select(self.files, &rendered, &enabled, &build.errors);
-            if !selected.is_empty() {
-                return Ok(selected);
             }
             if let Some(error) = build.errors.first() {
                 last_error.clone_from(error);
@@ -909,7 +906,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mapped_removal_invalidates_a_prefix_that_contains_it() {
+    fn a_span_in_a_prefix_does_not_remove_a_valid_mutant() {
         let files = comparisons(4);
         let result = run_loop(&files, |rendered| {
             let text = &rendered[0].text;
@@ -923,7 +920,7 @@ mod tests {
         });
         let ids: Vec<_> = site_mutants(&files).collect();
         assert!(result.rounds.is_some());
-        assert_eq!(result.kept, [ids[1], ids[3]].into());
+        assert_eq!(result.kept, [ids[0], ids[1], ids[3]].into());
     }
 
     #[test]

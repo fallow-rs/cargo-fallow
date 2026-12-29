@@ -272,6 +272,7 @@ where
         },
         round: 0,
         compiled: BTreeSet::new(),
+        aside: BTreeSet::new(),
         by_function: true,
         helper_checked: false,
         functions: BTreeMap::new(),
@@ -287,6 +288,8 @@ struct LoopState<'a, B> {
     round: u32,
     /// The last set that compiled in a search and still has the same mutants.
     compiled: BTreeSet<u64>,
+    /// The mutants that an error span of a trial selected. See [`Self::bisect`].
+    aside: BTreeSet<u64>,
     /// False after a search in the functions of the errors gave no proof.
     by_function: bool,
     /// True when the helper module compiled with no mutant.
@@ -429,18 +432,15 @@ where
     /// An error span in a trial is no proof, because a mutant outside the trial can
     /// change the place of the error. The search sets such a mutant aside and goes on
     /// without it. A later full round then removes all mutants that still have a span.
-    fn bisect(&mut self, mut suspects: Vec<u64>, failed: &Build) -> io::Result<Selection> {
+    fn bisect(&mut self, suspects: Vec<u64>, failed: &Build) -> io::Result<Selection> {
         let mut last_error = failed.errors.first().cloned().unwrap_or_default();
-        let mut aside = BTreeSet::new();
+        let (mut aside, mut suspects): (Vec<u64>, Vec<u64>) =
+            suspects.into_iter().partition(|id| self.aside.contains(id));
         let mut use_spans = true;
-        // The compiled set fails with all suspects, except after a change of `aside`.
-        let mut check_all = false;
-        while check_all || suspects.len() > 1 {
-            let count = if check_all {
-                suspects.len()
-            } else {
-                suspects.len() / 2
-            };
+        // True when the compiled set is known to fail with all suspects.
+        let mut fails = aside.is_empty();
+        while suspects.len() > 1 || !fails {
+            let count = suspects.len().div_ceil(2);
             let mut trial = self.compiled.clone();
             trial.extend(&suspects[..count]);
             let mut passed = count == 0;
@@ -455,15 +455,13 @@ where
                     } else {
                         Vec::new()
                     };
-                    let before = suspects.len();
-                    for (id, ..) in spans {
-                        if suspects.contains(&id) {
-                            suspects.retain(|&other| other != id);
-                            aside.insert(id);
-                        }
+                    self.aside.extend(spans.into_iter().map(|(id, ..)| id));
+                    let known = aside.len();
+                    if use_spans {
+                        aside.extend(suspects.extract_if(.., |id| self.aside.contains(id)));
                     }
-                    check_all = suspects.len() < before;
-                    if !check_all {
+                    fails = aside.len() == known;
+                    if fails {
                         suspects.truncate(count);
                         if let Some(error) = build.errors.into_iter().next() {
                             last_error = error;
@@ -474,11 +472,11 @@ where
             if passed {
                 self.compiled = trial;
                 suspects.drain(..count);
-                if check_all {
+                if suspects.is_empty() {
                     // Only a mutant with a span can be the cause.
-                    suspects = std::mem::take(&mut aside).into_iter().collect();
+                    suspects = std::mem::take(&mut aside);
                     use_spans = false;
-                    check_all = false;
+                    fails = true;
                 }
             }
         }
@@ -573,10 +571,8 @@ where
         enabled: &BTreeSet<u64>,
         mut groups: Vec<Suspects>,
     ) -> io::Result<Option<Selection>> {
-        // The mutants that an error span of a trial selects. See [`Self::bisect`].
-        let mut aside = BTreeSet::new();
         loop {
-            let mut trial: BTreeSet<u64> = enabled.difference(&aside).copied().collect();
+            let mut trial: BTreeSet<u64> = enabled.difference(&self.aside).copied().collect();
             for group in &groups {
                 for id in &group.ids[group.middle()..] {
                     trial.remove(id);
@@ -597,7 +593,7 @@ where
                 } else {
                     let spans = select(self.files, &rendered, &trial, &build.errors);
                     if !spans.is_empty() {
-                        aside.extend(spans.into_iter().map(|(id, ..)| id));
+                        self.aside.extend(spans.into_iter().map(|(id, ..)| id));
                         continue;
                     }
                     for error in &build.errors {
@@ -624,7 +620,7 @@ where
         }
         // With one function and no mutant aside, the last build that failed has only the
         // candidate more.
-        let proven = groups.len() == 1 && aside.is_empty();
+        let proven = groups.len() == 1 && self.aside.is_disjoint(enabled);
         let selected = self.confirm(groups, proven)?;
         Ok((!selected.is_empty()).then_some(selected))
     }

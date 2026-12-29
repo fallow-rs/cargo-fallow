@@ -54,7 +54,7 @@ jobs:
       # Raise the floor when the coverage rises. Never lower it.
       - name: Check the coverage floor
         env:
-          FLOOR: '80.0'
+          FLOOR: '91.0'
         run: |
           set -euo pipefail
           coverage="$(awk -F: '/^LF:/ { total += $2 } /^LH:/ { hit += $2 } END { printf "%.1f", total ? hit / total * 100 : 0 }' coverage/lcov.info)"

@@ -2,11 +2,12 @@
 
 use crate::error::{CliError, ErrorCode};
 use crate::finding::codeclimate;
-use crate::format::{Format, pretty};
+use crate::format::Format;
 use crate::part::{Body, Single};
 use crate::render;
 use crate::render::sarif::{Log, Note};
 use crate::report::RustGateName;
+use crate::section::pretty;
 
 /// The human text of a single command.
 fn human(single: &Single) -> String {

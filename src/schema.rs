@@ -61,7 +61,7 @@ pub fn document() -> Value {
     for (name, schema) in documents {
         let key = format!("document-{name}");
         defs.insert(key.clone(), with_constants(name, schema.to_value()));
-        any_of.push(json!({ "$ref": format!("#/$defs/{key}") }));
+        any_of.push(single("$ref", format!("#/$defs/{key}").into()));
     }
     for (name, value) in &mut defs {
         if let Some(description) = shared_description(name) {
@@ -70,7 +70,10 @@ pub fn document() -> Value {
         }
         close_gate_names(value);
     }
-    defs.insert("ReportHeader".to_owned(), report_header());
+    defs.insert(
+        "ReportHeader".to_owned(),
+        Value::Object(members(REPORT_HEADER)),
+    );
     defs.sort_keys();
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -102,6 +105,75 @@ const NO_KIND: [&str; 11] = [
 /// report header.
 const STORED: [&str; 2] = ["baseline", "health-snapshot"];
 
+/// The members that `section::with_header` puts first in each report. This
+/// schema and the next ones are JSON text, because a `json!` literal of this
+/// size adds much more code to the binary.
+const REPORT_HEADER: &str = r##"{
+    "description": "The header of each report, the same as in fallow.",
+    "type": "object",
+    "properties": {
+        "protocol_version": {
+            "description": "The version of the shared report protocol.",
+            "type": "integer",
+            "minimum": 0
+        },
+        "schema_version": {
+            "description": "The version of the document shape.",
+            "type": "integer",
+            "minimum": 0
+        },
+        "type_aware": { "$ref": "#/$defs/TypeAwareStatus" }
+    },
+    "required": ["protocol_version", "schema_version", "type_aware"]
+}"##;
+
+/// The members that the type of a report with a fixed `kind` does not give.
+const CONSTANTS: &str = r#"{
+    "kind": {},
+    "language": { "const": "rust" },
+    "_meta": {
+        "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+        "type": "object",
+        "properties": {
+            "rules": { "type": "object" },
+            "docs": { "type": "string" }
+        }
+    }
+}"#;
+
+/// The members of a check that reads suppression comments.
+const SUPPRESSIONS: &str = r#"{
+    "suppressed": {
+        "description": "The number of findings that a suppression comment hid.",
+        "type": "integer",
+        "minimum": 0
+    },
+    "stale_suppressions": {
+        "description": "The suppression comments of the check that hid no finding.",
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "path": { "type": "string" },
+                "line": { "type": "integer", "minimum": 1 },
+                "kinds": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": ["path", "line", "kinds"]
+        }
+    }
+}"#;
+
+/// The members of a constant schema. `tests/schema.rs` compares the document
+/// with the published file, so a syntax error in the text fails that test.
+fn members(text: &str) -> Map<String, Value> {
+    serde_json::from_str(text).unwrap_or_default()
+}
+
+/// A schema with one member.
+fn single(name: &str, value: Value) -> Value {
+    Value::Object(Map::from_iter([(name.to_owned(), value)]))
+}
+
 /// The document schema with the report header, and the fixed `kind` and
 /// `language` of the document. The structure reports share one type, so the
 /// type cannot give the value.
@@ -109,67 +181,17 @@ fn with_constants(name: &str, schema: Value) -> Value {
     if STORED.contains(&name) {
         return schema;
     }
-    let header = json!({ "$ref": "#/$defs/ReportHeader" });
-    if NO_KIND.contains(&name) {
-        return json!({ "allOf": [schema, header] });
+    let mut parts = vec![schema];
+    if !NO_KIND.contains(&name) {
+        let mut constants = members(CONSTANTS);
+        constants.insert("kind".to_owned(), single("const", name.into()));
+        if crate::suppress::check_name(name).is_some() {
+            constants.extend(members(SUPPRESSIONS));
+        }
+        parts.push(single("properties", Value::Object(constants)));
     }
-    let mut constants = json!({
-        "properties": {
-            "kind": { "const": name },
-            "language": { "const": "rust" },
-            "_meta": {
-                "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
-                "type": "object",
-                "properties": {
-                    "rules": { "type": "object" },
-                    "docs": { "type": "string" },
-                },
-            },
-        },
-    });
-    if crate::suppress::check_name(name).is_some() {
-        constants["properties"]["suppressed"] = json!({
-            "description": "The number of findings that a suppression comment hid.",
-            "type": "integer",
-            "minimum": 0,
-        });
-        constants["properties"]["stale_suppressions"] = json!({
-            "description": "The suppression comments of the check that hid no finding.",
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "path": { "type": "string" },
-                    "line": { "type": "integer", "minimum": 1 },
-                    "kinds": { "type": "array", "items": { "type": "string" } },
-                },
-                "required": ["path", "line", "kinds"],
-            },
-        });
-    }
-    json!({ "allOf": [schema, constants, header] })
-}
-
-/// The members that `format::with_header` puts first in each report.
-fn report_header() -> Value {
-    json!({
-        "description": "The header of each report, the same as in fallow.",
-        "type": "object",
-        "properties": {
-            "protocol_version": {
-                "description": "The version of the shared report protocol.",
-                "type": "integer",
-                "minimum": 0,
-            },
-            "schema_version": {
-                "description": "The version of the document shape.",
-                "type": "integer",
-                "minimum": 0,
-            },
-            "type_aware": { "$ref": "#/$defs/TypeAwareStatus" },
-        },
-        "required": ["protocol_version", "schema_version", "type_aware"],
-    })
+    parts.push(single("$ref", "#/$defs/ReportHeader".into()));
+    single("allOf", Value::Array(parts))
 }
 
 /// The description of a type of `fallow-report-protocol`. The text of that

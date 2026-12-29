@@ -10,8 +10,8 @@ use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use crate::check::report::CheckReport;
-use crate::format::report_text;
 use crate::fsio::Mode;
+use crate::section::report_text;
 
 /// The variable that moves the report. A relative path is relative to the
 /// workspace root.

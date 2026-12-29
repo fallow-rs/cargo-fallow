@@ -24,13 +24,13 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use clap::{Args, Subcommand};
-use fallow_report_protocol::exit_code::EXIT_OK;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::console::{self, printable};
 use crate::error::{CliError, ErrorCode};
-use crate::format::{Format, report_text};
+use crate::format::Format;
 use crate::mutation::run::shell_word;
 use crate::parse::Edition;
 use crate::workspace::CargoArgs;
@@ -215,16 +215,34 @@ pub struct SelectReport {
     pub files: Vec<FileSelection>,
 }
 
-/// Runs one `tests` subcommand and returns the exit code.
-pub fn run(command: &Command) -> Result<u8, CliError> {
+/// Runs one `tests` subcommand and returns its output.
+pub fn run(command: &Command) -> Result<Output, CliError> {
     match command {
-        Command::Map(args) => run_map(args).map(|()| EXIT_OK),
-        Command::Select(args) => run_select(args).map(|()| EXIT_OK),
-        Command::ProfileRunner { args } => Ok(runner::run(args)),
+        Command::Map(args) => run_map(args),
+        Command::Select(args) => run_select(args),
+        Command::ProfileRunner { args } => Ok(Output::Exit(runner::run(args))),
     }
 }
 
-fn run_map(args: &MapArgs) -> Result<(), CliError> {
+/// The result of a `tests` command. The caller writes it.
+pub enum Output {
+    /// The report, with no report header.
+    Json(Value),
+    /// The text for a person, or the nextest filter.
+    Text(String),
+    /// The exit code of a test process that already wrote its output.
+    Exit(u8),
+}
+
+impl Output {
+    fn json(report: &impl Serialize) -> Result<Self, CliError> {
+        serde_json::to_value(report)
+            .map(Self::Json)
+            .map_err(|err| CliError::output(&std::io::Error::other(err)))
+    }
+}
+
+fn run_map(args: &MapArgs) -> Result<Output, CliError> {
     let start = Instant::now();
     let workspace = crate::workspace::load(args.manifest_path.as_deref(), &args.cargo.flags())?;
     let root = workspace.root.as_std_path();
@@ -290,21 +308,20 @@ fn run_map(args: &MapArgs) -> Result<(), CliError> {
             report.lost_profiles
         ));
     }
-    let text = match args.format {
-        Format::Json => report_text(&report)?,
-        _ => format!(
-            "cargo fallow tests map: {} tests with data, {} without, {} functions in {} files\nmap: {}",
-            report.tests,
-            report.unmapped,
-            report.functions,
-            report.files,
-            console::printable(&report.map)
-        ),
-    };
-    console::write_report(&text).map_err(|err| CliError::output(&err))
+    if args.format == Format::Json {
+        return Output::json(&report);
+    }
+    Ok(Output::Text(format!(
+        "cargo fallow tests map: {} tests with data, {} without, {} functions in {} files\nmap: {}",
+        report.tests,
+        report.unmapped,
+        report.functions,
+        report.files,
+        console::printable(&report.map)
+    )))
 }
 
-fn run_select(args: &SelectArgs) -> Result<(), CliError> {
+fn run_select(args: &SelectArgs) -> Result<Output, CliError> {
     let workspace = crate::workspace::load(args.manifest_path.as_deref(), &args.cargo.flags())?;
     let root = workspace.root.as_std_path();
     let map = match &args.map {
@@ -322,12 +339,12 @@ fn run_select(args: &SelectArgs) -> Result<(), CliError> {
     let packages = package_infos(&workspace);
     let inputs = input_rules(&workspace)?;
     let Some(changed) = changed_files(root, &map, &packages, &inputs, args.print_filter)? else {
-        return console::write_report("all()").map_err(|err| CliError::output(&err));
+        return Ok(Output::Text("all()".to_owned()));
     };
     let selection = select::select(&map, &packages, &inputs, &changed);
     let filter = select::filter(&selection);
     if args.print_filter {
-        return console::write_report(&filter).map_err(|err| CliError::output(&err));
+        return Ok(Output::Text(filter));
     }
     let report = SelectReport {
         schema_version: 1,
@@ -342,11 +359,10 @@ fn run_select(args: &SelectArgs) -> Result<(), CliError> {
         filter,
         files: selection.files,
     };
-    let text = match args.format {
-        Format::Json => report_text(&report)?,
-        _ => human_select(args, &report),
-    };
-    console::write_report(&text).map_err(|err| CliError::output(&err))
+    match args.format {
+        Format::Json => Output::json(&report),
+        _ => Ok(Output::Text(human_select(args, &report))),
+    }
 }
 
 fn human_select(args: &SelectArgs, report: &SelectReport) -> String {

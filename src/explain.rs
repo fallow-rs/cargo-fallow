@@ -7,8 +7,9 @@ use fallow_report_protocol::exit_code::EXIT_OK;
 
 use crate::console;
 use crate::error::{CliError, ErrorCode};
-use crate::format::{Format, report_text};
+use crate::format::Format;
 use crate::rule_texts::{self, Explanation};
+use crate::section::report_text;
 
 /// The flags of `explain`.
 #[derive(Debug, Clone, Args)]

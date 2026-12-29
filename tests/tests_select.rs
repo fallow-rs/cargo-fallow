@@ -132,6 +132,9 @@ fn a_change_in_a_function_selects_the_tests_that_run_it() {
     );
     let report = report(dir.path());
     assert_eq!(report["kind"], "tests-select");
+    assert_eq!(report["protocol_version"], 1);
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["type_aware"]["enabled"], false);
     assert_eq!(report["commit"], commit.as_str());
     assert_eq!(report["all"], false);
     assert_eq!(report["packages"], json!([]));

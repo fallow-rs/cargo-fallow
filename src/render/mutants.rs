@@ -596,7 +596,7 @@ mod tests {
     #[test]
     fn a_survivor_and_its_gate_are_in_each_format() {
         let report = report(vec![survivor()]);
-        let json = crate::format::report_text(&report).unwrap_or_default();
+        let json = crate::section::report_text(&report).unwrap_or_default();
         let single = Single::plain(checked(report));
         let text = |format| crate::render::single::text(&single, format).unwrap_or_default();
         let message = "Each test passed when `+` became `-` (binary).";
@@ -636,7 +636,7 @@ mod tests {
         };
         assert_eq!(
             text(Format::Sarif),
-            crate::format::pretty(&log.to_value()).unwrap_or_default()
+            crate::section::pretty(&log.to_value()).unwrap_or_default()
         );
         let codeclimate: Value =
             serde_json::from_str(&text(Format::Codeclimate)).unwrap_or_default();

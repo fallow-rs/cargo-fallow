@@ -20,11 +20,12 @@ use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::console::{self, Progress, printable, printable_lines};
 use crate::error::{CliError, ErrorCode};
-use crate::format::{Format, report_text};
+use crate::format::Format;
 use crate::report::TOOL_VERSION;
 use crate::runner::spec::RunSpec;
 use crate::runner::{self, CheckName};
 use crate::scope::ScopeArgs;
+use crate::section::report_text;
 
 /// The name of the baseline file in the workspace root.
 pub const BASELINE_FILE: &str = "fallow-baseline.json";

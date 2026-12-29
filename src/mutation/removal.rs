@@ -298,7 +298,8 @@ struct LoopState<'a, B> {
     /// The mutant that the last search over all mutants found, and true when it was
     /// the first suspect.
     last_cause: Option<(u64, bool)>,
-    /// False after a search in the functions of the errors gave no proof.
+    /// False after a search in the functions of the errors gave no proof, or after a
+    /// function had an error with its cause in another function.
     by_function: bool,
     /// True when the helper module compiled with no mutant.
     helper_checked: bool,
@@ -659,8 +660,12 @@ where
                     self.compiled = trial;
                 } else {
                     let spans = select(self.files, &rendered, &trial, &build.errors);
-                    if !spans.is_empty() {
-                        self.aside.extend(spans.into_iter().map(|(id, ..)| id));
+                    let known = self.aside.len();
+                    // A mutant of the compiled set stays in each trial.
+                    let new = spans.into_iter().map(|(id, ..)| id);
+                    self.aside
+                        .extend(new.filter(|id| !self.compiled.contains(id)));
+                    if self.aside.len() > known {
                         continue;
                     }
                     failing.enabled = trial;
@@ -705,6 +710,7 @@ where
             };
             if build.success {
                 self.compiled = trial;
+                self.by_function = false;
                 if selected.is_empty() {
                     continue;
                 }
@@ -1237,6 +1243,29 @@ mod tests {
         assert_eq!(result.kept.len(), 23);
         assert!(
             result.rounds.is_some_and(|rounds| rounds <= 12),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn a_span_of_a_compiled_mutant_does_not_repeat_a_trial() {
+        let files = functions();
+        let result = run_loop(&files, |rendered| {
+            let text = &rendered[0].text;
+            let broken = present(text, &[6, 12]);
+            if broken.is_empty() {
+                pass()
+            } else if text.contains("a != 7)") {
+                fail(vec![borrow_error(text, 0), borrow_error(text, 1)])
+            } else {
+                // The switch of `a == 0` is in the compiled set after the first trial.
+                fail(vec![error_at(text, "a != 0)")])
+            }
+        });
+        let removed: BTreeSet<u64> = result.removed.iter().map(|removal| removal.id).collect();
+        assert_eq!(removed, [6, 12].map(|n| mutant_of(&files, n)).into());
+        assert!(
+            result.rounds.is_some_and(|rounds| rounds < 30),
             "{result:?}"
         );
     }

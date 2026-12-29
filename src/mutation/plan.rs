@@ -273,6 +273,8 @@ fn short_text(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::mutation::rewrites::apply;
 
@@ -410,8 +412,8 @@ mod tests {
     }
 
     /// The rebuilds of `source` that are not the program of their schema arm, and the
-    /// number of rebuilds.
-    fn other_programs(source: &str) -> (Vec<String>, usize) {
+    /// report columns of all its rebuilds.
+    fn other_programs(source: &str) -> (Vec<String>, BTreeSet<usize>) {
         let files = [file_of(source)];
         let mut planned = schema_mutants(&files);
         planned.extend(rebuild_mutants(&files, &rewrites_of(&files)));
@@ -426,22 +428,22 @@ mod tests {
                 (mutant.id, apply(source, &site.range, &arm))
             })
             .collect();
-        let pairs: Vec<(String, &String)> = planned
+        let pairs: Vec<(usize, String, &String)> = planned
             .iter()
             .flat_map(|plan| {
                 let rebuild = apply(source, &plan.range, &plan.text);
                 arms.iter()
                     .filter(|(id, _)| *id == plan.id)
-                    .map(move |(_, arm)| (rebuild.clone(), arm))
+                    .map(move |(_, arm)| (plan.row.column, rebuild.clone(), arm))
             })
             .collect();
-        let count = pairs.len();
+        let columns = pairs.iter().map(|(column, ..)| *column).collect();
         let differs = pairs
             .into_iter()
-            .filter(|(rebuild, arm)| grouping(rebuild) != grouping(arm))
-            .map(|(rebuild, arm)| format!("{rebuild} is not {arm}"))
+            .filter(|(_, rebuild, arm)| grouping(rebuild) != grouping(arm))
+            .map(|(_, rebuild, arm)| format!("{rebuild} is not {arm}"))
             .collect();
-        (differs, count)
+        (differs, columns)
     }
 
     /// A switch holds its arm as a unit. A rebuild must keep that unit when the new
@@ -460,8 +462,8 @@ mod tests {
                 .filter(|second| !(compares(first) && compares(second)))
             {
                 let source = format!("fn f() {{ let _ = a {first} b {second} c; }}");
-                let (differs, count) = other_programs(&source);
-                assert!(count >= 2, "each operator has a mutant: {source}");
+                let (differs, columns) = other_programs(&source);
+                assert_eq!(columns.len(), 2, "each operator has a mutant: {source}");
                 assert!(differs.is_empty(), "{}", differs.join("\n"));
             }
         }

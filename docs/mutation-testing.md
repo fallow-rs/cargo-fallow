@@ -762,3 +762,8 @@ The `gaps` part of the report counts the code that a run does not test:
 - A test that closes each inherited file descriptor disables the schema switch. A
   system with no `/dev/fd` has the same effect. A mutant can then survive. To
   check such a result, run with `--no-schema`.
+- The switch is a `match`, and a `match` can change the code around an operator.
+  Rust converts the value of each arm to one type, and drops the temporary values
+  of an arm, such as a `RefCell` borrow, at the end of the arm. An overloaded
+  operator or a second borrow in the same expression can then give another
+  result than a rebuild. To check such a result, run with `--no-schema`.

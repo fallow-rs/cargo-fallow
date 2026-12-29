@@ -1,6 +1,5 @@
 //! Black-box tests of `agent install`, `agent status`, `agent uninstall` and
 //! `init --agents`.
-#![cfg(unix)]
 #![expect(
     clippy::expect_used,
     reason = "a test fails loudly when its setup does not work"
@@ -115,6 +114,7 @@ fn install_writes_each_part_once_and_status_shows_them() {
     let skill =
         fs::read_to_string(root.join(".claude/skills/cargo-fallow/SKILL.md")).expect("read");
     assert!(skill.starts_with("---\nname: cargo-fallow\n"), "{skill}");
+    // Windows has no permission bits.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;

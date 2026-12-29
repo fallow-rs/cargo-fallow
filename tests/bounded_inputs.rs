@@ -71,6 +71,7 @@ fn each_loader_refuses_one_byte_over_its_limit() {
     }
 }
 
+/// Unix only: Windows has no FIFO in the file system.
 #[cfg(unix)]
 #[test]
 fn a_fifo_stops_each_loader_at_once() {
@@ -88,6 +89,7 @@ fn a_fifo_stops_each_loader_at_once() {
     }
 }
 
+/// Unix only: Windows has no `/dev/zero`.
 #[cfg(unix)]
 #[test]
 fn a_device_is_refused() {
@@ -113,6 +115,7 @@ fn a_device_is_refused() {
     assert!(warning.contains("not a regular file"), "{warning}");
 }
 
+/// Unix only: the standard library binds a socket file only on Unix.
 #[cfg(unix)]
 #[test]
 fn a_saved_baseline_or_a_link_overrides_a_configured_socket() {

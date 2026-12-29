@@ -526,6 +526,7 @@ mod tests {
         );
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[cfg(unix)]
     #[test]
     fn a_link_at_the_baseline_path_is_not_followed() {

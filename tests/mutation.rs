@@ -3,9 +3,7 @@
 //! Each test runs mutated binaries under the memory guard and a time limit. No
 //! fixture can grow without limit in a way that a broken guard cannot stop: a
 //! fixture that allocates sleeps between blocks, so the time limit bounds it.
-//!
-//! The memory guard has no probe on Windows, so the file is for Unix only.
-#![cfg(unix)]
+//! On Windows, which has no probe for the memory guard, only the time limit applies.
 #![expect(
     clippy::expect_used,
     reason = "a test fails loudly when its setup does not work"
@@ -13,14 +11,26 @@
 
 use std::fs;
 use std::path::Path;
+#[cfg(unix)]
 use std::process::{Command as Process, Stdio};
 use std::sync::{Mutex, PoisonError};
+#[cfg(unix)]
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
+
+#[path = "support/memory_guard.rs"]
+mod memory_guard;
+use memory_guard::guard_flags;
+
+#[path = "support/sh_program.rs"]
+mod sh_program;
+use sh_program::sh_program;
 
 /// The time limit of one run of the binary.
 const RUN_TIMEOUT: Duration = Duration::from_secs(280);
@@ -109,6 +119,7 @@ fn run(files: &[(&str, &str)], flags: &[&str]) -> Run {
         .arg("--work-dir")
         .arg(work.path().join("run"))
         .args(flags)
+        .args(guard_flags(flags))
         .timeout(RUN_TIMEOUT)
         .output()
         .expect("the binary runs");
@@ -415,6 +426,7 @@ mod tests {
 /// bounds the rate, so the time limit bounds the memory if the guard is broken.
 /// The limit of the test that uses it leaves room for the baseline: on a CI
 /// runner a clean test process can use more than 100 MiB.
+#[cfg(unix)]
 const GROW: &str = r"
 /// Grows and shrinks.
 pub fn grow(start: i64) -> usize {
@@ -437,6 +449,8 @@ mod tests {
 }
 ";
 
+/// Unix only: the memory guard has no probe on Windows.
+#[cfg(unix)]
 #[test]
 fn the_guard_kills_a_mutant_that_allocates_without_limit() {
     let run = run(
@@ -475,6 +489,9 @@ fn the_guard_kills_a_mutant_that_allocates_without_limit() {
 /// 1 GB/s, five times the rate of `GROW`. Then a stop at the first table over
 /// the limit stays under 1 GiB, also under load. The cap on the blocks bounds
 /// the memory if the guard is broken.
+///
+/// Unix only: the memory guard has no probe on Windows.
+#[cfg(unix)]
 #[test]
 fn the_guard_stops_a_fast_mutant_near_the_limit() {
     let lib = r"
@@ -516,6 +533,8 @@ fn grow_works() {
     assert!(reached < 1536, "{reason}");
 }
 
+/// Unix only: the memory guard has no probe on Windows.
+#[cfg(unix)]
 #[test]
 fn a_test_over_the_limit_with_no_mutant_stops_the_run_with_the_reason() {
     let lib = r"
@@ -951,6 +970,9 @@ fn a_time_budget_leaves_the_rest_pending() {
     assert_eq!(run.report["stopped_by"], "time_budget", "{}", run.report);
 }
 
+/// Unix only: Windows gives the mutant in an environment variable, not in a
+/// record on a file descriptor.
+#[cfg(unix)]
 #[test]
 fn an_invalid_mutant_record_aborts_the_test_process() {
     let run = run(&[("src/lib.rs", CHECK)], &["--tier", "schema", "--no-run"]);
@@ -992,6 +1014,10 @@ fn an_invalid_mutant_record_aborts_the_test_process() {
 /// does the same lookup, also when the descriptor is open. The switch must then
 /// still see the mutant: each test process of a mutant run reads the record at
 /// the same time as the other test processes.
+///
+/// Unix only: Windows gives the mutant in an environment variable, not in a
+/// record on a file descriptor.
+#[cfg(unix)]
 #[test]
 fn the_switch_sees_the_mutant_while_other_processes_read_their_record() {
     const READERS: usize = 64;
@@ -1109,6 +1135,9 @@ fn a_package_name_with_a_dash_gets_its_tests_selected() {
 
 /// The test process has no other limit after the death of the parent. Without
 /// the watchdog this sleep runs on for minutes.
+///
+/// Unix only: Windows has no watchdog process.
+#[cfg(unix)]
 #[test]
 fn the_watchdog_kills_the_tests_when_the_parent_dies() {
     let lib = r#"
@@ -1210,6 +1239,7 @@ fn run_in(source: &Path, flags: &[&str], rustc: Option<&Path>) -> (Value, String
         .arg("--work-dir")
         .arg(work.path().join("run"))
         .args(flags)
+        .args(guard_flags(flags))
         .timeout(RUN_TIMEOUT)
         .output()
         .expect("the binary runs");
@@ -1556,18 +1586,11 @@ fn missing_llvm_tools_stop_the_run_with_a_clear_error() {
     write_crate(source.path(), &[("src/lib.rs", TWO_FUNCTIONS)]);
     let empty = source.path().join("empty-sysroot");
     fs::create_dir(&empty).expect("create a folder");
-    let rustc = source.path().join("fake-rustc");
     let script = format!(
-        "#!/bin/sh\nif [ \"$1\" = --print ] && [ \"$2\" = sysroot ]; then\n  echo {}\n  exit 0\nfi\nexec rustc \"$@\"\n",
+        "#!/bin/sh\nif [ \"$1\" = --print ] && [ \"$2\" = sysroot ]; then\n  echo '{}'\n  exit 0\nfi\nexec rustc \"$@\"\n",
         empty.display()
     );
-    fs::write(&rustc, script).expect("write the script");
-    let chmod = Process::new("chmod")
-        .arg("+x")
-        .arg(&rustc)
-        .status()
-        .expect("chmod runs");
-    assert!(chmod.success());
+    let rustc = sh_program(&source.path().join("fake-rustc"), &script);
     let (report, stderr, code) = run_in(source.path(), &["--tier", "schema"], Some(&rustc));
     assert_eq!(code, Some(2), "{report} {stderr}");
     let message = report["message"].as_str().unwrap_or_default();
@@ -1683,6 +1706,7 @@ mod tests {
 }
 
 /// Returns the first test binary of the fixture crate below `dir`.
+#[cfg(unix)]
 fn find_fixture_binary(dir: &Path) -> Option<std::path::PathBuf> {
     for entry in fs::read_dir(dir).ok()?.filter_map(Result::ok) {
         let path = entry.path();

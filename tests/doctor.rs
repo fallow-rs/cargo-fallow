@@ -470,6 +470,7 @@ jobs:
     assert_eq!(report["healthy"], true, "{report:#}");
 }
 
+/// Unix only: Windows has no FIFO in the file system.
 #[cfg(unix)]
 #[test]
 fn special_fifo_in_scripts_does_not_hang_doctor() {
@@ -488,6 +489,7 @@ fn special_fifo_in_scripts_does_not_hang_doctor() {
     assert_eq!(report["healthy"], true, "{report:#}");
 }
 
+/// Unix only: a symlink on Windows needs a privilege.
 #[cfg(unix)]
 #[test]
 fn doctor_warns_about_a_baseline_behind_a_link() {

@@ -14,6 +14,10 @@ use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[path = "support/sh_program.rs"]
+mod sh_program;
+use sh_program::sh_program;
+
 /// The crates of the fixture are an external API for the visibility check,
 /// so these tests see only the `Cargo.toml` edits.
 const VISIBILITY_API: &str = "[workspace.metadata.fallow.visibility]\nexclude-crates = [\"app\", \"alpha\", \"beta\", \"gamma\", \"delta\"]\n";
@@ -227,27 +231,21 @@ fn misplaced_dependency_moves_to_dev_dependencies() {
     assert!(!normal.contains("beta"), "{after}");
 }
 
-#[cfg(unix)]
 #[test]
 fn failed_check_after_the_edit_writes_back_the_old_bytes() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let dir = workspace("", APP_DEPS, &[]);
     let before = read(&dir, "app/Cargo.toml");
     // A cargo that works before the edit and fails after it: the check after
     // the edit sees a manifest without `beta`.
     let real = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let manifest = dir.path().join("app/Cargo.toml");
-    let script = dir.path().join("fake-cargo");
-    fs::write(
-        &script,
-        format!(
+    let script = sh_program(
+        &dir.path().join("fake-cargo"),
+        &format!(
             "#!/bin/sh\nif ! grep -q beta '{manifest}'; then echo 'error: broken manifest' >&2; exit 101; fi\nexec '{real}' \"$@\"\n",
             manifest = manifest.display()
         ),
-    )
-    .expect("write the script");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("make it executable");
+    );
     let script = script.to_str().expect("the path is UTF-8").to_owned();
     let (code, stdout, _) = fix(
         &dir,

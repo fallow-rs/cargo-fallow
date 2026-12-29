@@ -402,6 +402,7 @@ fn init_without_write_rejects_what_write_rejects() {
     }
 }
 
+/// Unix only: a symlink on Windows needs a privilege.
 #[cfg(unix)]
 #[test]
 fn a_configured_baseline_must_resolve_inside_the_workspace() {
@@ -447,6 +448,7 @@ fn a_configured_baseline_must_resolve_inside_the_workspace() {
     assert_eq!(code, 0, "{report}");
 }
 
+/// Unix only: a symlink on Windows needs a privilege.
 #[cfg(unix)]
 #[test]
 fn init_does_not_write_through_a_linked_folder() {

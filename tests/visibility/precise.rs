@@ -35,6 +35,8 @@ pub fn precise_run(dir: &TempDir, extra: &[&str], env: &[(&str, &str)]) -> (Opti
 pub const FAULT: &str = "CARGO_FALLOW_PRECISE_TEST_FAULT";
 
 /// Runs a worker with a known process id and checks that the guard reaps it.
+///
+/// Unix only: the memory guard has no probe on Windows.
 #[cfg(unix)]
 pub fn stopped_worker(fault: &str, args: &[&str], max_seconds: u64) -> (Option<i32>, Value) {
     let dir = workspace(&method_call_files());

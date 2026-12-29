@@ -441,7 +441,6 @@ fn human_and_sarif_forms_name_the_file() {
 
 /// A SARIF `uri` is a URI, so a reader decodes it. An annotation has the plain
 /// path, because GitHub compares it with the path in the repository.
-#[cfg(unix)]
 #[test]
 fn a_sarif_uri_is_encoded_and_an_annotation_has_the_plain_path() {
     let dir = workspace("", &[("app/src/old #1 50%.rs", "")]);
@@ -462,6 +461,8 @@ fn a_sarif_uri_is_encoded_and_an_annotation_has_the_plain_path() {
 
 /// A file name can hold a line break. The human text keeps the finding on
 /// one line, so the name cannot start a line, for example a workflow command.
+///
+/// Unix only: a file name on Windows cannot hold a line break.
 #[cfg(unix)]
 #[test]
 fn a_line_break_in_a_file_name_does_not_start_a_line() {
@@ -966,6 +967,8 @@ fn a_file_that_a_doc_test_includes_counts() {
 }
 
 /// A package can compile a file of another package through a symbolic link.
+///
+/// Unix only: a symlink on Windows needs a privilege.
 #[cfg(unix)]
 #[test]
 fn a_file_that_a_used_link_points_to_counts() {

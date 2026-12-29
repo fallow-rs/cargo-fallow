@@ -102,7 +102,8 @@ These rules keep the `mutants` command safe and its output stable:
 
 - A mutated binary runs only through `process::run_to_files`, under a time limit and
   the memory guard. A test does not pass `--no-memory-guard`, except for a check of
-  that flag.
+  that flag. On Windows, the guard has no memory probe, so `guard_flags` in
+  `tests/support/memory_guard.rs` adds the flag there.
 - `tests/mutation.rs` and `tests/mutation_schema.rs` test the engine. `tests/mutants_cli.rs`
   tests the product surface: each exit code and each format, on a fixture with a known
   killed mutant and a known surviving mutant.

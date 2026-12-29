@@ -14,7 +14,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::mutation::guard::{Guard, KillReason, Scope};
-use crate::mutation::probe::{Row, system_probe};
+use crate::mutation::probe::Row;
+#[cfg(not(windows))]
+use crate::mutation::probe::system_probe;
 #[cfg(unix)]
 use crate::mutation::schema::{MUTANT_FD, mutant_record};
 use crate::mutation::wrapper;
@@ -178,6 +180,7 @@ fn start_new_group(_command: &mut Command) {}
 /// Stops `root`, so that it starts no new child, and then kills it and all its
 /// descendants. A process that is gone is no error. The process group of `root` also
 /// gets the signal, so a failed read of the process table still stops most of a tree.
+#[cfg(not(windows))]
 pub fn kill_tree(root: u32) {
     let table = system_probe().and_then(|probe| {
         signal("-STOP", &[root]);
@@ -186,6 +189,21 @@ pub fn kill_tree(root: u32) {
     kill_tree_with(root, table.as_deref());
 }
 
+/// Kills `root` and all its descendants. A process that is gone is no error.
+///
+/// Windows has no process group signal. `taskkill` walks the process tree.
+#[cfg(windows)]
+pub fn kill_tree(root: u32) {
+    let _ = new_command("taskkill")
+        .args(["/F", "/T", "/PID"])
+        .arg(root.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(not(windows))]
 fn kill_tree_with(root: u32, table: Option<&[Row]>) {
     let mut pids = table.map_or_else(Vec::new, |rows| descendants(rows, root));
     pids.push(root);
@@ -195,9 +213,11 @@ fn kill_tree_with(root: u32, table: Option<&[Row]>) {
 
 /// The script that kills the process group `$1`. The `-s` form is POSIX: dash, the
 /// `sh` of Debian and Ubuntu, refuses `--` after `-KILL`.
+#[cfg(not(windows))]
 const KILL_GROUP: &str = "kill -s KILL -- \"-$1\" 2>/dev/null";
 
 /// Kills the process group that a child of [`run_to_files`] leads.
+#[cfg(not(windows))]
 fn kill_group(leader: u32) {
     // A process that is gone gives an error status, and that changes nothing.
     let _ = new_command("sh")
@@ -380,6 +400,20 @@ pub fn descendants(rows: &[Row], root: u32) -> Vec<u32> {
     found
 }
 
+/// A command that runs a script of the shell of this system.
+#[cfg(test)]
+pub fn shell(unix: &str, windows: &str) -> Command {
+    if cfg!(windows) {
+        let mut command = new_command("cmd.exe");
+        command.args(["/d", "/s", "/c", windows]);
+        command
+    } else {
+        let mut command = new_command("sh");
+        command.args(["-c", unix]);
+        command
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,6 +437,8 @@ mod tests {
 
     /// The search finds a program that runs from the folder, and nothing in an
     /// empty folder.
+    ///
+    /// Unix only: the search uses `pgrep`.
     #[cfg(unix)]
     #[test]
     fn the_search_finds_a_program_that_runs_from_the_folder() {
@@ -436,6 +472,8 @@ mod tests {
     }
 
     /// Each POSIX shell must run the group kill, also dash.
+    ///
+    /// Unix only: Windows has no process group signal.
     #[cfg(unix)]
     #[test]
     fn each_shell_kills_the_group() {
@@ -474,18 +512,12 @@ mod tests {
         }
     }
 
-    #[cfg(any(unix, windows))]
-    fn run(script: &str, limit: Duration) -> (Exit, String) {
+    fn run(unix: &str, windows: &str, limit: Duration) -> (Exit, String) {
         let Ok(dir) = tempfile::tempdir() else {
             panic!("a temporary directory");
         };
         let (out, err) = (dir.path().join("out"), dir.path().join("err"));
-        let mut command = new_command(if cfg!(windows) { "cmd.exe" } else { "sh" });
-        if cfg!(windows) {
-            command.args(["/d", "/s", "/c", script]);
-        } else {
-            command.args(["-c", script]);
-        }
+        let command = shell(unix, windows);
         let guard = Guard::disabled();
         let Ok(exit) = run_to_files(command, &out, &err, limit, &guard, Scope::Build) else {
             panic!("the shell must start");
@@ -494,7 +526,6 @@ mod tests {
     }
 
     /// The time that a signalled process gets to end on a busy machine.
-    #[cfg(unix)]
     const GONE_LIMIT: Duration = Duration::from_secs(5);
 
     #[cfg(unix)]
@@ -534,37 +565,64 @@ mod tests {
             .is_ok_and(|output| !output.stdout.is_empty())
     }
 
-    #[cfg(any(unix, windows))]
     #[test]
     fn exit_code_and_output_are_returned() {
-        let (script, expected) = if cfg!(windows) {
-            ("echo hello&exit /b 3", "hello\r\n")
-        } else {
-            ("echo hello; exit 3", "hello\n")
-        };
-        let (exit, out) = run(script, Duration::from_secs(60));
+        let (exit, out) = run(
+            "echo hello; exit 3",
+            "echo hello&exit /b 3",
+            Duration::from_secs(60),
+        );
         assert_eq!(exit, Exit::Code(Some(3)));
+        let expected = if cfg!(windows) {
+            "hello\r\n"
+        } else {
+            "hello\n"
+        };
         assert_eq!(out, expected);
     }
 
-    #[cfg(unix)]
     #[test]
     fn child_over_the_limit_is_killed_with_its_group() {
         let start = Instant::now();
-        let (exit, _) = run("sleep 30 & wait", Duration::from_millis(200));
+        let (exit, _) = run(
+            "sleep 30 & wait",
+            "ping -n 30 127.0.0.1",
+            Duration::from_millis(200),
+        );
         assert_eq!(exit, Exit::TimedOut);
         assert!(start.elapsed() < Duration::from_secs(20));
     }
 
+    /// A descendant of the shell writes the file `alive` after the limit of the run.
+    #[cfg(windows)]
+    #[test]
+    fn a_descendant_is_killed_at_the_limit() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("a temporary directory");
+        };
+        let script = "cmd.exe /d /c ping -n 4 127.0.0.1 ^& echo x^>alive";
+        let mut command = shell("", script);
+        command.current_dir(dir.path());
+        let (out, err) = (dir.path().join("out"), dir.path().join("err"));
+        let limit = Duration::from_millis(500);
+        let guard = Guard::disabled();
+        let exit = run_to_files(command, &out, &err, limit, &guard, Scope::Build);
+        assert!(matches!(exit, Ok(Exit::TimedOut)), "{exit:?}");
+        thread::sleep(GONE_LIMIT);
+        assert!(!dir.path().join("alive").exists(), "a descendant still ran");
+    }
+
     /// A test process of nextest has its own process group, so a signal to the
     /// group of the root does not reach it.
+    ///
+    /// Unix only: Windows has no process group signal.
     #[cfg(unix)]
     #[test]
     fn a_descendant_in_another_group_is_killed_at_the_limit() {
         // The value is unique, so `pgrep` finds only this sleep.
         let marker = "sleep 47.3127";
         let script = format!("perl -e 'setpgrp(0,0); exec @ARGV' {marker} & wait");
-        let (exit, _) = run(&script, Duration::from_millis(500));
+        let (exit, _) = run(&script, "", Duration::from_millis(500));
         assert_eq!(exit, Exit::TimedOut);
         assert!(
             gone_within(marker, GONE_LIMIT),
@@ -573,6 +631,8 @@ mod tests {
     }
 
     /// A failed read of the process table must still stop the test processes.
+    ///
+    /// Unix only: Windows has no process group signal.
     #[cfg(unix)]
     #[test]
     fn with_no_process_table_the_group_of_the_root_gets_the_signal() {

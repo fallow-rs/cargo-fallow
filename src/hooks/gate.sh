@@ -249,7 +249,9 @@ MANIFEST=@@MANIFEST@@
 if [ -n "$MANIFEST" ]; then
   SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
   [ "$SCRIPT_DIR" = "${BASH_SOURCE[0]}" ] && SCRIPT_DIR="."
-  INSTALL_ROOT="$(CDPATH='' cd -- "$SCRIPT_DIR/../.." 2>/dev/null && pwd -P)" || INSTALL_ROOT=""
+  # The bash of Git for Windows gives a Windows path with `-W`. The runtime does
+  # not read a path such as `/c/repo`. Each other bash refuses `-W`.
+  INSTALL_ROOT="$(CDPATH='' cd -- "$SCRIPT_DIR/../.." 2>/dev/null && { pwd -W 2>/dev/null || pwd -P; })" || INSTALL_ROOT=""
   if [ -n "$INSTALL_ROOT" ]; then
     export CARGO_FALLOW_GATE_MANIFEST="$INSTALL_ROOT/$MANIFEST"
   fi

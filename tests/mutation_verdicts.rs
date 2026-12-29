@@ -1,8 +1,6 @@
 //! Black-box tests of the verdict of a mutant: real cargo, rustc and nextest.
 //!
-//! Each fixture has a test that a broken engine reads wrong. The memory guard has
-//! no probe on Windows, so the file is for Unix only.
-#![cfg(unix)]
+//! Each fixture has a test that a broken engine reads wrong.
 #![expect(
     clippy::expect_used,
     reason = "a test fails loudly when its setup does not work"
@@ -16,6 +14,10 @@ use std::time::Duration;
 use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
+
+#[path = "support/memory_guard.rs"]
+mod memory_guard;
+use memory_guard::guard_flags;
 
 /// The time limit of one run of the binary.
 const RUN_TIMEOUT: Duration = Duration::from_secs(280);
@@ -57,6 +59,7 @@ impl Run {
     }
 
     /// The status of each mutant, sorted.
+    #[cfg(unix)]
     fn statuses(&self) -> Vec<String> {
         let mut statuses: Vec<String> = self
             .mutants()
@@ -109,6 +112,7 @@ fn run_in_with_env(
         .args(["mutants", "--no-cache", "--format", "json", "--work-dir"])
         .arg(work.path().join("run"))
         .args(flags)
+        .args(guard_flags(flags))
         .timeout(RUN_TIMEOUT);
     for (key, value) in envs {
         cmd.env(key, value);
@@ -138,6 +142,10 @@ fn run_with_env(files: &[(&str, &str)], flags: &[&str], envs: &[(&str, &str)]) -
 }
 
 /// A switch that allocates fails a test that counts allocations.
+///
+/// Unix only: Windows reads the mutant from an environment variable, and that
+/// read allocates.
+#[cfg(unix)]
 #[test]
 fn a_test_that_counts_allocations_kills_no_schema_mutant() {
     let lib = r"
@@ -188,6 +196,10 @@ mod tests {
 
 /// A site in a global allocator runs while the switch reads its value. A switch
 /// that allocates in that read hangs each test.
+///
+/// Unix only: Windows reads the mutant from an environment variable, and that
+/// read allocates.
+#[cfg(unix)]
 #[test]
 fn a_site_in_a_global_allocator_does_not_hang_the_tests() {
     let lib = r"
@@ -248,6 +260,10 @@ fn big_counts() {
 }
 
 /// A child process with an empty environment still selects the mutant.
+///
+/// Unix only: Windows gives the mutant in an environment variable, and
+/// the test removes it.
+#[cfg(unix)]
 #[test]
 fn a_child_with_an_empty_environment_runs_the_mutant() {
     let main = r#"
@@ -269,6 +285,10 @@ fn prints() {
 }
 
 /// A parallel test that steals a default-name profile does not hide the binary test.
+///
+/// Unix only: Windows gives the mutant in an environment variable, and
+/// the test removes it.
+#[cfg(unix)]
 #[test]
 fn a_parallel_child_with_an_empty_environment_runs_the_mutant() {
     let main = r#"
@@ -342,6 +362,10 @@ fn other() {
 }
 
 /// A test that removes each environment variable still runs the mutant.
+///
+/// Unix only: Windows gives the mutant in an environment variable, and
+/// the test removes it.
+#[cfg(unix)]
 #[test]
 fn a_test_that_clears_the_environment_runs_the_mutant() {
     let lib = r"
@@ -1327,6 +1351,9 @@ fn extra_test() {
 
 /// A test can leave a child that runs on. No tree holds that child after the end of
 /// the test, so the runner must stop it.
+///
+/// Unix only: the search for such a process uses `pgrep` and `ps`.
+#[cfg(unix)]
 #[test]
 fn a_child_that_outlives_its_test_does_not_outlive_the_run() {
     let lib = r#"
@@ -1376,6 +1403,9 @@ fn leaves_a_child() {
 
 /// A signal ends the command with no cleanup code, so the watchdog removes the
 /// temporary folder.
+///
+/// Unix only: Windows has no `SIGTERM` and no watchdog process.
+#[cfg(unix)]
 #[test]
 fn a_signal_leaves_no_temporary_folder() {
     let _one_run = ONE_RUN.lock().unwrap_or_else(PoisonError::into_inner);

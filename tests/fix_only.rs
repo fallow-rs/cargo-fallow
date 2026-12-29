@@ -4,7 +4,6 @@
 //! crate uses, so each check of `fix` has one edit. An unused optional
 //! dependency is a warning that `fix` does not change. A fake `cargo` runs the
 //! real `cargo metadata`, passes each `cargo check` and logs it.
-#![cfg(unix)]
 #![expect(
     clippy::expect_used,
     reason = "a test fails loudly when its setup does not work"
@@ -16,6 +15,10 @@ use std::path::Path;
 use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
+
+#[path = "support/sh_program.rs"]
+mod sh_program;
+use sh_program::sh_program;
 
 const CORE: &str = "pub fn used() { helper(); }\npub fn helper() {}\n";
 const APP: &str = "fn main() { core_lib::used(); }\n";
@@ -73,19 +76,14 @@ fn write(root: &Path, path: &str, text: &str) {
 /// A fake cargo: `check` passes and writes a line to [`CHECK_LOG`], each other
 /// command runs the real cargo.
 fn fake_cargo(dir: &TempDir) -> String {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let real = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
-    let script = dir.path().join("fake-cargo");
-    fs::write(
-        &script,
-        format!(
+    let script = sh_program(
+        &dir.path().join("fake-cargo"),
+        &format!(
             "#!/bin/sh\nif [ \"$1\" = check ]; then echo check >> '{log}'; exit 0; fi\nexec '{real}' \"$@\"\n",
             log = dir.path().join(CHECK_LOG).display()
         ),
-    )
-    .expect("write the script");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("make it executable");
+    );
     script.to_str().expect("the path is UTF-8").to_owned()
 }
 

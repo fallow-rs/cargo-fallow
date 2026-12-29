@@ -163,6 +163,7 @@ mod tests {
         assert_eq!(ignore.ok().as_deref(), Some("*\n"));
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[cfg(unix)]
     #[test]
     fn a_link_in_the_path_is_not_written_through() {
@@ -180,6 +181,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[cfg(unix)]
     #[test]
     fn an_absolute_report_path_can_leave_and_reenter_the_workspace() -> io::Result<()> {
@@ -203,6 +205,7 @@ mod tests {
         Ok(())
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[cfg(unix)]
     #[test]
     fn an_absolute_report_path_checks_linked_folders_inside_the_workspace() -> io::Result<()> {
@@ -231,6 +234,7 @@ mod tests {
         Ok(())
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[cfg(unix)]
     #[test]
     fn a_link_at_the_report_path_is_not_written_through() {

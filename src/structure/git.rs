@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::diff::{BatchBlob, cat_file_blobs, git, git_on_index, is_shallow, run_git_on_index};
 use crate::error::{CliError, ErrorCode};
+use crate::fsio;
 
 /// One changed file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,7 +197,9 @@ fn commit_index(root: &Path) -> Result<Option<PathBuf>, CliError> {
         // Git resolves a relative value from the top of the work tree.
         rev_parse_path(root, "--show-toplevel")?.join(value)
     };
-    let folder = index.parent().and_then(|parent| parent.canonicalize().ok());
+    let folder = index
+        .parent()
+        .and_then(|parent| fsio::canonical(parent).ok());
     if let Some(folder) = folder
         && is_in_another_repository(root, &folder, &git_dir)?
     {
@@ -242,7 +245,7 @@ fn common_dir(git_dir: &Path) -> Result<PathBuf, CliError> {
 }
 
 fn canonical(path: &Path) -> Result<PathBuf, CliError> {
-    path.canonicalize()
+    fsio::canonical(path)
         .map_err(|err| cannot_read(&format!("`{}`", path.display()), &err.to_string()))
 }
 

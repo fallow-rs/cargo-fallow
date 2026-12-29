@@ -2,9 +2,8 @@
 //! the report contract, `--in-diff` and `--inspect`.
 //!
 //! The fixture has one known killed mutant and one known surviving mutant. Each
-//! mutated process runs under the memory guard and a time limit. The memory guard
-//! has no probe on Windows, so the file is for Unix only.
-#![cfg(unix)]
+//! mutated process runs under the memory guard and a time limit. On Windows, which
+//! has no probe for the guard, only the time limit applies.
 #![expect(
     clippy::expect_used,
     reason = "a test fails loudly when its setup does not work"
@@ -19,6 +18,14 @@ use std::time::Duration;
 use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
+
+#[path = "support/memory_guard.rs"]
+mod memory_guard;
+use memory_guard::guard_flags;
+
+#[path = "support/sh_program.rs"]
+mod sh_program;
+use sh_program::sh_program;
 
 const MANIFEST: &str = "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n";
 
@@ -121,6 +128,7 @@ fn mutants(dir: &Path, flags: &[&str]) -> Output {
         .args(["mutants", "--quiet", "--jobs", "2", "--manifest-path"])
         .arg(dir.join("Cargo.toml"))
         .args(flags)
+        .args(guard_flags(flags))
         .timeout(RUN_TIMEOUT)
         .output()
         .expect("the binary runs");
@@ -776,23 +784,18 @@ fn a_list_has_compact_and_markdown_output_and_inspect_has_neither() {
 }
 
 /// A `cargo` on the `PATH` that writes its arguments and `CARGO_NET_OFFLINE` to
-/// `cargo.log` and then runs the real `cargo`.
+/// `cargo.log` and then runs the real `cargo`. Returns the path of that `cargo`.
 fn logging_cargo(dir: &Path) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let real = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).expect("create the folder");
-    let script = bin.join("cargo");
-    fs::write(
-        &script,
-        format!(
+    sh_program(
+        &bin.join("cargo"),
+        &format!(
             "#!/bin/sh\necho \"$* net=$CARGO_NET_OFFLINE\" >> \"{}\"\nexec \"{real}\" \"$@\"\n",
             dir.join("cargo.log").display()
         ),
     )
-    .expect("write the script");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("set the mode");
-    bin
 }
 
 /// Writes the lock file of the fixture, or removes it.
@@ -806,9 +809,10 @@ fn set_lock_file(root: &Path, present: bool) {
     }
 }
 
-/// Runs `mutants` with `flag` and the logging `cargo` in `bin`, and returns the
-/// logged cargo calls.
-fn cargo_calls(source: &Path, bin: &Path, flag: &str) -> String {
+/// Runs `mutants` with `flag` and the logging `cargo`, and returns the logged
+/// cargo calls.
+fn cargo_calls(source: &Path, cargo: &Path, flag: &str) -> String {
+    let bin = cargo.parent().expect("the folder of cargo");
     let log = bin.parent().expect("the tools folder").join("cargo.log");
     let _ = fs::remove_file(&log);
     let mut paths = vec![bin.to_path_buf()];
@@ -825,7 +829,7 @@ fn cargo_calls(source: &Path, bin: &Path, flag: &str) -> String {
         .env_remove("CARGO_TARGET_DIR")
         .env("PATH", std::env::join_paths(paths).expect("a valid PATH"))
         .env_remove("CARGO_NET_OFFLINE")
-        .env("CARGO", bin.join("cargo"))
+        .env("CARGO", cargo)
         .args([
             "mutants",
             "--quiet",
@@ -836,6 +840,7 @@ fn cargo_calls(source: &Path, bin: &Path, flag: &str) -> String {
             "json",
         ])
         .arg(flag)
+        .args(guard_flags(&[]))
         .arg("--manifest-path")
         .arg(source.join("Cargo.toml"))
         .timeout(RUN_TIMEOUT)
@@ -900,10 +905,10 @@ fn assert_call_has_the_flag(flag: &str, line: &str) {
 fn a_cargo_flag_reaches_each_cargo_call_in_the_copies() {
     let source = fixture(&[("src/lib.rs", ONLY_KILLED)]);
     let tools = tempfile::tempdir().expect("create a temporary directory");
-    let bin = logging_cargo(tools.path());
+    let cargo = logging_cargo(tools.path());
     for (flag, lock_file) in [("--frozen", false), ("--locked", true), ("--locked", false)] {
         set_lock_file(source.path(), lock_file);
-        let calls = cargo_calls(source.path(), &bin, flag);
+        let calls = cargo_calls(source.path(), &cargo, flag);
         assert_each_call_ran(flag, lock_file, &calls);
         for line in calls.lines() {
             assert_call_has_the_flag(flag, line);
@@ -1377,10 +1382,12 @@ fn target_cache_reuses_dependencies_and_enforces_safety_contracts() {
         "shared dependency must not be recompiled across runs"
     );
 
-    assert_target_cache_rejections(ws.path(), cache_root.path(), &cache);
+    assert_target_cache_rejections(ws.path(), &cache);
+    #[cfg(unix)]
+    assert_linked_target_cache_is_refused(ws.path(), &cache_root.path().join("link"), &cache);
 }
 
-fn assert_target_cache_rejections(ws: &Path, cache_root: &Path, cache: &Path) {
+fn assert_target_cache_rejections(ws: &Path, cache: &Path) {
     let cache_arg = cache.to_str().expect("UTF-8 cache path");
 
     // Concurrent lock contention fails fast with exit 2 and a clear error.
@@ -1409,23 +1416,7 @@ fn assert_target_cache_rejections(ws: &Path, cache_root: &Path, cache: &Path) {
             .is_some_and(|msg| msg.contains("in use"))
     );
 
-    // Symlink target cache and workspace `target/` overlap are refused with InvalidArgument.
-    let link = cache_root.join("cache-link");
-    std::os::unix::fs::symlink(cache, &link).expect("create symlink");
-    let sym = mutants(
-        ws,
-        &[
-            "--package",
-            "crate_a",
-            "--target-cache",
-            link.to_str().expect("UTF-8 symlink path"),
-            "--format",
-            "json",
-        ],
-    );
-    assert_eq!(sym.code, Some(2), "{}\n{}", sym.stdout, sym.stderr);
-    assert_eq!(sym.json()["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
-
+    // An overlap with the workspace `target/` is refused with InvalidArgument.
     let ws_target = ws.join("target");
     let overlap = mutants(
         ws,
@@ -1464,4 +1455,25 @@ fn assert_target_cache_rejections(ws: &Path, cache_root: &Path, cache: &Path) {
         &["--from-report", "report.json", "--target-cache", cache_arg],
     );
     assert_eq!(with_report.code, Some(2));
+}
+
+/// A symlink as target cache is refused with InvalidArgument.
+///
+/// Unix only: a symlink on Windows needs a privilege.
+#[cfg(unix)]
+fn assert_linked_target_cache_is_refused(ws: &Path, link: &Path, cache: &Path) {
+    std::os::unix::fs::symlink(cache, link).expect("create symlink");
+    let sym = mutants(
+        ws,
+        &[
+            "--package",
+            "crate_a",
+            "--target-cache",
+            link.to_str().expect("UTF-8 symlink path"),
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(sym.code, Some(2), "{}\n{}", sym.stdout, sym.stderr);
+    assert_eq!(sym.json()["code"], "CARGO_FALLOW_INVALID_ARGUMENT");
 }

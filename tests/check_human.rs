@@ -167,6 +167,8 @@ fn a_save_run_does_not_ask_for_the_flag_that_it_has() {
 /// A rule name, a path and a code line of a workspace can hold a line break.
 /// The human text keeps each value on its line, so a value cannot start a
 /// workflow command in the log of a CI job.
+///
+/// Unix only: a file name on Windows cannot hold a line break.
 #[cfg(unix)]
 #[test]
 fn a_value_of_the_workspace_does_not_start_a_workflow_command() {

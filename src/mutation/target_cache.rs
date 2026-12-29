@@ -59,7 +59,7 @@ impl TargetCache {
     /// another run holds the lock.
     pub fn open(path: &Path) -> io::Result<Self> {
         ensure_folder(path)?;
-        let canonical = path.canonicalize()?;
+        let canonical = fsio::canonical(path)?;
         let lock_path = canonical.join(LOCK_FILE);
         let lock = open_lock(&lock_path)?;
         match lock.try_lock() {
@@ -533,6 +533,7 @@ mod tests {
         drop(copy);
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[cfg(unix)]
     #[test]
     fn a_planted_link_at_the_state_temp_name_is_not_followed() -> io::Result<()> {
@@ -553,6 +554,7 @@ mod tests {
         Ok(())
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[cfg(unix)]
     #[test]
     fn the_cache_refuses_a_link_at_the_lock_path() -> io::Result<()> {
@@ -567,6 +569,7 @@ mod tests {
         Ok(())
     }
 
+    /// Unix only: the test needs a symlink and a file mode.
     #[cfg(unix)]
     #[test]
     fn target_cache_refuses_a_symlink_and_sets_owner_only_mode() {

@@ -257,7 +257,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-rust
         with:
-          components: clippy
+          # The `mutants` tests build a coverage map with `llvm-tools`.
+          components: clippy, llvm-tools
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest

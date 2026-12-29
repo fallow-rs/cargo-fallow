@@ -940,6 +940,7 @@ mod tests {
         Ok(())
     }
 
+    /// Unix only: Windows has no file mode.
     #[cfg(unix)]
     #[test]
     fn a_restore_works_in_a_folder_without_write_permission() -> io::Result<()> {
@@ -958,6 +959,7 @@ mod tests {
         Ok(())
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[cfg(unix)]
     #[test]
     fn a_restore_keeps_a_link_and_an_unchanged_file() -> io::Result<()> {

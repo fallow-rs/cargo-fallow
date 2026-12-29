@@ -14,6 +14,10 @@ use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[path = "support/sh_program.rs"]
+mod sh_program;
+use sh_program::sh_program;
+
 /// Writes a workspace with the library `core` and the binary `app`, which
 /// uses `core`.
 fn workspace(core: &str, app: &str) -> TempDir {
@@ -50,20 +54,14 @@ fn read(dir: &TempDir, path: &str) -> String {
 
 /// A fake cargo: `check` exits with `check_code`, each other command runs the
 /// real cargo. Returns the path of the script.
-#[cfg(unix)]
 fn fake_cargo(dir: &TempDir, check_code: i32) -> String {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let real = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
-    let script = dir.path().join("fake-cargo");
-    fs::write(
-        &script,
-        format!(
+    let script = sh_program(
+        &dir.path().join("fake-cargo"),
+        &format!(
             "#!/bin/sh\nif [ \"$1\" = check ]; then\n  if [ {check_code} -ne 0 ]; then echo 'error[E0603]: function `f` is private' >&2; fi\n  exit {check_code}\nfi\nexec '{real}' \"$@\"\n"
         ),
-    )
-    .expect("write the script");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("make it executable");
+    );
     script.to_str().expect("the path is UTF-8").to_owned()
 }
 
@@ -91,7 +89,6 @@ const CORE: &str =
     "pub fn used() { helper(); }\nconst S: &str = r#\"é \"#; pub fn helper() { let _ = S; }\n";
 const APP: &str = "fn main() { core_lib::used(); }\n";
 
-#[cfg(unix)]
 #[test]
 fn a_published_library_keeps_its_public_items() {
     let dir = workspace(CORE, APP);
@@ -108,7 +105,6 @@ fn a_published_library_keeps_its_public_items() {
     assert_eq!(report["fixes"], serde_json::json!([]), "{report}");
 }
 
-#[cfg(unix)]
 #[test]
 fn dry_run_lists_the_keyword_edit_and_changes_nothing() {
     let dir = workspace(CORE, APP);
@@ -129,7 +125,6 @@ fn dry_run_lists_the_keyword_edit_and_changes_nothing() {
     assert_eq!(fix["applied"], false);
 }
 
-#[cfg(unix)]
 #[test]
 fn yes_narrows_the_keyword_at_its_character_column() {
     let dir = workspace(CORE, APP);
@@ -147,25 +142,20 @@ fn yes_narrows_the_keyword_at_its_character_column() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn failed_check_after_the_edit_writes_back_each_file() {
     let dir = workspace(CORE, APP);
     // The check before the edits passes and the check after them fails: the
     // script counts its `check` calls in a file.
-    use std::os::unix::fs::PermissionsExt as _;
     let real = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let counter = dir.path().join("checks");
-    let script = dir.path().join("fake-cargo");
-    fs::write(
-        &script,
-        format!(
+    let script = sh_program(
+        &dir.path().join("fake-cargo"),
+        &format!(
             "#!/bin/sh\nif [ \"$1\" = check ]; then\n  if [ -f '{c}' ]; then echo 'error: could not compile' >&2; exit 101; fi\n  touch '{c}'; exit 0\nfi\nexec '{real}' \"$@\"\n",
             c = counter.display()
         ),
-    )
-    .expect("write the script");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("make it executable");
+    );
     let script = script.to_str().expect("the path is UTF-8").to_owned();
     let (code, stdout, _) = fix(
         &dir,
@@ -180,7 +170,6 @@ fn failed_check_after_the_edit_writes_back_each_file() {
     assert_eq!(read(&dir, "core/src/lib.rs"), CORE);
 }
 
-#[cfg(unix)]
 #[test]
 fn workspace_that_does_not_build_before_the_edits_changes_nothing() {
     let dir = workspace(CORE, APP);
@@ -232,26 +221,20 @@ fn real_check_passes_after_a_re_export_and_its_target_change() {
     assert!(after.contains("pub(crate) use inner::f;"), "{after}");
 }
 
-#[cfg(unix)]
 #[test]
 fn relative_manifest_path_reaches_the_check_from_the_current_folder() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let dir = tempfile::tempdir().expect("create a temporary directory");
     let inner = workspace(CORE, APP);
     let sub = dir.path().join("sub");
     fs::rename(inner.path(), &sub).expect("move the workspace");
     // A fake check that fails when its `--manifest-path` names no file.
     let real = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
-    let script = dir.path().join("fake-cargo");
-    fs::write(
-        &script,
-        format!(
+    let script = sh_program(
+        &dir.path().join("fake-cargo"),
+        &format!(
             "#!/bin/sh\nif [ \"$1\" = check ]; then\n  while [ $# -gt 0 ]; do\n    if [ \"$1\" = --manifest-path ]; then shift; [ -f \"$1\" ] || {{ echo \"error: no manifest $1\" >&2; exit 101; }}; fi\n    shift\n  done\n  exit 0\nfi\nexec '{real}' \"$@\"\n"
         ),
-    )
-    .expect("write the script");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("make it executable");
+    );
     let output = Command::cargo_bin("cargo-fallow")
         .expect("the binary exists")
         .current_dir(dir.path())
@@ -272,26 +255,20 @@ fn relative_manifest_path_reaches_the_check_from_the_current_folder() {
     assert_eq!(json(&stdout)["total_fixed"], 1, "{stdout}");
 }
 
-#[cfg(unix)]
 #[test]
 fn edit_that_the_compiler_names_is_left_out_and_the_rest_stays() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let core = "pub fn used() { helper(); other(); }\npub fn helper() {}\npub fn other() {}\n";
     let dir = workspace(core, APP);
     // The check fails while `helper` is `pub(crate)`, and names it.
     let real = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let lib = dir.path().join("core/src/lib.rs");
-    let script = dir.path().join("fake-cargo");
-    fs::write(
-        &script,
-        format!(
+    let script = sh_program(
+        &dir.path().join("fake-cargo"),
+        &format!(
             "#!/bin/sh\nif [ \"$1\" = check ]; then\n  if grep -q 'pub(crate) fn helper' '{lib}'; then echo 'core/src/lib.rs:2:1: error[E0446]: crate-private type `helper` in public interface' >&2; exit 101; fi\n  exit 0\nfi\nexec '{real}' \"$@\"\n",
             lib = lib.display()
         ),
-    )
-    .expect("write the script");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("make it executable");
+    );
     let script = script.to_str().expect("the path is UTF-8").to_owned();
     let (code, stdout, stderr) = fix(
         &dir,
@@ -365,10 +342,8 @@ fn a_configured_baseline_that_is_missing_does_not_stop_fix() {
 /// A fake cargo whose `check` passes, and prints a JSON warning for each
 /// `(pattern, lint, message, line)` when the library file holds the pattern.
 /// The primary span of the warning is at the line.
-#[cfg(unix)]
 fn warning_cargo(dir: &TempDir, warnings: &[(&str, &str, &str, u32)]) -> String {
     use std::fmt::Write as _;
-    use std::os::unix::fs::PermissionsExt as _;
 
     let real = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let lib = dir.path().join("core/src/lib.rs");
@@ -380,20 +355,16 @@ fn warning_cargo(dir: &TempDir, warnings: &[(&str, &str, &str, u32)]) -> String 
             lib = lib.display()
         );
     }
-    let script = dir.path().join("fake-cargo");
-    fs::write(
-        &script,
-        format!(
+    let script = sh_program(
+        &dir.path().join("fake-cargo"),
+        &format!(
             "#!/bin/sh\nif [ \"$1\" = check ] || [ \"$2\" = check ]; then\n{body}  exit 0\nfi\nexec '{real}' \"$@\"\n"
         ),
-    )
-    .expect("write the script");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("make it executable");
+    );
     script.to_str().expect("the path is UTF-8").to_owned()
 }
 
 /// The `skip_reason` of the edit of each item, in report order.
-#[cfg(unix)]
 fn skip_reasons(report: &Value) -> Vec<(String, String)> {
     report["fixes"]
         .as_array()
@@ -411,7 +382,6 @@ fn skip_reasons(report: &Value) -> Vec<(String, String)> {
 /// An edit that adds a compiler warning is left out, the same as an edit
 /// that adds an error. A new `dead_code` warning counts too: a narrowed item
 /// that the compiler reports as dead breaks a `-D warnings` build.
-#[cfg(unix)]
 #[test]
 fn edit_that_adds_a_warning_or_dead_code_is_left_out_with_its_reason() {
     let core = "pub fn used() { helper(); other(); third(); }\npub fn helper() {}\npub fn other() {}\npub fn third() {}\n";
@@ -463,7 +433,6 @@ fn edit_that_adds_a_warning_or_dead_code_is_left_out_with_its_reason() {
 
 /// A warning that names no item, for example "multiple fields are never
 /// read", leaves out the edit at a line of its spans.
-#[cfg(unix)]
 #[test]
 fn a_warning_without_a_name_leaves_out_the_edit_at_its_span() {
     let core = "pub fn used() { helper(); other(); }\npub fn helper() {}\npub fn other() {}\n";
@@ -492,7 +461,6 @@ fn a_warning_without_a_name_leaves_out_the_edit_at_its_span() {
 
 /// When each edit adds a warning, `fix` leaves out each edit and exits 0
 /// with no applied edit, so one bad edit does not stop the run.
-#[cfg(unix)]
 #[test]
 fn a_run_that_leaves_out_each_edit_exits_0_and_changes_nothing() {
     let dir = workspace(CORE, APP);
@@ -519,7 +487,6 @@ fn a_run_that_leaves_out_each_edit_exits_0_and_changes_nothing() {
 
 /// A warning that names no edit and has no span at an edit leaves out the
 /// edits of its file. The other files keep their edits.
-#[cfg(unix)]
 #[test]
 fn a_warning_that_matches_no_edit_leaves_out_the_edits_of_its_file() {
     let core = "pub fn used() { helper(); }\npub fn helper() {}\n";
@@ -542,7 +509,6 @@ fn a_warning_that_matches_no_edit_leaves_out_the_edits_of_its_file() {
 /// smaller keyword makes the compiler report them as dead code. A name in a
 /// `pub use` group gets no edit, because the keyword applies to each name of
 /// the group. Their actions stay for a person, and they count in `skipped`.
-#[cfg(unix)]
 #[test]
 fn a_finding_that_fix_leaves_for_a_person_is_not_auto_fixable_and_counts_as_skipped() {
     let core = "pub fn used() { helper(); one(); two(); three(); }\n\
@@ -604,7 +570,6 @@ fn a_finding_that_fix_leaves_for_a_person_is_not_auto_fixable_and_counts_as_skip
 }
 
 /// A warning that the workspace has before the edits is no new warning.
-#[cfg(unix)]
 #[test]
 fn a_warning_from_before_the_edits_keeps_each_edit() {
     let dir = workspace(CORE, APP);
@@ -666,7 +631,8 @@ fn a_formatted_file_stays_formatted_after_the_edits() {
 
 /// When `fix` cannot write back the old bytes of a file after a failed
 /// check, it stops with exit 2 and names the file. It does not start a new
-/// round from the edited bytes.
+/// round from the edited bytes. The mode of the folder makes the write fail, and
+/// Windows has no folder mode that does this.
 #[cfg(unix)]
 #[test]
 fn a_failed_write_back_stops_the_run() {
@@ -676,17 +642,14 @@ fn a_failed_write_back_stops_the_run() {
     let real = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let src = dir.path().join("core/src");
     let lib = src.join("lib.rs");
-    let script = dir.path().join("fake-cargo");
-    fs::write(
-        &script,
-        format!(
+    let script = sh_program(
+        &dir.path().join("fake-cargo"),
+        &format!(
             "#!/bin/sh\nif [ \"$1\" = check ]; then\n  if grep -q 'pub(crate) fn helper' '{lib}'; then chmod 555 '{src}'; echo '{{\"reason\":\"compiler-message\",\"message\":{{\"level\":\"warning\",\"message\":\"function `helper` is never used\",\"code\":{{\"code\":\"dead_code\"}},\"spans\":[{{\"file_name\":\"core/src/lib.rs\",\"line_start\":2,\"column_start\":1,\"is_primary\":true}}]}}}}'; fi\n  exit 0\nfi\nexec '{real}' \"$@\"\n",
             lib = lib.display(),
             src = src.display()
         ),
-    )
-    .expect("write the script");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("make it executable");
+    );
     let script = script.to_str().expect("the path is UTF-8").to_owned();
     let (code, stdout, stderr) = fix(
         &dir,

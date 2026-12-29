@@ -10,6 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::fsio;
 use crate::mutation::files::copy_tree;
 use crate::mutation::guard::{Guard, Scope};
 use crate::mutation::process::{cargo, offline, run_to_files, stay_offline};
@@ -77,7 +78,7 @@ impl WorkDirs {
             }
             None => temporary_folder()?,
         };
-        let root = work.canonicalize()?;
+        let root = fsio::canonical(&work)?;
         if let Some(cache) = &locked_cache
             && cache.path == root
         {
@@ -248,10 +249,8 @@ pub fn prepare_copies(
     guard: &Guard,
     cargo_flags: &[String],
 ) -> io::Result<()> {
-    let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let canonical_target = target_dir
-        .canonicalize()
-        .unwrap_or_else(|_| target_dir.to_path_buf());
+    let canonical_root = fsio::canonical(root).unwrap_or_else(|_| root.to_path_buf());
+    let canonical_target = fsio::canonical(target_dir).unwrap_or_else(|_| target_dir.to_path_buf());
     let mut skip = vec![canonical_target.as_path()];
     if let Some(cache) = dirs.shared_target() {
         skip.push(cache);
@@ -300,6 +299,7 @@ mod tests {
         assert!(refusal(&work).contains("exists"));
     }
 
+    /// Unix only: a symlink on Windows needs a privilege.
     #[cfg(unix)]
     #[test]
     fn a_symlink_as_work_folder_is_refused() {
@@ -316,6 +316,7 @@ mod tests {
         assert!(fs::read_dir(&target).is_ok_and(|mut entries| entries.next().is_none()));
     }
 
+    /// Unix only: Windows has no file mode.
     #[cfg(unix)]
     #[test]
     fn a_new_work_folder_is_for_the_owner_only() {
@@ -332,6 +333,7 @@ mod tests {
         assert_eq!(meta.permissions().mode() & 0o777, 0o700);
     }
 
+    /// Unix only: Windows has no file mode.
     #[cfg(unix)]
     #[test]
     fn a_temporary_work_folder_is_for_the_owner_only() {
@@ -358,7 +360,7 @@ mod tests {
             assert!(dirs.shared_target().is_some());
             assert_eq!(
                 dirs.target,
-                cache.canonicalize().unwrap_or_else(|_| cache.clone())
+                fsio::canonical(&cache).unwrap_or_else(|_| cache.clone())
             );
             dirs.root.clone()
         };

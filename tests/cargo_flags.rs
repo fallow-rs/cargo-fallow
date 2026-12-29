@@ -9,6 +9,10 @@ use std::fs;
 
 use assert_cmd::Command;
 
+#[path = "support/sh_program.rs"]
+mod sh_program;
+use sh_program::sh_program;
+
 /// The commands that read the workspace with `cargo metadata`, with the
 /// extra arguments that each command needs.
 const COMMANDS: &[&[&str]] = &[
@@ -69,24 +73,17 @@ fn each_command_that_reads_the_workspace_accepts_the_cargo_flags() {
 
 /// A `cargo` that writes its arguments to a log file and then runs the real
 /// `cargo`.
-#[cfg(unix)]
 fn logging_cargo(dir: &std::path::Path) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let real = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
-    let script = dir.join("logging-cargo");
-    fs::write(
-        &script,
-        format!(
+    sh_program(
+        &dir.join("logging-cargo"),
+        &format!(
             "#!/bin/sh\necho \"$*\" >> \"{}\"\nexec \"{real}\" \"$@\"\n",
             dir.join("cargo.log").display()
         ),
     )
-    .expect("write the script");
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("set the mode");
-    script
 }
 
-#[cfg(unix)]
 #[test]
 fn the_flag_reaches_the_cargo_metadata_call_of_each_command() {
     let dir = tempfile::tempdir().expect("create a temporary directory");

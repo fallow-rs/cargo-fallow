@@ -493,6 +493,7 @@ fn a_package_for_a_named_registry_gets_no_finding() {
     assert_eq!(unused_features(&report), BTreeSet::new(), "{report:#}");
 }
 
+/// Unix only: a symlink on Windows needs a privilege.
 #[cfg(unix)]
 #[test]
 fn a_symlink_out_of_the_repository_is_not_read() {
@@ -514,6 +515,7 @@ fn a_symlink_out_of_the_repository_is_not_read() {
     );
 }
 
+/// Unix only: the test takes the access away with a file mode.
 #[cfg(unix)]
 #[test]
 fn a_file_that_the_scan_cannot_read_stops_each_finding() {
@@ -539,6 +541,7 @@ fn a_file_that_the_scan_cannot_read_stops_each_finding() {
     assert_eq!(unused_features(&report), BTreeSet::new(), "{report:#}");
 }
 
+/// Unix only: Windows has no FIFO, and a symlink there needs a privilege.
 #[cfg(unix)]
 #[test]
 fn a_special_file_or_a_file_symlink_out_of_the_repository_is_not_read() {

@@ -764,7 +764,8 @@ pub fn run_doctests(tree: TestTree<'_>, spec: &RunSpec) -> io::Result<(Exit, Sui
 }
 
 /// Reads the text of a doctest run. libtest has no JSON format on stable. The
-/// name leaves out the line number, because a schema can move a doctest.
+/// name leaves out the line number, because a schema can move a doctest. The
+/// file path in the name has `/` separators on each system.
 fn parse_doctests(stdout: &str) -> Suite {
     let mut suite = Suite::new(SuiteStatus::Completed);
     for line in stdout.lines() {
@@ -780,7 +781,13 @@ fn parse_doctests(stdout: &str) -> Suite {
             result if result.starts_with("ignored") => Outcome::Ignored,
             _ => continue,
         };
-        suite.record(&strip_line_number(name), outcome);
+        let mut name = strip_line_number(name);
+        if cfg!(windows)
+            && let Some((file, item)) = name.split_once(" - ")
+        {
+            name = format!("{} - {item}", file.replace('\\', "/"));
+        }
+        suite.record(&name, outcome);
     }
     suite
 }
@@ -917,6 +924,7 @@ pub fn lost_passes(clean: &Suite, schema: &Suite) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::mutation::guard::KillReason;
+    use crate::mutation::process::shell;
 
     fn suite(tests: &[(&str, Outcome)]) -> Suite {
         let mut suite = Suite::new(SuiteStatus::Completed);
@@ -933,40 +941,48 @@ mod tests {
         }
     }
 
-    /// Runs `script` as one listing step and returns the text of its failure.
-    #[cfg(unix)]
-    fn failed_step(script: &str, limit: Duration) -> String {
+    /// Runs a script of the shell as one listing step and returns the text of its
+    /// failure. The folder of the step has the file `bytes`, which is not UTF-8.
+    fn failed_step(unix: &str, windows: &str, limit: Duration) -> String {
         let Ok(dir) = tempfile::tempdir() else {
             panic!("a temporary directory");
         };
+        let Ok(()) = std::fs::write(dir.path().join("bytes"), b"boom\xff") else {
+            panic!("write a file");
+        };
         let (out, err) = (dir.path().join("out"), dir.path().join("err"));
-        let mut command = crate::mutation::process::new_command("sh");
-        command.args(["-c", script]);
+        let mut command = shell(unix, windows);
+        command.current_dir(dir.path());
         match list_step(command, "sh", &out, &err, limit, &Guard::disabled()) {
             Ok(Err(failure)) => failure.to_string(),
             Ok(Ok(())) => panic!("the step must fail"),
-            Err(err) => panic!("sh must start: {err}"),
+            Err(err) => panic!("the shell must start: {err}"),
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_listing_step_over_the_limit_reports_the_limit() {
-        let text = failed_step("sleep 5", Duration::from_millis(200));
+        let text = failed_step("sleep 5", "ping -n 6 127.0.0.1", Duration::from_millis(200));
         assert!(text.contains("time limit of 0.2 seconds"), "{text}");
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_listing_step_with_bytes_that_are_not_utf8_keeps_the_reason() {
-        let text = failed_step("printf 'boom\\377' >&2; exit 101", Duration::from_secs(30));
+        let text = failed_step(
+            "cat bytes >&2; exit 101",
+            "type bytes>&2&exit /b 101",
+            Duration::from_secs(30),
+        );
         assert!(text.contains("exit code 101"), "{text}");
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_failed_listing_step_reports_its_exit_code() {
-        let text = failed_step("echo boom >&2; exit 101", Duration::from_secs(30));
+        let text = failed_step(
+            "echo boom >&2; exit 101",
+            "echo boom>&2&exit /b 101",
+            Duration::from_secs(30),
+        );
         assert!(text.contains("exit code 101"), "{text}");
     }
 

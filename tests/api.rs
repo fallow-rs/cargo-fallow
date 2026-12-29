@@ -625,6 +625,7 @@ fn an_unread_file_at_head_gives_no_removal() {
     );
 }
 
+/// Unix only: the test takes the access away with a file mode.
 #[cfg(unix)]
 #[test]
 fn a_module_in_an_inaccessible_folder_gives_no_removal() {

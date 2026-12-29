@@ -1600,6 +1600,7 @@ fn a_failed_worker_is_visible_in_the_exit_code_and_in_sarif() {
     );
 }
 
+/// Unix only: the memory guard has no probe on Windows.
 #[cfg(all(feature = "precise", unix))]
 #[test]
 fn a_hung_worker_stops_at_the_time_limit_and_leaves_no_process() {
@@ -1609,6 +1610,7 @@ fn a_hung_worker_stops_at_the_time_limit_and_leaves_no_process() {
     assert_eq!(report["precise"]["status"], "time_limit", "{report}");
 }
 
+/// Unix only: the memory guard has no probe on Windows.
 #[cfg(all(feature = "precise", unix))]
 #[test]
 fn a_worker_over_the_memory_limit_is_stopped_and_leaves_no_process() {

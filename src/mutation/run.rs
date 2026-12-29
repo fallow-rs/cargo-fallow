@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
+use crate::fsio;
 use crate::mutation::coverage::{CoverageMap, LineTests};
 use crate::mutation::diff::Changed;
 use crate::mutation::engine::{Coverage, Engine, Stages};
@@ -504,11 +505,9 @@ impl<'a> Run<'a> {
 /// the map in the cache comes from this copy.
 fn copy_scratch(workspace: &Workspace, dirs: &WorkDirs) -> Result<(), CliError> {
     let root = workspace.root.as_std_path();
-    let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let canonical_root = fsio::canonical(root).unwrap_or_else(|_| root.to_path_buf());
     let target_dir = workspace.target_dir.as_std_path();
-    let canonical_target = target_dir
-        .canonicalize()
-        .unwrap_or_else(|_| target_dir.to_path_buf());
+    let canonical_target = fsio::canonical(target_dir).unwrap_or_else(|_| target_dir.to_path_buf());
     let mut skip = vec![canonical_target.as_path()];
     if let Some(cache) = dirs.shared_target() {
         skip.push(cache);
@@ -996,6 +995,7 @@ mod tests {
             assert!(check_work_folder(Some(&path), &ws, &build).is_ok(), "{rel}");
         }
 
+        // Unix only: a symlink on Windows needs a privilege.
         #[cfg(unix)]
         {
             let outside = base.path().join("outside");

@@ -1489,6 +1489,8 @@ mod tests {
 
     /// Two members can each link to one file. The text of the first write is then
     /// not the work of another process.
+    ///
+    /// Unix only: a symlink on Windows needs a privilege.
     #[cfg(unix)]
     #[test]
     fn two_links_to_one_file_get_the_old_bytes_again() {

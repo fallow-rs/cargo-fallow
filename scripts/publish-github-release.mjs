@@ -51,6 +51,7 @@ const archiveNames = (version) =>
 /** Returns the complete asset set of a release, in a fixed order. */
 export const expectedAssetNames = (version) => [
   ...archiveNames(version).flatMap((archive) => [archive, `${archive}.sha256`, `${archive}.sig`]),
+  ...TARGETS.map(([target]) => `cargo-fallow-${version}-${target}.cdx.json`),
   SUMS,
 ];
 

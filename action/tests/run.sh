@@ -667,6 +667,11 @@ if command -v curl > /dev/null 2>&1 && command -v node > /dev/null 2>&1; then
   download release
   assert_equals "$CODE" "0" "release download: a good signature and checksum install"
   assert_contains "$OUT" "cargo-fallow: cargo-fallow 0.3.1 (install: release)" "release download: the binary runs"
+  # RUNNER_TEMP has backslashes on Windows, and sha256sum then escapes a path.
+  mkdir -p "$WORK/a\\_temp"
+  INSTALL_SH="$WORK/test-action/scripts/install.sh" run_install INPUT_INSTALL=release RUNNER_TEMP="$WORK/a\\_temp" \
+    ACTION_PATH="$RELEASED" CARGO_FALLOW_DRY_RUN=0 CARGO_FALLOW_RELEASE_URL="file://$WORK/dist"
+  assert_equals "$CODE" "0" "release download: a temporary folder with a backslash installs"
 
   sign_with "$OTHER_SEED"
   download auto

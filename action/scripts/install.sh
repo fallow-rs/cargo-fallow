@@ -73,11 +73,23 @@ target_triple() {
   esac
 }
 
+# The hash comes from stdin: for a file name with a backslash, as on Windows,
+# sha256sum puts a backslash before the hash.
 sha256_of() {
   if command -v sha256sum > /dev/null 2>&1; then
-    sha256sum "$1" | awk '{ print $1 }'
+    sha256sum < "$1" | awk '{ print $1 }'
   else
-    shasum -a 256 "$1" | awk '{ print $1 }'
+    shasum -a 256 < "$1" | awk '{ print $1 }'
+  fi
+}
+
+# Unpack the zip file `$2` in the folder `$1`. Git Bash on a Windows runner can
+# have no `unzip`. The `tar.exe` of Windows also reads zip files.
+unpack_zip() {
+  if command -v unzip > /dev/null 2>&1; then
+    (cd "$1" && unzip -q -o "$2")
+  else
+    (cd "$1" && "${SYSTEMROOT:-C:\\Windows}/System32/tar.exe" -xf "$2")
   fi
 }
 
@@ -133,7 +145,7 @@ install_release() {
   fi
   mkdir -p "$BIN_DIR" || fail "Could not make ${BIN_DIR}."
   case "$asset" in
-    *.zip) unzip -q -o "${work}/${asset}" -d "$work" ;;
+    *.zip) unpack_zip "$work" "$asset" ;;
     *) tar -xzf "${work}/${asset}" -C "$work" ;;
   esac || fail "Could not unpack ${asset}."
   binary="$(find "$work" -type f \( -name cargo-fallow -o -name cargo-fallow.exe \) | head -n 1)"

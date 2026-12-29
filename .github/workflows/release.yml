@@ -295,13 +295,78 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The SBOM of the crates in each binary. The job also runs in a dry run. The
+  # Windows leg runs on Windows, because Cargo resolves the build dependencies
+  # for the host.
+  sbom:
+    name: SBOM (${{ matrix.target }})
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-26.04
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-26.04
+          - target: x86_64-apple-darwin
+            os: ubuntu-26.04
+          - target: aarch64-apple-darwin
+            os: ubuntu-26.04
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache: 'false'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-cyclonedx@0.5.10
+
+      - name: Write the SBOM
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          version="$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)"
+          cargo cyclonedx --format json --spec-version 1.5 --target "$TARGET" \
+            --override-filename sbom-unfiltered
+          cargo tree --target "$TARGET" -e normal,build --prefix none \
+            --format '{p}' --locked > cargo-tree.txt
+          mkdir sbom
+          node .github/scripts/filter-sbom.mjs --sbom sbom-unfiltered.json \
+            --tree cargo-tree.txt --out "sbom/cargo-fallow-${version}-${TARGET}.cdx.json"
+
+      - name: Upload the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sbom-${{ matrix.target }}
+          path: sbom/
+          if-no-files-found: error
+          retention-days: 7
+
   # Each job below runs only for a release. Each job that holds a credential
   # runs in the `release` environment. Its deployment rule admits the branch
   # `main` only, so a copy of this workflow on another branch gets no OIDC
   # token that the crates.io trusted publisher accepts.
   attest:
     name: Attest build provenance
-    needs: [plan, build]
+    needs: [plan, build, sbom]
     if: ${{ needs.plan.outputs.publish == 'true' }}
     environment: release
     runs-on: ubuntu-26.04
@@ -318,12 +383,20 @@ jobs:
           pattern: binary-*
           merge-multiple: true
 
-      - name: Attest the archives
+      - name: Download the SBOMs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: dist
+          pattern: sbom-*
+          merge-multiple: true
+
+      - name: Attest the archives and the SBOMs
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.cdx.json
 
   # Each archive gets an Ed25519 signature, the same model as the fallow repo.
   # The Action installer checks the signature with the public key in
@@ -485,8 +558,15 @@ jobs:
           name: signatures
           path: release-assets
 
-      # Five targets, each with an archive, a `.sha256` file and a `.sig`
-      # file, plus one SHA256SUMS file.
+      - name: Download the SBOMs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: release-assets
+          pattern: sbom-*
+          merge-multiple: true
+
+      # Five targets, each with an archive, a `.sha256` file, a `.sig` file and
+      # an SBOM, plus one SHA256SUMS file.
       - name: Assemble the asset set
         shell: bash
         working-directory: release-assets
@@ -503,7 +583,7 @@ jobs:
               fi
             done
           done
-          expected=$(( 5 * 3 + 1 ))
+          expected=$(( 5 * 4 + 1 ))
           found="$(find . -maxdepth 1 -type f | wc -l)"
           if [ "$found" -ne "$expected" ]; then
             echo "::error::The asset set has ${found} files, expected ${expected}"

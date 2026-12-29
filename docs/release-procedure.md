@@ -42,8 +42,9 @@ The jobs run in this order:
    manual run of that commit. It does not count pull request runs and
    weekly runs. For each workflow, the newest run decides. A release stops
    when that run failed, or when one of these workflows has no successful
-   run: `CI`, `Commitlint`, `Corpus`, `Fuzz Smoke`, `GitHub Action` and
-   `GitLab template`. A dry run skips this step.
+   run: `CI`, `CodeQL`, `Commitlint`, `Corpus`, `Coverage`, `Fuzz Smoke`,
+   `GitHub Action`, `GitLab template` and `Scorecard`. A dry run skips this
+   step.
 2. `build` builds `cargo-fallow` for five targets:
    `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,
    `x86_64-apple-darwin`, `aarch64-apple-darwin` and `x86_64-pc-windows-msvc`.
@@ -52,24 +53,28 @@ The jobs run in this order:
    each archive. Each leg then runs the binary from its archive: `--version`
    must give the version of `Cargo.toml`, and `check` must give a report for
    a fixture workspace.
-3. `attest` writes a build provenance attestation for each archive.
-4. `sign` uses the `ED25519_BINARY_SIGNING_PRIVATE_KEY` secret to write an
+3. `sbom` writes a CycloneDX SBOM `cargo-fallow-X.Y.Z-<target>.cdx.json` for
+   each target. `.github/scripts/filter-sbom.mjs` keeps only the crates of
+   the build. This job starts at the same time as `build`.
+4. `attest` writes a build provenance attestation for each archive and each
+   SBOM.
+5. `sign` uses the `ED25519_BINARY_SIGNING_PRIVATE_KEY` secret to write an
    Ed25519 signature `<archive>.sig` for each archive. Then the job verifies
    each signature with the public key in `action/scripts/verify-signature.mjs`.
    This key pair is for cargo-fallow only.
-5. `publish-crate` publishes the crate to crates.io with trusted publishing.
+6. `publish-crate` publishes the crate to crates.io with trusted publishing.
    The job gets a short-lived token through OIDC. The repository stores no
    crates.io token. A run again after a partial failure skips a version that
    crates.io already has from the same commit. When the crate has another
    commit, the job fails. Release a new version then.
-6. `release-assets` checks that the tag is still absent. Then it puts the
-   archives, the `.sha256` files, the `.sig` files and one `SHA256SUMS` file
-   into one flat `release-assets` artifact. It checks `SHA256SUMS` and the
+7. `release-assets` checks that the tag is still absent. Then it puts the
+   archives, the `.sha256` files, the `.sig` files, the SBOMs and one
+   `SHA256SUMS` file into one flat `release-assets` artifact. It checks `SHA256SUMS` and the
    count of the files.
-7. `release-ready` ("Release ready for signed tag") checks that the tag is
+8. `release-ready` ("Release ready for signed tag") checks that the tag is
    still absent. Its summary shows the command for the last step.
 
-Jobs 3 to 7 run only for a release. Each job that holds a credential (`attest`,
+Jobs 4 to 8 run only for a release. Each job that holds a credential (`attest`,
 `sign` and `publish-crate`) runs in the `release` environment.
 `.github/scripts/release-workflow.test.mjs` checks the trigger, the order of
 the jobs, the permissions, the environment of each job and the action pins.
@@ -78,7 +83,9 @@ After the owner publishes the GitHub release, `release-published.yml` runs
 `scripts/verify-release-metadata.mjs` on the title and the body. It checks the
 `vX.Y.Z: ` title prefix, a body that is not empty, the compare URL and the em
 dash. A failure there is repairable: the title and the body of an immutable
-release can change with `gh release edit`.
+release can change with `gh release edit`. Its `action-smoke` job runs the
+Action of the tag with the published binary on Linux, macOS and Windows. When
+that job fails, the assets cannot change, so release a new version.
 
 ## Changelog fragments
 
@@ -94,7 +101,9 @@ commit collects the fragments.
 From the merge of the release pull request until the tag push, `main` must
 not change. The `plan` job and `scripts/publish-github-release.mjs` stop when
 `origin/main` is not the release commit. Before step 1, stop each other
-session and pull request that can merge to `main`, also auto-merge.
+session and pull request that can merge to `main`, also auto-merge. The
+`freeze` job of `dependabot.yml` stops the Dependabot automation while the
+HEAD of `main` is a release commit without a tag.
 
 1. Make a branch from the newest `main`: `git switch -c chore/release-vX.Y.Z`.
 2. Run `node scripts/changelog-fragments.mjs collect`. The command moves each

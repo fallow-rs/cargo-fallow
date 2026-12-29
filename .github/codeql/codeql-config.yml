@@ -1,0 +1,7 @@
+# These paths hold analysis input and test corpora, not cargo-fallow source.
+# Some fixtures contain deliberate bad code.
+paths-ignore:
+  - tests/fixtures
+  - tests/corpus
+  - fuzz/corpus
+  - '**/node_modules'

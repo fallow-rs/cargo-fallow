@@ -5,8 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # Pull requests and pushes to main run on Linux only. The weekly run and a
-  # manual run also test macOS and Windows.
+  # Pull requests and pushes to main run on Linux x86_64 only. The weekly run
+  # and a manual run also test Linux arm64, macOS and Windows.
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:
@@ -140,7 +140,7 @@ jobs:
       fail-fast: false
       matrix:
         # The `windows` job below runs the tests on Windows.
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-26.04","macos-latest"]' || '["ubuntu-26.04"]') }}
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-26.04","ubuntu-24.04-arm","macos-latest"]' || '["ubuntu-26.04"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -519,10 +519,7 @@ jobs:
           enable-cache: false
       # Pin zizmor so a new release adding/strengthening an audit cannot redden
       # CI on main with no change here. Bump deliberately, together with fallow.
-      # fallow passes `--config .github/zizmor.yml` for its release and
-      # Dependabot workflows. This repository has no such workflow, and
-      # zizmor 1.26.1 reports no finding here, so it needs no config file.
-      - run: uvx zizmor@1.26.1 --min-confidence medium --format plain .github/ action.yml
+      - run: uvx zizmor@1.26.1 --config .github/zizmor.yml --min-confidence medium --format plain .github/ action.yml
 
   msrv:
     name: MSRV (1.98)

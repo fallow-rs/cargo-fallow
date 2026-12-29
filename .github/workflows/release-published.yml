@@ -43,3 +43,48 @@ jobs:
           node scripts/verify-release-metadata.mjs \
             --tag "$TAG_NAME" \
             --release-json release.json
+
+  # The action of the release tag with the published binary. The self-test in
+  # github-action.yml builds the binary from source, so only this job checks
+  # the download, the signature and the checksum of the new release.
+  action-smoke:
+    name: Run the published Action (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache: 'false'
+
+      - name: Run the Action with the release binary
+        id: fallow
+        uses: ./
+        with:
+          install: release
+          manifest-path: tests/fixtures/ws-ok/Cargo.toml
+          format: json
+          report-only: 'true'
+
+      - name: Check the installed version
+        shell: bash
+        env:
+          METHOD: ${{ steps.fallow.outputs.install-method }}
+          RESULTS: ${{ steps.fallow.outputs.results }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          installed="$(jq -r '.version' "$RESULTS" | tr -d '\r')"
+          if [ "$METHOD" != "release" ] || [ "v${installed}" != "$TAG_NAME" ]; then
+            echo "::error::The Action installed cargo-fallow ${installed} (${METHOD}), but the release is ${TAG_NAME}"
+            exit 1
+          fi

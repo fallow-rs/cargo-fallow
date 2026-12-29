@@ -44,6 +44,10 @@ hand, run `node action/scripts/verify-signature.mjs <archive> <archive>.sig`.
 Each archive also has a build provenance attestation. Run
 `gh attestation verify <archive> --repo fallow-rs/cargo-fallow` to check it.
 
+From the release after 0.8.0, each target also has a CycloneDX SBOM,
+`cargo-fallow-<version>-<target>.cdx.json`. It lists the crates in the binary
+and has an attestation too.
+
 ## Threat model
 
 The analyzed workspace controls the source files that cargo-fallow parses. A source file must not crash the run:

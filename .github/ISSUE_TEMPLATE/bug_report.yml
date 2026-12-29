@@ -1,0 +1,88 @@
+name: Bug Report
+description: Something isn't working as expected
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug.
+      placeholder: "cargo fallow reports the dependency `serde` as unused, but `src/lib.rs` uses it."
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Minimal steps or a link to a repository that reproduces the issue.
+      placeholder: |
+        1. Create a crate with the dependency `serde` and a `use serde::Serialize;` line
+        2. Run `cargo fallow dead-code`
+        3. `serde` is reported as unused
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen?
+    validations:
+      required: false
+
+  - type: input
+    id: version
+    attributes:
+      label: cargo-fallow version
+      description: Output of `cargo fallow --version`
+      placeholder: "cargo-fallow 0.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: toolchain
+    attributes:
+      label: Rust toolchain version
+      description: Output of `cargo --version`
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Linux
+        - Windows
+    validations:
+      required: true
+
+  - type: textarea
+    id: config
+    attributes:
+      label: Configuration
+      description: The `[workspace.metadata.fallow]` section of your `Cargo.toml` (if any).
+      render: toml
+    validations:
+      required: false
+
+  - type: dropdown
+    id: usage
+    attributes:
+      label: How did you run cargo-fallow?
+      description: Reports from coding agents show where the output, flags or docs are unclear.
+      options:
+        - Myself (terminal or CI)
+        - Through a coding agent
+    validations:
+      required: false
+
+  - type: textarea
+    id: agent
+    attributes:
+      label: Agent behavior
+      description: If a coding agent ran cargo-fallow, what did the agent expect, and what did it do? Include the command it ran.
+    validations:
+      required: false

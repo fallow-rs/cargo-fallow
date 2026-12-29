@@ -130,7 +130,7 @@ hooks.
 | --- | --- | --- | --- |
 | Format | `cargo fmt --all -- --check` | pre-commit, pre-push | `ci.yml` |
 | Clippy | `cargo clippy --all-targets --locked -- -D warnings` | pre-commit, pre-push | `ci.yml`, Linux and Windows |
-| Tests | `cargo nextest run --locked` or `cargo test --locked` | none | `ci.yml`, Linux, macOS and Windows |
+| Tests | `cargo nextest run --locked` or `cargo test --locked` | none | `ci.yml`, Linux x86_64 and arm64, macOS and Windows |
 | Documentation | `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --document-private-items` | pre-push | `ci.yml` |
 | Typos | `typos` | pre-commit | `ci.yml` |
 | Hidden unicode | `python3 scripts/scan-hidden-unicode.py --mode committed` | pre-commit | `ci.yml` |
@@ -148,7 +148,7 @@ hooks.
 | Binary size budget | `node scripts/check-budgets.mjs binary-size --binary <path> --key <key>` | none | `ci.yml`, in the Linux musl build job |
 | Equal output of two runs | `node scripts/check-budgets.mjs equal-runs --binary <path>` | none | `ci.yml`, in the Linux musl build job |
 | Workflow syntax | `actionlint` | none | none |
-| Workflow security | `uvx zizmor@1.26.1 --min-confidence medium --format plain .github/ action.yml` | none | `ci.yml` |
+| Workflow security | `uvx zizmor@1.26.1 --config .github/zizmor.yml --min-confidence medium --format plain .github/ action.yml` | none | `ci.yml` |
 | GitHub Action scripts | `shellcheck -x action/scripts/*.sh action/tests/run.sh` and `bash action/tests/run.sh` | none | `github-action.yml` |
 | GitHub Action self-test | The action of the checkout on this repository | none | `github-action.yml`, Linux, macOS and Windows |
 | Self-test gates (deps, boundaries, size, complexity, files, visibility, duplicated lines) | `sh scripts/self-gates.sh` | pre-push | `github-action.yml` |
@@ -158,6 +158,9 @@ hooks.
 | Fuzz smoke | `cargo +nightly-2026-07-20 fuzz run fuzz_parse -- -max_total_time=30` | none | `fuzz-smoke.yml`, main and weekly |
 | Visibility audit | `scripts/check-hawk.sh` | none | `hawk.yml`, weekly |
 | GitLab template scripts | `shellcheck -x ci/scripts/*.sh ci/tests/run.sh` and `bash ci/tests/run.sh` | none | `gitlab-template.yml` |
+| Line coverage | `cargo llvm-cov nextest`, see `coverage.yml` for the floor | none | `coverage.yml`, main only |
+| Static analysis | CodeQL | none | `codeql.yml`, Rust on main only |
+| Supply chain | OpenSSF Scorecard | none | `scorecard.yml`, main and weekly |
 | Corpus regression | `scripts/corpus-run.sh` and `node scripts/corpus-check.mjs`, see `tests/corpus/README.md` | none | `corpus.yml`, weekly and on each release commit |
 
 A file over 2000 lines must not grow. Move new code to a new module.
@@ -185,7 +188,6 @@ These fallow gates do not apply now:
 - Miri: the crate has no unsafe code, and `unsafe_code` is `forbid`.
 - The napi, VS Code, Zed, Docker and npm jobs: the crate has no such
   surface.
-- CodeQL and OpenSSF Scorecard: this repository has no workflow for them yet.
 - Benchmarks: no CI job runs benchmarks yet. Measure the combined run locally with
   `cargo build --profile ci-release --locked` and
   `perf stat -e instructions:u -- target/ci-release/cargo-fallow fallow --format json --offline --quiet`.

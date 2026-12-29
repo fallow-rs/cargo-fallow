@@ -42,11 +42,14 @@ import { parseArgs } from "node:util";
  */
 export const REQUIRED_WORKFLOWS = Object.freeze([
   { name: "CI", file: "ci.yml", fullRunEvent: "workflow_dispatch" },
+  { name: "CodeQL", file: "codeql.yml" },
   { name: "Commitlint", file: "commitlint.yml", dispatchable: false },
   { name: "Corpus", file: "corpus.yml", onPush: false },
+  { name: "Coverage", file: "coverage.yml" },
   { name: "Fuzz Smoke", file: "fuzz-smoke.yml" },
   { name: "GitHub Action", file: "github-action.yml" },
   { name: "GitLab template", file: "gitlab-template.yml", dispatchable: false },
+  { name: "Scorecard", file: "scorecard.yml" },
 ]);
 
 const WORKFLOW_DIR = ".github/workflows/";
@@ -60,8 +63,10 @@ const IGNORED_EVENTS = new Set([
   "dynamic",
   "schedule",
 ]);
-// An earlier failed release attempt must not block a new attempt.
-const IGNORED_FILES = new Set(["release.yml", "release-published.yml"]);
+// An earlier failed release attempt must not block a new attempt. A
+// `workflow_run` run of the Dependabot automation has the SHA of main, but it
+// checks a pull request.
+const IGNORED_FILES = new Set(["release.yml", "release-published.yml", "dependabot.yml"]);
 const PASSING_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
 const MAX_API_ERRORS = 5;
 const MAIN = "main";

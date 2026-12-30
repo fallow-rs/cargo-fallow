@@ -29,6 +29,12 @@
         }
       ]
     },
+    "biome": {
+      "repo": "biomejs/biome",
+      "commit": "9a64530bf448418e712c93016b2d64d9a59cdf9f",
+      "role": "held_out",
+      "tuned_by": []
+    },
     "clap": {
       "repo": "clap-rs/clap",
       "commit": "275db34ea9ac56b0f07bba784ab77a535bb492cc",
@@ -88,8 +94,13 @@
     "gleam": {
       "repo": "gleam-lang/gleam",
       "commit": "b4591ec9097d89d65d7933131521de13729f4216",
-      "role": "held_out",
-      "tuned_by": []
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/463",
+          "date": "2026-12-30"
+        }
+      ]
     },
     "helix": {
       "repo": "helix-editor/helix",
@@ -155,8 +166,13 @@
     "nushell": {
       "repo": "nushell/nushell",
       "commit": "4c7459c247af17540af364dae4c0219a3502a95e",
-      "role": "held_out",
-      "tuned_by": []
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/463",
+          "date": "2026-12-30"
+        }
+      ]
     },
     "ratatui": {
       "repo": "ratatui/ratatui",
@@ -179,6 +195,12 @@
           "date": "2026-11-04"
         }
       ]
+    },
+    "rust-analyzer": {
+      "repo": "rust-lang/rust-analyzer",
+      "commit": "fbe7817207cf3e3163db4a1255bd5fad30cf91bd",
+      "role": "held_out",
+      "tuned_by": []
     },
     "starship": {
       "repo": "starship/starship",

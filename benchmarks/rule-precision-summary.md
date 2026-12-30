@@ -8,16 +8,16 @@ count for the floor. See `docs/rule-precision.md` for the method.
 
 | Rule | Findings | Judged | Real | Noise | Unsure | Held-out precision | Tuning precision | Measured on |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `unused-dependency` | 33 | 33 | 28 | 5 | 0 | 85% (48 to 97) | n/a | 0.8.0, 2026-12-30 |
-| `unused-dev-dependency` | 12 | 12 | 11 | 1 | 0 | 92% (27 to 100) | n/a | 0.8.0, 2026-12-30 |
+| `unused-dependency` | 33 | 33 | 28 | 5 | 0 | 100% (58 to 100) | 74% (46 to 94) | 0.8.0, 2026-12-30 |
+| `unused-dev-dependency` | 12 | 12 | 11 | 1 | 0 | 100% (1 to 100) | 90% (36 to 100) | 0.8.0, 2026-12-30 |
 | `unused-build-dependency` | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.8.0, 2026-12-30 |
-| `unused-workspace-dependency` | 2 | 2 | 0 | 2 | 0 | 0% (0 to 99) | n/a | 0.8.0, 2026-12-30 |
-| `misplaced-dependency` | 10 | 10 | 10 | 0 | 0 | 100% (27 to 100) | n/a | 0.8.0, 2026-12-30 |
+| `unused-workspace-dependency` | 2 | 2 | 0 | 2 | 0 | n/a | 0% (0 to 99) | 0.8.0, 2026-12-30 |
+| `misplaced-dependency` | 10 | 10 | 10 | 0 | 0 | 100% (29 to 100) | 100% (33 to 100) | 0.8.0, 2026-12-30 |
 | `feature-unification-drift` | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.8.0, 2026-12-30 |
-| `unused-file` | 1 | 1 | 1 | 0 | 0 | 100% (2 to 100) | n/a | 0.8.0, 2026-12-30 |
-| `unnecessary-restricted-visibility` | 1615 | 199 | 197 | 2 | 0 | 100% (81 to 100) | n/a | 0.8.0, 2026-12-30 |
-| `dead-public` with `public-crates = []` | 199 | 123 | 122 | 1 | 0 | 99% (77 to 100) | n/a | 0.8.0, 2026-12-30 |
-| `unnecessary-public` with `public-crates = []` | 4076 | 240 | 237 | 3 | 0 | 99% (80 to 100) | n/a | 0.8.0, 2026-12-30 |
+| `unused-file` | 1 | 1 | 1 | 0 | 0 | n/a | 100% (2 to 100) | 0.8.0, 2026-12-30 |
+| `unnecessary-restricted-visibility` | 1615 | 199 | 197 | 2 | 0 | 100% (82 to 100) | 100% (86 to 100) | 0.8.0, 2026-12-30 |
+| `dead-public` with `public-crates = []` | 199 | 123 | 122 | 1 | 0 | 99% (74 to 100) | 100% (86 to 100) | 0.8.0, 2026-12-30 |
+| `unnecessary-public` with `public-crates = []` | 4076 | 240 | 237 | 3 | 0 | 98% (80 to 100) | 100% (86 to 100) | 0.8.0, 2026-12-30 |
 
 ## Causes of noise
 
@@ -35,22 +35,24 @@ count for the floor. See `docs/rule-precision.md` for the method.
 | alacritty | held_out | alacritty/alacritty | `407c3980a89f` |
 | atuin | tuning | atuinsh/atuin | `201e13f4866c` |
 | axum | tuning | tokio-rs/axum | `c53176cd714b` |
+| biome | held_out | biomejs/biome | `9a64530bf448` |
 | clap | held_out | clap-rs/clap | `275db34ea9ac` |
 | coreutils | held_out | uutils/coreutils | `14a358a3d4bd` |
 | dprint | tuning | dprint/dprint | `f195ce4915e9` |
 | fallow | tuning | fallow-rs/fallow | `500709f1483b` |
 | git-cliff | tuning | orhun/git-cliff | `4f65432ba95a` |
 | gitui | tuning | gitui-org/gitui | `d7214eccb3ca` |
-| gleam | held_out | gleam-lang/gleam | `b4591ec9097d` |
+| gleam | tuning | gleam-lang/gleam | `b4591ec9097d` |
 | helix | tuning | helix-editor/helix | `ffcec2edeb99` |
 | jj | tuning | jj-vcs/jj | `8867ef1a3a18` |
 | just | held_out | casey/just | `192be38435e4` |
 | lychee | tuning | lycheeverse/lychee | `7da85d3a0515` |
 | mdbook | tuning | rust-lang/mdBook | `7fb5bc8ee833` |
 | nextest | tuning | nextest-rs/nextest | `2c82cc5b37b6` |
-| nushell | held_out | nushell/nushell | `4c7459c247af` |
+| nushell | tuning | nushell/nushell | `4c7459c247af` |
 | ratatui | tuning | ratatui/ratatui | `6db589aae4b0` |
 | ripgrep | tuning | BurntSushi/ripgrep | `91f5d22ef48b` |
+| rust-analyzer | held_out | rust-lang/rust-analyzer | `fbe7817207cf` |
 | starship | held_out | starship/starship | `93b589773716` |
 | taplo | tuning | tamasfe/taplo | `08f343be02ce` |
 | tree-sitter | held_out | tree-sitter/tree-sitter | `0386ef2470de` |

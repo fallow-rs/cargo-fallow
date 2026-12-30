@@ -80,6 +80,10 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 12. Use `--json-file saved.json` for later views. Use `--sarif-file results.sarif`
     to save the log in the same run. Use `--lean` for a short view without
     actions. Only the full JSON file supports `report --from`.
+13. When the client has the tools of `cargo fallow mcp` (`analyze`, `inspect`,
+    `guard`, `trace`, `explain`), use them for these commands. They give the
+    same JSON documents. Do not start `watch`, `mcp` or `lsp` in a shell: they
+    do not stop on their own.
 
 ## Task cheat sheet
 

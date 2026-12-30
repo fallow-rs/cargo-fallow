@@ -76,7 +76,7 @@ pub fn text(single: &Single, format: Format) -> Result<String, CliError> {
         Format::Compact => Ok(render::compact::lines(&section.findings)),
         Format::GithubAnnotations => Ok(render::github::annotations(
             &log(single).rows,
-            render::github::path_prefix(),
+            &render::github::path_prefix(),
         )),
         Format::GithubSummary
         | Format::PrCommentGithub
@@ -96,7 +96,7 @@ pub fn text(single: &Single, format: Format) -> Result<String, CliError> {
                     rows: &log.rows,
                 },
                 &section.findings,
-                render::github::path_prefix(),
+                &render::github::path_prefix(),
             )
         }
         Format::Markdown => {

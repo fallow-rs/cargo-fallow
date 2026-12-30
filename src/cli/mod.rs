@@ -1,10 +1,12 @@
 //! The command-line interface.
 
+mod api;
 mod audit;
 mod duplication;
 mod lookup;
 mod mutation;
 mod reporting;
+pub mod session;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -44,6 +46,8 @@ pub enum Parsed {
         cargo_flags: Vec<String>,
         quiet: bool,
     },
+    /// Run `watch`, `mcp` or `lsp`.
+    Session(session::Session),
     /// Inspect a target, list boundary rules or find an import route.
     Lookup(Box<crate::check::lookup::Options>),
     /// Run bare combined analysis, `dead-code`, or `health`.
@@ -399,6 +403,8 @@ enum Command {
     },
     /// Trace a symbol, a dependency, a clone group or an import path.
     Trace(lookup::TraceArgs),
+    #[command(flatten)]
+    Session(session::SessionCommand),
     /// Analyze unused dependencies, unused `.rs` files, and overly broad
     /// visibility (`pub` / `pub(crate)`).
     #[command(name = "dead-code")]
@@ -816,7 +822,7 @@ fn build_parsed(cli: Cli, explicit_format: bool) -> Result<Parsed, CliError> {
         Some(Command::Architecture(args)) => Ok(build_architecture(args, resolved)),
         Some(Command::Health(args)) => Ok(build_health(args, resolved)),
         Some(Command::Mutation(args)) => build_mutation(*args, resolved),
-        Some(Command::Api(args)) => build_api(args, resolved),
+        Some(Command::Api(args)) => api::build(args, resolved),
         Some(Command::Audit(args)) => audit::build(&args, resolved, explicit_format),
         Some(other) => build_utility(other, resolved, explicit_format),
     }
@@ -846,6 +852,7 @@ fn build_utility(
             lookup::build(crate::check::lookup::Request::Guard(files), resolved)
         }
         Command::Trace(args) => lookup::trace(args, resolved),
+        Command::Session(command) => session::build(command, resolved),
         Command::Explain(args) => {
             require_human_or_json(resolved.format, "explain")?;
             Ok(Parsed::Explain {
@@ -976,29 +983,6 @@ fn build_architecture(args: ArchitectureArgs, resolved: ResolvedGlobal) -> Parse
         spec: Box::new(spec),
         format: resolved.format,
     }
-}
-
-fn build_api(args: crate::api::ApiArgs, resolved: ResolvedGlobal) -> Result<Parsed, CliError> {
-    let Some(base) = resolved.global.changed_since else {
-        return Err(CliError::new(
-            ErrorCode::InvalidArgument,
-            "`cargo fallow api` requires `--base <REF>` (or `--changed-since <REF>`)",
-        )
-        .with_help("Pass `--base origin/main` to compare published library APIs."));
-    };
-    let mut api_scope = resolved.scope;
-    api_scope.changed_since = None;
-    Ok(Parsed::Api(Box::new(crate::api::ApiOptions {
-        manifest_path: resolved.global.manifest_path,
-        format: resolved.format,
-        quiet: resolved.quiet,
-        scope: api_scope,
-        cargo_flags: resolved.cargo_flags,
-        base,
-        gate_policy: resolved.gate_policy,
-        public_crate: args.public_crate,
-        all_published: args.all_published,
-    })))
 }
 
 fn build_fix(args: crate::fix::FixArgs, resolved: ResolvedGlobal) -> Result<Parsed, CliError> {

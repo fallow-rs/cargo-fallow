@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::line::Line;
+use super::call::{Call, Tokens};
 use super::{Head, PARSE};
 use crate::baseline::{Entry, File, Loaded};
 use crate::check::{self, report::CheckReport};
@@ -324,6 +324,17 @@ struct Traits<'a> {
     old_package: Option<String>,
     /// The source line, when it has text.
     line: Option<Line>,
+    /// The call that breaks a boundary rule.
+    call: Option<Call>,
+}
+
+/// A source line, without the indent and the space at its end.
+#[derive(PartialEq, Eq)]
+struct Line {
+    /// The text in front of the column.
+    before: String,
+    /// The text from the column on.
+    after: String,
 }
 
 impl Traits<'_> {
@@ -356,10 +367,26 @@ impl Traits<'_> {
         self.line.is_some() && self.line == other.line
     }
 
-    /// See [`Line::likeness`].
+    fn same_call(&self, other: &Self) -> bool {
+        self.call.is_some() && self.call == other.call
+    }
+
+    /// How much two places have in common: the receiver of the call, then the
+    /// call, then the number of equal characters next to the column.
     fn likeness(&self, other: &Self) -> (bool, bool, usize) {
+        let calls = self.call.as_ref().zip(other.call.as_ref());
         let lines = self.line.as_ref().zip(other.line.as_ref());
-        lines.map_or_default(|(one, two)| one.likeness(two))
+        let near = lines.map_or(0, |(one, two)| {
+            let equal = |(a, b): &(char, char)| a == b;
+            let after = one.after.chars().zip(two.after.chars());
+            let before = one.before.chars().rev().zip(two.before.chars().rev());
+            after.take_while(equal).count() + before.take_while(equal).count()
+        });
+        (
+            calls.is_some_and(|(one, two)| one.receiver == two.receiver),
+            calls.is_some_and(|(one, two)| one.text == two.text),
+            near,
+        )
     }
 
     /// The crate, the module path with the name, and the kind of an item.
@@ -415,6 +442,7 @@ fn position(finding: &Finding) -> Option<usize> {
 struct Sources<'a> {
     root: &'a Path,
     texts: BTreeMap<String, String>,
+    tokens: BTreeMap<String, Tokens>,
 }
 
 impl<'a> Sources<'a> {
@@ -422,6 +450,7 @@ impl<'a> Sources<'a> {
         Self {
             root,
             texts: BTreeMap::new(),
+            tokens: BTreeMap::new(),
         }
     }
 
@@ -432,10 +461,34 @@ impl<'a> Sources<'a> {
         })
     }
 
-    /// The line of a place.
-    fn line(&mut self, place: &Location) -> Option<&str> {
+    /// The line of a place, and the byte offset of the place in its file.
+    fn line(&mut self, place: &Location) -> Option<(Line, usize)> {
         let index = usize::try_from(place.line?).ok()?.checked_sub(1)?;
-        self.text(&place.path).lines().nth(index)
+        let skipped = usize::try_from(place.column.unwrap_or(1))
+            .ok()?
+            .checked_sub(1)?;
+        let text = self.text(&place.path);
+        let start = text.split_inclusive('\n').take(index).map(str::len).sum();
+        let line = text[start..].lines().next()?;
+        let column = line.char_indices().nth(skipped);
+        let column = column.map_or(line.len(), |(column, _)| column);
+        let (before, after) = line.split_at(column);
+        let line = Line {
+            before: before.trim_start().to_owned(),
+            after: after.trim_end().to_owned(),
+        };
+        let blank = line.before.is_empty() && line.after.is_empty();
+        (!blank).then_some((line, start + column))
+    }
+
+    /// The call at the byte `offset` of a Rust file.
+    fn call(&mut self, path: &str, offset: usize) -> Option<Call> {
+        self.text(path);
+        let text = self.texts.get(path)?;
+        let tokens = self.tokens.entry(path.to_owned());
+        tokens
+            .or_insert_with(|| Tokens::new(text))
+            .call(text, offset)
     }
 
     fn traits<'f>(
@@ -467,9 +520,15 @@ impl<'a> Sources<'a> {
         }
         let place = &finding.location;
         let old = renames.get(&place.path);
-        let skipped = place.column.map_or(0, |column| column.saturating_sub(1));
-        let skipped = usize::try_from(skipped).unwrap_or(0);
-        let line = self.line(place).and_then(|line| Line::new(line, skipped));
+        let (line, offset) = self.line(place).unzip();
+        let call = offset
+            .filter(|_| {
+                finding.check == "boundaries"
+                    && Path::new(&place.path)
+                        .extension()
+                        .is_some_and(|ext| ext == "rs")
+            })
+            .and_then(|offset| self.call(&place.path, offset));
         Traits {
             finding,
             identity,
@@ -478,6 +537,7 @@ impl<'a> Sources<'a> {
             added: false,
             old_package: None,
             line,
+            call,
         }
     }
 }
@@ -504,8 +564,9 @@ fn renamed_packages(head: &Head<'_>, root: &Path) -> BTreeMap<String, String> {
 /// to an old one does not take its place.
 fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Vec<bool> {
     type Test = fn(&Traits<'_>, &Traits<'_>) -> bool;
-    const TESTS: [Test; 3] = [
+    const TESTS: [Test; 4] = [
         |old, new| old.same(new) && old.same_source(new),
+        |old, new| old.same(new) && old.same_call(new),
         |old, new| old.same(new),
         |old, new| old.same_moved_item(new),
     ];

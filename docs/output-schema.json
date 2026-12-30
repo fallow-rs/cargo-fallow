@@ -2351,7 +2351,7 @@
           "items": {
             "type": "string"
           },
-          "description": "The libraries whose API the run did not compare, as `package: reason`.\nTheir changes give no decision."
+          "description": "The libraries whose API the run did not compare, as `package: reason`.\nOnly a change of the manifest gives a decision for them."
         }
       },
       "required": [

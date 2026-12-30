@@ -34,7 +34,9 @@ mod health;
 mod hooks;
 mod hotspots;
 mod init;
+mod lsp;
 mod macro_modules;
+mod mcp;
 mod modules;
 mod mutation;
 mod parse;
@@ -43,6 +45,7 @@ mod policy;
 mod registry;
 mod render;
 mod report;
+mod rpc;
 mod rule_texts;
 mod rules;
 mod runner;
@@ -55,6 +58,7 @@ mod suppress;
 mod test_integrity;
 mod trace;
 mod visibility;
+mod watch;
 mod work;
 mod workspace;
 
@@ -86,12 +90,19 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
 }
 
 fn run_cli(args: Vec<OsString>) -> ExitCode {
+    ExitCode::from(run_command(args))
+}
+
+/// Runs one command and returns its exit code. The `mcp` session also calls
+/// this function for each tool call.
+fn run_command(args: Vec<OsString>) -> u8 {
+    workspace::forget_loaded();
     let args = cli::strip_cargo_subcommand(args);
     let (parsed, output) = cli::parse_with_output(&args);
     if let Some(code) = refuse_badge(&parsed) {
-        return ExitCode::from(code);
+        return code;
     }
-    let code = match parsed {
+    match parsed {
         Parsed::Report {
             from,
             mutation_report,
@@ -165,12 +176,12 @@ fn run_cli(args: Vec<OsString>) -> ExitCode {
         Parsed::Mutation(options) => run_mutation(&options, &output),
         Parsed::Audit(options) => exit_code(audit::run(&options, &output), options.format),
         other => run_utility(other),
-    };
-    ExitCode::from(code)
+    }
 }
 
 fn run_utility(parsed: Parsed) -> u8 {
     match parsed {
+        Parsed::Session(session) => run_session(&session),
         Parsed::Lookup(options) => exit_code(check::lookup::run(&options), options.format),
         Parsed::PreciseWorker(args) => visibility::precise::run_worker_command(&args),
         Parsed::Init(args) => exit_code(init::run(&args), args.format),
@@ -205,6 +216,15 @@ fn run_utility(parsed: Parsed) -> u8 {
         | Parsed::Api(_)
         | Parsed::Mutation(_)
         | Parsed::Audit(_) => unreachable!("analysis commands are dispatched in run_cli"),
+    }
+}
+
+fn run_session(session: &cli::session::Session) -> u8 {
+    use cli::session::Session as Open;
+    match session {
+        Open::Watch(options) => exit_code(watch::run(options), options.run.format),
+        Open::Mcp(options) => exit_code(mcp::run(options, run_command), Format::Human),
+        Open::Lsp(options) => exit_code(lsp::run(options), Format::Human),
     }
 }
 

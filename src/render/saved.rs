@@ -42,7 +42,7 @@ pub fn attach(
     findings: Option<&[Finding]>,
 ) -> Result<(), CliError> {
     let mut data = to_value(&RenderData {
-        prefix: github::path_prefix().to_owned(),
+        prefix: github::path_prefix(),
         context,
         rules: log.rules,
         notifications: log.notes,

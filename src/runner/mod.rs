@@ -8,6 +8,7 @@
 //! feeds `size`, `complexity` and `dupes`. `files` and `boundaries` read the
 //! source on their own threads.
 
+pub mod retained;
 pub mod session;
 pub mod spec;
 
@@ -458,7 +459,7 @@ pub fn load_resolved(
 }
 
 /// What the checks of one run need of each file.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct SourceNeeds {
     /// The parse gate runs.
     pub parse: bool,
@@ -559,11 +560,40 @@ pub struct FileData {
     pub test_integrity: Option<Arc<FileTests>>,
 }
 
+impl FileData {
+    /// The same data again. A run takes the facts and the functions out of its
+    /// data, so a kept result gives a copy to each run.
+    fn copy(&self) -> Self {
+        Self {
+            outcome: self.outcome,
+            skipped_parse: self.skipped_parse,
+            lines: self.lines,
+            generated: self.generated,
+            facts: Mutex::new(lock(&self.facts).clone()),
+            scan: self.scan.clone(),
+            source: self.source.clone(),
+            heavy: Mutex::new(lock(&self.heavy).clone()),
+            code: self.code.clone(),
+            test_integrity: self.test_integrity.clone(),
+        }
+    }
+}
+
+fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    value
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Builds a source set for `root` with one shared parse loader for `needs`.
 pub fn make_source_set(root: &Path, needs: SourceNeeds) -> SourceSet<FileData> {
     SourceSet::new(
         root,
-        Box::new(move |path, edition, text| load_file_data(path, edition, text, needs)),
+        Box::new(move |path, edition, text| {
+            retained::get_or_load(path, edition, needs, text, || {
+                load_file_data(path, edition, text, needs)
+            })
+        }),
     )
 }
 

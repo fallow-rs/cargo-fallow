@@ -1,12 +1,50 @@
 //! Terminal output: stdout, stderr, warnings, progress lines and printable text.
 
+use std::cell::RefCell;
 use std::io::{self, Write};
 use std::time::Instant;
+
+thread_local! {
+    /// The stdout text of a command that runs inside [`capture`].
+    static CAPTURED: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Runs `command` and returns its result and its stdout text. The text does
+/// not go to stdout, where the messages of the `mcp` session are. Only the
+/// writes of this thread count.
+pub fn capture<T>(command: impl FnOnce() -> T) -> (T, String) {
+    CAPTURED.set(Some(String::new()));
+    let result = command();
+    (result, CAPTURED.take().unwrap_or_default())
+}
 
 /// Writes one block of text and a newline to stdout. A closed pipe counts as
 /// success, so `cargo fallow | head` does not fail.
 pub fn write_stdout(text: &str) -> io::Result<()> {
+    let captured = CAPTURED.with_borrow_mut(|captured| {
+        captured.as_mut().is_some_and(|out| {
+            out.push_str(text);
+            out.push('\n');
+            true
+        })
+    });
+    if captured {
+        return Ok(());
+    }
     ignore_broken_pipe(writeln!(io::stdout().lock(), "{text}"))
+}
+
+/// Writes one message of a session to stdout, with no text after it. A closed
+/// pipe is an error, because the client is gone.
+pub fn write_message(bytes: &[u8]) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    out.write_all(bytes)?;
+    out.flush()
+}
+
+/// Clears the screen and the scroll history of the terminal on stdout.
+pub fn clear_screen() -> io::Result<()> {
+    write_message(b"\x1b[2J\x1b[3J\x1b[H")
 }
 
 /// Writes the text of a report to stdout. An empty text writes nothing, so a

@@ -27,7 +27,7 @@ pub(super) fn text(report: &AuditReport, diff: &Diff, format: Format) -> Result<
         Format::Codeclimate => pretty(&climate(report))?,
         Format::Compact => compact(report),
         Format::Markdown => markdown_text(report),
-        Format::GithubAnnotations => github::annotations(&log(report).rows, github::path_prefix()),
+        Format::GithubAnnotations => github::annotations(&log(report).rows, &github::path_prefix()),
         Format::GithubSummary => github::summary(
             &github::Summary {
                 kind: report.kind,
@@ -37,7 +37,7 @@ pub(super) fn text(report: &AuditReport, diff: &Diff, format: Format) -> Result<
                 gates: &report.gate_outcomes,
                 rows: &summary_rows(report),
             },
-            github::path_prefix(),
+            &github::path_prefix(),
         ),
         Format::PrCommentGithub | Format::PrCommentGitlab => {
             format!("{STICKY_MARKER}\n{}", markdown_text(report))

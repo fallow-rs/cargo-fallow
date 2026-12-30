@@ -77,7 +77,7 @@ not check cycles inside one layer without an explicit order rule.
 | Layer | Modules |
 | --- | --- |
 | `L8` | `cli`, `schema`, `explain` (and `lib.rs` as dispatch) |
-| `L7` | `audit`, `check`, `fix`, `init`, `hooks`, `agent` |
+| `L7` | `audit`, `check`, `fix`, `init`, `hooks`, `agent`, `doctor`, `rpc`, `watch`, `mcp`, `lsp` |
 | `L6` | `render` |
 | `L5` | `runner`, `part` |
 | `L4` | `deps`, `files`, `visibility`, `structure`, `api`, `hotspots`, `health`, `trace` |

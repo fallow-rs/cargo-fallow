@@ -7,13 +7,15 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::sync::OnceLock;
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use fallow_report_protocol::GateOutcome;
 
 use super::markdown::{code, escape};
 use super::sarif::Row;
 use crate::report::RustGateName;
+use crate::workspace::Loaded;
 
 /// The most annotations of one run. GitHub shows at most 10 of each level
 /// for a step, so the errors come first.
@@ -40,25 +42,34 @@ pub struct Summary<'a> {
 
 /// The path from the repository root to the workspace root, with a `/` at
 /// the end, or an empty string outside a git work tree.
-pub fn path_prefix() -> &'static str {
-    static PREFIX: OnceLock<String> = OnceLock::new();
-    PREFIX.get_or_init(|| {
-        let Some(root) = crate::workspace::loaded_root() else {
-            return String::new();
-        };
-        match crate::diff::git(root, &["rev-parse", "--show-prefix"]) {
-            Ok(output) => String::from_utf8_lossy(&output).trim().to_owned(),
-            // Outside a work tree each path stays relative to the workspace.
-            Err(detail) if detail.contains("not a git repository") => String::new(),
-            Err(detail) => {
-                crate::console::warn(&format!(
-                    "git cannot give the path from the repository root, so the paths stay relative to the workspace root: {}",
-                    detail.trim()
-                ));
-                String::new()
-            }
+pub fn path_prefix() -> String {
+    /// The root of the last run and its prefix. Each run has its own pointer,
+    /// so a repository that is new since the last run counts.
+    static PREFIX: Mutex<Option<(Arc<Path>, String)>> = Mutex::new(None);
+    let Some(Loaded { root, .. }) = crate::workspace::loaded() else {
+        return String::new();
+    };
+    let mut known = PREFIX.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, prefix)) = known
+        .as_ref()
+        .filter(|(known, _)| Arc::ptr_eq(known, &root))
+    {
+        return prefix.clone();
+    }
+    let prefix = match crate::diff::git(&root, &["rev-parse", "--show-prefix"]) {
+        Ok(output) => String::from_utf8_lossy(&output).trim().to_owned(),
+        // Outside a work tree each path stays relative to the workspace.
+        Err(detail) if detail.contains("not a git repository") => String::new(),
+        Err(detail) => {
+            crate::console::warn(&format!(
+                "git cannot give the path from the repository root, so the paths stay relative to the workspace root: {}",
+                detail.trim()
+            ));
+            String::new()
         }
-    })
+    };
+    *known = Some((root, prefix.clone()));
+    prefix
 }
 
 /// The workflow commands of the rows: at most [`MAX_ANNOTATIONS`], the errors

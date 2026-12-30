@@ -44,15 +44,7 @@ pub(super) fn validate(
             return Ok(parsed);
         }
         Parsed::Viz { .. } => {
-            check_flags(matches, &["manifest_path", "offline", "locked", "frozen"])?;
-            if output.json_file.is_some()
-                || output.sarif_file.is_some()
-                || matches.get_one::<Format>("format") != Some(&Format::Human)
-            {
-                return Err(invalid(
-                    "`viz` writes HTML only. Use `--output-file` for a file.",
-                ));
-            }
+            check_viz(output, matches)?;
             Format::Human
         }
         Parsed::Run(options) | Parsed::DeadCodePrecise(options) => options.format,
@@ -66,6 +58,10 @@ pub(super) fn validate(
         Parsed::Audit(options) => audit_format(options, output)?,
         Parsed::Mutation(options) if options.inspect.is_none() && options.from_report.is_none() => {
             options.format
+        }
+        Parsed::Session(session) if output == &Output::default() => {
+            super::session::validate(session, matches)?;
+            return Ok(parsed);
         }
         _ if output == &Output::default() => return Ok(parsed),
         _ => {
@@ -89,6 +85,19 @@ pub(super) fn validate(
     Ok(parsed)
 }
 
+fn check_viz(output: &Output, matches: &ArgMatches) -> Result<(), CliError> {
+    check_flags(matches, &["manifest_path", "offline", "locked", "frozen"])?;
+    if output.json_file.is_some()
+        || output.sarif_file.is_some()
+        || matches.get_one::<Format>("format") != Some(&Format::Human)
+    {
+        return Err(invalid(
+            "`viz` writes HTML only. Use `--output-file` for a file.",
+        ));
+    }
+    Ok(())
+}
+
 fn audit_format(options: &Options, output: &Output) -> Result<Format, CliError> {
     if output.lean {
         return Err(invalid("`audit` has no `--lean` output"));
@@ -101,7 +110,7 @@ fn audit_format(options: &Options, output: &Output) -> Result<Format, CliError> 
     Ok(options.format)
 }
 
-fn check_flags(matches: &ArgMatches, extra: &[&str]) -> Result<(), CliError> {
+pub(super) fn check_flags(matches: &ArgMatches, extra: &[&str]) -> Result<(), CliError> {
     for args in [Some(matches), matches.subcommand().map(|(_, m)| m)]
         .into_iter()
         .flatten()

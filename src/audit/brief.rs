@@ -267,7 +267,7 @@ pub struct DecisionSurface {
     /// The number of decisions before the limit.
     signal_count: usize,
     /// The libraries whose API the run did not compare, as `package: reason`.
-    /// Their changes give no decision.
+    /// Only a change of the manifest gives a decision for them.
     public_api_skipped: Vec<String>,
 }
 

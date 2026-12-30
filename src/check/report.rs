@@ -15,7 +15,7 @@ use crate::error::CliError;
 use crate::finding::{Finding, codeclimate};
 use crate::format::Format;
 use crate::health::Health;
-use crate::part::Part;
+use crate::part::{Body, Part};
 use crate::policy::RunPolicy;
 use crate::render;
 use crate::render::sarif::{Log, Note};
@@ -246,6 +246,11 @@ impl CheckReport {
         self
     }
 
+    /// The typed report of each check that ran.
+    pub fn bodies(&self) -> impl Iterator<Item = &Body> {
+        self.parts.iter().map(|(_, part)| &part.body)
+    }
+
     /// True when an enforced gate of a check failed.
     pub fn fails_run(&self) -> bool {
         self.gate_outcomes.values().any(GateOutcome::fails_run)
@@ -285,7 +290,7 @@ impl CheckReport {
             Format::Compact => render::compact::lines(&self.findings),
             Format::Markdown => self.markdown(),
             Format::GithubAnnotations => {
-                render::github::annotations(&self.log().rows, render::github::path_prefix())
+                render::github::annotations(&self.log().rows, &render::github::path_prefix())
             }
             Format::GithubSummary
             | Format::PrCommentGithub
@@ -306,7 +311,7 @@ impl CheckReport {
                     rows: &self.log().rows,
                 },
                 &self.findings,
-                render::github::path_prefix(),
+                &render::github::path_prefix(),
             )?,
             Format::Badge => render::badge::health(self.health.as_ref()),
         })

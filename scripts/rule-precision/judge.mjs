@@ -80,7 +80,13 @@ export const readBuild = (stdout, stderr, status) => {
 };
 
 const check = (dir, build) => {
-  const run = cargo(dir, ["check", "--offline", "--message-format=json", ...build.args]);
+  const run = cargo(dir, [
+    "check",
+    "--offline",
+    "--ignore-rust-version",
+    "--message-format=json",
+    ...build.args,
+  ]);
   return readBuild(run.stdout ?? "", run.stderr ?? "", run.status);
 };
 

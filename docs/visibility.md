@@ -324,7 +324,10 @@ A `change-visibility` action of a finding has `auto_fixable: true`, and
   `cfg(test)` names the item, that code needs the attribute too, and the message
   tells it. The step of a module, an enum or a trait is the smaller keyword, because
   code outside `cfg(test)` can need one of its items in a way that the check does not
-  see. The step names `#[cfg(test)]` only as a second choice;
+  see. The step names `#[cfg(test)]` only as a second choice.
+  This does not hold for an item that an example, a doc test or a test of another
+  crate needs. Cargo builds such an item without `cfg(test)`, so its step is the
+  smaller keyword, and `cargo fallow fix` can apply it;
 - the action of a name in a `pub use` with a `{...}` group, because the keyword
   applies to each name of the group. For an `unnecessary-public` finding with
   `test_only: false`, move the name to its own `pub(crate) use`;

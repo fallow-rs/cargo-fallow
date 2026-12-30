@@ -7,11 +7,11 @@ use std::path::Path;
 use rustc_hash::FxHashSet;
 
 use crate::graph::expansion::expansions;
-use crate::graph::extract::Origin;
+use crate::graph::extract::{Binding, Origin};
 use crate::graph::includes::include_macros;
 use crate::graph::refs::{RefPath, RefView};
 use crate::graph::resolve::{Resolver, visible_crates};
-use crate::graph::{CrateId, CrateKind, Graph, ModuleId};
+use crate::graph::{CrateId, CrateKind, Graph, Import, ModuleId};
 use crate::modules::list_rust_files;
 
 /// The part of a package that uses a name. The labels are the names in the
@@ -486,7 +486,8 @@ fn output_names(graph: &Graph) -> BTreeMap<CrateId, BTreeSet<String>> {
 /// The names that each exported macro of the workspace writes into the crate with
 /// the call: the first name of each path in the tokens of the definition, with the
 /// crate of the definition. The names of a second macro that the tokens call count
-/// too. The match is by name, so it can only give too much credit.
+/// too, and so do the names of a macro under the new name of a `use .. as` item.
+/// The match is by name, so it can only give too much credit.
 fn macro_names(graph: &Graph) -> BTreeMap<&str, BTreeSet<(&str, CrateId)>> {
     let mut names: BTreeMap<&str, BTreeSet<(&str, CrateId)>> = BTreeMap::new();
     let mut calls = BTreeSet::new();
@@ -501,6 +502,17 @@ fn macro_names(graph: &Graph) -> BTreeMap<&str, BTreeSet<(&str, CrateId)>> {
             calls.insert((owner.name.as_str(), last));
         }
     }
+    let renames: BTreeSet<(&str, &str)> = graph.imports.iter().filter_map(renamed).collect();
+    let mut found = true;
+    while found {
+        found = false;
+        for &(name, original) in &renames {
+            if names.contains_key(original) && calls.insert((name, original)) {
+                names.entry(name).or_default();
+                found = true;
+            }
+        }
+    }
     calls.retain(|(_, called)| names.contains_key(called));
     loop {
         let before = names.clone();
@@ -511,6 +523,15 @@ fn macro_names(graph: &Graph) -> BTreeMap<&str, BTreeSet<(&str, CrateId)>> {
             return names;
         }
     }
+}
+
+/// The new name and the original name of a `use path::original as name` item.
+fn renamed(import: &Import) -> Option<(&str, &str)> {
+    let Binding::Name(name) = &import.binding else {
+        return None;
+    };
+    let original = import.path.last()?;
+    (name != original).then_some((name, original))
 }
 
 /// The name of the macro that a reference can call. In the tokens of another

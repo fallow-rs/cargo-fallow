@@ -16,7 +16,8 @@ use crate::graph::extern_names::{ExternName, declared_names};
 use crate::graph::item_attrs::{UnknownAttrs, allows_dead, is_builtin_attribute, read_attribute};
 use crate::graph::shared_list::SharedList;
 use crate::graph::tokens::{
-    OUTPUT_MACROS, TokenPath, paths_in_code, paths_in_tree, rust_code_blocks_at,
+    OUTPUT_MACROS, TokenPath, WRITE_METHOD, calls_write_fmt, paths_in_attribute_strings,
+    paths_in_code, paths_in_tree, rust_code_blocks_at,
 };
 use crate::graph::use_tree::{flatten_use, leaf_name_offset, path_conditions};
 use crate::macro_modules::{
@@ -1475,6 +1476,9 @@ impl<'a> Walker<'a> {
             }
         }
         self.add_ref(RefKind::Macro(name.text().to_string()), Origin::Macro);
+        if calls_write_fmt(name.text()) {
+            self.add_ref(RefKind::Method(WRITE_METHOD.to_owned()), Origin::Macro);
+        }
         if single && item_position {
             self.mark_invocation();
         }
@@ -1618,7 +1622,11 @@ impl<'a> Walker<'a> {
     /// The references of the names in a token tree. With `quoted` true, the
     /// tree is the tokens of an output macro such as `quote!`.
     fn token_refs(&mut self, tree: &SyntaxNode, origin: Origin, quoted: bool) {
-        for mut path in paths_in_tree(tree) {
+        let mut paths = paths_in_tree(tree);
+        if origin == Origin::Attr {
+            paths.extend(paths_in_attribute_strings(tree, self.edition));
+        }
+        for mut path in paths {
             if let (Some(first), Some(self_ty)) = (path.segments.first(), self.impl_self())
                 && first == "Self"
             {

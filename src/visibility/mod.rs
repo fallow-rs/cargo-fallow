@@ -20,6 +20,7 @@
 
 pub mod config;
 pub mod consumers;
+mod live;
 pub mod precise;
 pub mod report;
 pub mod trace;
@@ -34,6 +35,8 @@ use crate::graph::extract::{Binding, ItemFlags, ItemKind, Origin, Vis};
 use crate::graph::gaps::{Gap, GapKind};
 use crate::graph::resolve::{Class, Credit, Resolver};
 use crate::graph::{CrateId, CrateKind, Graph, Import, ItemId, ModuleId};
+
+use self::live::{Live, live_items};
 
 /// The options of the check.
 #[derive(Debug, Clone, Default)]
@@ -890,17 +893,16 @@ fn decide(
         add_use(graph, &mut uses, credit);
     }
     add_site_uses(graph, credits, &sites, &mut uses);
-    let (production, any) = live_items(graph, surface, &credits_one, &sites, credits);
+    let live = live_items(graph, surface, &credits_one, &sites, credits);
     let names = Names {
         sites: &sites,
         all: credits,
     };
     let credits = credits_one;
-    let live_modules = modules_with_live_items(graph, &any);
+    let live_modules = modules_with_live_items(graph, &live.any);
     let facts = Facts {
         uses: &uses,
-        production: &production,
-        any: &any,
+        live: &live,
         live_modules: &live_modules,
     };
     // A filter can keep a candidate `pub`. The candidate then holds the types
@@ -1128,8 +1130,7 @@ impl SiteFacts {
 /// The facts of [`decide`] that do not change when more items are held.
 struct Facts<'a> {
     uses: &'a [Uses],
-    production: &'a FxHashSet<ItemId>,
-    any: &'a FxHashSet<ItemId>,
+    live: &'a Live,
     live_modules: &'a FxHashSet<ModuleId>,
 }
 
@@ -1144,7 +1145,7 @@ fn judge(
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
     for item in 0..graph.items.len() {
-        let test_only = !facts.production.contains(&item) && facts.any.contains(&item);
+        let test_only = facts.live.test_only(item);
         findings.extend(
             public_kind(graph, surface, facts, required, item).map(|kind| Finding {
                 kind,
@@ -1191,7 +1192,7 @@ fn public_kind(
     if !surface.public_candidate(graph, item) || required.contains(&item) || reexports_required {
         return None;
     }
-    let live = facts.any.contains(&item)
+    let live = facts.live.any.contains(&item)
         || entry
             .child_module
             .is_some_and(|module| facts.live_modules.contains(&module));
@@ -1654,120 +1655,6 @@ impl Surface {
     }
 }
 
-/// The items that a production root reaches, and the items that any root
-/// reaches. A name group is one more node of the walk, after the items: each
-/// site reaches the group, and the group reaches its items.
-fn live_items(
-    graph: &Graph,
-    surface: &Surface,
-    credits: &[&Credit],
-    sites: &[&Site],
-    all: &Credits,
-) -> (FxHashSet<ItemId>, FxHashSet<ItemId>) {
-    let mut walk = LiveWalk::default();
-    let group_node = |group: usize| graph.items.len() + group;
-    for credit in credits {
-        walk.add(graph, credit, credit.item);
-    }
-    for site in sites {
-        walk.add(graph, &site.credit, group_node(site.group));
-        walk.edges.entry(group_node(site.group)).or_insert_with(|| {
-            all.targets(site)
-                .iter()
-                .map(|&item| (item, false))
-                .collect()
-        });
-    }
-    for item in 0..graph.items.len() {
-        match item_root(graph, surface, item) {
-            Some(Root::Production) => walk.production_roots.push(item),
-            Some(Root::Other) => walk.other_roots.push(item),
-            None => {}
-        }
-    }
-    // An external user can call each item of an external API.
-    walk.production_roots.extend(surface.api_surface(graph));
-    let mut production = reach(&walk.edges, walk.production_roots.iter().copied(), false);
-    let mut all_roots = walk.production_roots;
-    all_roots.extend(walk.other_roots);
-    let mut any = reach(&walk.edges, all_roots.into_iter(), true);
-    // The group nodes are no items.
-    production.retain(|&node| node < graph.items.len());
-    any.retain(|&node| node < graph.items.len());
-    (production, any)
-}
-
-/// The edges and the roots of the walk of live items.
-#[derive(Default)]
-struct LiveWalk {
-    edges: FxHashMap<ItemId, Vec<(ItemId, bool)>>,
-    production_roots: Vec<ItemId>,
-    other_roots: Vec<ItemId>,
-}
-
-impl LiveWalk {
-    /// Adds the use of one credit: an edge from its owner to `node`, or a
-    /// root. `node` is the item, or the node of a name group.
-    fn add(&mut self, graph: &Graph, credit: &Credit, node: ItemId) {
-        if credit.import {
-            return;
-        }
-        match (credit.owner, credit.origin) {
-            // A doc link is no use in code, so it makes nothing live.
-            (_, Origin::DocLink) => {}
-            (_, Origin::Doc) => self.other_roots.push(node),
-            (Some(owner), _) => self
-                .edges
-                .entry(owner)
-                .or_default()
-                .push((node, credit_test_only(graph, credit))),
-            (None, _) => self.production_roots.push(node),
-        }
-    }
-}
-
-/// The kind of root of the walk of live items.
-enum Root {
-    /// Production code reaches the item.
-    Production,
-    /// A test, a bench, an example or a doc test reaches the item.
-    Other,
-}
-
-/// The root kind of an item without a use, or `None` when the item is no
-/// root.
-fn item_root(graph: &Graph, surface: &Surface, item: ItemId) -> Option<Root> {
-    let entry = &graph.items[item];
-    let krate = &graph.crates[entry.krate];
-    let main = entry.name == "main"
-        && entry.kind == ItemKind::Function
-        && entry.parent.is_none()
-        && entry.module == krate.root_module;
-    let derived_field =
-        entry.kind == ItemKind::Field && entry.parent.is_some_and(|parent| derived(graph, parent));
-    // A derive outside the standard library, for example `Deserialize`, can
-    // construct each variant.
-    let derived_variant = entry.kind == ItemKind::Variant
-        && entry
-            .parent
-            .map(|parent| graph.items[parent].flags)
-            .is_some_and(|flags| flags.helper_derive || flags.cfg_helper_derive);
-    let flags = &entry.flags;
-    let held = flags.external
-        || flags.trait_impl
-        || flags.trait_item
-        || flags.proc_macro
-        || surface.dead_allowed[item]
-        || surface.macro_covered[item];
-    if (main && krate.production) || held || derived_field || derived_variant {
-        Some(Root::Production)
-    } else if main || flags.test_fn {
-        Some(Root::Other)
-    } else {
-        None
-    }
-}
-
 /// A flag of each item that an enclosing item or module passes on: the item
 /// has it when the item, an enclosing item, the `mod` item of an enclosing
 /// module, or an enclosing module itself has it.
@@ -1816,44 +1703,6 @@ fn inherited(
             module_has(graph.items[item].module)
         })
         .collect()
-}
-
-fn derived(graph: &Graph, item: ItemId) -> bool {
-    let mut current = Some(item);
-    while let Some(id) = current {
-        if graph.items[id].flags.derive {
-            return true;
-        }
-        current = graph.items[id].parent;
-    }
-    false
-}
-
-fn credit_test_only(graph: &Graph, credit: &Credit) -> bool {
-    credit.test_only
-        || credit
-            .owner
-            .is_some_and(|owner| graph.items[owner].test_only || graph.items[owner].flags.test_fn)
-}
-
-fn reach(
-    edges: &FxHashMap<ItemId, Vec<(ItemId, bool)>>,
-    roots: impl Iterator<Item = ItemId>,
-    with_tests: bool,
-) -> FxHashSet<ItemId> {
-    let mut seen = FxHashSet::default();
-    let mut queue: Vec<ItemId> = roots.collect();
-    while let Some(item) = queue.pop() {
-        if !seen.insert(item) {
-            continue;
-        }
-        for &(next, test_only) in edges.get(&item).into_iter().flatten() {
-            if with_tests || !test_only {
-                queue.push(next);
-            }
-        }
-    }
-    seen
 }
 
 /// A `pub use` of an item needs the item to stay `pub`. When the re-export has

@@ -348,7 +348,7 @@ fn holds_of(
     let derived = entry.kind == ItemKind::Field
         && entry
             .parent
-            .is_some_and(|parent| super::derived(graph, parent));
+            .is_some_and(|parent| super::live::derived(graph, parent));
     let reexports = entry.kind == ItemKind::Module
         && entry
             .child_module

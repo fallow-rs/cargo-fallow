@@ -12,7 +12,7 @@ use ra_ap_syntax::{
 };
 use rustc_hash::FxHashMap;
 
-use crate::parse::Edition;
+use crate::parse::{Edition, with_parsed};
 
 /// A name or a path that a token stream contains.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +118,52 @@ pub fn paths_in_tree(node: &SyntaxNode) -> Vec<TokenPath> {
     paths
 }
 
+/// The paths in the strings of an attribute that hold a type, bounds or an
+/// expression, as in `#[schemars(with = "Vec<a::B>")]` and
+/// `#[builder(default = "Self::size()")]`. A string with only a path or a name
+/// is in [`paths_in_tree`].
+pub fn paths_in_attribute_strings(node: &SyntaxNode, edition: Edition) -> Vec<TokenPath> {
+    node.descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .filter(|token| token.kind() == SyntaxKind::STRING)
+        .filter_map(|token| string_value(&token))
+        .filter(|text| is_code(text, edition))
+        .flat_map(|text| paths_in_code(&text, edition))
+        .collect()
+}
+
+/// True for a text that parses as a type, as the bounds of a `where` clause or as
+/// an expression. A sentence does not parse.
+fn is_code(text: &str, edition: Edition) -> bool {
+    // Most strings of attributes are names or sentences, and need no parser.
+    text.contains(['<', ':', '('])
+        && !is_sentence(text, edition)
+        && [
+            format!("type T = {text};"),
+            format!(
+                "fn f() where {} {{}}",
+                text.strip_prefix("where ").unwrap_or(text)
+            ),
+            format!("const C: () = {text};"),
+        ]
+        .iter()
+        .any(|code| with_parsed(code, edition, |_, _| ()).is_ok())
+}
+
+/// True for a text with two names in a row, which only the tokens of a macro call
+/// can have in code.
+fn is_sentence(text: &str, edition: Edition) -> bool {
+    let lexed = LexedStr::new(edition, text);
+    let kinds: Vec<SyntaxKind> = (0..lexed.len())
+        .map(|index| lexed.kind(index))
+        .filter(|kind| !kind.is_trivia())
+        .collect();
+    !text.contains('!')
+        && kinds
+            .windows(2)
+            .any(|pair| pair == [SyntaxKind::IDENT, SyntaxKind::IDENT])
+}
+
 /// The paths and names in a code block of documentation.
 pub fn paths_in_code(code: &str, edition: Edition) -> Vec<TokenPath> {
     let lexed = LexedStr::new(edition, code);
@@ -204,7 +250,28 @@ fn chains(pieces: &[Piece<'_>]) -> Vec<TokenPath> {
             None => index + 1,
         };
     }
+    paths.extend(format_calls(pieces));
     paths
+}
+
+/// The method that `write!` and `writeln!` call on their first argument. The
+/// method can be an inherent one, so no trait keeps it alive.
+pub const WRITE_METHOD: &str = "write_fmt";
+
+/// True for the name of a macro that calls [`WRITE_METHOD`].
+pub fn calls_write_fmt(name: &str) -> bool {
+    matches!(name, "write" | "writeln")
+}
+
+/// A use of [`WRITE_METHOD`] when the tokens have a macro that calls it.
+fn format_calls(pieces: &[Piece<'_>]) -> Option<TokenPath> {
+    let called = pieces
+        .windows(2)
+        .any(|pair| matches!(pair, [Piece::Ident(name), Piece::Bang] if calls_write_fmt(name)));
+    called.then(|| TokenPath {
+        member: true,
+        ..name_path(vec![WRITE_METHOD.to_owned()])
+    })
 }
 
 /// For each piece, true when it is in the tokens of a call of an output

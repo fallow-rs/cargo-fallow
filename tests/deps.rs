@@ -479,10 +479,16 @@ fn the_output_of_a_workspace_proc_macro_is_code_of_the_caller() {
 #[test]
 fn a_crate_that_an_exported_macro_names_is_used_by_the_caller() {
     let library = "pub fn f() {}\n#[macro_export]\nmacro_rules! call { () => { alpha::f() }; }\n\
-                   #[macro_export]\nmacro_rules! outer { () => { $crate::call!() }; }\n";
+                   #[macro_export]\nmacro_rules! outer { () => { $crate::call!() }; }\n\
+                   pub use outer as renamed;\n";
     let test_only = "#[test]\nfn t() { beta::call!(); }\n";
-    let cases: [(&str, &[&str]); 4] = [
+    let cases: [(&str, &[&str]); 6] = [
         ("pub fn g() { beta::call!(); }\n", &["unused gamma"]),
+        ("pub fn g() { beta::renamed!(); }\n", &["unused gamma"]),
+        (
+            "use beta::renamed as again;\npub fn g() { again!(); }\n",
+            &["unused gamma"],
+        ),
         (
             "pub fn g() { assert_eq!(beta::outer!(), ()); }\n",
             &["unused gamma"],

@@ -220,6 +220,10 @@ pub struct FindingRow {
     /// `#[cfg(test)]`, not a smaller keyword. An `unnecessary-restricted-visibility`
     /// finding on an item that exists only in test builds has `false`.
     pub test_only: bool,
+    /// True when code outside `cfg(test)` names a `test_only` item. The message
+    /// and the step tell it.
+    #[serde(skip)]
+    pub named_outside_tests: bool,
     /// The next steps.
     pub actions: Vec<Action>,
 }
@@ -560,6 +564,11 @@ pub fn message(finding: &FindingRow) -> String {
             "No code reaches the {} `{}`. Remove it when no code needs it.",
             finding.item_kind, finding.item
         ),
+        _ if finding.named_outside_tests => format!(
+            "Only test code reaches the {} `{}`, but code outside `cfg(test)` names it. Put \
+             `#[cfg(test)]` on that code too, or make the {0} {to}.",
+            finding.item_kind, finding.item
+        ),
         _ if finding.test_only => format!(
             "Only test code uses the {} `{}`. Put `#[cfg(test)]` on it, or move it into the \
              test module.",
@@ -681,6 +690,7 @@ fn row(graph: &Graph, finding: &Finding) -> FindingRow {
         visibility: written.clone(),
         suggested: suggested.clone(),
         test_only: finding.test_only,
+        named_outside_tests: finding.named_outside_tests,
         actions: actions(finding, item.in_use_group, written, suggested, range),
     }
 }
@@ -698,7 +708,9 @@ fn actions(
     let change = Action {
         kind: CHANGE_ACTION,
         auto_fixable: false,
-        description: if finding.test_only {
+        description: if finding.named_outside_tests {
+            TEST_ONLY_NAMED_STEP
+        } else if finding.test_only {
             TEST_ONLY_STEP
         } else if in_use_group && finding.kind == FindingKind::UnnecessaryPublic {
             USE_GROUP_STEP
@@ -730,6 +742,12 @@ const TEST_ONLY_STEP: &str = "Only test code uses the item. Put `#[cfg(test)]` o
                               into the test module. A smaller keyword alone makes the compiler \
                               report dead code.";
 
+/// The step when code outside `cfg(test)` names an item that only tests use.
+const TEST_ONLY_NAMED_STEP: &str = "Only test code reaches the item, but code outside `cfg(test)` \
+                                    names it. Put `#[cfg(test)]` on the item and on that code. \
+                                    The smaller keyword also works, but the compiler can then \
+                                    report dead code.";
+
 /// The step of an `unnecessary-public` finding on a name in a `use` group.
 const USE_GROUP_STEP: &str = "Move the name out of the `{...}` group into its own \
                               `pub(crate) use`. The keyword of the group applies to each of its \
@@ -754,6 +772,7 @@ fn variant_row(graph: &Graph, finding: &Finding) -> FindingRow {
         visibility: String::new(),
         suggested: String::new(),
         test_only: finding.test_only,
+        named_outside_tests: finding.named_outside_tests,
         actions: vec![Action {
             kind: REMOVE_ACTION,
             auto_fixable: false,

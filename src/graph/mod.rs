@@ -23,6 +23,7 @@ pub mod refs;
 pub mod resolve;
 pub mod shared_list;
 mod symbols;
+pub mod test_code;
 pub mod tokens;
 mod use_tree;
 

@@ -90,8 +90,8 @@ export const markTestOnly = (text, { line, column }) => {
 
 /** The visibility in the message of a finding, or null when it names none. */
 export const wantedVisibility = (message) => {
-  if (/Make it private\./u.test(message)) return "";
-  return message.match(/Make it `(pub\([^`]*\))`/u)?.[1] ?? null;
+  if (/\bmake (?:it|the \S+) private\./iu.test(message)) return "";
+  return message.match(/\bmake (?:it|the \S+) `(pub\([^`]*\))`/iu)?.[1] ?? null;
 };
 
 /** Applies the change that `finding` asks for to the text of its file. */

@@ -6104,6 +6104,10 @@
           "type": "string",
           "description": "The file, relative to the workspace root."
         },
+        "item": {
+          "type": "string",
+          "description": "The items around the mutant in its file, outermost first: inline modules, traits,\nimpl blocks and functions, for example `impl Clock for Fake/fn now` or\n`impl Fake/fn new`. Empty outside these items. Each run writes the field.\n`--from-report` leaves it out when the saved report does not have it."
+        },
         "line": {
           "type": "integer",
           "format": "uint",

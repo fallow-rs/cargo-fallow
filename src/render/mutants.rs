@@ -573,6 +573,7 @@ mod tests {
             tier: Tier::Schema,
             operator: "binary",
             file: "src/lib.rs".to_owned(),
+            item: String::new(),
             line: 3,
             column: 7,
             original: "+".to_owned(),

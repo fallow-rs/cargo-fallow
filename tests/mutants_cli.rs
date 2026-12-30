@@ -639,6 +639,7 @@ fn in_diff_also_limits_the_rebuild_mutants() {
     for mutant in report["mutants"].as_array().expect("the mutants") {
         let line = mutant["line"].as_u64().expect("a line");
         assert!((7..=9).contains(&line), "{mutant}");
+        assert_eq!(mutant["item"], "fn unseen", "{mutant}");
     }
     // An operator that is not type-safe by construction also stays in the diff. In
     // a run of both tiers it is in the schema.

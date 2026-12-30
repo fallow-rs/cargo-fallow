@@ -278,6 +278,7 @@ mod tests {
             tier,
             operator: "o",
             file: "f".to_owned(),
+            item: String::new(),
             line: 1,
             column: 1,
             original: String::new(),

@@ -84,6 +84,7 @@ These fields describe a mutant:
 | --- | --- |
 | `id` | The stable id: 16 hexadecimal digits. An edit of other code does not change it. |
 | `file`, `line`, `column` | The position. The path is relative to the workspace root. The line and the column start at 1, and the column counts bytes. |
+| `item` | The items around the mutant in its file, outermost first: inline modules, traits, impl blocks and functions. For example, `impl Clock for Fake/fn now` or `impl Fake/fn new`. Empty for a mutant outside these items. |
 | `operator` | The operator name. |
 | `original`, `replacement` | The start of the original text, and the replacement. |
 | `tier` | `schema` or `rebuild`. |
@@ -164,8 +165,10 @@ usually does not change it. These edits give a new id:
   an impl block or a function.
 - The same text added before the mutant in the same function.
 
-To find an id that names no mutant now, use `--list`. An edit in another part
-of the function can let a test detect the mutant, and the id stays the same.
+To find an id that names no mutant now, use `--list`. In the list, `file` and
+`item` show where each mutant is, so a script can find the current ids of a
+function for `--exclude`. An edit in another part of the function can let a
+test detect the mutant, and the id stays the same.
 Therefore, examine each exclusion again when the code changes.
 
 ## Changed code
@@ -553,6 +556,8 @@ cargo fallow mutation --from-report report.json --weight time --format json
 - With `--format json`, the command writes the saved report with the new
   `proposal`. The human output gives the package and the kill matrix, as a run
   does. The other formats are not available.
+- A report of an older version can have no `item` in its mutants. The command
+  does not add it.
 - Without `--weight`, the command uses the weight of the saved proposal, or
   `count` when the report has no proposal. Therefore, the same `--keep` values as in
   the run give the proposal of the run.

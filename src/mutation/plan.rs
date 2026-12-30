@@ -109,6 +109,7 @@ pub fn schema_mutants(files: &[CrateFile]) -> Vec<Planned> {
                             range: &report_range,
                             position: operator_position(site),
                             replacement,
+                            item: &site.item,
                             under_cfg: site.under_cfg,
                         },
                     ),
@@ -176,6 +177,7 @@ fn rebuild_mutant(file: &CrateFile, index: usize, rewrite: &Rewrite) -> Planned 
                 range: &rewrite.range,
                 position: rewrite.range.start,
                 replacement: &rewrite.replacement,
+                item: &rewrite.item,
                 under_cfg: rewrite.under_cfg,
             },
         ),
@@ -190,6 +192,7 @@ struct RowInput<'a> {
     /// The offset that the report points at.
     position: usize,
     replacement: &'a str,
+    item: &'a str,
     under_cfg: bool,
 }
 
@@ -212,6 +215,7 @@ fn row(file: &CrateFile, input: &RowInput<'_>) -> MutantRow {
         tier: input.tier,
         operator: input.operator,
         file: file.path.clone(),
+        item: input.item.to_owned(),
         line,
         column,
         original: short_text(&file.original[input.range.clone()]),

@@ -21,6 +21,7 @@ fn with(id: &str, status: Status) -> MutantRow {
         tier: Tier::Schema,
         operator: "return-value",
         file: "a.rs".to_owned(),
+        item: String::new(),
         line: 1,
         column: 1,
         original: String::new(),

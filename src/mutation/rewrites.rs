@@ -17,7 +17,7 @@ use crate::mutation::id::{IdInput, mutant_id};
 use crate::mutation::schema::PROBE_PREFIX;
 use crate::mutation::sites::{
     Group, Mutant, OffsetMap, Shape, Site, attr_context, grouping, has_chain_let,
-    in_constant_context, range_of, scope_of,
+    in_constant_context, item_of, range_of, scope_of,
 };
 use crate::parse::{Edition, ParseOutcome, with_parsed};
 
@@ -48,6 +48,8 @@ pub struct Rewrite {
     pub replacement: String,
     /// The parentheses and the expression that needs them in a rebuild.
     pub group: Option<(Group, Range<usize>)>,
+    /// The items around the mutant, as [`item_of`] gives them.
+    pub item: String,
     /// True when a `cfg` attribute other than `cfg(test)` is on an enclosing item.
     pub under_cfg: bool,
     /// True when the mutant is in a constant context.
@@ -417,6 +419,7 @@ impl Walk<'_> {
             group: grouping(part.site, &part.replacement)
                 .map(|group| (group, map(range_of(part.site)))),
             replacement: part.replacement,
+            item: item_of(part.site),
             under_cfg: part.under_cfg,
             constant: self.constant,
             probe,
@@ -819,6 +822,7 @@ pub fn schema_sites(rewrites: &[Rewrite]) -> Vec<Site> {
                 range: form.range.clone(),
                 shape: form.shape,
                 mutants: vec![mutant],
+                item: rewrite.item.clone(),
                 under_cfg: rewrite.under_cfg,
                 origin: Some(rewrite.range.clone()),
             }),

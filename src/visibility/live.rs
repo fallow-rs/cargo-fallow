@@ -97,11 +97,7 @@ pub(super) fn live_items(
     any.retain(|&node| node < graph.items.len());
     let holders = needed_holders(graph, credits, &production);
     production.extend(holders.into_iter().filter(|holder| any.contains(holder)));
-    let headers = impl_header_items(graph, all);
-    let mut needed = reach(&walk.edges, headers.into_iter(), false);
-    needed.retain(|&node| node < graph.items.len());
-    needed.extend(production.iter().copied());
-    add_copies(graph, &mut needed);
+    let needed = needed_items(graph, surface, &walk, all, &production, &any);
     add_copies(graph, &mut named);
     Live {
         production,
@@ -128,22 +124,81 @@ pub(super) fn add_copies(graph: &Graph, items: &mut FxHashSet<ItemId>) {
     items.extend((0..graph.items.len()).filter(|&item| places.contains(&place(item))));
 }
 
-/// The items that the headers of the `impl` blocks outside `cfg(test)` name. It reads each
+/// The items that a build without tests needs or can need: the production items, and the
+/// items that the headers of the `impl` blocks outside `cfg(test)` reach.
+///
+/// A block without a trait does not count when only tests need its type. `#[cfg(test)]`
+/// applies to such a block together with the type.
+fn needed_items(
+    graph: &Graph,
+    surface: &Surface,
+    walk: &LiveWalk,
+    all: &Credits,
+    production: &FxHashSet<ItemId>,
+    any: &FxHashSet<ItemId>,
+) -> FxHashSet<ItemId> {
+    let mut needed = production.clone();
+    let mut waiting: Vec<_> = impl_headers(graph, all).into_iter().collect();
+    loop {
+        // The header of one block can name the type of another block.
+        let (ready, rest): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|(block, _)| {
+            let types = surface.impl_types.get(block);
+            let types = types.filter(|types| !types.is_empty() && !graph.items[*block].impl_trait);
+            types.is_none_or(|types| {
+                types.iter().any(|item| {
+                    let kind = graph.items[*item].kind;
+                    !matches!(kind, ItemKind::Struct | ItemKind::Union)
+                        || !any.contains(item)
+                        || needed.contains(item)
+                })
+            })
+        });
+        if ready.is_empty() {
+            break;
+        }
+        // Many headers can share one group, so read each group one time.
+        let named: FxHashSet<HeaderName> = ready.into_iter().map(|(_, name)| name).collect();
+        let items: FxHashSet<ItemId> = named
+            .iter()
+            .flat_map(|name| match name {
+                HeaderName::Item(item) => std::slice::from_ref(item),
+                HeaderName::Group(group) => all.groups[*group].as_slice(),
+            })
+            .copied()
+            .collect();
+        needed.extend(reach(&walk.edges, items.into_iter(), false));
+        waiting = rest;
+    }
+    // The group nodes are no items.
+    needed.retain(|&node| node < graph.items.len());
+    add_copies(graph, &mut needed);
+    needed
+}
+
+/// What a name in the header of an `impl` block can mean.
+#[derive(PartialEq, Eq, Hash)]
+enum HeaderName {
+    /// One item.
+    Item(ItemId),
+    /// The items of one group in [`Credits::groups`].
+    Group(usize),
+}
+
+/// Each `impl` block outside `cfg(test)` with each name in its header. It reads each
 /// credit, also when the walk has only the credits with a type: `--precise` mode does not
 /// judge the step.
-fn impl_header_items(graph: &Graph, all: &Credits) -> FxHashSet<ItemId> {
-    let direct = all.direct.iter();
-    let mut items: FxHashSet<ItemId> = direct
+fn impl_headers(graph: &Graph, all: &Credits) -> FxHashSet<(ItemId, HeaderName)> {
+    let direct = all
+        .direct
+        .iter()
         .filter(|credit| in_impl_header(graph, credit, &[credit.item]))
-        .map(|credit| credit.item)
-        .collect();
-    let sites = all.sites.iter();
-    let groups: FxHashSet<usize> = sites
+        .filter_map(|credit| Some((credit.owner?, HeaderName::Item(credit.item))));
+    let sites = all
+        .sites
+        .iter()
         .filter(|site| in_impl_header(graph, &site.credit, all.targets(site)))
-        .map(|site| site.group)
-        .collect();
-    items.extend(groups.into_iter().flat_map(|group| &all.groups[group]));
-    items
+        .filter_map(|site| Some((site.credit.owner?, HeaderName::Group(site.group))));
+    direct.chain(sites).collect()
 }
 
 /// True when the header of an `impl` block outside `cfg(test)` names `items`, but not as

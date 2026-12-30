@@ -331,7 +331,8 @@ A `change-visibility` action of a finding has `auto_fixable: true`, and
   same step:
   - The header of an `impl` block names a struct, a type alias, a constant or a
     function, for example `S` in `impl P<S> for R`. Production code can use the block
-    and not name the item. A struct as the self type, as in `impl S`, does not count.
+    and not name the item. A struct as the self type, as in `impl S`, does not count. A
+    block without a trait does not count when only tests need its type.
   - An example has the file of the item too, through `#[path = ".."]`, and needs its own
     copy of the item. Cargo builds an example without `cfg(test)`.
 

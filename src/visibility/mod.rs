@@ -35,6 +35,7 @@ use crate::graph::extract::{Binding, ItemFlags, ItemKind, Origin, Vis};
 use crate::graph::gaps::{Gap, GapKind};
 use crate::graph::resolve::{Class, Credit, Resolver};
 use crate::graph::{CrateId, CrateKind, Graph, Import, ItemId, ModuleId};
+use crate::parse::Edition;
 
 use self::live::{Live, live_items};
 
@@ -608,8 +609,8 @@ struct Surface {
     api: FxHashSet<usize>,
     /// The types of each crate by name, for the self type of an `impl` block.
     types: FxHashMap<(usize, String), Vec<ItemId>>,
-    /// The items that the self type path of each `impl` block without a trait names, when
-    /// the path resolves in each build.
+    /// The items that the self type path of each `impl` block names, when the path
+    /// resolves in each build.
     impl_types: FxHashMap<ItemId, Vec<ItemId>>,
     /// The result of [`Surface::exported`] for each item.
     exported: Vec<bool>,
@@ -1648,19 +1649,27 @@ fn members_of_types(
 ) -> FxHashMap<ItemId, Vec<ItemId>> {
     let types = types_by_name(graph);
     let types_of = |id: ItemId| -> Vec<ItemId> {
-        let known = surface.impl_types.get(&id);
-        let resolved = known.map(|items| through_aliases(graph, signature, items));
-        if let Some(resolved) = resolved.filter(|resolved| !resolved.is_empty()) {
+        let block = &graph.items[id];
+        let resolved = surface
+            .impl_types
+            .get(&id)
+            .map_or_else(Vec::new, |items| through_aliases(graph, signature, items));
+        if !resolved.is_empty() && !block.impl_trait {
             return resolved;
         }
-        let block = &graph.items[id];
-        block
+        let named: Vec<ItemId> = block
             .impl_self
             .as_ref()
             .and_then(|path| path.last())
             .and_then(|name| types.get(&(block.krate, name.as_str())))
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // rustc does not check the types of a trait and its self type against each other,
+        // so the resolved type of a trait `impl` only selects from the types by name.
+        if named.iter().any(|item| resolved.contains(item)) {
+            return resolved;
+        }
+        named
     };
     let mut members: FxHashMap<ItemId, Vec<ItemId>> = FxHashMap::default();
     let mut add = |owners: &[ItemId], member: ItemId| {
@@ -1685,11 +1694,13 @@ fn members_of_types(
     members
 }
 
-/// The result of [`Surface::impl_types`].
+/// The result of [`Surface::impl_types`]. In edition 2015, a path that starts with `::`
+/// starts at the crate root, and the graph does not keep the `::` of an `impl` block.
 fn impl_types(graph: &Graph, wide: &Resolver<'_>) -> FxHashMap<ItemId, Vec<ItemId>> {
     let blocks = graph.items.iter().enumerate();
     blocks
-        .filter(|(_, entry)| entry.kind == ItemKind::Impl && !entry.impl_trait)
+        .filter(|(_, entry)| entry.kind == ItemKind::Impl)
+        .filter(|(_, entry)| graph.crates[entry.krate].edition != Edition::Edition2015)
         .filter_map(|(id, entry)| {
             let path = entry.impl_self.as_ref()?;
             let found = wide.resolve(entry.krate, entry.module, path, false);
@@ -1715,7 +1726,9 @@ fn through_aliases(
         match graph.items[item].kind {
             ItemKind::Struct | ItemKind::Enum | ItemKind::Union => types.push(item),
             ItemKind::TypeAlias => {
-                waiting.extend(signature.get(&item).into_iter().flatten().copied());
+                // The first type is the type itself, and the others are its arguments.
+                let mut named = signature.get(&item).into_iter().flatten().copied();
+                waiting.extend(named.find(|&item| is_type(graph.items[item].kind)));
             }
             _ => {}
         }

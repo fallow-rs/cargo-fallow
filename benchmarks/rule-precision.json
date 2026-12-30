@@ -1,6 +1,12 @@
 {
   "schema_version": 1,
   "corpus": {
+    "alacritty": {
+      "repo": "alacritty/alacritty",
+      "commit": "407c3980a89f5e938d0bc3facfa2222fe0af2a79",
+      "role": "held_out",
+      "tuned_by": []
+    },
     "atuin": {
       "repo": "atuinsh/atuin",
       "commit": "201e13f4866cf522d55f8329e00249f2d13564cb",
@@ -10,6 +16,12 @@
     "axum": {
       "repo": "tokio-rs/axum",
       "commit": "c53176cd714b21bbfe8abce95b2cfc029abd3151",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "clap": {
+      "repo": "clap-rs/clap",
+      "commit": "275db34ea9ac56b0f07bba784ab77a535bb492cc",
       "role": "held_out",
       "tuned_by": []
     },
@@ -37,6 +49,12 @@
       "role": "held_out",
       "tuned_by": []
     },
+    "nextest": {
+      "repo": "nextest-rs/nextest",
+      "commit": "2c82cc5b37b681461af90d3a47d144d8873a3f35",
+      "role": "held_out",
+      "tuned_by": []
+    },
     "nushell": {
       "repo": "nushell/nushell",
       "commit": "4c7459c247af17540af364dae4c0219a3502a95e",
@@ -46,6 +64,24 @@
     "ratatui": {
       "repo": "ratatui/ratatui",
       "commit": "6db589aae4b03d43382bbebc1c85b706ca4a25a6",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "sqlx": {
+      "repo": "launchbadge/sqlx",
+      "commit": "b6cd9bcb7ec40076b9910ec3f99a458332491d57",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "tokio": {
+      "repo": "tokio-rs/tokio",
+      "commit": "a5ea1932ebde1137d4de17de009718659f39a418",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "tree-sitter": {
+      "repo": "tree-sitter/tree-sitter",
+      "commit": "0386ef2470de37f3221acaa96e845f1d695c791e",
       "role": "held_out",
       "tuned_by": []
     },
@@ -61,9 +97,9 @@
       "role": "held_out",
       "tuned_by": []
     },
-    "yazi": {
-      "repo": "sxyazi/yazi",
-      "commit": "c462688f114c12177d4f6e91896001e4b635d87c",
+    "zellij": {
+      "repo": "zellij-org/zellij",
+      "commit": "f9f665b2fd9246c91a6071ac755ba2aca4de28fe",
       "role": "held_out",
       "tuned_by": []
     }

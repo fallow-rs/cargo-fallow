@@ -214,11 +214,16 @@ fn prints(message: &str, old: (&str, &str), new: (&str, &str)) -> Vec<(u64, bool
     let root = dir.path();
     git(root, &["checkout", "-q", "main"]);
     // With `allow`, the check reports each violation of the file.
+    let deny = if message.contains("deny") {
+        ""
+    } else {
+        "deny = [\"println!\", \"eprintln!\"]\n"
+    };
     let config = |path: &str| {
         let text = format!(
             "[workspace]\nmembers = [\"app\", \"engine\"]\nresolver = \"3\"\n\n\
              [[workspace.metadata.fallow.boundaries.sources]]\nrule = \"no-print\"\n\
-             paths = [\"engine\"]\ndeny = [\"println!\", \"eprintln!\"]\n{message}\n\
+             paths = [\"engine\"]\n{deny}{message}\n\
              allow = [{{ path = \"{path}\", max = 0 }}]\n"
         );
         write(root, "Cargo.toml", &text);
@@ -285,6 +290,14 @@ fn one_base_violation_makes_one_violation_inherited() {
     assert_eq!(
         prints(MESSAGE, (FILE, old), (FILE, line)),
         [(2, true), (2, false)]
+    );
+    // The receiver tells which call is the old one.
+    let deny = "message = \"Use the log.\"\ndeny = [\".unwrap()\"]";
+    let one = "pub fn sum(a: Option<u8>, b: Option<u8>) -> u8 {\n    a.unwrap()\n}\n";
+    let two = one.replace("a.unwrap()", "a.unwrap() + b.unwrap()");
+    assert_eq!(
+        prints(deny, (FILE, one), (FILE, &two)),
+        [(2, false), (2, true)]
     );
     // One message for both macros does not make them one violation.
     let other = old.replace("println!", "eprintln!");

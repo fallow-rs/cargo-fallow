@@ -10,7 +10,7 @@ use super::brief::{
 use super::report::AuditReport;
 use super::{Head, base};
 use crate::api::{self, ApiOptions, Change};
-use crate::deps::manifest::{Section, entries, normalize_platform};
+use crate::deps::manifest::{Section, entries};
 use crate::diff::{member_dirs, owner};
 use crate::error::CliError;
 use crate::format::Format;
@@ -405,11 +405,14 @@ fn manifest_line(head: &Head<'_>, manifest: &str, link: &Link) -> u32 {
 }
 
 /// The platform text without spaces and trailing commas. Cargo leaves out such
-/// a comma. A comma in quotes stays.
+/// a comma. The text in quotes stays.
 fn without_trailing_commas(platform: &str) -> String {
     let mut text = String::new();
     let mut quoted = false;
-    for ch in normalize_platform(platform).chars() {
+    for ch in platform.chars() {
+        if ch.is_whitespace() && !quoted {
+            continue;
+        }
         if ch == '"' {
             quoted = !quoted;
         } else if ch == ')' && !quoted && text.ends_with(',') {

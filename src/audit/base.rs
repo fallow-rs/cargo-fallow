@@ -1,6 +1,7 @@
 //! The base of an audit: the ref, the findings of the base commit, and the
 //! match between the findings of the two versions.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -320,8 +321,36 @@ struct Traits<'a> {
     /// The name that the package of the item had in the
     /// base commit, when the change gives the package another name.
     old_package: Option<String>,
-    /// The trimmed source line, and its text from the column on.
-    line: Option<(String, String)>,
+    /// The source line, when it has text.
+    line: Option<Line>,
+}
+
+/// The text of a source line on each side of the column.
+#[derive(PartialEq)]
+struct Line {
+    /// Without the indent.
+    before: String,
+    after: String,
+}
+
+/// The start of `text` up to the end of its first pair of brackets, or all of it.
+fn call(text: &str) -> &str {
+    let mut depth = 0_usize;
+    for (index, ch) in text.char_indices() {
+        match ch {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth <= 1 => return &text[..=index],
+            ')' | ']' | '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    text
+}
+
+/// The path or the field access at the end of `text`.
+fn receiver(text: &str) -> &str {
+    let part = |ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '.' | ':');
+    &text[text.trim_end_matches(part).len()..]
 }
 
 impl Traits<'_> {
@@ -354,10 +383,20 @@ impl Traits<'_> {
         self.line.is_some() && self.line == other.line
     }
 
-    /// True for the same text from the column on. A new call in front of an old
-    /// one keeps this text of the old one.
-    fn same_tail(&self, other: &Self) -> bool {
-        matches!((&self.line, &other.line), (Some(one), Some(two)) if one.1 == two.1)
+    /// How much the text around two places has in common: the same call, then
+    /// the same receiver, then the number of equal characters next to the column.
+    fn likeness(&self, other: &Self) -> (bool, bool, usize) {
+        let (Some(one), Some(two)) = (&self.line, &other.line) else {
+            return (false, false, 0);
+        };
+        let equal = |(a, b): &(char, char)| a == b;
+        let after = one.after.chars().zip(two.after.chars());
+        let before = one.before.chars().rev().zip(two.before.chars().rev());
+        (
+            call(&one.after) == call(&two.after),
+            receiver(&one.before) == receiver(&two.before),
+            after.take_while(equal).count() + before.take_while(equal).count(),
+        )
     }
 
     /// The crate, the module path with the name, and the kind of an item.
@@ -453,9 +492,12 @@ impl<'a> Sources<'a> {
         {
             "package".clone_into(package);
         }
+        // The third part of a boundary violation is the text of the rule.
+        let pattern = (finding.check == "boundaries").then_some(2);
         for place in places(finding) {
             if let Some(old) = renames.get(&place.path) {
-                for part in &mut identity {
+                let parts = identity.iter_mut().enumerate();
+                for (_, part) in parts.filter(|(index, _)| Some(*index) != pattern) {
                     *part = part.replace(&place.path, old);
                 }
             }
@@ -464,11 +506,13 @@ impl<'a> Sources<'a> {
         let old = renames.get(&place.path);
         let skipped = place.column.map_or(0, |column| column.saturating_sub(1));
         let line = self.line(place).map(|line| {
-            let rest = line.chars().skip(usize::try_from(skipped).unwrap_or(0));
-            (
-                line.trim().to_owned(),
-                rest.collect::<String>().trim_end().to_owned(),
-            )
+            let skipped = usize::try_from(skipped).unwrap_or(0);
+            let split = line.char_indices().nth(skipped);
+            let (before, after) = line.split_at(split.map_or(line.len(), |(index, _)| index));
+            Line {
+                before: before.trim_start().to_owned(),
+                after: after.trim_end().to_owned(),
+            }
         });
         Traits {
             finding,
@@ -477,7 +521,7 @@ impl<'a> Sources<'a> {
             moved: old.is_some(),
             added: false,
             old_package: None,
-            line: line.filter(|(line, _)| !line.is_empty()),
+            line: line.filter(|line| !(line.before.is_empty() && line.after.is_empty())),
         }
     }
 }
@@ -504,9 +548,8 @@ fn renamed_packages(head: &Head<'_>, root: &Path) -> BTreeMap<String, String> {
 /// to an old one does not take its place.
 fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Vec<bool> {
     type Test = fn(&Traits<'_>, &Traits<'_>) -> bool;
-    const TESTS: [Test; 4] = [
+    const TESTS: [Test; 3] = [
         |old, new| old.same(new) && old.same_source(new),
-        |old, new| old.same(new) && old.same_tail(new),
         |old, new| old.same(new),
         |old, new| old.same_moved_item(new),
     ];
@@ -545,16 +588,16 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
         .map(|finding| sources.traits(finding, &unchanged))
         .collect();
     let mut paired = vec![false; now.len()];
-    // A new line can have the text of an old one. The old line pairs first.
-    let steps = TESTS.iter().flat_map(|test| [(test, false), (test, true)]);
-    for (test, added) in steps {
-        let left = now.iter().zip(&mut paired);
-        for (new, paired) in left.filter(|(new, paired)| new.added == added && !**paired) {
-            if let Some(index) = open.iter().position(|old| test(old, new)) {
-                open.remove(index);
-                *paired = true;
-            }
-        }
+    for test in TESTS {
+        open.retain(|old| {
+            let left = now.iter().zip(&mut paired);
+            // A new line can have the text of an old one, and a new call can
+            // stand on the line of an old one.
+            let best = left
+                .filter(|(new, paired)| !**paired && test(old, new))
+                .min_by_key(|(new, _)| (new.added, Reverse(old.likeness(new))));
+            best.map(|(_, paired)| *paired = true).is_none()
+        });
     }
     paired
 }

@@ -22,8 +22,9 @@ A project that helped to improve a rule gives a precision that is too good. So
 retire the project before you change a rule because of it. A retired project
 never becomes held out again, and CI checks this. Choose a new held-out project
 before you run cargo-fallow on it, and do not remove a project because its
-result is bad. A project that does not compile without changes on a stable Rust
-version cannot be judged, so replace it.
+result is bad. A project must have a `Cargo.lock` in the repository and compile
+without changes on a stable Rust version. Replace a project that does not,
+because a result must be repeatable.
 
 ## Verdicts
 

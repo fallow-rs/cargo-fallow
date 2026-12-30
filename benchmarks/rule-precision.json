@@ -35,6 +35,12 @@
       "role": "held_out",
       "tuned_by": []
     },
+    "coreutils": {
+      "repo": "uutils/coreutils",
+      "commit": "14a358a3d4bd168be52ac352cc0482828f0021df",
+      "role": "held_out",
+      "tuned_by": []
+    },
     "dprint": {
       "repo": "dprint/dprint",
       "commit": "f195ce4915e9d2d2cfd821193094c491b95bd48e",
@@ -107,6 +113,12 @@
         }
       ]
     },
+    "just": {
+      "repo": "casey/just",
+      "commit": "192be38435e45c0502bc860ee696038da77e176c",
+      "role": "held_out",
+      "tuned_by": []
+    },
     "lychee": {
       "repo": "lycheeverse/lychee",
       "commit": "7da85d3a0515aca3a2c954747e28a67d1eec1891",
@@ -163,9 +175,9 @@
         }
       ]
     },
-    "sqlx": {
-      "repo": "launchbadge/sqlx",
-      "commit": "b6cd9bcb7ec40076b9910ec3f99a458332491d57",
+    "starship": {
+      "repo": "starship/starship",
+      "commit": "93b589773716eed5ecc4f648fce38ece1659426d",
       "role": "held_out",
       "tuned_by": []
     },
@@ -179,12 +191,6 @@
           "date": "2026-11-04"
         }
       ]
-    },
-    "tokio": {
-      "repo": "tokio-rs/tokio",
-      "commit": "a5ea1932ebde1137d4de17de009718659f39a418",
-      "role": "held_out",
-      "tuned_by": []
     },
     "tree-sitter": {
       "repo": "tree-sitter/tree-sitter",

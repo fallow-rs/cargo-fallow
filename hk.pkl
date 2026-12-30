@@ -70,10 +70,17 @@ hooks {
         glob = List("CHANGELOG.md", "changelog.d/**")
         check = "if command -v node >/dev/null 2>&1; then sh scripts/hook-changelog-fragments.sh; else sh scripts/hook-tool-hint.sh node; fi"
       }
-      // .claude/skills/ is a generated copy of .agents/skills/. See
-      // scripts/generate-agent-adapters.mjs.
+      // .claude/skills/, .claude/agents/ and .codex/agents/ are generated from
+      // skills/ and .agents/. See scripts/generate-agent-adapters.mjs.
       ["agent-adapters"] {
-        glob = List(".agents/skills/**", ".claude/skills/**")
+        glob = List(
+          "skills/**",
+          ".agents/**",
+          ".claude/skills/**",
+          ".claude/agents/**",
+          ".codex/agents/**",
+          "scripts/generate-agent-adapters.mjs"
+        )
         check = "if command -v node >/dev/null 2>&1; then node scripts/generate-agent-adapters.mjs --check; else sh scripts/hook-tool-hint.sh node; fi"
         fix = "node scripts/generate-agent-adapters.mjs"
       }

@@ -2,12 +2,38 @@
   "hooks": {
     "PreToolUse": [
       {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=$(git rev-parse --show-toplevel 2>/dev/null || pwd); python3 \"$root/.claude/hooks/pre-bash-guard.py\"",
+            "statusMessage": "Checking cargo-fallow agent command guard..."
+          },
+          {
+            "type": "command",
+            "command": "if jq -r '.tool_input.command | split(\"\\n\")[0]' | grep -qE '^[[:space:]]*git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+commit\\b'; then if [ -n \"$(git diff --cached --name-only --diff-filter=ACMR -- '*.rs')\" ]; then git diff --cached --name-only -z --diff-filter=ACMR -- '*.rs' | xargs -0 rustfmt --edition 2024 --check 2>/dev/null || true; fi; if command -v typos >/dev/null 2>&1 && [ -n \"$(git diff --cached --name-only --diff-filter=ACMR)\" ]; then git diff --cached --name-only -z --diff-filter=ACMR | xargs -0 typos || true; fi; fi",
+            "statusMessage": "Pre-commit: checking Rust format and typos on staged files..."
+          }
+        ]
+      },
+      {
         "matcher": "Edit|Write|MultiEdit",
         "hooks": [
           {
             "type": "command",
             "command": "root=$(git rev-parse --show-toplevel 2>/dev/null || pwd); node \"$root/scripts/check-comment-quality.mjs\" --claude-pre-tool",
             "statusMessage": "Checking new comments for narration and edit history..."
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=$(git rev-parse --show-toplevel 2>/dev/null || pwd); python3 \"$root/scripts/scan-hidden-unicode.py\" --mode agent 2>&1 || true",
+            "statusMessage": "Scanning agent-instruction files for hidden unicode..."
           }
         ]
       }

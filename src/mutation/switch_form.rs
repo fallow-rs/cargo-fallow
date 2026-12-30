@@ -36,6 +36,9 @@ pub enum SwitchForm {
     Operands {
         /// The range of the left operand.
         left: Range<usize>,
+        /// True when the left operand has a primitive type. The comparison then reads
+        /// a copy of it, and the right operand can change the variable.
+        copies_left: bool,
         /// The range of the operator.
         operator: Range<usize>,
         /// The range of the right operand.
@@ -50,10 +53,12 @@ impl SwitchForm {
         match self {
             Self::Operands {
                 left,
+                copies_left,
                 operator,
                 right,
             } => Self::Operands {
                 left: map(left),
+                copies_left,
                 operator: map(operator),
                 right: map(right),
             },
@@ -88,6 +93,7 @@ pub fn binary(expr: &ast::BinExpr, types: &Types, edition: Edition) -> Option<Sw
     let operator = expr.op_token()?.text_range();
     Some(SwitchForm::Operands {
         left: range_of(left.syntax()),
+        copies_left: types.of(&left).is_some(),
         operator: usize::from(operator.start())..usize::from(operator.end()),
         right: range_of(right.syntax()),
     })
@@ -109,33 +115,49 @@ pub fn prefix(expr: &ast::PrefixExpr, types: &Types, edition: Edition) -> Option
 /// that the code around `expr` reads it through a reference. A value of `expr` is
 /// then a temporary too. Each doubt gives `true`.
 fn has_temporary(expr: &ast::Expr, is_borrowed: bool, types: &Types) -> bool {
+    if is_borrowed && is_new_value(expr, types) {
+        return true;
+    }
     let part = |part: Option<ast::Expr>, is_borrowed| {
         part.is_none_or(|part| has_temporary(&part, is_borrowed, types))
     };
     match expr {
-        ast::Expr::Literal(_) => false,
-        // A borrow of a constant makes a new value.
-        ast::Expr::PathExpr(path) => is_borrowed && !types.is_variable(path),
+        ast::Expr::Literal(_) | ast::Expr::PathExpr(_) => false,
         ast::Expr::ParenExpr(paren) => part(paren.expr(), is_borrowed),
         ast::Expr::CastExpr(cast) => part(cast.expr(), false),
         ast::Expr::FieldExpr(field) => part(field.expr(), true),
         ast::Expr::RefExpr(reference) => part(reference.expr(), true),
         ast::Expr::IndexExpr(index) => part(index.base(), true) || part(index.index(), false),
-        ast::Expr::PrefixExpr(prefix) => match prefix.op_kind() {
-            Some(ast::UnaryOp::Deref) => part(prefix.expr(), true),
-            _ => is_borrowed || part(prefix.expr(), false),
-        },
+        ast::Expr::PrefixExpr(prefix) => {
+            let is_deref = prefix.op_kind() == Some(ast::UnaryOp::Deref);
+            part(prefix.expr(), is_deref)
+        }
         ast::Expr::BinExpr(binary) => {
             let is_borrowed = match binary.op_kind() {
                 // Rust drops the temporary values of each operand at its end.
                 Some(ast::BinaryOp::LogicOp(_)) => return false,
                 Some(ast::BinaryOp::CmpOp(_)) => true,
-                Some(ast::BinaryOp::ArithOp(_)) if !is_borrowed => false,
+                Some(ast::BinaryOp::ArithOp(_)) => false,
                 _ => return true,
             };
             part(binary.lhs(), is_borrowed) || part(binary.rhs(), is_borrowed)
         }
         _ => true,
+    }
+}
+
+/// True when a borrow of `expr` makes a temporary value that can have a `drop`.
+fn is_new_value(expr: &ast::Expr, types: &Types) -> bool {
+    match expr {
+        // A borrow of a constant makes a new value.
+        ast::Expr::PathExpr(path) => !types.is_variable(path),
+        // A cast can also convert a smart pointer, as in `x as Rc<[u8]>`.
+        ast::Expr::CastExpr(_) => types.of(expr).is_none(),
+        ast::Expr::PrefixExpr(prefix) => prefix.op_kind() != Some(ast::UnaryOp::Deref),
+        ast::Expr::BinExpr(binary) => {
+            matches!(binary.op_kind(), Some(ast::BinaryOp::ArithOp(_)))
+        }
+        _ => false,
     }
 }
 
@@ -299,6 +321,7 @@ mod tests {
             ("g(*a == b as u8, h())", "switch"),
             // The code around the operator can see the end of a temporary value.
             ("g(a.b() == 1, h())", "operands"),
+            ("g(a as Rc<[u8]> == b, h())", "operands"),
             ("g(a == EMPTY, h())", "operands"),
             ("g(a == empty, h())", "operands"),
             ("g(a == m::empty, h())", "operands"),

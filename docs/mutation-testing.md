@@ -356,7 +356,7 @@ macro call before the code can declare the variable again.
 construction. `arithmetic-operator`, `unary-operator`, `return-value`,
 `deleted-match-arm` and `match-guard` are not type-safe. For example, the type of
 `a + b` can have no `Sub` implementation. In a run of both tiers, these mutants
-also go into the schema build. If one of them breaks the build, the removal loop
+also go into the schema build, except the operators of the `rebuild` row. If one of them breaks the build, the removal loop
 finds it (from the compiler error, or by bisection) and moves it to the rebuild
 tier. In the rebuild tier, a mutant that does not compile gets the status
 `compile_error`.
@@ -410,8 +410,11 @@ A switch has one of these forms:
 - When a temporary value in a comparison must live longer than an arm, for example a
   `RefCell` borrow in a function argument, a second `match` around the switch borrows
   the operands first. The value then lives as long as in the source. Rust does not
-  permit a borrow of a field of a packed struct, so such a comparison is a rebuild, and
-  it gets `compile_error` with `--tier schema`.
+  permit this borrow in two cases: a field of a packed struct, and a left operand that
+  the right operand changes, as in `self.pos == self.next()`. A run of both tiers
+  rebuilds such a comparison. With `--tier schema`, it gets `compile_error`. A left
+  operand with a visible primitive type, for example a parameter `x: i32`, has no such
+  limit, because the switch copies it.
 - For a return value, the switch is the same `match`, as the whole body of the
   function.
 - For a deleted arm, the switch is a new guard on the arm. The guard is false when

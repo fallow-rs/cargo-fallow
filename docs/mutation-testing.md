@@ -412,9 +412,9 @@ A switch has one of these forms:
   the operands first. The value then lives as long as in the source. Rust does not
   permit this borrow in two cases: a field of a packed struct, and a left operand that
   the right operand changes, as in `self.pos == self.next()`. A run of both tiers
-  rebuilds such a comparison. With `--tier schema`, it gets `compile_error`. A left
-  operand with a visible primitive type, for example a parameter `x: i32`, has no such
-  limit, because the switch copies it.
+  rebuilds such a comparison. With `--tier schema`, it gets `compile_error`. A variable
+  that the right operand borrows, as in `x == take(&mut x)`, has no such limit, because
+  the switch copies it.
 - For a return value, the switch is the same `match`, as the whole body of the
   function.
 - For a deleted arm, the switch is a new guard on the arm. The guard is false when

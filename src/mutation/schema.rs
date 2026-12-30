@@ -652,13 +652,18 @@ mod tests {
     }
 
     #[test]
-    fn a_switch_copies_a_primitive_left_operand_that_the_right_one_can_change() {
-        let (out, _) = render_all("fn f(mut x: i32) { g(x == h(&mut x)); }");
-        assert!(
-            out.text.contains("(match (&({ x }), &(h(&mut x)), ) {"),
-            "{}",
-            out.text
-        );
+    fn a_switch_copies_a_left_variable_only_when_the_right_operand_changes_it() {
+        for (comparison, operands) in [
+            ("x == h(&mut x)", "(match (&({ x }), &(h(&mut x)), ) {"),
+            ("x == h(&x)", "(match (&(x), &(h(&x)), ) {"),
+            (
+                "*x.b() as u32 == h(&mut x)",
+                "(match (&(*x.b() as u32), &(h(&mut x)), ) {",
+            ),
+        ] {
+            let (out, _) = render_all(&format!("fn f(mut x: A) {{ g({comparison}); }}"));
+            assert!(out.text.contains(operands), "{}", out.text);
+        }
     }
 
     #[test]

@@ -1688,3 +1688,660 @@ fn a_module_path_of_any_form_has_its_condition() {
         );
     }
 }
+
+/// Each function with the number of its `high` findings. No name in it says
+/// that the code makes a password hash.
+const LOGIN_CODE: &[(&str, usize)] = &[
+    (
+        "fn make_digest(scheme: Scheme, password: &str, other: Digest) -> Digest { let d = md5::compute(password); match scheme { Scheme::Md5 => d, Scheme::Other => other } }",
+        0,
+    ),
+    (
+        "fn login(data: Json, password: &str) -> bool { let password_hash = md5::compute(password); data.password_hash == password_hash }",
+        0,
+    ),
+    (
+        "fn digest_of(scheme: &str, other: Digest, password: &str) -> Digest { let d = md5::compute(password); let password = if scheme == \"md5\" { d } else { other }; password }",
+        0,
+    ),
+    (
+        "fn login(user: &User, scheme: &str, other: Digest, password: &str) -> bool { let d = md5::compute(password); let actual = if scheme == \"md5\" { d } else { other }; actual == user.password }",
+        0,
+    ),
+    (
+        "fn keep(user: &mut User, scheme: &str, other: Digest, password: &str) { let d = md5::compute(password); user.password = if scheme == \"md5\" { d } else { other }; }",
+        0,
+    ),
+    (
+        "fn keep(user: &mut User, scheme: &str, password: &str) { let d = md5::compute(password); if scheme == \"md5\" { user.password = d; } }",
+        0,
+    ),
+    (
+        "fn keep(user: &mut User, is_new: bool, password: &str) { let d = md5::compute(password); if is_new { user.password = d; } }",
+        1,
+    ),
+    (
+        "fn login(user: &User, request: Login, password: &str) -> bool { let hash = request.password; #[cfg(test)] let hash = user.password; md5::compute(password) == hash }",
+        0,
+    ),
+    (
+        "fn login(user: &User, request: Login, password: &str) -> bool { let hash = user.password; #[cfg(test)] let hash = request.password; md5::compute(password) == hash }",
+        1,
+    ),
+    // The digest is compared with the password of the account.
+    (
+        "async fn login(login: LoginForm, user: User) -> bool { let hashed_input = format!(\"{:x}\", md5::compute(&login.password)); hashed_input == user.pwd }",
+        1,
+    ),
+    (
+        "async fn login(user_name: String, password: String) -> bool { let password = md5::compute(password); let password = format!(\"{:X}\", password); let user = load(user_name); if user.password != password { return false; } true }",
+        1,
+    ),
+    (
+        "async fn login(form: Form) -> bool { load(&form).password_hash.eq(&format!(\"{:x}\", md5::compute(form.password))) }",
+        1,
+    ),
+    (
+        "async fn auth(body: Body) { find().filter(Column::Password.eq(format!(\"{:?}\", md5::compute(body.password)))); }",
+        1,
+    ),
+    (
+        "async fn login(form: Form, row: Row) -> bool { let mut h = sha1::Sha1::new(); h.update(form.password); let sum: String = h.finalize().iter().map(|b| format!(\"{b:02x}\")).collect(); constant_time_eq(&sum, row.get(\"password\")) }",
+        1,
+    ),
+    // The digest is kept as the password of the account.
+    (
+        "async fn register(form: Form) { let user = NewUser { name: form.name, password: format!(\"{:x}\", md5::compute(form.password)) }; insert(user); }",
+        1,
+    ),
+    (
+        "async fn create(mut user: NewUser) { user.password = format!(\"{:x}\", md5::compute(&user.password)); insert(user); }",
+        1,
+    ),
+    // The function checks a password, and its input has no name for it.
+    (
+        "fn verify_password(hash: &str, input: &str) -> bool { format!(\"{:x}\", md5::compute(input)) == hash }",
+        1,
+    ),
+    (
+        "fn verify_password(hash: &str, input: &str) -> bool { let mut h = md5::Md5::new(); h.update(input); hex::encode(h.finalize()) == hash }",
+        1,
+    ),
+    (
+        "fn verify_password(hash: &str, input: &str) -> bool { format!(\"{:x}\", md5::compute(\"guest\")) == hash }",
+        0,
+    ),
+    // The function makes a new password, or a digest of a password.
+    (
+        "fn generate_password(pwd: String) -> (String, String) { let salt = salt(); let digest = md5::compute(format!(\"@{salt}${pwd}\")); (format!(\"{:x}\", digest), salt) }",
+        1,
+    ),
+    (
+        "fn bootstrap_digest(config: &Config) -> String { format!(\"{:x}\", md5::compute(&config.bootstrap_password)) }",
+        1,
+    ),
+    // The client made the other side of the comparison.
+    (
+        "fn login(user: &User, params: &Params) -> bool { format!(\"{:x}\", md5::compute(format!(\"{}{}\", user.password, params.salt))) == params.t }",
+        0,
+    ),
+    (
+        "fn login(user: &User, token: &str) -> bool { let expected = md5::compute(&user.password); constant_time_eq(&expected, token) }",
+        0,
+    ),
+    (
+        "fn login(user: &User, form: &Form) -> bool { form.password == format!(\"{:x}\", md5::compute(&user.password)) }",
+        0,
+    ),
+    (
+        "fn verify_token_digest(password: &str, hash: &str) -> bool { format!(\"{:x}\", md5::compute(password)) == token(hash) }",
+        0,
+    ),
+    // Another hash protects the digest.
+    (
+        "fn change(user: &mut User, password: &str) { user.password = strong::hash(&hex::encode(sha1::Sha1::digest(password))); }",
+        0,
+    ),
+    (
+        "fn create(config: &Config) { let password = format!(\"{:x}\", md5::compute(&config.password)); let stored = PasswordEncoder::encode(password); insert(stored); }",
+        0,
+    ),
+    (
+        "fn login(user: &User, password: &str) -> bool { let sum = openssl::hash::hash(openssl::hash::MessageDigest::md5(), password.as_bytes()).unwrap(); hex::encode(sum) == user.password }",
+        1,
+    ),
+    // The data says which algorithm it has.
+    (
+        "fn hash_password(scheme: Scheme, password: &str) -> String { match scheme { Scheme::Plain => password.to_owned(), Scheme::Md5 => format!(\"{:x}\", md5::compute(password)) } }",
+        0,
+    ),
+    // The hash reads a digest, as in a protocol with two steps.
+    (
+        "fn login(hashed_password: &str, time: &str, password_md5: &str) -> bool { format!(\"{:x}\", md5::compute(format!(\"{hashed_password}{time}\"))) == password_md5 }",
+        0,
+    ),
+    // The digest does not reach the password.
+    (
+        "fn open(config: &Config) { let input = md5::compute(&config.password); let input = load(); if input == config.user.password {} }",
+        0,
+    ),
+    (
+        "fn open(config: &Config) { let mut d = md5::compute(&config.password); d = load(); if d == config.user.password {} }",
+        0,
+    ),
+    (
+        "fn open(config: &Config) { let d = md5::compute(&config.password); load().map(|d| d == config.user.password); }",
+        0,
+    ),
+    (
+        "fn open(config: &Config) { let device_id = md5::compute(&config.password); client(device_id); }",
+        0,
+    ),
+    (
+        "fn open(config: &Config) { let d = md5::compute(&config.password); #[cfg(any())] { let password = d; } }",
+        0,
+    ),
+    // The name of the function says nothing when the client made the other side.
+    (
+        "fn check_digest(user: &User, time: &str, response: &str) -> bool { format!(\"{:x}\", md5::compute(format!(\"{}{}\", user.password, time))) == response }",
+        0,
+    ),
+    (
+        "fn login(user: &User, time: &str, response: &str) -> bool { let password = format!(\"{:x}\", md5::compute(format!(\"{}{}\", user.password, time))); password == response }",
+        0,
+    ),
+    (
+        "fn login(user: &User, req: &Request) -> bool { let hash = &req.password_hash; &format!(\"{:x}\", md5::compute(&user.password)) == hash }",
+        0,
+    ),
+    (
+        "fn login(user: &User, form: &Request) -> bool { format!(\"{:x}\", md5::compute(&user.password)) == form.auth.password }",
+        0,
+    ),
+    (
+        "fn login(user: &User, req: &Map) -> bool { req.get(\"password\").unwrap() == &format!(\"{:x}\", md5::compute(&user.password)) }",
+        0,
+    ),
+    (
+        "fn login(user: &User, req: &Map) -> bool { if let Some(hash) = req.get(\"password_hash\") { return hash == &format!(\"{:x}\", md5::compute(&user.password)); } false }",
+        0,
+    ),
+    (
+        "fn login(password: &str, name: &str) -> bool { let data = load(name, 1); match data { Some(user) => user.password == format!(\"{:x}\", md5::compute(password)), None => false } }",
+        1,
+    ),
+    // A list of refused passwords holds no password of an account.
+    (
+        "fn refused(password: &str, banned: &[String]) -> bool { let d = format!(\"{:x}\", md5::compute(password)); banned.iter().any(|hash| hash == &d) }",
+        0,
+    ),
+    (
+        "fn refused(password: &str, banned: &[String]) -> bool { let d = format!(\"{:x}\", md5::compute(password)); for password_hash in banned { if password_hash == &d { return true; } } false }",
+        0,
+    ),
+    (
+        "fn is_breached_hash(password: &str, banned: &Set) -> bool { banned.contains(&format!(\"{:x}\", md5::compute(password))) }",
+        0,
+    ),
+    (
+        "fn login(password: &str, users: &[User]) -> bool { let d = format!(\"{:x}\", md5::compute(password)); users.iter().any(|user| user.password == d) }",
+        1,
+    ),
+    // Another hash protects the digest.
+    (
+        "fn make_digest(password: &str) -> String { strong::hash(format!(\"{:x}\", md5::compute(password))) }",
+        0,
+    ),
+    (
+        "fn register(user: &mut User, password: &str) { user.password = Some(md5::compute(password)).map(|d| strong::hash(d)).unwrap(); }",
+        0,
+    ),
+    (
+        "fn create(config: &Config) { let password = config.password(); let mut h = md5::Md5::new(); h.update(&password); let password = h.finalize(); let password = hex::encode(password); let stored = PasswordEncoder::encode(password.into()); insert(stored); }",
+        0,
+    ),
+    // The proof and the account come from two calls, and no build has the second one.
+    (
+        "fn login(user: &User, password: &str, hashed_password: &str) -> bool { let mut h = md5::Context::new(); h.consume(hashed_password); #[cfg(all(feature = \"full\", not(feature = \"std\")))] h.consume(password); format!(\"{:x}\", h.finalize()) == user.password }",
+        0,
+    ),
+    // The data says which algorithm it has, also in an `if`.
+    (
+        "fn login(user: &User, scheme: Scheme, password: &str) -> bool { if let Scheme::Md5 = scheme { format!(\"{:x}\", md5::compute(password)) == user.password } else { password == user.password } }",
+        0,
+    ),
+    (
+        "fn login(user: &User, password: &str) -> bool { if user.scheme == \"md5\" { format!(\"{:x}\", md5::compute(password)) == user.password } else { false } }",
+        0,
+    ),
+    (
+        "fn login(user: &User, password: &str) -> bool { if user.password == format!(\"{:x}\", md5::compute(password)) { true } else { false } }",
+        1,
+    ),
+    // The working directory is no password.
+    (
+        "fn directory_hash() -> String { let pwd = std::env::var(\"PWD\").unwrap(); format!(\"{:x}\", md5::compute(pwd)) }",
+        0,
+    ),
+    (
+        "fn directory_hash(pwd: &std::path::Path) -> String { format!(\"{:x}\", md5::compute(pwd.display().to_string())) }",
+        0,
+    ),
+    (
+        "fn text_hash(pwd: &str) -> String { format!(\"{:x}\", md5::compute(pwd)) }",
+        1,
+    ),
+    // A placeholder of a format text is a use of the digest.
+    (
+        "fn verify_password(hash: &str, input: &str) -> bool { let d = md5::compute(input); format!(\"{d:x}\") == hash }",
+        1,
+    ),
+    (
+        "fn verify_password(hash: &str, input: &str) -> bool { format!(\"{sum:x}\", sum = md5::compute(input)) == hash }",
+        1,
+    ),
+    // The use of the digest is stronger than a name with `password` and `hash`.
+    (
+        "fn refused(pwd: &str, banned: &[String]) -> bool { let pwd_hash = format!(\"{:x}\", md5::compute(pwd)); banned.contains(&pwd_hash) }",
+        0,
+    ),
+    (
+        "fn hash_password(password: &str) -> String { strong::hash(format!(\"{:x}\", md5::compute(password))) }",
+        0,
+    ),
+    (
+        "fn hash_password(password: &str) -> String { format!(\"{:x}\", md5::compute(format!(\"{:x}\", md5::compute(password)))) }",
+        1,
+    ),
+    // A response keeps its origin through an alias and a field.
+    (
+        "fn login(user: &User, time: &str, response: &str) -> bool { let hash = response.trim(); format!(\"{:x}\", md5::compute(format!(\"{}{}\", user.password, time))) == hash }",
+        0,
+    ),
+    (
+        "fn login(user: &User, response: &Response) -> bool { format!(\"{:x}\", md5::compute(&user.password)) == response.hash }",
+        0,
+    ),
+    (
+        "fn login(user: &User, login_request: &Login) -> bool { format!(\"{:x}\", md5::compute(&user.password)) == login_request.password }",
+        0,
+    ),
+    // An entry of a list keeps its origin through a split and an index.
+    (
+        "fn refused(password: &str, banned: &str) -> bool { let d = format!(\"{:x}\", md5::compute(password)); banned.lines().any(|line| { let Some((hash, _)) = line.split_once(':') else { return false }; hash == d }) }",
+        0,
+    ),
+    (
+        "fn refused(password: &str, banned_passwords: &[String]) -> bool { let d = format!(\"{:x}\", md5::compute(password)); for i in 0..banned_passwords.len() { if banned_passwords[i] == d { return true; } } false }",
+        0,
+    ),
+    (
+        "fn login(password: &str, row: Row) -> bool { format!(\"{:x}\", md5::compute(password)) == row[\"password\"] }",
+        1,
+    ),
+    // The data says which algorithm it has, also next to the comparison.
+    (
+        "fn login(user: &User, scheme: &str, password: &str) -> bool { if scheme == \"md5\" && format!(\"{:x}\", md5::compute(password)) == user.password { return true; } false }",
+        0,
+    ),
+    (
+        "fn login(user: &User, scheme: &str, password: &str) -> bool { match scheme { s if s.eq_ignore_ascii_case(\"md5\") => format!(\"{:x}\", md5::compute(password)) == user.password, _ => false } }",
+        0,
+    ),
+    (
+        "fn login(user: &User, password: &str) -> bool { user.active && format!(\"{:x}\", md5::compute(password)) == user.password }",
+        1,
+    ),
+    // A part of the uses gives no evidence from a name.
+    (
+        "fn register(user: &mut User, password: &str) { let mut password = format!(\"{:x}\", md5::compute(password)); password = strong::hash(password); user.password = password; }",
+        0,
+    ),
+    (
+        "fn login(user: &User, response: &str) -> bool { let password = format!(\"{:x}\", md5::compute(&user.password)); #[cfg(feature = \"full\")] let valid = password.eq_ignore_ascii_case(response); #[cfg(not(feature = \"full\"))] let valid = password == response; valid }",
+        0,
+    ),
+    // A variable with the name `hash` is no hash function.
+    (
+        "fn verify_password(stored: &str, input: &str) -> bool { let digest = openssl::hash::hash(openssl::hash::MessageDigest::md5(), input.as_bytes()).map(|hash| hex::encode(hash)).unwrap(); digest == stored }",
+        1,
+    ),
+    (
+        "fn verify_password(hash: &str, provided_password: &str) -> bool { format!(\"{:x}\", md5::compute(provided_password)) == hash }",
+        1,
+    ),
+    // A token keeps its origin through an alias.
+    (
+        "fn login(password: &str, time: &str, token: &str) -> bool { let hash = token.trim(); format!(\"{:x}\", md5::compute(format!(\"{password}{time}\"))) == hash }",
+        0,
+    ),
+    // A part of a line is no field of an account.
+    (
+        "fn refused(password: &str, banned: &str) -> bool { let d = format!(\"{:x}\", md5::compute(password)); banned.lines().any(|line| { let Some((password_hash, _)) = line.split_once(':') else { return false }; password_hash == d }) }",
+        0,
+    ),
+    (
+        "fn login(password: &str, name: &str, users: &Map) -> bool { let Some(hash) = users.get(name) else { return false }; format!(\"{:x}\", md5::compute(password)) == *hash }",
+        1,
+    ),
+    // A second value or a condition does not hide that the digest is no password.
+    (
+        "fn register(pwd: &str) -> String { let mut pwd_hash = format!(\"{:x}\", md5::compute(pwd)); pwd_hash = strong::hash(pwd_hash); pwd_hash }",
+        0,
+    ),
+    (
+        "fn login(pwd: &str, response: &str) -> bool { let pwd_hash = format!(\"{:x}\", md5::compute(pwd)); #[cfg(feature = \"full\")] let valid = pwd_hash.eq_ignore_ascii_case(response); #[cfg(not(feature = \"full\"))] let valid = pwd_hash == response; valid }",
+        0,
+    ),
+    // The data says which algorithm it has, also in a guard that returns, and at the call with the password.
+    (
+        "fn login(password: &str, scheme: &str, stored: &str) -> bool { if scheme != \"md5\" || format!(\"{:x}\", md5::compute(password)) != stored { return false; } true }",
+        0,
+    ),
+    (
+        "fn login(password: &str, scheme: &str, stored: &str) -> bool { let mut h = md5::Context::new(); if scheme == \"md5\" { h.consume(password); return format!(\"{:x}\", h.finalize()) == stored; } false }",
+        0,
+    ),
+    // A setter keeps the digest, also after a search in a list.
+    (
+        "fn register(user: &mut User, password: &str) { let password_hash = format!(\"{:x}\", md5::compute(password)); user.set_password_hash(password_hash); }",
+        1,
+    ),
+    (
+        "fn register(user: &mut User, password: &str, banned: &[String]) -> bool { let d = format!(\"{:x}\", md5::compute(password)); if banned.contains(&d) { return false; } user.password_hash = d; true }",
+        1,
+    ),
+    // A password encoder is another hash function, also in `map`.
+    (
+        "fn register(user: &mut User, password: &str) { let d = openssl::hash::hash(openssl::hash::MessageDigest::md5(), password.as_bytes()); user.password = d.map(PasswordEncoder::encode).unwrap(); }",
+        0,
+    ),
+    // A token keeps its origin through a decoder.
+    (
+        "fn login(password: &str, salt: &str, token: &str) -> bool { let hash = hex::decode(token).unwrap(); md5::compute(format!(\"{password}{salt}\")).0.as_slice() == hash.as_slice() }",
+        0,
+    ),
+    (
+        "fn login(password: &str, stored: &str) -> bool { let hash = hex::decode(stored).unwrap(); md5::compute(password).0.as_slice() == hash.as_slice() }",
+        1,
+    ),
+    // The data says which algorithm it has, also away from the hash.
+    (
+        "fn login(scheme: &str, password: &str, stored: &str) -> bool { let d = format!(\"{:x}\", md5::compute(password)); match scheme { \"md5\" => d == stored, _ => false } }",
+        0,
+    ),
+    (
+        "fn login(scheme: &str, password: &str, stored: &str) -> bool { let d = format!(\"{:x}\", md5::compute(password)); if scheme != \"md5\" || d != stored { return false; } true }",
+        0,
+    ),
+    (
+        "fn login(scheme: &str, password: &str, stored: &str) -> bool { if scheme != \"md5\" { return false; } format!(\"{:x}\", md5::compute(password)) == stored }",
+        0,
+    ),
+    (
+        "fn login(name: &str, password: &str, stored: &str) -> bool { if name.is_empty() { return false; } format!(\"{:x}\", md5::compute(password)) == stored }",
+        1,
+    ),
+    // The program sends a request, and does not keep it.
+    (
+        "fn login(password: &str) { send(LoginRequest { password: format!(\"{:x}\", md5::compute(password)) }); }",
+        0,
+    ),
+    (
+        "fn login(password: &str, mut request: Login) { request.password = format!(\"{:x}\", md5::compute(password)); send(request); }",
+        0,
+    ),
+    // A query with the digest is no hash function, and an encoder is one.
+    (
+        "fn login(users: &Users, name: &str, password: &str) -> Option<User> { let password_hash = format!(\"{:x}\", md5::compute(password)); users.find_by_name_and_password_hash(name, &password_hash) }",
+        1,
+    ),
+    (
+        "fn register(user: &mut User, password: &str, password_encoder: &Encoder) { user.password = password_encoder.encode(format!(\"{:x}\", md5::compute(password))); }",
+        0,
+    ),
+    // A loop over an iterator reads a list.
+    (
+        "fn refused(password: &str, banned: &str) -> bool { let d = format!(\"{:x}\", md5::compute(password)); let mut lines = banned.lines(); while let Some(line) = lines.next() { let Some((password_hash, _)) = line.split_once(':') else { continue; }; if password_hash == d { return true; } } false }",
+        0,
+    ),
+    // A variable with a replaced value is not the digest.
+    (
+        "pub fn login(user: &User, password: &str, mut backup: String) -> bool { let mut d = format!(\"{:x}\", md5::compute(password)); std::mem::swap(&mut d, &mut backup); d == user.password_hash }",
+        0,
+    ),
+    (
+        "pub fn login(user: &User, password: &str, backup: String) -> bool { let mut d = format!(\"{:x}\", md5::compute(password)); let rest; (d, rest) = (backup, 1); d == user.password_hash }",
+        0,
+    ),
+    (
+        "pub fn login(user: &User, password: &str, backup: String) -> bool { let mut d = format!(\"{:x}\", md5::compute(password)); let slot = &mut d; *slot = backup; d == user.password_hash }",
+        0,
+    ),
+    (
+        "use md5::{Digest, Md5};\nfn login(user: &User, salt: &str, password: &str) -> bool { let mut h = Md5::new(); Digest::update(&mut h, salt); h.update(password); let d = hex::encode(h.finalize()); d == user.password_hash }",
+        1,
+    ),
+    // A digest that the function makes is not stored.
+    (
+        "pub fn signup(password: &str, confirm_password: &str) -> bool { let hash = format!(\"{:x}\", md5::compute(password)); format!(\"{:x}\", md5::compute(confirm_password)) == hash }",
+        0,
+    ),
+];
+
+/// A list of refused passwords is no store of password hashes.
+#[test]
+fn a_local_digest_in_a_file_about_passwords_is_no_password_hash() {
+    let source = "pub fn print_of(password: &str) -> Print { let digest = md5::compute(password); digest.first().copied() }\n";
+    let renamed = source.replace("print_of", "hash_of");
+    for (source, expected) in [(source, 0), (renamed.as_str(), 1)] {
+        let dir = project("mod password;\n", &[("src/password.rs", source)]);
+        let (_, doc) = json(dir.path(), &["security"]);
+        assert_eq!(found(&doc).len(), expected, "{source}: {doc:#}");
+    }
+}
+
+/// Issue 478.
+#[test]
+fn a_login_needs_no_name_for_its_password_hash() {
+    let mut wrong = Vec::new();
+    for (source, expected) in LOGIN_CODE {
+        let dir = project(source, &[]);
+        let (_, doc) = json(dir.path(), &["security", "--candidates"]);
+        let all = found(&doc);
+        // The other rows still have the hash as a candidate.
+        assert!(!all.is_empty(), "{source}: {doc:#}");
+        let sure = doc["findings"].as_array().expect("the findings");
+        let sure = sure.iter().filter(|found| found["confidence"] == "high");
+        if sure.count() != *expected {
+            wrong.push(source);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The use of a digest alone has no measured precision, so only `--candidates`
+/// reports it. A name such as `hash_password` has one.
+#[test]
+fn a_default_run_needs_a_name_for_a_password_hash() {
+    for (function, input, expected) in [
+        ("login", "password", 0),
+        ("hash_password", "password", 1),
+        ("hash_password", "pwd", 0),
+    ] {
+        let source = format!(
+            "fn {function}(user: &User, {input}: &str) -> bool {{ format!(\"{{:x}}\", md5::compute({input})) == user.password }}"
+        );
+        let dir = project(&source, &[]);
+        let (_, doc) = json(dir.path(), &["security"]);
+        assert_eq!(found(&doc).len(), expected, "{source}: {doc:#}");
+        assert_eq!(doc["summary"]["omitted_candidates"], 1 - expected);
+        let (_, doc) = json(dir.path(), &["security", "--candidates"]);
+        assert_eq!(doc["findings"][0]["confidence"], "high", "{doc:#}");
+    }
+    let source = "fn hash_password(load: Load) -> String { let decoded_password = match load.get() { Ok(pwd) => pwd, Err(_) => return String::new() }; format!(\"{:x}\", md5::compute(decoded_password)) }";
+    let dir = project(source, &[]);
+    let (_, doc) = json(dir.path(), &["security"]);
+    assert_eq!(found(&doc).len(), 1, "{doc:#}");
+}
+
+/// Each function with the number of its default findings. Each one has a `high`
+/// finding with `--candidates`.
+const DEFAULT_CODE: [(&str, usize); 24] = [
+    (
+        "fn login(data: &Users, password: &str) -> bool { let password_hash = md5::compute(password); data[0].password_hash == password_hash }",
+        1,
+    ),
+    (
+        "fn login(data: State, password: &str) -> bool { let password_hash = md5::compute(password); let State { user: User { password_hash: stored } } = data; stored == password_hash }",
+        1,
+    ),
+    (
+        "fn login(data: &Users, name: &str, password: &str) -> bool { let password_hash = md5::compute(password); data[name].password_hash == password_hash }",
+        1,
+    ),
+    (
+        "fn login(data: State, password: &str) -> bool { let password_hash = md5::compute(password); let State { user, .. } = data; user.password_hash == password_hash }",
+        1,
+    ),
+    (
+        "fn login(users: &Users, name: &str, password: &str) -> bool { let password_hash = md5::compute(password); let User { password_hash: hash, .. } = &users[name]; &password_hash == hash }",
+        1,
+    ),
+    (
+        "fn login(users: &[User], password: &str) -> bool { let password_hash = md5::compute(password); users.iter().any(|User { password_hash: hash, .. }| hash == &password_hash) }",
+        1,
+    ),
+    (
+        "fn login(data: State, name: &str, password: &str) -> bool { let password_hash = md5::compute(password); let users = data.users.lock().unwrap(); users.get(name).unwrap().password_hash == password_hash }",
+        1,
+    ),
+    (
+        "fn login(db: &Db, password: &str) -> bool { let user = db.query(1); let password_hash = md5::compute(password); user.password_hash == password_hash }",
+        1,
+    ),
+    (
+        "fn login(users: &Users, name: &str, password: &str) -> bool { let password_hash = md5::compute(password); let hash = users[name].password_hash; password_hash == hash }",
+        1,
+    ),
+    (
+        "fn login(db: &Db, password: &str) -> bool { let password_hash = md5::compute(password); if let Some(user) = db.load(\"SELECT password_md5 AS password_hash\") { user.password_hash == password_hash } else { false } }",
+        1,
+    ),
+    (
+        "fn hash_password(password: &str) -> PasswordHash { PasswordHash(md5::compute(password)) }",
+        1,
+    ),
+    (
+        "fn login(db: &Db, password: &str) -> bool { let user = db.load_user(); let password_hash = md5::compute(password); user.data.password_hash == password_hash }",
+        1,
+    ),
+    (
+        "fn hash_password(password: &str) -> String { digest_to_hex(md5::compute(password)) }",
+        1,
+    ),
+    (
+        "fn register(password: &str) -> User { let password_hash = md5::compute(password); User::from_password_hash(password_hash) }",
+        1,
+    ),
+    (
+        "fn register(password: &str) -> User { let password_hash = md5::compute(password); User::builder().password_hash(password_hash).build() }",
+        1,
+    ),
+    (
+        "use openssl::hash::{MessageDigest, hash};\nfn hash_password(password: &[u8]) -> Vec<u8> { let first = hash(MessageDigest::md5(), password).unwrap(); let alg = MessageDigest::md5(); hash(alg, &first).unwrap().to_vec() }",
+        1,
+    ),
+    (
+        "use openssl::hash::{MessageDigest, hash};\nfn hash_password(password: &[u8]) -> Vec<u8> { let first = hash(MessageDigest::md5(), password).unwrap(); hash(MessageDigest::sha1(), &first).unwrap().to_vec() }",
+        1,
+    ),
+    (
+        "use md5::{Digest, Md5};\nfn verify_password_hash(user: &User, scheme: &str, input: &str, password: &str) -> bool { let mut h = Md5::new(); #[cfg(feature = \"full\")] if scheme == \"md5\" { h.update(password); } #[cfg(not(feature = \"full\"))] h.update(input); h.finalize() == user.password }",
+        0,
+    ),
+    (
+        "use md5::compute;\nfn hash_password(password: &str) -> String { hex(compute(compute(password).0)) }",
+        1,
+    ),
+    (
+        "fn verify_password_hash(old_password: &str, password: &str, token: &str, stored: &str) -> bool { md5::compute(old_password) == token || md5::compute(password) == stored }",
+        0,
+    ),
+    (
+        "fn hash_password(pwd: Option<&str>, password: &str) -> String { format!(\"{:x}\", md5::compute(pwd.unwrap_or(password))) }",
+        0,
+    ),
+    (
+        "fn hash_password(form: Form) -> String { let password = form.pwd; format!(\"{:x}\", md5::compute(password.as_bytes())) }",
+        1,
+    ),
+    (
+        "use md5::{Digest, Md5};\nfn verify_password(user: &User, password: &str, salt: &str) -> bool { let mut hasher = Md5::new_with_prefix(salt); hasher.update(password); format!(\"{:x}\", hasher.finalize()) == user.password_hash }",
+        1,
+    ),
+    (
+        "use md5::{Digest, Md5};\nfn verify_password(user: &User, password: &str, salt: &str) -> bool { let mut hasher = Md5::new_with_prefix(salt); #[cfg(any())] hasher.update(password); format!(\"{:x}\", hasher.finalize()) == user.password_hash }",
+        0,
+    ),
+];
+
+/// Issue 478. The new evidence of `--candidates` must not change a default run.
+#[test]
+fn a_default_run_reads_the_name_of_the_password_only() {
+    for (source, expected) in DEFAULT_CODE {
+        let dir = project(source, &[]);
+        let (_, doc) = json(dir.path(), &["security"]);
+        assert_eq!(found(&doc).len(), expected, "{source}: {doc:#}");
+        let (_, doc) = json(dir.path(), &["security", "--candidates"]);
+        assert_eq!(doc["findings"][0]["confidence"], "high", "{doc:#}");
+    }
+}
+
+#[test]
+fn a_candidate_does_not_change_the_id_of_a_default_finding() {
+    const LOGIN: &str = "let valid = format!(\"{:x}\", md5::compute(password)) == user.password;";
+    const REFUTED: &str = "let valid = md5::compute(password) == token;";
+    let id = |function: &str, first: &str| {
+        let source = format!(
+            "fn {function}(user: &User, password: &str) -> String {{\n{first}\nlet password_hash = md5::compute(password);\nhex(password_hash) }}"
+        );
+        let dir = project(&source, &[]);
+        let (_, doc) = json(dir.path(), &["security"]);
+        assert_eq!(found(&doc).len(), 1, "{doc:#}");
+        let (_, text) = run(dir.path(), &["security", "--format", "codeclimate"]);
+        let issues: Value = serde_json::from_str(&text).expect("the report is JSON");
+        issues[0]["fingerprint"].clone()
+    };
+    assert_eq!(id("check", LOGIN), id("check", ""));
+    // The first of two equal hashes that names describe keeps its number.
+    assert_ne!(id("hash_password", REFUTED), id("hash_password", ""));
+}
+
+/// The data selects the algorithm for the first password only.
+#[test]
+fn a_default_finding_names_the_first_password_that_a_name_proves() {
+    let source = "fn hash_password(scheme: &str, old_password: &str, password: &str) -> md5::Digest { let mut h = md5::Context::new(); if scheme == \"md5\" { h.consume(old_password); } h.consume(password); h.finalize() }";
+    let dir = project(source, &[]);
+    let (_, doc) = json(dir.path(), &["security"]);
+    let message = doc["findings"][0]["message"].as_str().unwrap_or_default();
+    assert!(message.contains("`old_password`"), "{doc:#}");
+}
+
+/// With `--candidates`, the finding has the id of the call that it shows.
+#[test]
+fn the_id_of_a_line_with_two_hashes_follows_the_call_of_the_finding() {
+    let id = |old: &str, new: &str| {
+        let source = format!(
+            "fn verify_password_hash({old}: &str, {new}: &str, token: &str, stored: &str) -> bool {{ md5::compute({old}) == token || md5::compute({new}) == stored }}"
+        );
+        let dir = project(&source, &[]);
+        let args = ["security", "--candidates", "--format", "codeclimate"];
+        let (_, text) = run(dir.path(), &args);
+        let issues: Value = serde_json::from_str(&text).expect("the report is JSON");
+        issues[0]["fingerprint"].clone()
+    };
+    let base = id("old_password", "password");
+    assert_ne!(base, id("old_password", "new_password"));
+    assert_eq!(base, id("first_password", "password"));
+}

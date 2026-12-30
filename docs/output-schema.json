@@ -8953,7 +8953,7 @@
         {
           "type": "string",
           "const": "high",
-          "description": "The code shows the weakness itself. A run without `--candidates` reports\nit when the category also has the precision for it."
+          "description": "The code shows the weakness itself. A run without `--candidates` reports\nit when the category also has the precision for it, and when a name says\nthat a weak hash is a password hash."
         },
         {
           "type": "string",
@@ -9064,7 +9064,7 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0,
-          "description": "The number of candidates that the report leaves out: the low-confidence\nones, and each one of a category that is not on by default.\n`--candidates` reports them."
+          "description": "The number of candidates that the report leaves out: the low-confidence\nones, each one of a category that is not on by default, and each password\nhash that only its use shows. `--candidates` reports them."
         },
         "skipped": {
           "type": "array",

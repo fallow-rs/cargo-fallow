@@ -9,10 +9,14 @@
 //! Each candidate has a confidence. A run reports the `high` candidates of the
 //! categories whose measured precision on held-out projects is 90 percent or
 //! more. `tests/corpus/security-precision.json` records the measurement.
-//! `--candidates` adds the rest. The analysis stays in one function and one file. It resolves a name
-//! through the imports of the file, so a local type with the name of a weak
-//! hash is no candidate.
+//! `--candidates` adds the rest, and also each password hash that only its use
+//! shows. That evidence is `high` and has too few measured findings.
+//!
+//! The analysis stays in one function and one file. It resolves a name through
+//! the imports of the file, so a local type with the name of a weak hash is no
+//! candidate.
 
+mod accounts;
 mod commands;
 mod crypto;
 mod flow;
@@ -21,7 +25,9 @@ mod places;
 mod randomness;
 mod scan;
 mod secrets;
+mod select;
 mod transport;
+mod value;
 mod walk;
 
 use std::collections::BTreeMap;
@@ -38,7 +44,7 @@ use crate::report::RustGateName as Gate;
 use crate::rules::RuleSurface;
 use crate::scope::Scope;
 use crate::section::Checked;
-use crate::security::scan::Hit;
+use crate::security::scan::{Hit, Proof};
 use crate::structure::cfg::{Condition, Features, feature_table, is_in_production};
 use crate::structure::report::{Action, Report, plural, shared_actions};
 use crate::structure::source::Skipped;
@@ -162,7 +168,8 @@ impl Rule {
 #[schemars(rename = "SecurityConfidence")]
 pub enum Confidence {
     /// The code shows the weakness itself. A run without `--candidates` reports
-    /// it when the category also has the precision for it.
+    /// it when the category also has the precision for it, and when a name says
+    /// that a weak hash is a password hash.
     High,
     /// The code has a pattern that is often harmless. Only a run with
     /// `--candidates` reports it.
@@ -224,8 +231,8 @@ pub struct Summary {
     /// The number of findings of each category.
     pub by_rule: BTreeMap<&'static str, usize>,
     /// The number of candidates that the report leaves out: the low-confidence
-    /// ones, and each one of a category that is not on by default.
-    /// `--candidates` reports them.
+    /// ones, each one of a category that is not on by default, and each password
+    /// hash that only its use shows. `--candidates` reports them.
     pub omitted_candidates: usize,
     /// The files that the check could not read.
     pub skipped: Vec<Skipped>,
@@ -305,8 +312,16 @@ pub fn run(
                         return None;
                     }
                     let mut hit = hit.clone();
-                    hit.candidate.high &= hit.proofs.is_empty()
-                        || members().any(|member| member.can_prove(&file.around, &hit));
+                    hit.proofs = members()
+                        .flat_map(|member| member.proofs(&file.around, &hit))
+                        .cloned()
+                        .collect();
+                    for Proof { proven, .. } in &hit.proofs {
+                        hit.candidate.high |= proven.is_high;
+                        hit.candidate.digest.proof.is_account |= proven.is_account;
+                        hit.candidate.digest.proof.is_named |= proven.is_named;
+                        hit.candidate.digest.proof.is_named_and_high |= proven.is_named_and_high;
+                    }
                     Some(hit)
                 })
                 .collect();
@@ -360,11 +375,15 @@ impl Declared {
         is_in_production(&conditions, self.features.as_ref())
     }
 
-    /// True when a production build has a later call that makes the candidate
-    /// sure.
-    fn can_prove(&self, around: &Condition, hit: &Hit) -> bool {
-        hit.proofs.iter().any(|proof| {
-            let conditions = hit.conditions.iter().chain(proof).chain([around]);
+    /// The later calls that make the candidate sure in a production build.
+    fn proofs<'a>(
+        &'a self,
+        around: &'a Condition,
+        hit: &'a Hit,
+    ) -> impl Iterator<Item = &'a Proof> {
+        hit.proofs.iter().filter(move |proof| {
+            let conditions = hit.conditions.iter().chain(&proof.conditions);
+            let conditions = conditions.chain([around]);
             let conditions: Vec<Condition> = conditions.cloned().collect();
             is_in_production(&conditions, self.features.as_ref())
         })
@@ -419,39 +438,76 @@ impl Collected {
         hit.candidate.high
             && match hit.candidate.rule {
                 Rule::WeakCrypto => {
+                    let (function, role) = (&hit.function, &hit.candidate.digest.role);
                     self.keeps_accounts
-                        && crypto::stores_a_password(path, &hit.function, &hit.candidate.role)
+                        && !crypto::follows_a_format(path, function, role)
+                        && (hit.candidate.digest.proof.is_account || names_the_hash(path, hit))
                 }
                 Rule::HardcodedSecret => !secrets::is_sample_name(path),
                 _ => true,
             }
     }
 
+    /// True when the names alone say that the hit is sure. This selects the call of
+    /// a line and the id of its finding. Evidence from the use of a digest does not
+    /// change them, so a baseline keeps its entries.
+    fn is_named(&self, path: &str, hit: &Hit) -> bool {
+        if hit.candidate.rule != Rule::WeakCrypto {
+            return self.is_high(path, hit);
+        }
+        let digest = &hit.candidate.digest;
+        self.keeps_accounts
+            && digest.proof.is_named
+            && crypto::stores_a_password(path, &hit.function, &digest.role)
+    }
+
+    /// True when a run without `--candidates` reports the named hit. The precision
+    /// of a password hash that only its use shows has too few judged findings in
+    /// `tests/corpus/security-precision.json`.
+    fn is_default(&self, path: &str, hit: &Hit) -> bool {
+        let rule = hit.candidate.rule;
+        rule.on_by_default()
+            && self.is_high(path, hit)
+            && (rule != Rule::WeakCrypto
+                || (hit.candidate.digest.proof.is_named_and_high && names_the_hash(path, hit)))
+    }
+
     fn add(&mut self, path: &str, hits: &[Hit], candidates: bool, scope: &Scope) {
         if !scope.keeps(path) {
             return;
         }
-        // Two calls on one line with one subject are one finding: the sure one,
-        // or the first.
+        // Two calls on one line with one subject are one finding: the named one,
+        // the sure one or the first.
         let groups = hits.chunk_by(|a, b| {
             a.place.0 == b.place.0
                 && a.candidate.rule == b.candidate.rule
                 && a.candidate.subject == b.candidate.subject
         });
-        let mut ids = shared::Ids::default();
+        let (mut ids, mut use_ids) = (shared::Ids::default(), shared::Ids::default());
         for group in groups {
-            let sure = group.iter().find(|hit| self.is_high(path, hit));
-            let Some(hit) = sure.or_else(|| group.first()) else {
+            let named = group.iter().find(|hit| self.is_named(path, hit));
+            let Some(first) = named.or_else(|| group.first()) else {
                 continue;
             };
+            let default = named.filter(|hit| self.is_default(path, hit));
+            let sure = default.or_else(|| group.iter().find(|hit| self.is_high(path, hit)));
+            let hit = sure.unwrap_or(first);
             let rule = hit.candidate.rule;
             let shown = standalone::severity(scope, CHECK, rule.as_str(), (path, hit.place.0));
             let finding = finding_of(path, hit, sure.is_some(), shown.unwrap_or(Severity::Warn));
-            let shared = ids.unique(shared_finding(&finding, hit));
+            let evidence = if named.is_some() { "high" } else { "low" };
+            let by_name = ids.unique(shared_finding(&finding, first, evidence));
+            // The use of its digest can select another call of the line. That call
+            // has its own id and takes no number from the other findings.
+            let shared = if hit.place == first.place {
+                by_name
+            } else {
+                use_ids.unique(shared_finding(&finding, hit, "use"))
+            };
             if shown.is_none() {
                 continue;
             }
-            if !(candidates || (sure.is_some() && rule.on_by_default())) {
+            if !candidates && default.is_none() {
                 self.omitted += usize::from(scope.keeps_rule(&[rule.as_str()]));
                 continue;
             }
@@ -459,6 +515,18 @@ impl Collected {
             self.findings.push(finding);
         }
     }
+}
+
+/// True when a name says that the hit is a password hash, and its use does not
+/// refute the name.
+fn names_the_hash(path: &str, hit: &Hit) -> bool {
+    let digest = &hit.candidate.digest;
+    !digest.evidence.refuted
+        && crypto::stores_a_password(
+            path,
+            &hit.function,
+            crypto::own_role(&hit.function, &digest.role),
+        )
 }
 
 fn finding_of(path: &str, hit: &Hit, high: bool, severity: Severity) -> Finding {
@@ -501,22 +569,15 @@ fn finding_of(path: &str, hit: &Hit, high: bool, severity: Severity) -> Finding 
     }
 }
 
-fn shared_finding(finding: &Finding, hit: &Hit) -> shared::Finding {
+/// The finding with the id of `hit`.
+fn shared_finding(finding: &Finding, hit: &Hit, evidence: &str) -> shared::Finding {
     shared::Finding::new(Draft {
         check: CHECK,
         rule: finding.rule,
         severity: finding.severity,
         message: format!("{} Verify this candidate.", finding.message),
         location: Location::at(finding.path.clone(), finding.line, finding.column),
-        identity: &[
-            &finding.path,
-            &hit.item,
-            &hit.candidate.subject,
-            match finding.confidence {
-                Confidence::High => "high",
-                Confidence::Low => "low",
-            },
-        ],
+        identity: &[&finding.path, &hit.item, &hit.candidate.subject, evidence],
         category: Category::Security,
         impact: match finding.confidence {
             Confidence::High => Impact::Critical,

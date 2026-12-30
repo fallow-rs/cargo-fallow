@@ -11,15 +11,30 @@
     },
     "final": {
       "projects": 457,
-      "role": "held_out"
+      "role": "held_out",
+      "held_out_until": "2a99b2acc34e7d619018459a1778f80697c3f3e7"
     },
     "fresh": {
       "projects": 700,
       "role": "held_out",
+      "held_out_until": "2a99b2acc34e7d619018459a1778f80697c3f3e7",
       "findings": {
         "weak-crypto": 0
       },
       "with_server_database_and_hash": 193
+    },
+    "unnamed_tuning": {
+      "projects": 2176,
+      "role": "tuning",
+      "with_server_database_and_hash": 592
+    },
+    "unnamed": {
+      "projects": 3730,
+      "role": "held_out",
+      "findings": {
+        "weak-crypto": 1
+      },
+      "with_server_database_and_hash": 693
     }
   },
   "rules": {
@@ -226,6 +241,58 @@
         "real": 14,
         "noise": 1,
         "unsure": 0
+      },
+      "with_candidates": {
+        "sample": "unnamed",
+        "findings": 11,
+        "real": 5,
+        "noise": 0,
+        "unsure": 6,
+        "reviews": 2,
+        "projects": [
+          {
+            "project": "1714080902120/rust_rocket_crud_demo",
+            "commit": "1da36dbf542456bc838c76edcd277dce190fa7c3",
+            "real": 2,
+            "noise": 0,
+            "unsure": 0
+          },
+          {
+            "project": "Nyura95/nyu_rust_api",
+            "commit": "d5cd017fd0ee197cbcaba478b5f7ad98ca2880f6",
+            "real": 1,
+            "noise": 0,
+            "unsure": 0
+          },
+          {
+            "project": "cnrainbing/rain-async-cqrs",
+            "commit": "268cfd8d19a1580da138c6229d9b3a217cd8d410",
+            "real": 1,
+            "noise": 0,
+            "unsure": 2
+          },
+          {
+            "project": "cnrainbing/rain-async-microservice",
+            "commit": "57b714236966d2d4780b8940b1be01d263e71400",
+            "real": 1,
+            "noise": 0,
+            "unsure": 2
+          },
+          {
+            "project": "heheshang/dolphin-rs",
+            "commit": "bb12bdce2afc692e9e3b9194e876ce4ad38a37e0",
+            "real": 0,
+            "noise": 0,
+            "unsure": 1
+          },
+          {
+            "project": "saintEvol/rust_utils",
+            "commit": "86ebc770a4089c4e027066f665c9b39df413fd7a",
+            "real": 0,
+            "noise": 0,
+            "unsure": 1
+          }
+        ]
       }
     },
     "cleartext-transport": {

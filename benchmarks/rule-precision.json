@@ -10,14 +10,24 @@
     "atuin": {
       "repo": "atuinsh/atuin",
       "commit": "201e13f4866cf522d55f8329e00249f2d13564cb",
-      "role": "held_out",
-      "tuned_by": []
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/456",
+          "date": "2026-12-30"
+        }
+      ]
     },
     "axum": {
       "repo": "tokio-rs/axum",
       "commit": "c53176cd714b21bbfe8abce95b2cfc029abd3151",
-      "role": "held_out",
-      "tuned_by": []
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/456",
+          "date": "2026-12-30"
+        }
+      ]
     },
     "clap": {
       "repo": "clap-rs/clap",
@@ -28,8 +38,46 @@
     "dprint": {
       "repo": "dprint/dprint",
       "commit": "f195ce4915e9d2d2cfd821193094c491b95bd48e",
-      "role": "held_out",
-      "tuned_by": []
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/456",
+          "date": "2026-12-30"
+        }
+      ]
+    },
+    "fallow": {
+      "repo": "fallow-rs/fallow",
+      "commit": "500709f1483bdce7f7d57b7ca763f7d33d105b32",
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/54",
+          "date": "2026-11-04"
+        }
+      ]
+    },
+    "git-cliff": {
+      "repo": "orhun/git-cliff",
+      "commit": "4f65432ba95ad97147da655fac4071b4bbccb1db",
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/54",
+          "date": "2026-11-04"
+        }
+      ]
+    },
+    "gitui": {
+      "repo": "gitui-org/gitui",
+      "commit": "d7214eccb3cac52ce3f8d9ca18f218671821eeee",
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/54",
+          "date": "2026-11-04"
+        }
+      ]
     },
     "gleam": {
       "repo": "gleam-lang/gleam",
@@ -37,17 +85,49 @@
       "role": "held_out",
       "tuned_by": []
     },
+    "helix": {
+      "repo": "helix-editor/helix",
+      "commit": "ffcec2edeb996a0169ca50e5d3e707cf1a1fb4b4",
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/454",
+          "date": "2026-12-30"
+        }
+      ]
+    },
     "jj": {
       "repo": "jj-vcs/jj",
       "commit": "8867ef1a3a18719ed536f742e5e71267429a7833",
-      "role": "held_out",
-      "tuned_by": []
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/456",
+          "date": "2026-12-30"
+        }
+      ]
     },
     "lychee": {
       "repo": "lycheeverse/lychee",
       "commit": "7da85d3a0515aca3a2c954747e28a67d1eec1891",
-      "role": "held_out",
-      "tuned_by": []
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/456",
+          "date": "2026-12-30"
+        }
+      ]
+    },
+    "mdbook": {
+      "repo": "rust-lang/mdBook",
+      "commit": "7fb5bc8ee83366ba5170d1f303e74b1151f32731",
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/54",
+          "date": "2026-11-04"
+        }
+      ]
     },
     "nextest": {
       "repo": "nextest-rs/nextest",
@@ -64,14 +144,41 @@
     "ratatui": {
       "repo": "ratatui/ratatui",
       "commit": "6db589aae4b03d43382bbebc1c85b706ca4a25a6",
-      "role": "held_out",
-      "tuned_by": []
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/456",
+          "date": "2026-12-30"
+        }
+      ]
+    },
+    "ripgrep": {
+      "repo": "BurntSushi/ripgrep",
+      "commit": "91f5d22ef48bde459d90a8c7dbeab416e97d0f2b",
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/54",
+          "date": "2026-11-04"
+        }
+      ]
     },
     "sqlx": {
       "repo": "launchbadge/sqlx",
       "commit": "b6cd9bcb7ec40076b9910ec3f99a458332491d57",
       "role": "held_out",
       "tuned_by": []
+    },
+    "taplo": {
+      "repo": "tamasfe/taplo",
+      "commit": "08f343be02ce1b20296470396a42f0fa47820449",
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/54",
+          "date": "2026-11-04"
+        }
+      ]
     },
     "tokio": {
       "repo": "tokio-rs/tokio",
@@ -85,17 +192,38 @@
       "role": "held_out",
       "tuned_by": []
     },
+    "typos": {
+      "repo": "crate-ci/typos",
+      "commit": "4c8b7f51ca60df14e3c5ca82770dfbbe6c3dae85",
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/54",
+          "date": "2026-11-04"
+        }
+      ]
+    },
     "typst": {
       "repo": "typst/typst",
       "commit": "172df910adba27499c471d187b2b4461ea109828",
-      "role": "held_out",
-      "tuned_by": []
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/456",
+          "date": "2026-12-30"
+        }
+      ]
     },
     "watchexec": {
       "repo": "watchexec/watchexec",
       "commit": "be6862c55ca4b9235ee6cb5cf552c488264a2e54",
-      "role": "held_out",
-      "tuned_by": []
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/456",
+          "date": "2026-12-30"
+        }
+      ]
     },
     "zellij": {
       "repo": "zellij-org/zellij",

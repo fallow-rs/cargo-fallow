@@ -28,7 +28,15 @@ type Offsets = BTreeMap<usize, Place>;
 struct Found {
     calls: BTreeMap<Place, Call>,
     /// The arguments of each macro that has a finding.
-    macros: BTreeMap<usize, (String, Offsets)>,
+    macros: BTreeMap<usize, Arguments>,
+}
+
+/// The arguments of a macro.
+struct Arguments {
+    text: String,
+    /// The place of the first comma in `text`.
+    comma: Option<usize>,
+    offsets: Offsets,
 }
 
 /// The code around the arguments of a macro that makes them Rust code: as the
@@ -63,9 +71,9 @@ pub(super) fn calls(source: &str, places: &BTreeSet<Place>) -> BTreeMap<Place, C
     };
     let mut calls = found.calls;
     // A macro can have macros in its arguments.
-    let mut macros: Vec<(String, Offsets)> = found.macros.into_values().collect();
-    while let Some((source, offsets)) = macros.pop() {
-        let found = arguments(&source, &offsets).unwrap_or_default();
+    let mut macros: Vec<Arguments> = found.macros.into_values().collect();
+    while let Some(arguments) = macros.pop() {
+        let found = read(&arguments).unwrap_or_default();
         calls.extend(found.calls);
         macros.extend(found.macros.into_values());
     }
@@ -76,10 +84,11 @@ pub(super) fn calls(source: &str, places: &BTreeSet<Place>) -> BTreeMap<Place, C
 }
 
 /// Reads the arguments of one macro, with one parse for all its findings.
-fn arguments(source: &str, offsets: &Offsets) -> Option<Found> {
-    WRAPPERS.iter().find_map(|(before, after)| {
+fn read(arguments: &Arguments) -> Option<Found> {
+    let parse = |before: &str, source: &str, after: &str| {
         let text = format!("{before}{source}{after}");
-        let offsets = offsets
+        let offsets = arguments
+            .offsets
             .iter()
             .map(|(offset, place)| (before.len() + offset, *place))
             .collect();
@@ -87,7 +96,19 @@ fn arguments(source: &str, offsets: &Offsets) -> Option<Found> {
             find(file.syntax(), &offsets)
         })
         .ok()
-    })
+    };
+    let source = &arguments.text;
+    WRAPPERS
+        .iter()
+        .find_map(|(before, after)| parse(before, source, after))
+        .or_else(|| {
+            // `matches!(value, pattern if guard)` is an arm of a `match`. The
+            // brace has the width of the comma, so each offset stays the same.
+            let mut source = source.clone();
+            let comma = arguments.comma?;
+            source.replace_range(comma..=comma, "{");
+            parse("fn f(){match ", &source, "=>{}}}")
+        })
 }
 
 /// The names of the items around `offset`, the inner one first.
@@ -124,13 +145,19 @@ fn find(root: &SyntaxNode, offsets: &Offsets) -> Found {
         let tree = trees.filter(|node| node.kind() == SyntaxKind::TOKEN_TREE);
         if let Some(tree) = tree.last() {
             let start = usize::from(tree.text_range().start()) + 1;
-            let (_, inner) = found.macros.entry(start).or_insert_with(|| {
+            let arguments = found.macros.entry(start).or_insert_with(|| {
                 let text = tree.text().to_string();
                 let inner = text.get(1..text.len().saturating_sub(1));
-                (inner.unwrap_or_default().to_owned(), Offsets::new())
+                let mut tokens = tree.children_with_tokens();
+                let comma = tokens.find(|token| token.kind() == SyntaxKind::COMMA);
+                Arguments {
+                    text: inner.unwrap_or_default().to_owned(),
+                    comma: comma.map(|comma| usize::from(comma.text_range().start()) - start),
+                    offsets: Offsets::new(),
+                }
             });
             if let Some(offset) = offset.checked_sub(start) {
-                inner.insert(offset, place);
+                arguments.offsets.insert(offset, place);
             }
         } else if let Some(call) = call(&token) {
             found.calls.insert(place, call);
@@ -241,6 +268,12 @@ mod tests {
             // The arguments of a macro are code too, also of a nested one.
             ("g!(\"é\", x = vec![a.f(1); b.f(2)])", ".f", "b", ".f(2)"),
             ("return env!(\"A\")", "env!", "", "env!(\"A\")"),
+            (
+                "matches!(g(\"é\", 1), Some(x) if x < b.unwrap())",
+                ".unwrap",
+                "b",
+                ".unwrap()",
+            ),
             // A macro can have a syntax of its own.
             ("g!(=> a.f(1) =>)", ".f", "", ""),
         ] {

@@ -113,6 +113,7 @@ pub fn key(tree_key: u64, options: &Options) -> u64 {
         memory_limit_mib,
         low_memory_percent,
         kill_matrix,
+        typecheck,
         // These options select what runs, where it runs or what the report shows.
         manifest_path: _,
         cargo_flags: _,
@@ -137,12 +138,13 @@ pub fn key(tree_key: u64, options: &Options) -> u64 {
         inspect: _,
         no_build: _,
         list: _,
+        show_skipped: _,
         format: _,
         quiet: _,
     } = options;
     let setup = format!(
         "{tree_key}|{test_workspace}|{tier:?}|{no_schema}|{doctests}|{retry}|{selection}|\
-         {timeout:?}|{memory_limit_mib}|{low_memory_percent}|{kill_matrix}"
+         {timeout:?}|{memory_limit_mib}|{low_memory_percent}|{kill_matrix}|{typecheck:?}"
     );
     parts_hash(&[&setup])
 }
@@ -439,6 +441,8 @@ mod tests {
             inspect: None,
             no_build: false,
             list: false,
+            show_skipped: false,
+            typecheck: None,
             format: crate::format::Format::Human,
             quiet: false,
         };

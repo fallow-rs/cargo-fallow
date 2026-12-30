@@ -7,12 +7,43 @@
 
 use ra_ap_parser::{LexedStr, SyntaxKind};
 use ra_ap_syntax::{
-    NodeOrToken, SyntaxNode, SyntaxToken, T,
+    AstNode, NodeOrToken, SyntaxNode, SyntaxToken, T,
     ast::{self, AstToken},
 };
 use rustc_hash::FxHashMap;
 
 use crate::parse::{Edition, with_parsed};
+
+/// The value of a token tree with one string literal and an optional trailing
+/// comma, for example `("inc.rs")`, `("inc.rs",)` or `{"inc.rs"}`.
+pub fn single_string(tree: &ast::TokenTree) -> Option<String> {
+    let mut tokens = tree
+        .syntax()
+        .children_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .filter(|token| {
+            !token.kind().is_trivia()
+                && !matches!(
+                    token.kind(),
+                    SyntaxKind::L_PAREN
+                        | SyntaxKind::R_PAREN
+                        | SyntaxKind::L_CURLY
+                        | SyntaxKind::R_CURLY
+                        | SyntaxKind::L_BRACK
+                        | SyntaxKind::R_BRACK
+                )
+        });
+    let token = tokens.next()?;
+    let trailing = tokens.next();
+    let valid_end = trailing.is_none()
+        || (trailing.is_some_and(|tok| tok.kind() == SyntaxKind::COMMA) && tokens.next().is_none());
+    if !valid_end || tree.syntax().children().next().is_some() {
+        return None;
+    }
+    let literal = ast::String::cast(token)?;
+    let value = literal.value().ok()?.into_owned();
+    Some(value)
+}
 
 /// A name or a path that a token stream contains.
 #[derive(Debug, Clone, PartialEq, Eq)]

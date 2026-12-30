@@ -33,6 +33,8 @@ pub enum RustGateName {
     /// `api --base`: a published library removed an item, a crate or a
     /// feature, and the breaking part of its version did not change.
     ApiRemovals,
+    /// `audit`: a finding that counts for the verdict has the `error` severity.
+    AuditVerdict,
     /// `boundaries`: a rule found a violation.
     BoundaryViolations,
     /// `dupes`: the run found a clone group.
@@ -44,6 +46,8 @@ pub enum RustGateName {
     ErrorSeverityFindings,
     /// `size --base` or `size --staged`: a file over the line limit grew.
     FileGrowth,
+    /// `health --coverage-gaps`: a coverage gap with the error severity.
+    HealthCoverageGaps,
     /// `complexity`: a function is over a limit.
     HealthFindings,
     /// Fails when a target root file does not parse.
@@ -66,13 +70,15 @@ pub enum RustGateName {
 
 impl RustGateName {
     /// Every gate name, in wire order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::ApiRemovals,
+        Self::AuditVerdict,
         Self::BoundaryViolations,
         Self::DuplicationFindings,
         Self::DuplicationThreshold,
         Self::ErrorSeverityFindings,
         Self::FileGrowth,
+        Self::HealthCoverageGaps,
         Self::HealthFindings,
         Self::ParseError,
         Self::StaleBaseline,
@@ -88,10 +94,12 @@ impl RustGateName {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::ApiRemovals => "api-removals",
+            Self::AuditVerdict => "audit-verdict",
             Self::BoundaryViolations => "boundary-violations",
             Self::DuplicationFindings => "duplication-findings",
             Self::DuplicationThreshold => "duplication-threshold",
             Self::FileGrowth => "file-growth",
+            Self::HealthCoverageGaps => "health-coverage-gaps",
             Self::HealthFindings => "health-findings",
             Self::ErrorSeverityFindings => "error-severity-findings",
             Self::ParseError => "parse-error",
@@ -111,6 +119,7 @@ impl RustGateName {
             Self::ApiRemovals => {
                 "A published library removed an item, a crate or a feature with no breaking version bump."
             }
+            Self::AuditVerdict => "The change has a finding that fails the audit.",
             Self::BoundaryViolations => "A boundary rule found a violation.",
             Self::DuplicationFindings => "The run found a clone group.",
             Self::DuplicationThreshold => {
@@ -118,6 +127,9 @@ impl RustGateName {
             }
             Self::ErrorSeverityFindings => "A `deps` finding has the error severity.",
             Self::FileGrowth => "A file over the line limit grew.",
+            Self::HealthCoverageGaps => {
+                "A file or a public function with no test has the error severity."
+            }
             Self::HealthFindings => "A function is over a complexity limit.",
             Self::ParseError => "A target root file does not parse.",
             Self::StaleBaseline => "The baseline has an entry with no finding in the run.",

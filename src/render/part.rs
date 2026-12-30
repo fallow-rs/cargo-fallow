@@ -42,6 +42,9 @@ pub fn human_body(part: &Part) -> String {
         Body::TestIntegrity(report) => {
             with_stale(crate::test_integrity::human_body(report), &part.policy)
         }
+        Body::CoverageGaps(report) => {
+            with_stale(crate::coverage_gaps::human_body(report), &part.policy)
+        }
     }
 }
 
@@ -107,6 +110,7 @@ pub fn log(part: &Part, levels: &Rules) -> Log {
             levels,
         ),
         Body::TestIntegrity(_) => of_findings(&crate::test_integrity::sarif_rules(), part, levels),
+        Body::CoverageGaps(_) => of_findings(&crate::coverage_gaps::sarif_rules(), part, levels),
     }
 }
 

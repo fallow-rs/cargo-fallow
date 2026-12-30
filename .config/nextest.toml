@@ -32,5 +32,5 @@ filter = "binary(visibility) & (test(=a_worker_over_the_memory_limit_is_stopped_
 threads-required = "num-test-threads"
 
 [[profile.default.overrides]]
-filter = "binary(mutation) | binary(mutation_verdicts) | binary(mutants_cli)"
+filter = "binary(mutation) | binary(mutation_typecheck) | binary(mutation_verdicts) | binary(mutants_cli)"
 test-group = "mutation"

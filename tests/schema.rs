@@ -200,6 +200,20 @@ fn json_run(root: &Path, args: &[&str]) -> Value {
         .unwrap_or_else(|err| panic!("{args:?}: not JSON: {err}: {output:?}"))
 }
 
+fn assert_reviews(schema: &Value, root: &Path) {
+    for format in ["review-github", "review-gitlab"] {
+        let output = binary()
+            .current_dir(root)
+            .args(["audit", "--base", "main", "--quiet", "--format", format])
+            .output()
+            .expect("run cargo-fallow");
+        let review: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+        assert_ne!(review["comments"], json!([]), "{review:#}");
+        assert_header(&review);
+        assert_valid(schema, "review-envelope", &review);
+    }
+}
+
 #[test]
 fn each_report_of_the_structure_fixture_validates() {
     let schema = schema();
@@ -257,6 +271,13 @@ fn each_report_of_the_structure_fixture_validates() {
             vec!["duplication", "--min-tokens", "30", "--threshold", "1"],
         ),
         ("duplication", vec!["duplication", "--baseline", baseline]),
+        ("audit", vec!["audit", "--base", "main", "--explain"]),
+        ("audit", vec!["audit", "--base", "main", "--gate", "all"]),
+        ("audit-brief", vec!["audit", "--base", "main", "--brief"]),
+        (
+            "decision-surface",
+            vec!["audit", "--base", "main", "--decisions"],
+        ),
         ("error", vec!["health", "--base", "no-such-ref"]),
         ("error", vec!["--bogus"]),
     ];
@@ -271,6 +292,7 @@ fn each_report_of_the_structure_fixture_validates() {
         }
         assert_valid(&schema, kind, &document);
     }
+    assert_reviews(&schema, root);
     for args in [vec!["--lean"], vec!["architecture", "--lean"]] {
         assert_valid(&schema, "lean", &json_run(root, &args));
     }

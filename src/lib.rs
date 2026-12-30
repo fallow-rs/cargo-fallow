@@ -13,10 +13,12 @@ mod affected;
 mod agent;
 mod api;
 mod attrs;
+mod audit;
 mod baseline;
 mod check;
 mod cli;
 mod console;
+mod coverage_gaps;
 mod deps;
 mod diff;
 mod doctor;
@@ -173,6 +175,7 @@ fn run_command(args: Vec<OsString>) -> u8 {
         ),
         Parsed::Api(options) => exit_code(run_api(&options, &output), options.format),
         Parsed::Mutation(options) => run_mutation(&options, &output),
+        Parsed::Audit(options) => exit_code(audit::run(&options, &output), options.format),
         other => run_utility(other),
     }
 }
@@ -180,6 +183,9 @@ fn run_command(args: Vec<OsString>) -> u8 {
 fn run_utility(parsed: Parsed) -> u8 {
     match parsed {
         Parsed::Session(session) => run_session(&session),
+        Parsed::SimilarCode(options) => {
+            exit_code(structure::similar::run(&options), options.format)
+        }
         Parsed::Lookup(options) => exit_code(check::lookup::run(&options), options.format),
         Parsed::PreciseWorker(args) => visibility::precise::run_worker_command(&args),
         Parsed::Init(args) => exit_code(init::run(&args), args.format),
@@ -212,7 +218,8 @@ fn run_utility(parsed: Parsed) -> u8 {
         | Parsed::Architecture { .. }
         | Parsed::Duplication { .. }
         | Parsed::Api(_)
-        | Parsed::Mutation(_) => unreachable!("analysis commands are dispatched in run_cli"),
+        | Parsed::Mutation(_)
+        | Parsed::Audit(_) => unreachable!("analysis commands are dispatched in run_cli"),
     }
 }
 
@@ -251,6 +258,7 @@ fn refuse_badge(parsed: &Parsed) -> Option<u8> {
         | Parsed::Explain { format, .. } => *format,
         Parsed::Api(options) => options.format,
         Parsed::Mutation(options) => options.format,
+        Parsed::Audit(options) => options.format,
         Parsed::Fix(args) => args.format(),
         Parsed::Init(args) => args.format,
         Parsed::Doctor(args) => args.format,

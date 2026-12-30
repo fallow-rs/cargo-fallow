@@ -194,7 +194,7 @@ impl<'a> Saved<'a> {
                     kind: self.kind,
                     total_issues: self.total,
                     exit_code: u8::from(self.gates.values().any(GateOutcome::fails_run)),
-                    mutants_line: self.mutation.clone(),
+                    note: self.mutation.clone(),
                     gates: &self.gates,
                     rows: &self.log()?.rows,
                 },

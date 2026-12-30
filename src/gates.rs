@@ -126,11 +126,13 @@ pub const fn file_message(name: RustGateName, file: &GateFile) -> &'static str {
         // The structure gates count findings and list no gate files.
         (
             RustGateName::ApiRemovals
+            | RustGateName::AuditVerdict
             | RustGateName::BoundaryViolations
             | RustGateName::DuplicationFindings
             | RustGateName::DuplicationThreshold
             | RustGateName::FileGrowth
             | RustGateName::StaleBaseline
+            | RustGateName::HealthCoverageGaps
             | RustGateName::HealthFindings
             | RustGateName::TestIntegrityFindings
             | RustGateName::UnusedFiles,

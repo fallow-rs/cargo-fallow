@@ -6,6 +6,7 @@ use clap::ArgMatches;
 use clap::parser::ValueSource;
 
 use super::{CliError, Format, Output, Parsed};
+use crate::audit::{Options, View};
 use crate::render::output::invalid;
 
 pub(super) fn format_was_explicit(matches: &ArgMatches) -> bool {
@@ -43,16 +44,11 @@ pub(super) fn validate(
             return Ok(parsed);
         }
         Parsed::Viz { .. } => {
-            check_flags(matches, &["manifest_path", "offline", "locked", "frozen"])?;
-            if output.json_file.is_some()
-                || output.sarif_file.is_some()
-                || matches.get_one::<Format>("format") != Some(&Format::Human)
-            {
-                return Err(invalid(
-                    "`viz` writes HTML only. Use `--output-file` for a file.",
-                ));
-            }
+            check_viz(output, matches)?;
             Format::Human
+        }
+        Parsed::SimilarCode(_) => {
+            return super::similar_code::validate(output, matches).map(|()| parsed);
         }
         Parsed::Run(options) | Parsed::DeadCodePrecise(options) => options.format,
         Parsed::Architecture { format, .. }
@@ -62,6 +58,7 @@ pub(super) fn validate(
             ..
         } => *format,
         Parsed::Api(options) => options.format,
+        Parsed::Audit(options) => audit_format(options, output)?,
         Parsed::Mutation(options) if options.inspect.is_none() && options.from_report.is_none() => {
             options.format
         }
@@ -76,19 +73,49 @@ pub(super) fn validate(
             ));
         }
     };
+    output.validate(format, &input_paths(&parsed, matches))?;
+    Ok(parsed)
+}
+
+/// The files that an analysis reads. An output file must not replace one of them.
+fn input_paths<'a>(parsed: &'a Parsed, matches: &'a ArgMatches) -> Vec<&'a Path> {
     let mut inputs: Vec<&Path> = ["manifest_path", "baseline", "save_baseline"]
         .into_iter()
         .filter_map(|id| matches.get_one::<PathBuf>(id).map(PathBuf::as_path))
         .collect();
-    if let Parsed::Run(options) | Parsed::DeadCodePrecise(options) = &parsed {
+    if let Parsed::Run(options) | Parsed::DeadCodePrecise(options) = parsed {
         inputs.extend(options.coverage.path.as_deref());
         inputs.extend(options.health.trend_from.as_deref());
         if let Some(path) = &options.health.save_snapshot {
             inputs.push(Path::new(path));
         }
     }
-    output.validate(format, &inputs)?;
-    Ok(parsed)
+    inputs
+}
+
+fn check_viz(output: &Output, matches: &ArgMatches) -> Result<(), CliError> {
+    check_flags(matches, &["manifest_path", "offline", "locked", "frozen"])?;
+    if output.json_file.is_some()
+        || output.sarif_file.is_some()
+        || matches.get_one::<Format>("format") != Some(&Format::Human)
+    {
+        return Err(invalid(
+            "`viz` writes HTML only. Use `--output-file` for a file.",
+        ));
+    }
+    Ok(())
+}
+
+fn audit_format(options: &Options, output: &Output) -> Result<Format, CliError> {
+    if output.lean {
+        return Err(invalid("`audit` has no `--lean` output"));
+    }
+    if output.sarif_file.is_some() && options.view != View::Verdict {
+        return Err(invalid(
+            "`--brief` and `--decisions` have no SARIF output for `--sarif-file`",
+        ));
+    }
+    Ok(options.format)
 }
 
 pub(super) fn check_flags(matches: &ArgMatches, extra: &[&str]) -> Result<(), CliError> {

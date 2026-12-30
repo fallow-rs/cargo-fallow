@@ -252,6 +252,18 @@ const TEXTS: &[Text] = &[
         fix: "Call workspace production code from the test, or remove the obsolete test.",
     },
     Text {
+        rule: "untested-file",
+        meaning: "Reported with `health --coverage-gaps`. No test runs a function of the source file. With `--coverage`, the LCOV data decides. Without it, the module graph shows that no test code can reach a function of the file.",
+        example: "`src/export.rs` has 4 functions, and no test names one or calls code that does.",
+        fix: "Add a test that runs the code. A file that a test cannot run can go in the `exclude` list of `[workspace.metadata.fallow.health]`.",
+    },
+    Text {
+        rule: "untested-export",
+        meaning: "Reported with `health --coverage-gaps`. No test runs a `pub` function or method of a library, and tests run other code of the same file.",
+        example: "`pub fn encode()` has a test, and `pub fn decode()` in the same file has none.",
+        fix: "Add a test that calls the function, or put `// fallow-ignore-next-line untested-export` above it.",
+    },
+    Text {
         rule: "stale-suppression",
         meaning: "A suppression comment with a kind of a check that ran hides no finding.",
         example: "`// fallow-ignore-next-line visibility` above a private function.",

@@ -59,6 +59,9 @@
       "$ref": "#/$defs/document-duplication"
     },
     {
+      "$ref": "#/$defs/document-similar-code"
+    },
+    {
       "$ref": "#/$defs/document-api"
     },
     {
@@ -66,6 +69,18 @@
     },
     {
       "$ref": "#/$defs/document-mutation-inspect"
+    },
+    {
+      "$ref": "#/$defs/document-audit"
+    },
+    {
+      "$ref": "#/$defs/document-audit-brief"
+    },
+    {
+      "$ref": "#/$defs/document-decision-surface"
+    },
+    {
+      "$ref": "#/$defs/document-review-envelope"
     },
     {
       "$ref": "#/$defs/document-baseline"
@@ -148,6 +163,26 @@
         "description"
       ],
       "description": "A remediation or suppression action attached to a finding."
+    },
+    "AffectedDirectory": {
+      "type": "object",
+      "properties": {
+        "dir": {
+          "type": "string",
+          "description": "The folder, or an empty string for the workspace root."
+        },
+        "count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of files."
+        }
+      },
+      "required": [
+        "dir",
+        "count"
+      ],
+      "description": "The number of affected files in a folder."
     },
     "AgentReport": {
       "type": "object",
@@ -459,6 +494,515 @@
         "skipped_packages"
       ],
       "description": "The summary of an `api` run."
+    },
+    "AuditAttribution": {
+      "type": "object",
+      "properties": {
+        "gate": {
+          "$ref": "#/$defs/AuditGate",
+          "description": "The findings that count for the verdict."
+        },
+        "dead_code_introduced": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The dead-code findings that the change introduces."
+        },
+        "dead_code_inherited": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The dead-code findings that the base commit has too."
+        },
+        "architecture_introduced": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The boundary violations that the change introduces."
+        },
+        "architecture_inherited": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The boundary violations that the base commit has too."
+        },
+        "complexity_introduced": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The complexity and size findings that the change introduces."
+        },
+        "complexity_inherited": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The complexity and size findings that the base commit has too."
+        },
+        "duplication_introduced": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The clone groups that the change introduces."
+        },
+        "duplication_inherited": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The clone groups that the base commit has too."
+        },
+        "duplication_demoted": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The inherited clone groups that the base run did not report, but where\nthe change adds no line of a copy."
+        }
+      },
+      "required": [
+        "gate",
+        "dead_code_introduced",
+        "dead_code_inherited",
+        "architecture_introduced",
+        "architecture_inherited",
+        "complexity_introduced",
+        "complexity_inherited",
+        "duplication_introduced",
+        "duplication_inherited",
+        "duplication_demoted"
+      ],
+      "description": "The introduced and the inherited findings of each analysis. With\n`--gate all` each count is 0."
+    },
+    "AuditBrief": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Always `audit-brief`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "command": {
+          "type": "string",
+          "description": "Always `audit`."
+        },
+        "verdict": {
+          "$ref": "#/$defs/AuditVerdict",
+          "description": "The verdict of the audit. A brief exits 0 with each verdict."
+        },
+        "base_ref": {
+          "type": "string",
+          "description": "The ref that the change starts from."
+        },
+        "base_description": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "How the run found the ref. Absent when `--base` names it."
+        },
+        "base_sha": {
+          "type": "string",
+          "description": "The merge base of the ref and `HEAD`."
+        },
+        "head_sha": {
+          "type": "string",
+          "description": "The commit of `HEAD`."
+        },
+        "changed_files_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of changed files."
+        },
+        "triage": {
+          "$ref": "#/$defs/DiffTriage",
+          "description": "The size of the change."
+        },
+        "partition": {
+          "$ref": "#/$defs/ReviewPartition",
+          "description": "The changed files in review order."
+        },
+        "impact_closure": {
+          "$ref": "#/$defs/ImpactClosure",
+          "description": "The files outside the diff that the change affects."
+        },
+        "deltas": {
+          "$ref": "#/$defs/ReviewDeltas",
+          "description": "The changes of the structure."
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Decision"
+          },
+          "description": "The decisions, the largest `consequence` first."
+        },
+        "truncated": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecisionTruncation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present when the limit leaves out a decision."
+        },
+        "signal_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of decisions before the limit."
+        },
+        "summary": {
+          "$ref": "#/$defs/AuditSummary",
+          "description": "The findings by analysis."
+        },
+        "attribution": {
+          "$ref": "#/$defs/AuditAttribution",
+          "description": "The introduced and the inherited findings."
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AuditFinding"
+          },
+          "description": "The findings, in check order."
+        }
+      },
+      "required": [
+        "version",
+        "kind",
+        "language",
+        "command",
+        "verdict",
+        "base_ref",
+        "base_sha",
+        "head_sha",
+        "changed_files_count",
+        "triage",
+        "partition",
+        "impact_closure",
+        "deltas",
+        "decisions",
+        "signal_count",
+        "summary",
+        "attribution",
+        "findings"
+      ],
+      "description": "The document of `--brief`. The field order is the wire order."
+    },
+    "AuditFinding": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "A stable id: 16 hex digits of a hash of the check, the rule and the\nidentity of the finding. A run on the same code gives the same id."
+        },
+        "check": {
+          "type": "string",
+          "description": "The check that found it, for example `deps`."
+        },
+        "rule": {
+          "type": "string",
+          "description": "The rule, for example `unused-dependency`."
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity",
+          "description": "The severity of the rule."
+        },
+        "message": {
+          "type": "string",
+          "description": "What is wrong."
+        },
+        "location": {
+          "$ref": "#/$defs/Location",
+          "description": "The main place."
+        },
+        "related_locations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Location"
+          },
+          "description": "The other places of the same finding, for example the other copies of\na clone."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Action"
+          },
+          "description": "The next steps."
+        },
+        "category": {
+          "$ref": "#/$defs/Category",
+          "description": "The CodeClimate category."
+        },
+        "impact": {
+          "$ref": "#/$defs/Impact",
+          "description": "The CodeClimate severity."
+        },
+        "introduced": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True when the change introduces the finding. False when the base commit\nhas it too. Absent with `--gate all`, which reads no base commit."
+        }
+      },
+      "required": [
+        "id",
+        "check",
+        "rule",
+        "severity",
+        "message",
+        "location",
+        "actions",
+        "category",
+        "impact"
+      ],
+      "description": "A finding with its place in the change."
+    },
+    "AuditGate": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "new-only",
+          "description": "Only the findings that the change introduces."
+        },
+        {
+          "type": "string",
+          "const": "all",
+          "description": "Each finding in a changed file. The run does not read the base commit."
+        }
+      ],
+      "description": "The findings that count for the verdict."
+    },
+    "AuditReport": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Always `audit`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "command": {
+          "type": "string",
+          "description": "Always `audit`."
+        },
+        "verdict": {
+          "$ref": "#/$defs/AuditVerdict",
+          "description": "The result."
+        },
+        "base_ref": {
+          "type": "string",
+          "description": "The ref that the change starts from."
+        },
+        "base_description": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "How the run found the ref. Absent when `--base` names it."
+        },
+        "base_sha": {
+          "type": "string",
+          "description": "The merge base of the ref and `HEAD`."
+        },
+        "head_sha": {
+          "type": "string",
+          "description": "The commit of `HEAD`. The run also reads the uncommitted changes."
+        },
+        "changed_files_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of changed files."
+        },
+        "analyses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The analyses that ran."
+        },
+        "total_issues": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of findings, the inherited ones included."
+        },
+        "summary": {
+          "$ref": "#/$defs/AuditSummary",
+          "description": "The findings by analysis."
+        },
+        "attribution": {
+          "$ref": "#/$defs/AuditAttribution",
+          "description": "The introduced and the inherited findings."
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AuditFinding"
+          },
+          "description": "The findings, in check order."
+        },
+        "gate_outcomes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/GateOutcome"
+          },
+          "description": "The gate outcomes, keyed by gate name.",
+          "propertyNames": {
+            "enum": [
+              "api-removals",
+              "audit-verdict",
+              "boundary-violations",
+              "duplication-findings",
+              "duplication-threshold",
+              "error-severity-findings",
+              "file-growth",
+              "health-coverage-gaps",
+              "health-findings",
+              "parse-error",
+              "stale-baseline",
+              "surviving-mutants",
+              "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
+              "unused-files",
+              "visibility-findings"
+            ]
+          }
+        },
+        "packages": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "The members of `--package`, sorted."
+        },
+        "baseline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BaselineSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The configured baseline, whose findings the report leaves out."
+        },
+        "_meta": {
+          "description": "The meaning of each rule with a finding, with `--explain`."
+        },
+        "exit_code": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "description": "The exit code of the run."
+        }
+      },
+      "required": [
+        "version",
+        "kind",
+        "language",
+        "command",
+        "verdict",
+        "base_ref",
+        "base_sha",
+        "head_sha",
+        "changed_files_count",
+        "analyses",
+        "total_issues",
+        "summary",
+        "attribution",
+        "findings",
+        "gate_outcomes",
+        "exit_code"
+      ],
+      "description": "The report of `audit`. The field order is the wire order."
+    },
+    "AuditSummary": {
+      "type": "object",
+      "properties": {
+        "dead_code_findings": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The unused dependencies, the unused files and the visibility findings."
+        },
+        "architecture_findings": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The boundary violations."
+        },
+        "complexity_findings": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The complexity and the size findings."
+        },
+        "duplication_clone_groups": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The clone groups with a copy in a changed file."
+        },
+        "by_rule": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "description": "The number of findings of each rule."
+        }
+      },
+      "required": [
+        "dead_code_findings",
+        "architecture_findings",
+        "complexity_findings",
+        "duplication_clone_groups",
+        "by_rule"
+      ],
+      "description": "The findings of the report by analysis."
+    },
+    "AuditVerdict": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "pass",
+          "description": "No finding counts."
+        },
+        {
+          "type": "string",
+          "const": "warn",
+          "description": "Each finding that counts has the `warn` severity, or a changed file does\nnot parse."
+        },
+        {
+          "type": "string",
+          "const": "fail",
+          "description": "A finding that counts has the `error` severity."
+        }
+      ],
+      "description": "The result of an audit."
     },
     "Baseline": {
       "type": "object",
@@ -967,6 +1511,11 @@
           "type": "string",
           "const": "test-integrity",
           "description": "Preview test-integrity checks on the workspace syntax trees and module graph."
+        },
+        {
+          "type": "string",
+          "const": "coverage-gaps",
+          "description": "Code that no test runs (`health --coverage-gaps`)."
         }
       ],
       "description": "One check of the run."
@@ -1084,11 +1633,13 @@
           "propertyNames": {
             "enum": [
               "api-removals",
+              "audit-verdict",
               "boundary-violations",
               "duplication-findings",
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -1247,6 +1798,17 @@
             }
           ],
           "description": "The report of the preview `test-integrity` check."
+        },
+        "coverage-gaps": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Report_of_CoverageGapsSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The report of `health --coverage-gaps`."
         }
       },
       "description": "The schema of the `sections` member: the report of each check that ran.\nThe report writes the map, so the type only describes it."
@@ -1552,6 +2114,173 @@
       ],
       "description": "The summary of a complexity run."
     },
+    "CoordinationGap": {
+      "type": "object",
+      "properties": {
+        "changed_file": {
+          "type": "string",
+          "description": "The changed file."
+        },
+        "consumer_file": {
+          "type": "string",
+          "description": "The file that uses it."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The line of the first use."
+        }
+      },
+      "required": [
+        "changed_file",
+        "consumer_file",
+        "line"
+      ],
+      "description": "A file outside the diff that uses a changed file."
+    },
+    "CoverageGapsFinding": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "`untested-file` or `untested-export`."
+        },
+        "path": {
+          "type": "string",
+          "description": "The file, relative to the workspace root."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based line of the function name. An `untested-file` finding has\nnone."
+        },
+        "column": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based column of the function name. An `untested-file` finding\nhas none."
+        },
+        "export": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The path of the function from its crate root. An `untested-file` finding\nhas none."
+        },
+        "functions": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of functions in the file, for an `untested-file` finding."
+        },
+        "message": {
+          "type": "string",
+          "description": "The message."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StructureAction"
+          },
+          "description": "The next steps."
+        }
+      },
+      "required": [
+        "rule",
+        "path",
+        "message",
+        "actions"
+      ],
+      "description": "One coverage gap."
+    },
+    "CoverageGapsSource": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "lcov",
+          "description": "The `DA` lines of the LCOV file of `--coverage`."
+        },
+        {
+          "type": "string",
+          "const": "static",
+          "description": "The module graph: the code that the test code can use."
+        }
+      ],
+      "description": "The data that decides which code a test runs."
+    },
+    "CoverageGapsSummary": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/CoverageGapsSource",
+          "description": "The data that decides which code a test runs."
+        },
+        "runtime_files": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The library and binary files with a function outside test code and outside\n`impl Trait for Type` blocks."
+        },
+        "covered_files": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The runtime files with a function that a test runs."
+        },
+        "file_coverage_pct": {
+          "type": "number",
+          "format": "double",
+          "description": "`covered_files` as a percentage of the runtime files that the data\ndecides, rounded to 1 decimal. It is 100 when the data decides no file."
+        },
+        "untested_files": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The `untested-file` findings."
+        },
+        "untested_exports": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The `untested-export` findings."
+        },
+        "undecided_files": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The runtime files that the data does not decide. They give no finding."
+        },
+        "undecided_packages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The packages with code that the module graph does not have, or that such\ncode can call. Only a run without `--coverage` has them."
+        }
+      },
+      "required": [
+        "source",
+        "runtime_files",
+        "covered_files",
+        "file_coverage_pct",
+        "untested_files",
+        "untested_exports",
+        "undecided_files",
+        "undecided_packages"
+      ],
+      "description": "The counts of the check."
+    },
     "CoverageSource": {
       "oneOf": [
         {
@@ -1638,6 +2367,189 @@
         "externs"
       ],
       "description": "One crate of the graph."
+    },
+    "Decision": {
+      "type": "object",
+      "properties": {
+        "signal_id": {
+          "type": "string",
+          "description": "A hash of `signal_key`."
+        },
+        "category": {
+          "$ref": "#/$defs/DecisionCategory",
+          "description": "The kind."
+        },
+        "question": {
+          "type": "string",
+          "description": "The question for the reviewer."
+        },
+        "tradeoff": {
+          "type": "string",
+          "description": "The cost of the change, as a fact."
+        },
+        "anchor_file": {
+          "type": "string",
+          "description": "The file that makes the decision."
+        },
+        "anchor_line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The line in the file."
+        },
+        "signal_key": {
+          "type": "string",
+          "description": "The fact behind the decision."
+        },
+        "blast": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of files outside the diff that the anchor affects."
+        },
+        "consequence": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The rank: `blast` times the weight of the kind."
+        },
+        "internal_consumer_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of files outside the diff that use the anchor directly."
+        }
+      },
+      "required": [
+        "signal_id",
+        "category",
+        "question",
+        "tradeoff",
+        "anchor_file",
+        "anchor_line",
+        "signal_key",
+        "blast",
+        "consequence",
+        "internal_consumer_count"
+      ],
+      "description": "A structural decision of the change, as a question for the reviewer."
+    },
+    "DecisionCategory": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "coupling-boundary",
+          "description": "A new edge between members, or a new boundary violation."
+        },
+        {
+          "type": "string",
+          "const": "public-api-contract",
+          "description": "A change of the API of a published library."
+        },
+        {
+          "type": "string",
+          "const": "dependency",
+          "description": "A new external package."
+        }
+      ],
+      "description": "The kind of a structural decision."
+    },
+    "DecisionSurface": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Always `decision-surface`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "command": {
+          "type": "string",
+          "description": "Always `audit`."
+        },
+        "base_ref": {
+          "type": "string",
+          "description": "The ref that the change starts from."
+        },
+        "base_sha": {
+          "type": "string",
+          "description": "The merge base of the ref and `HEAD`."
+        },
+        "head_sha": {
+          "type": "string",
+          "description": "The commit of `HEAD`."
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Decision"
+          },
+          "description": "The decisions, the largest `consequence` first."
+        },
+        "truncated": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecisionTruncation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present when the limit leaves out a decision."
+        },
+        "signal_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of decisions before the limit."
+        },
+        "public_api_skipped": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The libraries whose API the run did not compare, as `package: reason`.\nOnly a change of the manifest gives a decision for them."
+        }
+      },
+      "required": [
+        "version",
+        "kind",
+        "language",
+        "command",
+        "base_ref",
+        "base_sha",
+        "head_sha",
+        "decisions",
+        "signal_count",
+        "public_api_skipped"
+      ],
+      "description": "The document of `--decisions`. The field order is the wire order."
+    },
+    "DecisionTruncation": {
+      "type": "object",
+      "properties": {
+        "collapsed": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of decisions."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the list leaves them out."
+        }
+      },
+      "required": [
+        "collapsed",
+        "reason"
+      ],
+      "description": "The decisions that the limit leaves out."
     },
     "DependencyKind": {
       "oneOf": [
@@ -1861,11 +2773,13 @@
           "propertyNames": {
             "enum": [
               "api-removals",
+              "audit-verdict",
               "boundary-violations",
               "duplication-findings",
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -2087,6 +3001,44 @@
         "mutants_outside"
       ],
       "description": "The diff of an `--in-diff` run."
+    },
+    "DiffTriage": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of changed files."
+        },
+        "hunks": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of hunks."
+        },
+        "net_lines": {
+          "type": "integer",
+          "format": "int64",
+          "description": "The added lines minus the removed lines."
+        },
+        "risk_class": {
+          "$ref": "#/$defs/RiskClass",
+          "description": "The risk class of the size."
+        },
+        "review_effort": {
+          "$ref": "#/$defs/ReviewEffort",
+          "description": "The review effort of the risk class."
+        }
+      },
+      "required": [
+        "files",
+        "hunks",
+        "net_lines",
+        "risk_class",
+        "review_effort"
+      ],
+      "description": "The size of the change."
     },
     "DoctorCheck": {
       "type": "object",
@@ -3244,6 +4196,12 @@
           "minimum": 0,
           "description": "Operators in test code."
         },
+        "equivalent": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The mutants that the run left out, because the syntax proves that they cannot\nchange a result. A replacement that is already the body of the function does not\ncount. `--list --skipped` shows both. Absent when there is none."
+        },
         "features": {
           "type": "string",
           "description": "The features of this run. Other feature sets are not compiled."
@@ -4381,6 +5339,59 @@
       ],
       "description": "The CodeClimate severity of a finding."
     },
+    "ImpactClosure": {
+      "type": "object",
+      "properties": {
+        "affected_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of files that import a changed file, directly or through\nother files."
+        },
+        "affected_not_shown": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The first 10 of these files."
+        },
+        "affected_by_dir": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AffectedDirectory"
+          },
+          "description": "The number of these files in each folder, the largest first, at most 25\nfolders."
+        },
+        "affected_by_dir_omitted": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of folders that the list leaves out."
+        },
+        "coordination_gap": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoordinationGap"
+          },
+          "description": "The direct uses of a changed file in a file that the diff does not\nshow, at most 25."
+        },
+        "coordination_gap_omitted": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of direct uses that the list leaves out."
+        }
+      },
+      "required": [
+        "affected_count",
+        "affected_not_shown",
+        "affected_by_dir",
+        "affected_by_dir_omitted",
+        "coordination_gap",
+        "coordination_gap_omitted"
+      ],
+      "description": "The files that the diff does not show but that use a changed file."
+    },
     "ImportHop": {
       "type": "object",
       "properties": {
@@ -5392,6 +6403,36 @@
       ],
       "description": "One mutant in the report."
     },
+    "MutantSkipReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "identity-operand",
+          "description": "Both operators give the other operand back, for example `x * 1` and `x / 1`."
+        },
+        {
+          "type": "string",
+          "const": "literal-truth",
+          "description": "The guard is already the literal of the replacement."
+        },
+        {
+          "type": "string",
+          "const": "proven-comparison",
+          "description": "Both operands are integer literals, and both operators give one result."
+        },
+        {
+          "type": "string",
+          "const": "same-value",
+          "description": "The body of the function already is the replacement value."
+        },
+        {
+          "type": "string",
+          "const": "same-arm",
+          "description": "The value of a deleted match arm goes to another arm with the same body."
+        }
+      ],
+      "description": "Why a mutant cannot change a result."
+    },
     "MutantsReport": {
       "type": "object",
       "properties": {
@@ -5446,11 +6487,13 @@
           "propertyNames": {
             "enum": [
               "api-removals",
+              "audit-verdict",
               "boundary-violations",
               "duplication-findings",
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -5522,6 +6565,17 @@
           ],
           "description": "The run of the survivors against the tests of the workspace."
         },
+        "typecheck": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TypecheckInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The result of `--typecheck`."
+        },
         "guard": {
           "$ref": "#/$defs/GuardInfo",
           "description": "The memory guard."
@@ -5536,6 +6590,16 @@
             }
           ],
           "description": "The kill matrix of a `--kill-matrix` run."
+        },
+        "skipped": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/SkippedMutant"
+          },
+          "description": "With `--list --skipped`: the mutants that the run left out, because they\ncannot change a result, by file and offset."
         },
         "mutants": {
           "type": "array",
@@ -5639,6 +6703,18 @@
           ],
           "format": "double",
           "description": "Detected mutants in percent, or `None` with no test result."
+        },
+        "skipped_by_reason": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "description": "With `--list --skipped`: the number of mutants of each skip reason. `total`\ndoes not count them."
         }
       },
       "required": [
@@ -6221,11 +7297,13 @@
           "propertyNames": {
             "enum": [
               "api-removals",
+              "audit-verdict",
               "boundary-violations",
               "duplication-findings",
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -6305,11 +7383,13 @@
           "propertyNames": {
             "enum": [
               "api-removals",
+              "audit-verdict",
               "boundary-violations",
               "duplication-findings",
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -6389,11 +7469,99 @@
           "propertyNames": {
             "enum": [
               "api-removals",
+              "audit-verdict",
               "boundary-violations",
               "duplication-findings",
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
+              "health-findings",
+              "parse-error",
+              "stale-baseline",
+              "surviving-mutants",
+              "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
+              "unused-files",
+              "visibility-findings"
+            ]
+          }
+        }
+      },
+      "required": [
+        "protocol_version",
+        "schema_version",
+        "version",
+        "kind",
+        "language",
+        "summary",
+        "total_issues",
+        "findings",
+        "gate_outcomes"
+      ],
+      "description": "The report of one structure check. The field order is the wire order."
+    },
+    "Report_of_CoverageGapsSummary": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the report shape."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "The name of the subcommand."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "summary": {
+          "$ref": "#/$defs/CoverageGapsSummary",
+          "description": "The counts and the settings of the run."
+        },
+        "total_issues": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of findings."
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageGapsFinding"
+          },
+          "description": "The findings, in a fixed order."
+        },
+        "gate_outcomes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/GateOutcome"
+          },
+          "description": "The gate outcomes, keyed by gate name.",
+          "propertyNames": {
+            "enum": [
+              "api-removals",
+              "audit-verdict",
+              "boundary-violations",
+              "duplication-findings",
+              "duplication-threshold",
+              "error-severity-findings",
+              "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -6473,11 +7641,13 @@
           "propertyNames": {
             "enum": [
               "api-removals",
+              "audit-verdict",
               "boundary-violations",
               "duplication-findings",
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -6557,11 +7727,13 @@
           "propertyNames": {
             "enum": [
               "api-removals",
+              "audit-verdict",
               "boundary-violations",
               "duplication-findings",
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -6641,11 +7813,13 @@
           "propertyNames": {
             "enum": [
               "api-removals",
+              "audit-verdict",
               "boundary-violations",
               "duplication-findings",
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -6725,11 +7899,13 @@
           "propertyNames": {
             "enum": [
               "api-removals",
+              "audit-verdict",
               "boundary-violations",
               "duplication-findings",
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -6755,6 +7931,377 @@
         "gate_outcomes"
       ],
       "description": "The report of one structure check. The field order is the wire order."
+    },
+    "ReviewComment": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "GitHub: the path from the repository root."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "GitHub: the line in the new version of the file."
+        },
+        "side": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "GitHub: always `RIGHT`, the new version of the file."
+        },
+        "position": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewPosition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "GitLab: the place of the discussion."
+        },
+        "body": {
+          "type": "string",
+          "description": "The text, with the marker of the fingerprint."
+        },
+        "fingerprint": {
+          "type": "string",
+          "description": "The hash of the findings of the comment. It stays the same when the\nfindings move."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "True when the body has only the start of the text."
+        }
+      },
+      "required": [
+        "body",
+        "fingerprint"
+      ],
+      "description": "One comment of a review."
+    },
+    "ReviewDeltas": {
+      "type": "object",
+      "properties": {
+        "boundary_introduced": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The boundary violations that the change introduces, as `rule::path`."
+        },
+        "public_api_added": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of public API items of the published libraries that the\nchange adds."
+        },
+        "public_api_removed": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of public API items that the change removes."
+        },
+        "public_api_changed": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of public API items whose signature changes."
+        },
+        "public_api_skipped": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The libraries whose API the run did not compare, as `package: reason`."
+        },
+        "dependency_added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The new dependencies on external packages, as `manifest::package`."
+        },
+        "workspace_dependency_added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The new dependencies between members, as `manifest::package`."
+        },
+        "workspace_package_added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The new members."
+        }
+      },
+      "required": [
+        "boundary_introduced",
+        "public_api_added",
+        "public_api_removed",
+        "public_api_changed",
+        "public_api_skipped",
+        "dependency_added",
+        "workspace_dependency_added",
+        "workspace_package_added"
+      ],
+      "description": "What the change adds to and removes from the structure."
+    },
+    "ReviewEffort": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "glance",
+          "description": "A short look."
+        },
+        {
+          "type": "string",
+          "const": "review",
+          "description": "A review of each line."
+        },
+        {
+          "type": "string",
+          "const": "deep_dive",
+          "description": "A slow review of each line and its callers."
+        }
+      ],
+      "description": "The review that a risk class needs."
+    },
+    "ReviewEnvelope": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Always `review-envelope`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "event": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The GitHub review event: always `COMMENT`. Absent for GitLab."
+        },
+        "body": {
+          "type": "string",
+          "description": "The body of the review."
+        },
+        "summary": {
+          "$ref": "#/$defs/ReviewSummary",
+          "description": "The body with the fingerprint of its text."
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReviewComment"
+          },
+          "description": "The comments, sorted by path and line."
+        },
+        "omitted_findings": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of introduced findings with no comment: they are on no line\nthat the change adds, or over the comment limit."
+        },
+        "marker_regex": {
+          "type": "string",
+          "description": "The expression that finds the fingerprint in a posted comment."
+        },
+        "marker_regex_flags": {
+          "type": "string",
+          "description": "The flags of `marker_regex`."
+        },
+        "meta": {
+          "$ref": "#/$defs/ReviewMeta",
+          "description": "The facts for the script that posts the review."
+        },
+        "exit_code": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "description": "The exit code of the run."
+        }
+      },
+      "required": [
+        "kind",
+        "language",
+        "body",
+        "summary",
+        "comments",
+        "omitted_findings",
+        "marker_regex",
+        "marker_regex_flags",
+        "meta",
+        "exit_code"
+      ],
+      "description": "A review of a change. The field order is the wire order."
+    },
+    "ReviewMeta": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "description": "The version of the review shape."
+        },
+        "provider": {
+          "type": "string",
+          "description": "`github` or `gitlab`."
+        },
+        "check_conclusion": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The conclusion of a GitHub check: `success`, `neutral` or `failure`.\nAbsent for GitLab."
+        }
+      },
+      "required": [
+        "schema",
+        "provider"
+      ],
+      "description": "The facts for the script that posts a review."
+    },
+    "ReviewPartition": {
+      "type": "object",
+      "properties": {
+        "units": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReviewUnit"
+          },
+          "description": "The folders with a changed file, sorted."
+        },
+        "order": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The folders in review order: a folder comes after the folders that its\nfiles import from. A cycle breaks at the first folder by name."
+        }
+      },
+      "required": [
+        "units",
+        "order"
+      ],
+      "description": "The changed files by folder, in an order for the review."
+    },
+    "ReviewPosition": {
+      "type": "object",
+      "properties": {
+        "base_sha": {
+          "type": "string",
+          "description": "The base commit of the merge request."
+        },
+        "start_sha": {
+          "type": "string",
+          "description": "The start commit of the merge request."
+        },
+        "head_sha": {
+          "type": "string",
+          "description": "The head commit of the merge request."
+        },
+        "position_type": {
+          "type": "string",
+          "description": "Always `text`."
+        },
+        "old_path": {
+          "type": "string",
+          "description": "The path in the base version."
+        },
+        "new_path": {
+          "type": "string",
+          "description": "The path in the new version."
+        },
+        "new_line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The line in the new version."
+        }
+      },
+      "required": [
+        "base_sha",
+        "start_sha",
+        "head_sha",
+        "position_type",
+        "old_path",
+        "new_path",
+        "new_line"
+      ],
+      "description": "The place of a GitLab discussion."
+    },
+    "ReviewSummary": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "string",
+          "description": "The text."
+        },
+        "fingerprint": {
+          "type": "string",
+          "description": "A hash of the text."
+        }
+      },
+      "required": [
+        "body",
+        "fingerprint"
+      ],
+      "description": "The body of a review."
+    },
+    "ReviewUnit": {
+      "type": "object",
+      "properties": {
+        "unit": {
+          "type": "string",
+          "description": "The folder, or an empty string for the workspace root."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The changed files, sorted."
+        }
+      },
+      "required": [
+        "unit",
+        "files"
+      ],
+      "description": "The changed files of one folder."
+    },
+    "RiskClass": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "low",
+          "description": "Fewer than 5 files and fewer than 100 net lines."
+        },
+        {
+          "type": "string",
+          "const": "medium",
+          "description": "At least 5 files or 100 net lines."
+        },
+        {
+          "type": "string",
+          "const": "high",
+          "description": "At least 20 files or 500 net lines."
+        }
+      ],
+      "description": "The risk of a change, from its size only."
     },
     "RoundRecord": {
       "type": "object",
@@ -7200,6 +8747,197 @@
       ],
       "description": "Severity level of a finding."
     },
+    "SimilarCodeCandidate": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "A stable id: `sc_` and a hash of the paths and the names."
+        },
+        "score": {
+          "type": "number",
+          "format": "double",
+          "description": "The mean of `shape` and `names`, from 0 to 1."
+        },
+        "shape": {
+          "type": "number",
+          "format": "double",
+          "description": "The similarity of the control flow and the operations, from 0 to 1."
+        },
+        "names": {
+          "type": "number",
+          "format": "double",
+          "description": "The similarity of the names that the functions use from other code, from\n0 to 1."
+        },
+        "shared_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The rarest names that both functions use."
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SimilarCodeFunction"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "The two functions, sorted by file and line."
+        }
+      },
+      "required": [
+        "id",
+        "score",
+        "shape",
+        "names",
+        "shared_names",
+        "functions"
+      ],
+      "description": "Two functions that can do the same work."
+    },
+    "SimilarCodeFunction": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string",
+          "description": "The package."
+        },
+        "name": {
+          "type": "string",
+          "description": "The name, with the type or the trait of its block."
+        },
+        "path": {
+          "type": "string",
+          "description": "The file, relative to the workspace root."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based line of the name."
+        },
+        "end_line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based last line."
+        }
+      },
+      "required": [
+        "package",
+        "name",
+        "path",
+        "line",
+        "end_line"
+      ],
+      "description": "One function of a candidate."
+    },
+    "SimilarCodeReport": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the document shape."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Always `similar-code`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "summary": {
+          "$ref": "#/$defs/SimilarCodeSummary",
+          "description": "The counts and the settings of the run."
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SimilarCodeCandidate"
+          },
+          "description": "The candidates, the highest score first."
+        }
+      },
+      "required": [
+        "protocol_version",
+        "schema_version",
+        "version",
+        "kind",
+        "language",
+        "summary",
+        "candidates"
+      ],
+      "description": "The document of `similar-code`."
+    },
+    "SimilarCodeSummary": {
+      "type": "object",
+      "properties": {
+        "functions": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The functions with enough code to compare."
+        },
+        "total_candidates": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The pairs at or over `min_score`. The report can show fewer, see `top`."
+        },
+        "min_score": {
+          "type": "number",
+          "format": "double",
+          "description": "The smallest score of a candidate, from 0 to 1."
+        },
+        "min_tokens": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The smallest body of a function, in tokens."
+        },
+        "top": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The most candidates that the report shows."
+        },
+        "cross_crate": {
+          "type": "boolean",
+          "description": "True when only pairs with functions of two packages count."
+        },
+        "skipped_files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Skipped"
+          },
+          "description": "The files that the search did not read."
+        }
+      },
+      "required": [
+        "functions",
+        "total_candidates",
+        "min_score",
+        "min_tokens",
+        "top",
+        "cross_crate",
+        "skipped_files"
+      ],
+      "description": "The counts and the settings of a run."
+    },
     "SizeFinding": {
       "type": "object",
       "properties": {
@@ -7378,6 +9116,96 @@
         "reason"
       ],
       "description": "A file that a check skips, with the reason."
+    },
+    "SkippedMutant": {
+      "type": "object",
+      "properties": {
+        "mutant_id": {
+          "type": "string",
+          "description": "The stable id: 16 hexadecimal digits. `--inspect` accepts it."
+        },
+        "operator": {
+          "type": "string",
+          "description": "The operator name."
+        },
+        "reason": {
+          "$ref": "#/$defs/MutantSkipReason",
+          "description": "Why the mutant cannot change a result."
+        },
+        "location": {
+          "$ref": "#/$defs/SkippedMutantLocation",
+          "description": "The place of the change."
+        },
+        "change": {
+          "$ref": "#/$defs/SkippedMutantChange",
+          "description": "The change."
+        }
+      },
+      "required": [
+        "mutant_id",
+        "operator",
+        "reason",
+        "location",
+        "change"
+      ],
+      "description": "One mutant that a run leaves out, because it cannot change a result."
+    },
+    "SkippedMutantChange": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "The start of the original text."
+        },
+        "to": {
+          "type": "string",
+          "description": "The replacement text."
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "description": "The change of a skipped mutant."
+    },
+    "SkippedMutantLocation": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The file, relative to the workspace root."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The line, from 1."
+        },
+        "column": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The column, from 1, in bytes."
+        },
+        "span": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "The byte offsets of the replaced text: the start and the end."
+        }
+      },
+      "required": [
+        "file",
+        "line",
+        "column",
+        "span"
+      ],
+      "description": "The place of a skipped mutant."
     },
     "SkippedRow": {
       "type": "object",
@@ -8417,6 +10245,67 @@
       ],
       "description": "The type analysis status of the run. `enabled` is true when rust-analyzer decided a candidate of `visibility --precise`. `version` is then the version of the `ra_ap_*` crates, and `null` in each other report."
     },
+    "TypecheckInfo": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/TypecheckMode",
+          "description": "The mutants that the flag selects."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "True when each selected mutant has an answer."
+        },
+        "checked": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The mutants with an answer."
+        },
+        "compile_errors": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The mutants that do not compile alone. They have the status `compile_error`."
+        },
+        "compile_errors_before_tests": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The part of `compile_errors` that the run found before a test ran."
+        },
+        "unchecked": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The mutants with no answer, for example after a time limit. They keep the\nstatus of their tests."
+        }
+      },
+      "required": [
+        "mode",
+        "completed",
+        "checked",
+        "compile_errors",
+        "compile_errors_before_tests",
+        "unchecked"
+      ],
+      "description": "The result of `--typecheck`: the schema mutants that `cargo check` compiled alone."
+    },
+    "TypecheckMode": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "survivors",
+          "description": "Each mutant that survived."
+        },
+        {
+          "type": "string",
+          "const": "all",
+          "description": "Each mutant that a test executes, before its tests."
+        }
+      ],
+      "description": "The schema mutants that `--typecheck` compiles alone."
+    },
     "Via": {
       "oneOf": [
         {
@@ -8540,11 +10429,13 @@
           "propertyNames": {
             "enum": [
               "api-removals",
+              "audit-verdict",
               "boundary-violations",
               "duplication-findings",
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -8896,6 +10787,70 @@
         }
       ]
     },
+    "document-audit": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/AuditReport"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "audit"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-audit-brief": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/AuditBrief"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "audit-brief"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
     "document-baseline": {
       "$ref": "#/$defs/BaselineFile"
     },
@@ -9025,6 +10980,38 @@
             },
             "render": {
               "$ref": "#/$defs/RenderData"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-decision-surface": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/DecisionSurface"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "decision-surface"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
             }
           }
         },
@@ -9539,11 +11526,13 @@
               "propertyNames": {
                 "enum": [
                   "api-removals",
+                  "audit-verdict",
                   "boundary-violations",
                   "duplication-findings",
                   "duplication-threshold",
                   "error-severity-findings",
                   "file-growth",
+                  "health-coverage-gaps",
                   "health-findings",
                   "parse-error",
                   "stale-baseline",
@@ -9639,6 +11628,70 @@
           "properties": {
             "kind": {
               "const": "path-trace"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-review-envelope": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/ReviewEnvelope"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "review-envelope"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-similar-code": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/SimilarCodeReport"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "similar-code"
             },
             "language": {
               "const": "rust"

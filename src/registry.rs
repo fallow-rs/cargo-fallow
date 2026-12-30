@@ -408,6 +408,26 @@ pub const RULES: &[Rule] = &[
         docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/test-integrity.md",
     },
     Rule {
+        id: "untested-file",
+        check: "coverage-gaps",
+        level: DefaultLevel::Warn,
+        fixed: false,
+        suppress_kind: true,
+        legacy_id: None,
+        preview: false,
+        docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/coverage-gaps.md",
+    },
+    Rule {
+        id: "untested-export",
+        check: "coverage-gaps",
+        level: DefaultLevel::Warn,
+        fixed: false,
+        suppress_kind: true,
+        legacy_id: None,
+        preview: false,
+        docs: "https://github.com/fallow-rs/cargo-fallow/blob/main/docs/coverage-gaps.md",
+    },
+    Rule {
         id: "surviving-mutant",
         check: "mutation",
         level: DefaultLevel::Error,
@@ -430,7 +450,7 @@ pub const RULES: &[Rule] = &[
 ];
 
 /// The checks that honor suppression comments.
-pub const SUPPRESSIBLE_CHECKS: [&str; 8] = [
+pub const SUPPRESSIBLE_CHECKS: [&str; 9] = [
     "deps",
     "files",
     "visibility",
@@ -439,6 +459,7 @@ pub const SUPPRESSIBLE_CHECKS: [&str; 8] = [
     "complexity",
     "duplication",
     "test-integrity",
+    "coverage-gaps",
 ];
 
 /// The rule with this name. A `_` and a `-` are the same.

@@ -1822,6 +1822,21 @@ impl Graph {
         parts.join("::")
     }
 
+    /// The item path from the module of its file, without the modules above.
+    pub fn path_in_file(&self, item: ItemId) -> String {
+        let entry = &self.items[item];
+        let mut module = &self.modules[entry.module];
+        // An inline module has its `mod` item in the same file.
+        while let (Some(declared), Some(parent)) = (module.item, module.parent)
+            && self.items[declared].file == entry.file
+        {
+            module = &self.modules[parent];
+        }
+        let path = self.item_path(item);
+        let parts: Vec<&str> = path.split("::").skip(module.path.len()).collect();
+        parts.join("::")
+    }
+
     /// The files that a declaration reached and that the graph cannot read or
     /// parse.
     pub fn unread_files(&self) -> impl Iterator<Item = &Gap> {

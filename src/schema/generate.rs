@@ -246,6 +246,10 @@ fn subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
         "api" => structure::<crate::api::Summary, crate::api::Finding>(generator),
         "mutation" => generator.subschema_for::<crate::mutation::report::Report>(),
         "mutation-inspect" => generator.subschema_for::<crate::mutation::report::InspectReport>(),
+        "audit" => generator.subschema_for::<crate::audit::report::AuditReport>(),
+        "audit-brief" => generator.subschema_for::<crate::audit::brief::AuditBrief<'_>>(),
+        "decision-surface" => generator.subschema_for::<crate::audit::brief::DecisionSurface>(),
+        "review-envelope" => generator.subschema_for::<crate::audit::review::ReviewEnvelope>(),
         "baseline" => generator.subschema_for::<crate::baseline::File>(),
         "health-snapshot" => generator.subschema_for::<crate::hotspots::snapshot::Snapshot>(),
         _ => utility_subschema(generator, name),
@@ -267,6 +271,7 @@ fn utility_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
         "duplication-trace" => {
             generator.subschema_for::<crate::structure::dupes::trace::DupesTrace>()
         }
+        "similar-code" => generator.subschema_for::<crate::structure::similar::Report>(),
         "explain" => generator.subschema_for::<crate::rule_texts::Explanation>(),
         "init" => generator.subschema_for::<crate::init::InitReport>(),
         "doctor" => generator.subschema_for::<crate::doctor::DoctorReport>(),

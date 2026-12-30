@@ -52,6 +52,12 @@ impl Output {
             if path.symlink_metadata().is_ok_and(|m| !m.is_file()) {
                 return Err(invalid(format!("{} is not a regular file", path.display())));
             }
+            if is_source(path) {
+                return Err(invalid(format!(
+                    "{} is a source file of the project",
+                    path.display()
+                )));
+            }
             paths.push(full);
         }
         Ok(())
@@ -98,6 +104,13 @@ impl Output {
             None => console::write_report(text.trim_end()).map_err(|err| CliError::output(&err)),
         }
     }
+}
+
+/// True for the name of a file that Cargo or the Rust compiler reads.
+fn is_source(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| {
+        name == "Cargo.toml" || name == "Cargo.lock" || name.as_encoded_bytes().ends_with(b".rs")
+    })
 }
 
 pub(super) fn compact(value: &Value) -> Result<String, CliError> {

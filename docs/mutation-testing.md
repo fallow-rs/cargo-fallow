@@ -39,7 +39,9 @@ cargo fallow mutation --package my-crate --list --format json
 | `--allow-no-coverage <ID>` | With `--fail-on-no-coverage`: accept that no test executes the mutant with this id. You can repeat the flag. See [Gate](#gate). |
 | `--inspect <ID>` | Show one mutant and its tests. See [Inspect](#inspect). |
 | `--no-build` | With `--inspect`, read the coverage map only from the cache. The command compiles nothing and runs no test. |
-| `--list` | List the mutants, and do not run them. See [List](#list). |
+| `--list`, `--plan` | List the mutants, and do not run them. See [List](#list). |
+| `--skipped` | With `--list`: also list the mutants that a run leaves out. See [Skipped mutants](#skipped-mutants). |
+| `--typecheck[=survivors\|all]` | Compile mutants alone with `cargo check`. See [Type check](#type-check). |
 | `--kill-matrix` | Run each selected test of each mutant to its end, and add the kill matrix to the report. See [Kill matrix](#kill-matrix). |
 | `--keep <TEST>` | With `--kill-matrix` or `--from-report`: keep each test whose name contains this value in the removal proposal. You can repeat the flag. See [Removal proposal](#removal-proposal). |
 | `--weight count\|time` | With `--kill-matrix` or `--from-report`: what the removal proposal weighs. See [Removal proposal](#removal-proposal). |
@@ -308,6 +310,41 @@ the size of the checkout. With `--list`, you can skip the copy with `--no-cache`
 Both modes run `rustc -vV` for the cache key when they read the cache. `--list`
 with `--in-diff` also runs `git`. Neither mode compiles the project.
 
+### Skipped mutants
+
+A run leaves out a mutant when the syntax proves that the change cannot give
+another result. `--list --skipped` lists these mutants. The command compiles
+nothing and runs no test:
+
+```bash
+cargo fallow mutation --plan --skipped
+cargo fallow mutation --plan --skipped --format json --quiet
+```
+
+The JSON report has them in `skipped`, sorted by place:
+
+| Member | Meaning |
+| --- | --- |
+| `mutant_id` | The id that the mutant would have in a run. |
+| `operator` | The operator of the mutant. |
+| `reason` | Why the change cannot give another result. |
+| `location` | The `file`, `line`, `column` and byte `span` of the change. |
+| `change` | The code `from` and `to`. |
+
+| Reason | Example |
+| --- | --- |
+| `identity-operand` | `x * 1` and `x / 1`, when `x` has a known primitive type. |
+| `literal-truth` | `true` as the replacement of the match guard `if true`. |
+| `proven-comparison` | `1 < 2` and `1 <= 2`: both operands are integer literals up to 127, which each integer type can hold. |
+| `same-value` | The replacement `true` for a function whose body already is `true`. |
+| `same-arm` | A deleted match arm, when its values go to an arm with the same body. The body is a literal, a path or another value with no call and no operator. |
+
+`summary.skipped_by_reason` gives the count of each reason. The mutants are not in
+`mutants` and not in the score. A run counts them in `gaps.equivalent`, except
+`same-value`. When the syntax gives no proof, the mutant stays in the run. For
+example, a glob import near the code can change the meaning of `u32`, and a
+macro call before the code can declare the variable again.
+
 ## Tiers
 
 | Tier | Operators | How it runs |
@@ -407,6 +444,31 @@ also occurs with `--tier schema`. `schema.moved_to_rebuild` gives the number of
 moved mutants.
 
 With `--no-retry`, no mutant gets a second run, and no kill gets a second check.
+
+## Type check
+
+All schema mutants compile in one build, each behind a switch. In that build, the
+original code of the site is also present, and it can give the compiler a type
+that the mutant alone does not give. The mutant then survives, although the changed
+code does not compile. `--typecheck` finds such mutants:
+
+- `--typecheck` or `--typecheck=survivors` checks each surviving schema mutant
+  after its tests.
+- `--typecheck=all` checks each schema mutant that a test executes before its
+  tests. A mutant that does not compile runs no test.
+
+The command makes the change in a copy and runs `cargo check` two times with the
+settings of the test profile: for the library and the binaries, and for the tests
+and the examples. With `--test-workspace`, it does the same with the features of
+the whole workspace for the mutants that run there. A mutant that fails one check
+gets the status `compile_error`, so it leaves the score and the gate. The `reason` starts with `does not compile without the
+schema`. A mutant of the rebuild tier compiles alone in each run, so it needs no
+check.
+
+`typecheck` in the report has the `mode`, the number of `checked` mutants, the
+`compile_errors`, and the `unchecked` mutants: a time limit or `--time-budget`
+stopped them. An unchecked mutant keeps its status. The flag works together with
+`--kill-matrix`.
 
 ## Kill matrix
 

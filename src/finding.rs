@@ -130,6 +130,21 @@ pub struct Finding {
     pub category: Category,
     /// The CodeClimate severity.
     pub impact: Impact,
+    /// The parts of [`Draft::identity`], for a match that the id cannot give.
+    #[serde(skip)]
+    pub identity: Vec<String>,
+    /// The owner of an item whose identity has no path.
+    #[serde(skip)]
+    pub owner: Option<Owner>,
+}
+
+/// The place of an item that its identity does not give.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owner {
+    /// The package. Two packages can have libraries with one name.
+    pub package: String,
+    /// The item path from the module of its file.
+    pub path_in_file: String,
 }
 
 fn check_name<'de, D: serde::Deserializer<'de>>(input: D) -> Result<&'static str, D::Error> {
@@ -190,7 +205,19 @@ impl Finding {
             actions: Vec::new(),
             category: draft.category,
             impact: draft.impact,
+            owner: None,
+            identity: draft.identity.iter().map(|&part| part.to_owned()).collect(),
         }
+    }
+
+    /// The finding of an item in this package.
+    #[must_use]
+    pub fn with_owner(mut self, package: &str, path_in_file: &str) -> Self {
+        self.owner = Some(Owner {
+            package: package.to_owned(),
+            path_in_file: path_in_file.to_owned(),
+        });
+        self
     }
 
     /// The finding with these next steps.

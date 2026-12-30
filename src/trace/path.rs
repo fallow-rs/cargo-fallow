@@ -244,6 +244,22 @@ fn imports(graph: &Graph, nodes: &Nodes<'_>) -> Edges {
     edges
 }
 
+/// The files that each file imports from or names in a qualified path, with
+/// the first line of the reference.
+pub fn file_imports(graph: &Graph) -> BTreeMap<String, BTreeMap<String, u32>> {
+    let nodes = Nodes::new(graph, View::Files);
+    let mut files: BTreeMap<String, BTreeMap<String, u32>> = BTreeMap::new();
+    for (from, targets) in imports(graph, &nodes).into_iter().enumerate() {
+        for (to, (_, line)) in targets {
+            files
+                .entry(nodes.labels[from].clone())
+                .or_default()
+                .insert(nodes.labels[to].clone(), line);
+        }
+    }
+    files
+}
+
 fn shortest(
     nodes: &Nodes<'_>,
     edges: &Edges,

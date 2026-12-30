@@ -70,7 +70,8 @@ See "Module layers" in `CONTRIBUTING.md` for the nine-layer import order and its
   `precise` Cargo feature. Keep each `ra_ap_*` crate on one version, because
   the crates release together and the API can change in each release.
 - `src/structure/` holds the `boundaries`, `size`, `complexity` and `dupes`
-  commands. `src/structure/mod.rs` lists its parts. Their configuration is
+  commands, and `similar-code` in `similar/`. `src/structure/mod.rs` lists its
+  parts. Their configuration is
   under `[workspace.metadata.fallow]`. `src/structure/git.rs` holds the git
   reads of the size check.
 - `src/mutation/` holds the `mutants` command. `src/mutation/mod.rs` lists its
@@ -85,6 +86,9 @@ See "Module layers" in `CONTRIBUTING.md` for the nine-layer import order and its
   and a rename.
 - `src/macro_modules.rs` reads the module files that a macro call declares:
   `mod name;` in the tokens of the call, and `automod::dir!`.
+- `src/audit/` holds the `audit` command: the base ref, the match between the
+  findings of the change and of the base commit, the verdict, the review brief
+  and the review formats.
 - `src/api/`, `src/fix/`, `src/init.rs`, `src/doctor/`, `src/hooks/` and `src/agent/` each
   hold the command with that name. `src/affected/` holds the `tests` command.
 - `src/watch/` holds the `watch` command: the list of inputs, the ignore
@@ -102,6 +106,8 @@ See "Module layers" in `CONTRIBUTING.md` for the nine-layer import order and its
   `src/schema/` the JSON Schema of each JSON document.
 - `src/hotspots/` holds the file scores, the hotspots, the snapshots and the
   trend of `check`. `src/trace/` holds the shared parts of `--trace`.
+- `src/coverage_gaps/` holds the `coverage-gaps` check of `health`: the code
+  that no test runs, from LCOV data or from the module graph.
 - `src/test_integrity/` holds the preview `test-integrity` rules on the syntax
   trees and the workspace module graph.
 

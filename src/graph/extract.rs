@@ -17,7 +17,7 @@ use crate::graph::item_attrs::{UnknownAttrs, allows_dead, is_builtin_attribute, 
 use crate::graph::shared_list::SharedList;
 use crate::graph::tokens::{
     OUTPUT_MACROS, TokenPath, WRITE_METHOD, calls_write_fmt, paths_in_attribute_strings,
-    paths_in_code, paths_in_tree, rust_code_blocks_at,
+    paths_in_code, paths_in_tree, rust_code_blocks_at, single_string,
 };
 use crate::graph::use_tree::{flatten_use, leaf_name_offset, path_conditions};
 use crate::macro_modules::{
@@ -147,6 +147,9 @@ pub struct ItemFlags {
     /// The item is a `mod` item that a macro call declares. The macro can need
     /// its visibility.
     pub in_macro: bool,
+    /// The item is a `const fn`. The compiler can run it, and coverage data does
+    /// not count such a run.
+    pub const_fn: bool,
 }
 
 /// A range of text, with one-based lines and columns in characters. The end
@@ -980,6 +983,7 @@ impl<'a> Walker<'a> {
             }) || ast::Variant::cast(node.clone()).is_some_and(|item| {
                 matches!(item.field_list(), Some(ast::FieldList::RecordFieldList(_)))
             }),
+            const_fn: ast::Fn::cast(node.clone()).is_some_and(|item| item.const_token().is_some()),
             ..ItemFlags::default()
         };
         let mut unknown = UnknownAttrs::default();
@@ -1801,37 +1805,6 @@ fn loads_macros(body: &str) -> bool {
     body == "macro_use"
         || body.starts_with("macro_use(")
         || (body.starts_with("cfg_attr(") && body.contains("macro_use"))
-}
-
-/// The value of a token tree with one string literal and an optional trailing
-/// comma, for example `("inc.rs")`, `("inc.rs",)` or `{"inc.rs"}`.
-fn single_string(tree: &ast::TokenTree) -> Option<String> {
-    let mut tokens = tree
-        .syntax()
-        .children_with_tokens()
-        .filter_map(ra_ap_syntax::NodeOrToken::into_token)
-        .filter(|token| {
-            !token.kind().is_trivia()
-                && !matches!(
-                    token.kind(),
-                    SyntaxKind::L_PAREN
-                        | SyntaxKind::R_PAREN
-                        | SyntaxKind::L_CURLY
-                        | SyntaxKind::R_CURLY
-                        | SyntaxKind::L_BRACK
-                        | SyntaxKind::R_BRACK
-                )
-        });
-    let token = tokens.next()?;
-    let trailing = tokens.next();
-    let valid_end = trailing.is_none()
-        || (trailing.is_some_and(|tok| tok.kind() == SyntaxKind::COMMA) && tokens.next().is_none());
-    if !valid_end || tree.syntax().children().next().is_some() {
-        return None;
-    }
-    let literal = ast::String::cast(token)?;
-    let value = literal.value().ok()?.into_owned();
-    Some(value)
 }
 
 fn string_literals(node: &SyntaxNode) -> Vec<String> {

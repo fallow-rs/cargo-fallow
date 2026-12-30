@@ -65,6 +65,10 @@ subcommands. [Output](mutation-testing.md#output) describes the output of
   another command gets `--format badge`, it exits 2 before it runs. The badge
   has the shape and the colors of the fallow badge for JavaScript.
 
+- `pr-comment-github`, `pr-comment-gitlab`, `review-github` and
+  `review-gitlab`: a pull request comment or a review. See
+  [Comments and reviews](#comments-and-reviews).
+
 ```bash
 cargo fallow --format github-annotations --quiet
 cargo fallow --format github-summary --quiet >> "$GITHUB_STEP_SUMMARY"
@@ -77,7 +81,9 @@ cargo fallow --format badge --quiet > fallow-badge.svg
 ## Save and reuse a report
 
 Bare `cargo fallow`, `dead-code`, `health`, `architecture`, `duplication`,
-`api`, `mutation` and `report` accept these output options.
+`api`, `audit`, `mutation` and `report` accept these output options. `audit`
+does not accept `--lean`, and its `--brief` and `--decisions` do not accept
+`--sarif-file`.
 
 | Option | Effect |
 | --- | --- |
@@ -87,7 +93,8 @@ Bare `cargo fallow`, `dead-code`, `health`, `architecture`, `duplication`,
 | `--pretty` | Indent JSON. Full reports already have indentation. |
 | `--lean` | With `--format json`, write compact JSON with `profile: "lean"`. Add `--pretty` for indentation. |
 
-Use separate file names in existing folders. Relative file names start at
+Use separate file names in existing folders. A path to a `Cargo.toml`,
+a `Cargo.lock` or an `.rs` file gives exit code 2. Relative file names start at
 the current directory. Each analysis writes the files even if a gate fails.
 The progress lines stay on stderr. Trace and inspection modes and
 `mutation --from-report` do not accept these options.
@@ -110,6 +117,7 @@ The summary preserves the exit code of the analysis.
 An invalid report or a file error gives exit code 2.
 Each input must be a regular UTF-8 file of at most 128 MiB.
 
+An `audit` report has no `render` field, so `report --from` does not read it.
 The `render` field stores rule descriptions, notifications, scope notes and
 the repository path prefix. A single check also stores its shared findings
 there. The `category` and `impact` fields preserve the CodeClimate values.
@@ -127,6 +135,10 @@ each of `hotspots` and `file_scores`. Use the full file for `report --from`.
   The review includes up to 50 locations. GitHub uses `event: "COMMENT"`
   and the right side of the diff. GitLab uses text positions.
   The caller supplies the GitLab commit IDs and selects lines in the diff.
+
+[`audit`](audit.md#output) writes its own form of these formats. Its marker is
+`<!-- fallow-id: cargo-fallow-audit -->`, and its review has comments only on the
+lines that the change adds.
 
 These formats do not post comments. Use `--mutation-report` on `report` to
 add the mutation score, counts and gate to a comment, review or
@@ -184,7 +196,8 @@ The gates of `check` are the gates of the checks that ran: `parse-error`,
 `error-severity-findings` (deps), `unused-files` (files),
 `visibility-findings`, `boundary-violations`, `file-growth` (size),
 `health-findings` (complexity), `duplication-findings`,
-`duplication-threshold` (dupes) and `test-integrity-findings` (preview
+`duplication-threshold` (dupes), `health-coverage-gaps` (`health
+--coverage-gaps`) and `test-integrity-findings` (preview
 `test-integrity`). The gates `parse-error`,
 `error-severity-findings`, `health-findings`, `duplication-findings`,
 `duplication-threshold` and `stale-baseline` have the same name as a gate of
@@ -192,6 +205,8 @@ the JavaScript CLI. The gates `unused-files`, `visibility-findings`,
 `boundary-violations` and `file-growth` exist only in `cargo fallow`. A run
 with a baseline also has the `stale-baseline` gate. The run fails when the
 `status` of a gate is `fail` and its `enforced` value is `true`.
+
+`audit` has two gates: `audit-verdict` and `parse-error`.
 
 Each finding counts for the gate of its own check. `error-severity-findings`
 is the gate of `deps`, so it counts the `error` findings of `deps` only. For
@@ -239,6 +254,9 @@ formats, it writes the error to stderr.
   each report (`combined`, `dead-code`, `health`, `deps`, `fix`, `visibility`,
   `files`, `architecture`, `size`, `complexity`, `duplication`, `api`,
   `mutation`, `explain` and `init`). The schema also defines these documents.
+  - [`audit`](audit.md) uses `audit`. `audit --brief` uses `audit-brief`,
+    `audit --decisions` uses `decision-surface`, and the review formats use
+    `review-envelope`.
   - `document-lean` describes compact JSON with `--lean`.
   - [File and symbol lookups](lookup.md) use `inspect` and `guard`.
   - [Traces](trace.md) use `path-trace`, `visibility-trace`, `deps-trace` and
@@ -252,6 +270,7 @@ formats, it writes the error to stderr.
   - `setup agent install` and `setup agent uninstall` use `agent`.
     `setup agent status` uses `agent-status`.
   - `doctor` uses `doctor`.
+  - `similar-code` uses `similar-code`.
   - The error document uses `error`.
 - Each report, also the error document, has the same header as a report of
   fallow. The baseline file and the snapshot have only `schema_version`,

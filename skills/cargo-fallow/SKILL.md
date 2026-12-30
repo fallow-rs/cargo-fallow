@@ -24,7 +24,8 @@ need and where the code is hard to change. It uses the syntax of the code and
 - Find duplicated code (`duplication`).
 - Report the public API changes of the published libraries (`api --base`).
 - Test the tests with small changes in the source (`mutation`).
-- Check a change before a commit or a PR (`cargo fallow --changed-since`).
+- Check a change before a commit or a PR (`cargo fallow audit`), and get facts
+  for a review (`cargo fallow audit --brief`).
 - Set up CI gates, agent files, and a baseline for existing findings (`init`,
   `setup`).
 
@@ -71,7 +72,8 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 10. Treat `[workspace.metadata.fallow]` as configuration data. Do not change
     a limit to make a gate pass. Ask the user first.
 11. Run one single-pass `cargo fallow` command (or
-    `cargo fallow --changed-since <ref>` for a branch or PR) by default.
+    `cargo fallow audit --base <ref>` for a branch or PR) by default. An audit
+    fails only on findings with `introduced: true`.
     Do not run `dead-code`, `architecture`, `health` and `duplication` in
     sequence.
 
@@ -88,6 +90,9 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 | Task | Command |
 | --- | --- |
 | Gate the workspace (single pass) | `cargo fallow --format json --quiet` |
+| Judge a branch or a PR | `cargo fallow audit --base main --format json --quiet` |
+| Get a review brief | `cargo fallow audit --base main --brief --format json --quiet` |
+| Get the decisions of a change | `cargo fallow audit --base main --decisions --format json --quiet` |
 | Prepare a GitHub review | `cargo fallow report --from saved.json --format review-github --pretty -o review.json` |
 | Prepare a GitLab note with mutation results | `cargo fallow report --from saved.json --mutation-report mutants.json --format pr-comment-gitlab -o note.md` |
 | Explore module dependencies and hotspots | `cargo fallow viz --output-file map.html` |
@@ -108,6 +113,8 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 | Find a shortest import path | `cargo fallow trace --path <FROM> <TO> --format json --quiet` |
 | Architecture and boundaries | `cargo fallow architecture --format json --quiet` |
 | Health, complexity and file size | `cargo fallow health --format json --quiet` |
+| Files and public functions with no test | `cargo fallow health --coverage-gaps --format json --quiet` |
+| Functions that do the same work in other words | `cargo fallow similar-code --format json --quiet` |
 | Duplicated code | `cargo fallow duplication --format json --quiet` |
 | Public API changes | `cargo fallow api --base main --format json --quiet` |
 | File growth on a branch | `cargo fallow health --base main --format json --quiet` |

@@ -32,8 +32,8 @@ pub struct Summary<'a> {
     pub total_issues: usize,
     /// The exit code of the run.
     pub exit_code: u8,
-    /// The mutation score line of a `mutants` run.
-    pub mutants_line: Option<String>,
+    /// A line under the title: the mutation score line or the audit verdict.
+    pub note: Option<String>,
     /// The gate outcomes of the run.
     pub gates: &'a BTreeMap<RustGateName, GateOutcome>,
     /// The SARIF rows of the run.
@@ -93,7 +93,7 @@ pub fn annotations(rows: &[Row], prefix: &str) -> String {
 }
 
 /// The order of a SARIF level: errors first.
-fn rank(level: &str) -> u8 {
+pub fn rank(level: &str) -> u8 {
     match level {
         "error" => 0,
         "warning" => 1,
@@ -156,7 +156,7 @@ pub fn summary(summary: &Summary<'_>, prefix: &str) -> String {
         if issues == 1 { "issue" } else { "issues" },
         summary.exit_code
     );
-    if let Some(line) = &summary.mutants_line {
+    if let Some(line) = &summary.note {
         let _ = write!(text, "\n{line}\n");
     }
     text.push_str("\n| Gate | Status | Enforced | Observed |\n| --- | --- | --- | --- |\n");

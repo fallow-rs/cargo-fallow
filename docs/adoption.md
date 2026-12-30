@@ -14,6 +14,9 @@ gate that checks only the changed code.
 cargo fallow --changed-since origin/main
 ```
 
+This flag reports also the old findings of a changed file. To fail only on the
+findings that the change adds, use [`cargo fallow audit`](audit.md).
+
 - cargo-fallow still analyzes the whole workspace. The scope changes only which findings go into the report.
 - The base is the fork point of `REF` and `HEAD`. `mutation --in-diff` uses the
   same rule. Committed, staged, unstaged and untracked changes all count.

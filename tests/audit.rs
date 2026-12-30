@@ -319,6 +319,15 @@ fn one_base_violation_makes_one_violation_inherited() {
         prints(MESSAGE, (FILE, one), (FILE, &two)),
         [(2, true), (5, false)]
     );
+    // An untouched line stays the old one when its function gets a new name and
+    // a new function takes the old name.
+    let one = format!("pub fn show() {{\n{old_line}    let _ = 1;\n    let _ = 2;\n}}\n");
+    let renamed = one.replace("show", "show_all");
+    let two = format!("{renamed}\npub fn show() {{\n{old_line}}}\n");
+    assert_eq!(
+        prints(MESSAGE, (FILE, &one), (FILE, &two)),
+        [(2, false), (8, true)]
+    );
     // One message for both macros does not make them one violation.
     let other = old.replace("println!", "eprintln!");
     assert_eq!(prints(MESSAGE, (FILE, old), (FILE, &other)), [(2, true)]);

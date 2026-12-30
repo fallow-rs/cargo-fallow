@@ -21,10 +21,14 @@ pub(super) struct Call {
     pub function: String,
 }
 
-enum Found {
-    Call(Call),
-    /// The place is in the arguments of a macro, at an offset of their text.
-    Macro(String, usize),
+/// The findings of one source text, by the offset of the finding.
+type Offsets = BTreeMap<usize, Place>;
+
+#[derive(Default)]
+struct Found {
+    calls: BTreeMap<Place, Call>,
+    /// The arguments of each macro that has a finding.
+    macros: BTreeMap<usize, (String, Offsets)>,
 }
 
 /// The code around the arguments of a macro that makes them Rust code: as the
@@ -34,7 +38,7 @@ const WRAPPERS: [(&str, &str); 2] = [("fn f(){g(", ")}"), ("fn f(){", "}")];
 /// The call at each place of a Rust file. A file that does not parse has none,
 /// and neither has a macro with a syntax of its own.
 pub(super) fn calls(source: &str, places: &BTreeSet<Place>) -> BTreeMap<Place, Call> {
-    let found = with_parsed(source, Edition::CURRENT, |file, text| {
+    let parsed = with_parsed(source, Edition::CURRENT, |file, text| {
         let starts: Vec<usize> = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(index, _)| index + 1))
             .collect();
@@ -44,38 +48,46 @@ pub(super) fn calls(source: &str, places: &BTreeSet<Place>) -> BTreeMap<Place, C
             let (index, _) = text[start..].char_indices().nth(skipped)?;
             Some(start + index)
         };
-        let found = |place: &Place| {
-            let offset = offset(*place)?;
-            let function = function(file.syntax(), offset)?;
-            Some((*place, function, find(file.syntax(), offset)?))
-        };
-        places.iter().filter_map(found).collect::<Vec<_>>()
+        let offsets: Offsets = places
+            .iter()
+            .filter_map(|place| Some((offset(*place)?, *place)))
+            .collect();
+        let functions: BTreeMap<Place, String> = offsets
+            .iter()
+            .filter_map(|(offset, place)| Some((*place, function(file.syntax(), *offset)?)))
+            .collect();
+        (functions, find(file.syntax(), &offsets))
     });
-    found
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(place, function, found)| {
-            let call = unwrap_macros(found)?;
-            Some((place, Call { function, ..call }))
-        })
-        .collect()
+    let Ok((mut functions, found)) = parsed else {
+        return BTreeMap::new();
+    };
+    let mut calls = found.calls;
+    // A macro can have macros in its arguments.
+    let mut macros: Vec<(String, Offsets)> = found.macros.into_values().collect();
+    while let Some((source, offsets)) = macros.pop() {
+        let found = arguments(&source, &offsets).unwrap_or_default();
+        calls.extend(found.calls);
+        macros.extend(found.macros.into_values());
+    }
+    for (place, call) in &mut calls {
+        call.function = functions.remove(place).unwrap_or_default();
+    }
+    calls
 }
 
-/// Reads the arguments of a macro, and of each macro in them.
-fn unwrap_macros(mut found: Found) -> Option<Call> {
-    loop {
-        let (source, offset) = match found {
-            Found::Call(call) => return Some(call),
-            Found::Macro(source, offset) => (source, offset),
-        };
-        found = WRAPPERS.iter().find_map(|(before, after)| {
-            let text = format!("{before}{source}{after}");
-            with_parsed(&text, Edition::CURRENT, |file, _| {
-                find(file.syntax(), before.len() + offset)
-            })
-            .ok()?
-        })?;
-    }
+/// Reads the arguments of one macro, with one parse for all its findings.
+fn arguments(source: &str, offsets: &Offsets) -> Option<Found> {
+    WRAPPERS.iter().find_map(|(before, after)| {
+        let text = format!("{before}{source}{after}");
+        let offsets = offsets
+            .iter()
+            .map(|(offset, place)| (before.len() + offset, *place))
+            .collect();
+        with_parsed(&text, Edition::CURRENT, |file, _| {
+            find(file.syntax(), &offsets)
+        })
+        .ok()
+    })
 }
 
 /// The names of the items around `offset`, the inner one first.
@@ -100,19 +112,36 @@ fn function(root: &SyntaxNode, offset: usize) -> Option<String> {
     Some(names.collect::<Vec<String>>().join(" "))
 }
 
-fn find(root: &SyntaxNode, offset: usize) -> Option<Found> {
-    let at = TextSize::try_from(offset).ok()?;
-    let token = root.token_at_offset(at).right_biased()?;
-    let trees = token.parent_ancestors();
-    if let Some(tree) = trees
-        .filter(|node| node.kind() == SyntaxKind::TOKEN_TREE)
-        .last()
-    {
-        let text = tree.text().to_string();
-        let inner = text.get(1..text.len().checked_sub(1)?)?;
-        let start = usize::from(tree.text_range().start()) + 1;
-        return Some(Found::Macro(inner.to_owned(), offset.checked_sub(start)?));
+/// The call at each offset, or the macro that has the offset in its arguments.
+fn find(root: &SyntaxNode, offsets: &Offsets) -> Found {
+    let mut found = Found::default();
+    for (&offset, &place) in offsets {
+        let token = TextSize::try_from(offset)
+            .ok()
+            .and_then(|at| root.token_at_offset(at).right_biased());
+        let Some(token) = token else { continue };
+        let trees = token.parent_ancestors();
+        let tree = trees.filter(|node| node.kind() == SyntaxKind::TOKEN_TREE);
+        if let Some(tree) = tree.last() {
+            let start = usize::from(tree.text_range().start()) + 1;
+            let (_, inner) = found.macros.entry(start).or_insert_with(|| {
+                let text = tree.text().to_string();
+                let inner = text.get(1..text.len().saturating_sub(1));
+                (inner.unwrap_or_default().to_owned(), Offsets::new())
+            });
+            if let Some(offset) = offset.checked_sub(start) {
+                inner.insert(offset, place);
+            }
+        } else if let Some(call) = call(&token) {
+            found.calls.insert(place, call);
+        }
     }
+    found
+}
+
+/// The call that starts at `token`, with no function name.
+fn call(token: &SyntaxToken) -> Option<Call> {
+    let at = token.text_range().start();
     let mut node = token.parent()?;
     while let Some(parent) = node.parent().filter(|parent| extends(&node, parent)) {
         node = parent;
@@ -124,11 +153,11 @@ fn find(root: &SyntaxNode, offset: usize) -> Option<Found> {
         .collect();
     let (before, after) =
         tokens.split_at(tokens.partition_point(|token| token.text_range().start() < at));
-    Some(Found::Call(Call {
+    Some(Call {
         receiver: join(before),
         text: join(after),
         function: String::new(),
-    }))
+    })
 }
 
 /// True when `parent` is the rest of the path or of the call of `node`, and not

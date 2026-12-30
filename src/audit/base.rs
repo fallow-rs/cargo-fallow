@@ -568,9 +568,11 @@ fn renamed_packages(head: &Head<'_>, root: &Path) -> BTreeMap<String, String> {
 /// to an old one does not take its place.
 fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Vec<bool> {
     type Test = fn(&Traits<'_>, &Traits<'_>) -> bool;
-    const TESTS: [Test; 5] = [
-        |old, new| old.same(new) && old.same_source(new) && old.call == new.call,
+    const TESTS: [Test; 6] = [
+        // A line that the change does not touch goes before each added line.
+        |old, new| old.same(new) && old.same_source(new) && !new.added && old.call == new.call,
         |old, new| old.same(new) && old.same_source(new) && !new.added,
+        |old, new| old.same(new) && old.same_source(new) && old.call == new.call,
         |old, new| old.same(new) && old.same_call(new),
         |old, new| old.same(new),
         |old, new| old.same_moved_item(new),

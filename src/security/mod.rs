@@ -17,10 +17,12 @@ mod commands;
 mod crypto;
 mod flow;
 mod names;
+mod places;
 mod randomness;
 mod scan;
 mod secrets;
 mod transport;
+mod walk;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

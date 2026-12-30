@@ -1190,6 +1190,159 @@ fn a_type_alias_of_a_broken_cipher_needs_no_string_in_the_file() {
 /// with the number of its default findings.
 const PASSWORD_BODIES: &[(&str, usize)] = &[
     (
+        "let mut bytes = form.password; let p = &mut bytes; p.as_mut_slice().fill(b'x'); md5::compute(bytes);",
+        0,
+    ),
+    (
+        "let mut v = vec![\"guest\".to_owned()]; let p = &mut v; p.push(form.password); md5::compute(&v[0]);",
+        0,
+    ),
+    (
+        "let input = password.map(|mut s| { { let p = &mut s; let _ = p.match_indices(':').count(); p.truncate(128); p.make_ascii_lowercase(); p.insert_str(0, \"salt\"); } s }); md5::compute(input);",
+        1,
+    ),
+    (
+        "if form.password.is_empty() && { form.attempts += 1; true } { form.password.push_str(\"guest\"); md5::compute(form.password); }",
+        0,
+    ),
+    (
+        "let p = &mut form.password; let old = std::mem::replace(p, \"guest\".into()); md5::compute(old);",
+        1,
+    ),
+    (
+        "let p = &mut form.password; *(p as &mut String) = \"guest\".into(); md5::compute(p.as_bytes());",
+        0,
+    ),
+    (
+        "let p = &mut form.password; let _ = (std::mem::replace(p, \"guest\".into()), md5::compute(form.password));",
+        0,
+    ),
+    (
+        "let mut other = String::new(); let mut p = &mut form.password; if on { p = &mut other; p.clear(); return; } *p = \"guest\".into(); md5::compute(form.password);",
+        0,
+    ),
+    (
+        "let mut x = \"guest\".to_owned(); let mut p = &mut x; let q = &mut p; *q = &mut form.password; md5::compute(x);",
+        0,
+    ),
+    (
+        "let mut P = String::new(); let P = &mut P; P.clear(); md5::compute(form.password);",
+        1,
+    ),
+    (
+        "let input = password.map(|mut s| { { let p = &mut s; let _ = p.is_ascii(); } s }); md5::compute(input);",
+        1,
+    ),
+    ("if form.is_empty() { md5::compute(form.password); }", 1),
+    (
+        "if form.password.is_empty() && form.attempts == 0 { form.password.push_str(\"guest\"); md5::compute(form.password); }",
+        0,
+    ),
+    (
+        "let mut x = \"guest\".to_owned(); if on && x.is_empty() { log(); } else { x = form.password; } md5::compute(x);",
+        0,
+    ),
+    (
+        "let mut a = [\"guest\".to_owned(), String::new()]; let p = &mut a; p[1] = form.password; md5::compute(&a[0]);",
+        0,
+    ),
+    (
+        "let p = &mut form.password; *(p as &mut String) = \"guest\".into(); md5::compute(form.password);",
+        0,
+    ),
+    (
+        "let p = &mut form.password; p.truncate(0usize); p.push_str(\"guest\"); md5::compute(form.password);",
+        0,
+    ),
+    (
+        "if password.is_empty() && let Some(password) = form.password { md5::compute(password); }",
+        1,
+    ),
+    (
+        "if password.is_empty() && { password = form.password; true } { md5::compute(password); }",
+        1,
+    ),
+    (
+        "let input = password.map(|mut s| { if on { let p = &mut s; p.push_str(\"salt\"); } s }); md5::compute(input);",
+        1,
+    ),
+    (
+        "let input = password.map(|mut s| { if on { let p = &mut s; p.clear(); p.push_str(\"guest\"); } s }); md5::compute(input);",
+        0,
+    ),
+    (
+        "let input = password.map(|s| { if s.is_empty() { let mut s = String::new(); s.push_str(\"guest\"); } s }); md5::compute(input);",
+        1,
+    ),
+    (
+        "let mut p = &mut form; p.attempts += 1; md5::compute(form.password);",
+        1,
+    ),
+    (
+        "let mut other = String::new(); let mut p = &mut form.password; if on { (p) = &mut other; } p.clear(); p.push_str(\"guest\"); md5::compute(form.password);",
+        0,
+    ),
+    (
+        "if on && (form.password.is_empty()) { form.password.push_str(\"guest\"); md5::compute(form.password); }",
+        0,
+    ),
+    (
+        "if on || form.password.is_empty() { form.password.push_str(\"salt\"); md5::compute(form.password); }",
+        1,
+    ),
+    (
+        "if form.password.is_empty() { form.password.reserve(8); form.password.push_str(\"guest\"); md5::compute(form.password); }",
+        0,
+    ),
+    (
+        "if form.password.is_empty() { log(); } md5::compute(form.password);",
+        1,
+    ),
+    (
+        "let p = &mut form.password; let _old = std::mem::take(p); p.push_str(\"guest\"); md5::compute(p.as_bytes());",
+        0,
+    ),
+    (
+        "let p = &mut form.password; let _old = std::mem::replace(p, String::new()); p.push_str(\"guest\"); md5::compute(p.as_bytes());",
+        0,
+    ),
+    (
+        "let p = &mut form.password; p.push_str(\"salt\"); md5::compute(p.as_bytes());",
+        1,
+    ),
+    (
+        "let input = password.map(|mut s| { if !s.is_empty() { let _ = std::mem::replace(&mut s, \"guest\".to_owned()); } else { let s = String::new(); drop(s); } s }).unwrap_or_default(); md5::compute(input);",
+        0,
+    ),
+    (
+        "let input = password.map(|s| { if on { let mut s = String::new(); reset(&mut s); } s }); md5::compute(input);",
+        1,
+    ),
+    (
+        "let me = &mut *form; if me.password.is_empty() { return; } md5::compute(form.password);",
+        1,
+    ),
+    (
+        "let mut bytes = String::new(); let p = &mut bytes; p.push_str(&form.password); md5::compute(bytes);",
+        1,
+    ),
+    (
+        "let p = &mut form.password; let q = p; q.clear(); q.push_str(\"guest\"); md5::compute(form.password);",
+        0,
+    ),
+    (
+        "let p = &mut form.password; own_macro!(p); md5::compute(form.password);",
+        0,
+    ),
+    (
+        "let mut x = String::new(); let p = &mut x; let x = \"guest\"; p.push_str(&form.password); md5::compute(x);",
+        0,
+    ),
+    (
+        "{ let form = &mut form; form.password.clear(); form.password.push_str(\"guest\"); } md5::compute(form.password);",
+        0,
+    ),
+    (
         "let mut other = \"guest\".to_owned(); let mut slot = String::new(); { let slot = &mut other; slot.reserve(8); } slot.push_str(&form.password); md5::compute(other);",
         0,
     ),
@@ -1443,6 +1596,15 @@ fn the_password_is_the_value_at_the_hash() {
         );
         assert_eq!(default_rows(&source, &[]).len(), *expected, "{body}");
     }
+}
+
+#[test]
+fn a_long_chain_of_closures_keeps_the_password() {
+    let chain = ".map(|s| s.trim().to_owned())".repeat(400);
+    let source = format!(
+        "pub fn hash_password(password: Option<String>) {{ let text = password{chain}; md5::compute(text); }}\n"
+    );
+    assert_eq!(default_rows(&source, &[]).len(), 1);
 }
 
 #[test]

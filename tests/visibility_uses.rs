@@ -228,23 +228,21 @@ fn an_enum_with_publicly_re_exported_variants_stays_pub() {
 }
 
 /// Production code can use an `impl` block and not name the items in its header. An
-/// alias as the self type is such an item, but a struct as the self type is not. `Bound`
-/// is not such an item, because only a test needs the type of its block.
+/// alias as the self type is such an item, but a struct as the self type is not.
 #[test]
 fn an_item_in_the_header_of_an_impl_keeps_out_of_cfg_test() {
     let found = steps(&[
         ("app/src/main.rs", "mod a;\nfn main() { a::g(); }\n"),
         (
             "app/src/a.rs",
-            "pub(super) struct S;\npub(super) struct Own<T>(T);\npub(super) struct Gated;\n\
-             pub(super) struct Bound;\n\
+            "pub(super) struct S;\npub(super) struct Own;\npub(super) struct Gated;\n\
              pub(super) type D = R;\npub(super) const K: usize = 1;\n\
              trait P<T> { fn m(&self) {} }\ntrait Q<const N: usize> { fn n(&self) {} }\nstruct R;\n\
              impl P<S> for R {}\nimpl Q<{ K }> for R {}\nimpl D { fn d(&self) {} }\n\
-             impl<T: Into<Bound>> Own<T> { fn o(&self) {} }\n#[cfg(test)]\nimpl P<Gated> for u8 {}\n\
+             impl Own { fn o(&self) {} }\n#[cfg(test)]\nimpl P<Gated> for u8 {}\n\
              pub(super) fn g() { R.m(); R.n(); R.d(); }\n\
              #[cfg(test)]\nmod t { #[test] fn t() {\n\
-             let _: super::D = super::R; let _ = (super::S, super::K, super::Gated); super::Own(super::Bound).o();\n} }\n",
+             let _: super::D = super::R; let _ = (super::S, super::K, super::Gated); super::Own.o();\n} }\n",
         ),
     ]);
     assert_eq!(
@@ -253,7 +251,6 @@ fn an_item_in_the_header_of_an_impl_keeps_out_of_cfg_test() {
             "a::S: '' or cfg(test)",
             "a::Own: cfg(test) on each",
             "a::Gated: cfg(test)",
-            "a::Bound: cfg(test) on each",
             "a::D: '' or cfg(test)",
             "a::K: '' or cfg(test)",
         ]

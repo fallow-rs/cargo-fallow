@@ -3,10 +3,12 @@
 mod api;
 mod audit;
 mod duplication;
+mod health;
 mod lookup;
 mod mutation;
 mod reporting;
 pub mod session;
+mod similar_code;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -48,6 +50,8 @@ pub enum Parsed {
     },
     /// Run `watch`, `mcp` or `lsp`.
     Session(session::Session),
+    /// Search for pairs of similar functions.
+    SimilarCode(crate::structure::similar::Options),
     /// Inspect a target, list boundary rules or find an import route.
     Lookup(Box<crate::check::lookup::Options>),
     /// Run bare combined analysis, `dead-code`, or `health`.
@@ -411,11 +415,15 @@ enum Command {
     DeadCode(DeadCodeArgs),
     /// Find exact, structural, and loose code duplication across the workspace.
     Duplication(DuplicationArgs),
+    /// Find functions that do the same work with other names or another
+    /// structure. The search is local, and it never fails the run.
+    #[command(name = "similar-code")]
+    SimilarCode(similar_code::SimilarCodeArgs),
     /// Check crate, module, source, item, glob re-export, and `cfg` boundary rules.
     Architecture(ArchitectureArgs),
     /// Analyze complexity, CRAP scores, file and function size, health score,
     /// file scores, and hotspots.
-    Health(HealthSubArgs),
+    Health(health::HealthSubArgs),
     /// Measure how well tests detect small source mutations in one package.
     Mutation(Box<MutationArgs>),
     /// Report public API changes of published libraries against `--base <REF>`.
@@ -548,31 +556,6 @@ struct DeadCodeArgs {
     trace_dependency: Option<String>,
 }
 
-#[derive(Debug, Args)]
-struct HealthSubArgs {
-    #[command(flatten)]
-    rules: RuleFilterArgs,
-    /// Maximum cyclomatic complexity threshold (overrides config; default 20).
-    #[arg(long, value_name = "N")]
-    max_cyclomatic: Option<u32>,
-    /// Maximum cognitive complexity threshold (overrides config; default 15).
-    #[arg(long, value_name = "N")]
-    max_cognitive: Option<u32>,
-    /// Maximum CRAP score threshold (overrides config; default 30.0).
-    #[arg(long, value_name = "N", value_parser = parse_non_negative_f64)]
-    max_crap: Option<f64>,
-    /// Maximum physical lines per file for file-growth checks (overrides config; default 2000).
-    #[arg(long, value_name = "LINES")]
-    max_file_lines: Option<u32>,
-    /// Compare staged `.rs` files with HEAD for the file-growth gate.
-    #[arg(long)]
-    staged: bool,
-    #[command(flatten)]
-    hotspots: crate::hotspots::HealthArgs,
-    #[command(flatten)]
-    coverage: crate::structure::crap::CoverageArgs,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum TierArg {
     /// All mutants in one build, with a runtime switch.
@@ -588,6 +571,8 @@ enum TierArg {
 struct MutationArgs {
     #[command(flatten)]
     gates: mutation::GateArgs,
+    #[command(flatten)]
+    depth: mutation::DepthArgs,
     /// A new folder for the copies and the build output.
     #[arg(long, value_name = "PATH")]
     work_dir: Option<PathBuf>,
@@ -609,7 +594,7 @@ struct MutationArgs {
     #[arg(long, requires = "inspect", conflicts_with = "target_cache")]
     no_build: bool,
     /// List the mutants of the package without compiling or running tests.
-    #[arg(long, conflicts_with_all = [
+    #[arg(long, visible_alias = "plan", conflicts_with_all = [
         "timeout", "time_budget", "max_mutants", "no_retry",
         "no_doctests", "no_run", "keep_work_dir", "test_workspace", "kill_matrix",
         "target_cache",
@@ -820,7 +805,7 @@ fn build_parsed(cli: Cli, explicit_format: bool) -> Result<Parsed, CliError> {
         Some(Command::DeadCode(args)) => Ok(build_dead_code(args, resolved)),
         Some(Command::Duplication(args)) => duplication::build_duplication(args, resolved),
         Some(Command::Architecture(args)) => Ok(build_architecture(args, resolved)),
-        Some(Command::Health(args)) => Ok(build_health(args, resolved)),
+        Some(Command::Health(args)) => Ok(health::build(args, resolved)),
         Some(Command::Mutation(args)) => build_mutation(*args, resolved),
         Some(Command::Api(args)) => api::build(args, resolved),
         Some(Command::Audit(args)) => audit::build(&args, resolved, explicit_format),
@@ -847,6 +832,7 @@ fn build_utility(
             cargo_flags: resolved.cargo_flags,
             quiet: resolved.quiet,
         }),
+        Command::SimilarCode(args) => similar_code::build(&args, resolved),
         Command::Inspect(args) => lookup::inspect(args, resolved),
         Command::Guard { files } => {
             lookup::build(crate::check::lookup::Request::Guard(files), resolved)
@@ -947,6 +933,7 @@ fn build_combined(args: CombinedArgs, resolved: ResolvedGlobal) -> Result<Parsed
         health: args.hotspots,
         limits: Limits::default(),
         coverage: args.coverage,
+        coverage_gaps: false,
         visibility: VisibilityOptions::table_only(),
         production,
         preview: args.preview,
@@ -1063,6 +1050,7 @@ fn build_dead_code(args: DeadCodeArgs, resolved: ResolvedGlobal) -> Parsed {
         health: crate::hotspots::HealthArgs::default(),
         limits: Limits::default(),
         coverage: crate::structure::crap::CoverageArgs::default(),
+        coverage_gaps: false,
         visibility,
         production: None,
         preview: false,
@@ -1072,44 +1060,6 @@ fn build_dead_code(args: DeadCodeArgs, resolved: ResolvedGlobal) -> Parsed {
     } else {
         Parsed::Run(Box::new(options))
     }
-}
-
-fn build_health(args: HealthSubArgs, resolved: ResolvedGlobal) -> Parsed {
-    let ResolvedGlobal {
-        global,
-        format,
-        quiet,
-        gate_policy,
-        cargo_flags,
-        scope,
-    } = resolved;
-    let rule_filter = rule_filter_of(RuleSurface::Health, args.rules);
-    Parsed::Run(Box::new(crate::check::Options {
-        kind: "health",
-        manifest_path: global.manifest_path,
-        format,
-        quiet,
-        only_analyses: Vec::new(),
-        skip_analyses: Vec::new(),
-        rule_filter,
-        gate_policy,
-        fail_on_parse_error: global.fail_on_parse_error,
-        base: global.changed_since,
-        staged: args.staged,
-        cargo_flags,
-        scope,
-        health: args.hotspots,
-        limits: Limits {
-            cyclomatic: args.max_cyclomatic,
-            cognitive: args.max_cognitive,
-            crap: args.max_crap,
-            file_lines: args.max_file_lines,
-        },
-        coverage: args.coverage,
-        visibility: VisibilityOptions::table_only(),
-        production: None,
-        preview: false,
-    }))
 }
 
 fn validate_mutation_globals(args: &MutationArgs, global: &GlobalArgs) -> Result<(), CliError> {
@@ -1217,6 +1167,8 @@ fn build_mutation(args: MutationArgs, resolved: ResolvedGlobal) -> Result<Parsed
         inspect: args.inspect,
         no_build: args.no_build,
         list: args.list,
+        show_skipped: args.depth.skipped,
+        typecheck: args.depth.typecheck,
         format,
         quiet,
     })))

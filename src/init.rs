@@ -266,7 +266,7 @@ fn run_check(
             save_baseline: Some(save_to.to_path_buf()),
             ..ScopeArgs::default()
         },
-        ..RunSpec::new("combined", CheckName::ALL.to_vec())
+        ..RunSpec::new("combined", CheckName::without_opt_in())
     })
 }
 

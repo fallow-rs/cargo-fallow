@@ -36,8 +36,8 @@ use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity
 use crate::gates::count_gate;
 use crate::macro_modules::{DefinedModules, folder_files};
 use crate::modules::{
-    SkippedFile, TargetRoot, Walk, is_rust_file, matches_prefix, missing, normalize, parent,
-    target_files, walk,
+    Packages, SkippedFile, TargetRoot, Walk, is_rust_file, matches_prefix, missing, normalize,
+    parent, target_files, walk,
 };
 use crate::parse::Edition;
 use crate::report::RustGateName as Gate;
@@ -197,39 +197,6 @@ pub fn section(
             gates,
         },
     })
-}
-
-/// The folder of each member, to find the package of a path.
-struct Packages<'a> {
-    /// The folder and the name of each member, the deepest folder first.
-    folders: Vec<(String, &'a str)>,
-}
-
-impl<'a> Packages<'a> {
-    fn new(workspace: &'a Workspace) -> Self {
-        let mut folders: Vec<(String, &'a str)> = workspace
-            .members
-            .iter()
-            .map(|member| {
-                (
-                    parent(&member.manifest_path).to_owned(),
-                    member.name.as_str(),
-                )
-            })
-            .collect();
-        folders.sort_by_key(|(folder, _)| std::cmp::Reverse(folder.len()));
-        Self { folders }
-    }
-
-    /// The package whose folder holds `path`.
-    fn of(&self, path: &str) -> Option<&'a str> {
-        self.folders
-            .iter()
-            .find(|(folder, _)| {
-                folder.is_empty() || matches_prefix(path, std::slice::from_ref(folder))
-            })
-            .map(|(_, name)| *name)
-    }
 }
 
 /// The files that a target reaches, and the packages that the check skips.

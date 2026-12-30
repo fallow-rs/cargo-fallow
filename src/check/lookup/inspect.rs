@@ -104,7 +104,7 @@ fn collect(options: &Options, target: &Target) -> Result<InspectReport, CliError
             since: hotspots::DEFAULT_SINCE.to_owned(),
         },
         inspect: Some(target.clone()),
-        ..RunSpec::new("combined", CheckName::ALL.to_vec())
+        ..RunSpec::new("combined", CheckName::without_opt_in())
     };
     spec.clones.production = options.production;
     let report = runner::run(&spec)?;

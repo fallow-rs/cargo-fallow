@@ -113,6 +113,8 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 | Find a shortest import path | `cargo fallow trace --path <FROM> <TO> --format json --quiet` |
 | Architecture and boundaries | `cargo fallow architecture --format json --quiet` |
 | Health, complexity and file size | `cargo fallow health --format json --quiet` |
+| Files and public functions with no test | `cargo fallow health --coverage-gaps --format json --quiet` |
+| Functions that do the same work in other words | `cargo fallow similar-code --format json --quiet` |
 | Duplicated code | `cargo fallow duplication --format json --quiet` |
 | Public API changes | `cargo fallow api --base main --format json --quiet` |
 | File growth on a branch | `cargo fallow health --base main --format json --quiet` |

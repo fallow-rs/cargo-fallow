@@ -7,6 +7,7 @@
 
 mod parallel_confirm;
 mod schema_stage;
+mod typecheck;
 mod workspace_stage;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,7 +19,8 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use self::workspace_stage::WorkspacePhase;
+use self::typecheck::{Selection, TypeCheck, info_of, lock};
+use self::workspace_stage::{WorkspacePhase, selections};
 use crate::console;
 use crate::error::{CliError, ErrorCode};
 use crate::mutation::cache::{Cache, parts_hash, settings_hash, tree_hash};
@@ -26,6 +28,7 @@ use crate::mutation::coverage::{
     CoverageMap, INSTRUMENT, MapInput, Tools, build_map, find_tools, rustc_version,
 };
 use crate::mutation::diff::Changed;
+use crate::mutation::equivalent::{Reason, SkippedMutant, take_from_rewrites};
 use crate::mutation::errors::{baseline_failure, detail, failure, stop_on_kill};
 use crate::mutation::files::CrateFile;
 use crate::mutation::guard::{Guard, Scope};
@@ -37,7 +40,7 @@ use crate::mutation::process::{Exit, cargo, offline, run_to_files, stay_offline}
 use crate::mutation::removal::{Build, CompilerError, parse_build};
 use crate::mutation::report::{
     Baseline, ErrorSummary, MapSource, MutantRow, RebuildInfo, SchemaInfo, SchemaStatus,
-    SelectionInfo, StopReason, WorkspaceTests, exclude,
+    SelectionInfo, StopReason, TypecheckInfo, WorkspaceTests, exclude,
 };
 use crate::mutation::rewrites::{FileRewrites, apply, render_probe};
 use crate::mutation::run::{Options, file_selected, millis};
@@ -162,13 +165,17 @@ pub struct Stages {
     pub selection: SelectionInfo,
     /// The rebuild mutants that `--in-diff` left out.
     pub rewrites_outside_diff: usize,
+    /// The rebuild mutants that cannot change a result.
+    pub skipped: Vec<SkippedMutant>,
     /// The run of the survivors against the tests of the workspace.
     pub workspace: Option<WorkspaceTests>,
+    /// The result of `--typecheck`.
+    pub typecheck: Option<TypecheckInfo>,
 }
 
 impl Stages {
     /// The stages of a run with no mutant on a changed line. No build ran.
-    fn no_changed_mutant(rewrites_outside_diff: usize) -> Self {
+    fn no_changed_mutant(found: FoundRewrites) -> Self {
         Self {
             baseline: Baseline::default(),
             schema: SchemaInfo {
@@ -182,10 +189,22 @@ impl Stages {
             stopped_by: None,
             doctests: false,
             selection: SelectionInfo::default(),
-            rewrites_outside_diff,
+            rewrites_outside_diff: found.outside_diff,
+            skipped: found.skipped,
             workspace: None,
+            typecheck: None,
         }
     }
+}
+
+/// The rebuild mutants of a run.
+pub struct FoundRewrites {
+    /// The mutants of each file.
+    pub files: Vec<FileRewrites>,
+    /// The mutants that `--in-diff` left out.
+    pub outside_diff: usize,
+    /// The mutants that cannot change a result.
+    pub skipped: Vec<SkippedMutant>,
 }
 
 /// One mutant to run, with its row in the report.
@@ -293,9 +312,9 @@ impl Engine<'_> {
 
     /// Runs each stage. The rows have the schema tier first.
     pub fn run(&self) -> Result<(Vec<MutantRow>, Stages), CliError> {
-        let (rewrites, rewrites_outside_diff) = self.find_rewrites();
-        if self.is_narrowed() && !self.has_mutant(&rewrites) {
-            return Ok((Vec::new(), Stages::no_changed_mutant(rewrites_outside_diff)));
+        let found = self.find_rewrites();
+        if self.is_narrowed() && !self.has_mutant(&found.files) {
+            return Ok((Vec::new(), Stages::no_changed_mutant(found)));
         }
         let scratch_package = self.dirs.scratch.join(&self.package_dir);
         let schema_package = self.dirs.schema.join(&self.package_dir);
@@ -312,7 +331,7 @@ impl Engine<'_> {
         let fail_alone = fail_alone_tests(selector.as_ref());
 
         let (rebuild_info, rebuild_unread, rows_rebuild) = self
-            .rebuild_stage(&rewrites, &scratch_package)
+            .rebuild_stage(&found.files, &scratch_package)
             .map_err(|err| failure("probe the rebuild mutants", &err))?;
         let schema_tree = self.tree(&schema_package, &self.dirs.target);
         let (mut schema, rows_schema) = self.schema_part(&schema_package)?;
@@ -350,9 +369,11 @@ impl Engine<'_> {
         let has_test = clean.nextest.pass + clean.doc.pass > 0;
         let journal = Journal::open_for(cached.as_ref(), self.options);
         let tiers = (schema_setup.as_ref(), &clean_setup);
+        let typecheck = self.typecheck();
         let state = RunState {
             selector: selector.as_ref(),
             journal: journal.as_ref(),
+            typecheck: typecheck.as_ref(),
         };
         let all_jobs = (schema_jobs.clone(), rebuild_jobs.clone());
         let (mut stopped_by, resumed) = self.run_jobs(
@@ -367,14 +388,10 @@ impl Engine<'_> {
             schema: schema_tree,
             clean: clean_tree,
             rebuild_limit,
+            typecheck: state.typecheck,
+            journal: state.journal,
         };
-        let workspace = self.end_of_run(
-            &mut phase,
-            all_jobs,
-            &mut stopped_by,
-            journal.as_ref(),
-            &mut rows,
-        )?;
+        let workspace = self.end_of_run(&mut phase, all_jobs, &mut stopped_by, state, &mut rows)?;
         sort_rows(&mut rows);
         let selection = self.selection_info(
             coverage.source,
@@ -383,19 +400,19 @@ impl Engine<'_> {
             resumed,
             &rows,
         );
-        Ok((
-            rows,
-            Stages {
-                baseline,
-                schema: schema.info,
-                rebuild: rebuild_info,
-                stopped_by,
-                doctests,
-                selection,
-                rewrites_outside_diff,
-                workspace,
-            },
-        ))
+        let stages = Stages {
+            baseline,
+            schema: schema.info,
+            rebuild: rebuild_info,
+            stopped_by,
+            doctests,
+            selection,
+            rewrites_outside_diff: found.outside_diff,
+            skipped: found.skipped,
+            workspace,
+            typecheck: state.typecheck.map(|check| info_of(check, &rows)),
+        };
+        Ok((rows, stages))
     }
 
     /// Builds the schema of the mutants of the schema tier.
@@ -451,20 +468,34 @@ impl Engine<'_> {
             }
             return Ok((None, resumed));
         }
-        let stopped_by = self.execute(schema_jobs, rebuild_jobs, tiers, state, rows)?;
+        let (schema_jobs, rebuild_jobs) = self.apply_cap(schema_jobs, rebuild_jobs);
+        let (schema_jobs, stopped_by) = self
+            .check_before_tests(
+                schema_jobs,
+                tiers.1,
+                &[(Selection::Package, tiers.1.tree)],
+                state,
+                rows,
+            )
+            .map_err(|err| failure("check the types of a mutant", &err))?;
+        if stopped_by.is_some() {
+            return Ok((stopped_by, resumed));
+        }
+        let stopped_by = self.execute((&schema_jobs, &rebuild_jobs), tiers, state, rows)?;
         Ok((stopped_by, resumed))
     }
 
-    /// Runs the stage of the workspace when the flag asks for it, and removes the
-    /// journal when the run is complete.
+    /// Runs the stage of the workspace and the check of the survivors when the flags
+    /// ask for them, and removes the journal when the run is complete.
     fn end_of_run(
         &self,
         phase: &mut WorkspacePhase<'_, '_>,
         jobs: (Vec<Job>, Vec<Job>),
         stopped_by: &mut Option<StopReason>,
-        journal: Option<&Journal>,
+        state: RunState<'_>,
         rows: &mut [MutantRow],
     ) -> Result<Option<WorkspaceTests>, CliError> {
+        let schema_jobs = state.typecheck.is_some().then(|| jobs.0.clone());
         let mut workspace = None;
         if self.options.test_workspace && !self.options.no_run && stopped_by.is_none() {
             let (info, stop) = self
@@ -473,7 +504,26 @@ impl Engine<'_> {
             workspace = Some(info);
             *stopped_by = stop;
         }
-        if let Some(journal) = journal {
+        if let (Some(check), Some(jobs)) = (state.typecheck, schema_jobs) {
+            let mut check = lock(check);
+            let select = workspace_select();
+            let trees = selections(phase.clean, &select);
+            // Without a passing test of the workspace, only the package has a result.
+            let has_run = workspace.as_ref().is_some_and(|info| info.mutants_run > 0);
+            let trees = &trees[..if has_run { 2 } else { 1 }];
+            let stop = self
+                .check_survivors(
+                    &mut check,
+                    &jobs,
+                    (trees, phase.rebuild_limit),
+                    rows,
+                    state.journal,
+                )
+                .map_err(|err| failure("check the types of a survivor", &err))?;
+            *stopped_by = stopped_by.or(stop);
+            check.finish(stopped_by.is_some());
+        }
+        if let Some(journal) = state.journal {
             journal.finish(*stopped_by, rows);
         }
         self.target_state.finish();
@@ -719,22 +769,20 @@ impl Engine<'_> {
     /// Runs the schema jobs and then the rebuild jobs.
     fn execute(
         &self,
-        schema_jobs: Vec<Job>,
-        rebuild_jobs: Vec<Job>,
+        (schema_jobs, rebuild_jobs): (&[Job], &[Job]),
         (schema_setup, clean_setup): (Option<&TierRun<'_>>, &TierRun<'_>),
         state: RunState<'_>,
         rows: &mut [MutantRow],
     ) -> Result<Option<StopReason>, CliError> {
-        let (schema_jobs, rebuild_jobs) = self.apply_cap(schema_jobs, rebuild_jobs);
         if let Some(setup) = schema_setup {
             let stopped = self
-                .run_schema_jobs(&schema_jobs, setup, state, rows)
+                .run_schema_jobs(schema_jobs, setup, state, rows)
                 .map_err(|err| failure("run a schema mutant", &err))?;
             if stopped.is_some() {
                 return Ok(stopped);
             }
         }
-        self.run_rebuild_jobs(&rebuild_jobs, clean_setup, state, rows)
+        self.run_rebuild_jobs(rebuild_jobs, clean_setup, state, rows)
             .map_err(|err| failure("run a rebuild mutant", &err))
     }
 
@@ -742,11 +790,14 @@ impl Engine<'_> {
         console::Progress::new(self.options.quiet).step(message);
     }
 
-    /// The rebuild mutants of each file, and the number that `--in-diff` left out.
-    pub(super) fn find_rewrites(&self) -> (Vec<FileRewrites>, usize) {
+    /// The rebuild mutants of this run.
+    pub(super) fn find_rewrites(&self) -> FoundRewrites {
         if !self.options.tier.has_rebuild() {
-            let empty = self.files.iter().map(|_| FileRewrites::default()).collect();
-            return (empty, 0);
+            return FoundRewrites {
+                files: self.files.iter().map(|_| FileRewrites::default()).collect(),
+                outside_diff: 0,
+                skipped: Vec::new(),
+            };
         }
         let mut outside = 0;
         let mut all = rewrites_of(self.files);
@@ -760,14 +811,19 @@ impl Engine<'_> {
         }
         if let Some(changed) = self.changed {
             for (file, found) in self.files.iter().zip(&mut all) {
-                let before = found.rewrites.len();
                 found.rewrites.retain(|rewrite| {
-                    changed.touches(&file.path, lines_of(&file.original, &rewrite.range))
+                    let range = lines_of(&file.original, &rewrite.range);
+                    let keep = changed.touches(&file.path, range);
+                    outside += usize::from(!keep && Reason::is_planned(rewrite.equivalent));
+                    keep
                 });
-                outside += before - found.rewrites.len();
             }
         }
-        (all, outside)
+        FoundRewrites {
+            skipped: take_from_rewrites(self.files, &mut all),
+            files: all,
+            outside_diff: outside,
+        }
     }
 
     /// True when a tier of this run has a mutant.
@@ -1668,6 +1724,7 @@ fn covering_of(p: &Picked, s: &TierRun<'_>, extra: Option<&TierRun<'_>>) -> Opti
 struct RunState<'a> {
     selector: Option<&'a Selector>,
     journal: Option<&'a Journal>,
+    typecheck: Option<&'a Mutex<TypeCheck>>,
 }
 
 /// The cache folder with the key of this source.

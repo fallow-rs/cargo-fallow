@@ -73,15 +73,38 @@ impl Tokens {
     /// expression when it has no such pair.
     fn end(&self, at: usize) -> usize {
         let mut depth = 0_usize;
-        for (index, token) in self.0.iter().enumerate().skip(at) {
-            let macro_call = index > at && self.0[index - 1].kind == SyntaxKind::BANG;
-            match token.kind {
+        let mut index = at;
+        while let Some(kind) = self.kind(index) {
+            let before = index.checked_sub(1).and_then(|index| self.kind(index));
+            let macro_call = index > at && before == Some(SyntaxKind::BANG);
+            if kind == SyntaxKind::L_ANGLE && before == Some(SyntaxKind::COLON) {
+                index = self.type_arguments_end(index);
+                continue;
+            }
+            match kind {
                 SyntaxKind::COMMA | SyntaxKind::SEMICOLON if depth == 0 => return index,
                 SyntaxKind::L_CURLY if depth == 0 && !macro_call => return index,
                 kind if opens(kind) => depth += 1,
                 kind if closes(kind) && depth == 0 => return index,
                 kind if closes(kind) && depth == 1 => return index + 1,
                 kind if closes(kind) => depth -= 1,
+                _ => {}
+            }
+            index += 1;
+        }
+        index
+    }
+
+    /// The index after the type arguments that start at `open`.
+    fn type_arguments_end(&self, open: usize) -> usize {
+        let mut depth = 0_usize;
+        for (index, token) in self.0.iter().enumerate().skip(open) {
+            match token.kind {
+                SyntaxKind::L_ANGLE => depth += 1,
+                // The `>` of `->` closes nothing.
+                SyntaxKind::R_ANGLE if self.0[index - 1].kind == SyntaxKind::MINUS => {}
+                SyntaxKind::R_ANGLE if depth == 1 => return index + 1,
+                SyntaxKind::R_ANGLE => depth -= 1,
                 _ => {}
             }
         }
@@ -140,7 +163,7 @@ impl Tokens {
             || token.kind.is_literal()
             || matches!(
                 &text[token.start..token.end],
-                "self" | "Self" | "super" | "crate"
+                "self" | "Self" | "super" | "crate" | "await"
             )
     }
 
@@ -215,6 +238,12 @@ mod tests {
             ),
             ("g(&'a str, 0..vec![1].len())", ".len", "vec![1]", ".len()"),
             ("[a.parse, b.parse::<u8>()]", ".parse,", "a", ".parse"),
+            (
+                "[a.await.f::<A, B<C>>(1), 2]",
+                ".f",
+                "a.await",
+                ".f::<A,B<C>>(1)",
+            ),
             ("return env!(\"A\")", "env!", "", "env!(\"A\")"),
         ] {
             let expected = Some((receiver.to_owned(), call.to_owned()));

@@ -324,7 +324,7 @@ struct Traits<'a> {
     old_package: Option<String>,
     /// The source line, when it has text.
     line: Option<Line>,
-    /// The call that breaks a boundary rule.
+    /// The call that breaks a boundary rule. It can have more lines.
     call: Option<Call>,
 }
 
@@ -564,8 +564,9 @@ fn renamed_packages(head: &Head<'_>, root: &Path) -> BTreeMap<String, String> {
 /// to an old one does not take its place.
 fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Vec<bool> {
     type Test = fn(&Traits<'_>, &Traits<'_>) -> bool;
-    const TESTS: [Test; 4] = [
-        |old, new| old.same(new) && old.same_source(new),
+    const TESTS: [Test; 5] = [
+        |old, new| old.same(new) && old.same_source(new) && old.call == new.call,
+        |old, new| old.same(new) && old.same_source(new) && !new.added,
         |old, new| old.same(new) && old.same_call(new),
         |old, new| old.same(new),
         |old, new| old.same_moved_item(new),

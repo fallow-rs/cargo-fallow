@@ -17,6 +17,7 @@ use ra_ap_syntax::{AstNode, NodeOrToken, SourceFile, SyntaxKind, SyntaxNode, Syn
 
 use crate::attrs::{AttrClass, attributes_of, plain_name};
 use crate::modules::ModuleDecl;
+use crate::mutation::equivalent::{self, Reason};
 use crate::mutation::id::{IdInput, mutant_id};
 use crate::parse::{Edition, ParseOutcome, strip_byte_order_mark, with_parsed};
 
@@ -70,6 +71,8 @@ pub struct Mutant {
     pub text: Option<String>,
     /// A replacement can bind more or less tightly than the other at this site.
     pub group: Option<Group>,
+    /// Why the mutant cannot change a result, when the syntax proves it.
+    pub equivalent: Option<Reason>,
 }
 
 /// The replacement text of a negated condition.
@@ -206,6 +209,8 @@ struct Pending {
     /// The shape with offsets in the original source.
     shape: Shape,
     replacements: &'static [&'static str],
+    /// The proof for each replacement, or an empty list.
+    equivalent: Vec<Option<Reason>>,
     group: Option<Group>,
     under_cfg: bool,
     /// The enclosing items, as in [`scope_of`].
@@ -290,6 +295,10 @@ impl Walk<'_> {
                 rhs_start: original(rhs.syntax().text_range().start()),
             },
             replacements,
+            equivalent: replacements
+                .iter()
+                .map(|replacement| equivalent::comparison(binary, replacement))
+                .collect(),
             group: grouping(binary.syntax(), replacements[0]),
             under_cfg,
             scope: scope_of(binary.syntax()),
@@ -315,6 +324,7 @@ impl Walk<'_> {
             range: range_of(condition.syntax()),
             shape: Shape::Condition,
             replacements: &[NEGATE],
+            equivalent: Vec::new(),
             group: None,
             under_cfg,
             scope: scope_of(condition.syntax()),
@@ -410,7 +420,8 @@ impl Walk<'_> {
             let mutants = site
                 .replacements
                 .iter()
-                .map(|&replacement| {
+                .enumerate()
+                .map(|(index, &replacement)| {
                     let operator = operator_name(replacement);
                     Mutant {
                         id: mutant_id(IdInput {
@@ -425,6 +436,7 @@ impl Walk<'_> {
                         operator,
                         text: None,
                         group: site.group,
+                        equivalent: site.equivalent.get(index).copied().flatten(),
                     }
                 })
                 .collect();

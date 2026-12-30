@@ -196,7 +196,8 @@ The gates of `check` are the gates of the checks that ran: `parse-error`,
 `error-severity-findings` (deps), `unused-files` (files),
 `visibility-findings`, `boundary-violations`, `file-growth` (size),
 `health-findings` (complexity), `duplication-findings`,
-`duplication-threshold` (dupes) and `test-integrity-findings` (preview
+`duplication-threshold` (dupes), `health-coverage-gaps` (`health
+--coverage-gaps`) and `test-integrity-findings` (preview
 `test-integrity`). The gates `parse-error`,
 `error-severity-findings`, `health-findings`, `duplication-findings`,
 `duplication-threshold` and `stale-baseline` have the same name as a gate of
@@ -269,6 +270,7 @@ formats, it writes the error to stderr.
   - `setup agent install` and `setup agent uninstall` use `agent`.
     `setup agent status` uses `agent-status`.
   - `doctor` uses `doctor`.
+  - `similar-code` uses `similar-code`.
   - The error document uses `error`.
 - Each report, also the error document, has the same header as a report of
   fallow. The baseline file and the snapshot have only `schema_version`,

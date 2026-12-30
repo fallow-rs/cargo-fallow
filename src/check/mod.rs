@@ -60,6 +60,8 @@ pub struct Options {
     pub limits: Limits,
     /// The LCOV flags of the CRAP score.
     pub coverage: crate::structure::crap::CoverageArgs,
+    /// True with `--coverage-gaps` (`health`).
+    pub coverage_gaps: bool,
     /// Optional Rust visibility options (`dead-code`).
     pub visibility: VisibilityOptions,
     /// Optional `--production` / `--no-production` override for duplication.
@@ -88,6 +90,7 @@ impl Options {
             health: crate::hotspots::HealthArgs::default(),
             limits: Limits::default(),
             coverage: crate::structure::crap::CoverageArgs::default(),
+            coverage_gaps: false,
             visibility: VisibilityOptions::table_only(),
             production: None,
             preview: false,
@@ -191,6 +194,9 @@ impl Options {
         }
         if needs_complexity {
             checks.push(CheckName::Complexity);
+        }
+        if self.coverage_gaps || selection.names_rule_of(CheckName::CoverageGaps.as_str()) {
+            checks.push(CheckName::CoverageGaps);
         }
         if checks.is_empty() {
             checks.push(CheckName::Complexity);

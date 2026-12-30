@@ -11,6 +11,7 @@ use crate::fsio;
 use crate::mutation::coverage::{CoverageMap, LineTests};
 use crate::mutation::diff::Changed;
 use crate::mutation::engine::{Coverage, Engine, Stages};
+use crate::mutation::equivalent::{self, SkippedMutant};
 use crate::mutation::files::{Collected, CrateFile, TargetRoot, collect, copy_tree};
 use crate::mutation::guard::{Guard, Limits};
 use crate::mutation::plan::{
@@ -43,6 +44,18 @@ pub enum TierChoice {
     /// Only the rebuild tier.
     Rebuild,
     /// Both tiers.
+    All,
+}
+
+/// The schema mutants that `--typecheck` compiles alone.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum, serde::Serialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum TypecheckMode {
+    /// Each mutant that survived.
+    Survivors,
+    /// Each mutant that a test executes, before its tests.
     All,
 }
 
@@ -141,6 +154,11 @@ pub struct Options {
     pub no_build: bool,
     /// True when the command only lists the mutants.
     pub list: bool,
+    /// With `list`: true when the report also has the mutants that cannot change a
+    /// result.
+    pub show_skipped: bool,
+    /// The mutants that `cargo check` compiles alone.
+    pub typecheck: Option<TypecheckMode>,
     /// The output format.
     pub format: Format,
     /// True when the progress lines stay hidden.
@@ -326,9 +344,8 @@ struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    /// The source files of the package with the mutants of this run, and the schema
-    /// sites that `--in-diff` left out.
-    fn files(&self, root: &Path) -> Result<(Collected, usize), CliError> {
+    /// The source files of the package with the mutants of this run.
+    fn files(&self, root: &Path) -> Result<Sources, CliError> {
         let mut collected = collect(root, &target_roots(self.member));
         if self.options.schema_takes_rebuild_operators() {
             move_into_schema(&mut collected.files);
@@ -342,7 +359,15 @@ impl<'a> Run<'a> {
                 0
             }
         });
-        Ok((collected, sites_outside))
+        let mut skipped = equivalent::take_from_sites(&mut collected.files);
+        if !self.options.tier.has_schema() {
+            skipped.clear();
+        }
+        Ok(Sources {
+            collected,
+            sites_outside,
+            skipped,
+        })
     }
 
     fn engine(&self, guard: &'a Guard, dirs: &'a WorkDirs, files: &'a [CrateFile]) -> Engine<'a> {
@@ -388,9 +413,9 @@ impl<'a> Run<'a> {
             &self.options.cargo_flags,
         )
         .map_err(|err| failure("copy the source tree", &err))?;
-        let (collected, sites_outside) = self.files(&dirs.scratch)?;
-        let (rows, stages) = self.engine(&guard, dirs, &collected.files).run()?;
-        Ok(self.report(rows, stages, &collected, sites_outside, guard.kills()))
+        let sources = self.files(&dirs.scratch)?;
+        let (rows, stages) = self.engine(&guard, dirs, &sources.collected.files).run()?;
+        Ok(self.report(rows, stages, sources, guard.kills()))
     }
 
     /// The report of `--list`. Nothing compiles and no test runs. The command copies
@@ -400,26 +425,37 @@ impl<'a> Run<'a> {
         if self.options.cache && self.options.selection {
             copy_scratch(self.workspace, dirs)?;
         }
-        let (collected, sites_outside) = self.files(self.workspace.root.as_std_path())?;
-        let (rows, stages) = self.engine(&guard, dirs, &collected.files).list()?;
-        Ok(self.report(rows, stages, &collected, sites_outside, 0))
+        let sources = self.files(self.workspace.root.as_std_path())?;
+        let (rows, stages) = self.engine(&guard, dirs, &sources.collected.files).list()?;
+        Ok(self.report(rows, stages, sources, 0))
     }
 
     fn report(
         &self,
         mut rows: Vec<MutantRow>,
         stages: Stages,
-        collected: &Collected,
-        sites_outside: usize,
+        sources: Sources,
         kills: u32,
     ) -> Report {
+        let Sources {
+            collected,
+            sites_outside,
+            mut skipped,
+        } = sources;
+        skipped.extend(stages.skipped);
+        equivalent::sort(&mut skipped);
         let (options, member, changed) = (self.options, self.member, self.changed);
         let inspect = inspect_command(options, &member.name);
         for row in &mut rows {
             options.gates.accept(row);
             row.actions = actions_for(row, &inspect);
         }
-        let summary = Summary::of(&rows);
+        let summary = Summary {
+            skipped_by_reason: options
+                .show_skipped
+                .then(|| equivalent::count_by_reason(&skipped)),
+            ..Summary::of(&rows)
+        };
         let no_run = options.no_run || options.list;
         let gates = options.gates.outcomes(&rows, no_run);
         let kill_matrix = options.kill_matrix.then(|| {
@@ -485,11 +521,14 @@ impl<'a> Run<'a> {
                 } else {
                     dependents_of(self.workspace, member)
                 },
-                ..gaps_of(collected, stages.doctests)
+                equivalent: equivalent::count_left_out(&skipped),
+                ..gaps_of(&collected, stages.doctests)
             },
             selection: stages.selection,
             workspace_tests: stages.workspace,
+            typecheck: stages.typecheck,
             kill_matrix,
+            skipped: options.show_skipped.then_some(skipped),
             guard: GuardInfo {
                 enabled: options.memory_guard && !options.list,
                 memory_limit_mib: options.memory_limit_mib,
@@ -500,6 +539,16 @@ impl<'a> Run<'a> {
             mutants: rows,
         }
     }
+}
+
+/// The source files of a run.
+struct Sources {
+    /// The files with the mutants of the run.
+    collected: Collected,
+    /// The schema sites that `--in-diff` left out.
+    sites_outside: usize,
+    /// The schema mutants that cannot change a result.
+    skipped: Vec<SkippedMutant>,
 }
 
 /// Copies the source tree into the scratch folder, with no new lockfile. The key of

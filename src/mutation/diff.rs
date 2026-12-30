@@ -12,6 +12,7 @@ use std::path::Path;
 use crate::console;
 use crate::error::{CliError, ErrorCode};
 use crate::mutation::coverage::LineRange;
+use crate::mutation::equivalent::Reason;
 use crate::mutation::files::CrateFile;
 use crate::mutation::plan::lines_of;
 
@@ -115,7 +116,8 @@ impl Changed {
         })
     }
 
-    /// Removes each site with no changed line. Returns the mutants that went.
+    /// Removes each site with no changed line. Returns the mutants that went, without
+    /// a replacement that is the original body.
     pub fn retain_sites(&self, files: &mut [CrateFile]) -> usize {
         let mut removed = 0;
         for file in files {
@@ -128,7 +130,11 @@ impl Changed {
             found.sites.retain(|site| {
                 let keep = self.touches(path, lines_of(original, site.report_range()));
                 if !keep {
-                    removed += site.mutants.len();
+                    removed += site
+                        .mutants
+                        .iter()
+                        .filter(|mutant| Reason::is_planned(mutant.equivalent))
+                        .count();
                 }
                 keep
             });

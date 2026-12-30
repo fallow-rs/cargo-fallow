@@ -299,6 +299,17 @@ fn one_base_violation_makes_one_violation_inherited() {
         prints(deny, (FILE, one), (FILE, &two)),
         [(2, false), (2, true)]
     );
+    // Two calls can start with the same line.
+    let long = |name: &str, text: &str| {
+        format!("    let {name} = println!(\n        \"{text}\"\n    );\n")
+    };
+    let show = |body: &str| format!("pub fn first() {{\n}}\npub fn show() {{\n{body}}}\n");
+    let one = show(&long("a", "old"));
+    let two = show(&long("b", "old")).replacen("{\n", &format!("{{\n{}", long("a", "new")), 1);
+    assert_eq!(
+        prints(MESSAGE, (FILE, &one), (FILE, &two)),
+        [(2, true), (7, false)]
+    );
     // One message for both macros does not make them one violation.
     let other = old.replace("println!", "eprintln!");
     assert_eq!(prints(MESSAGE, (FILE, old), (FILE, &other)), [(2, true)]);

@@ -18,6 +18,7 @@ mod baseline;
 mod check;
 mod cli;
 mod console;
+mod coverage_gaps;
 mod deps;
 mod diff;
 mod doctor;
@@ -182,6 +183,9 @@ fn run_command(args: Vec<OsString>) -> u8 {
 fn run_utility(parsed: Parsed) -> u8 {
     match parsed {
         Parsed::Session(session) => run_session(&session),
+        Parsed::SimilarCode(options) => {
+            exit_code(structure::similar::run(&options), options.format)
+        }
         Parsed::Lookup(options) => exit_code(check::lookup::run(&options), options.format),
         Parsed::PreciseWorker(args) => visibility::precise::run_worker_command(&args),
         Parsed::Init(args) => exit_code(init::run(&args), args.format),

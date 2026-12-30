@@ -104,6 +104,11 @@ const RULE_GROUPS: &[(&str, RuleSurface, &[&str])] = &[
         RuleSurface::Health,
         &["grown-file", "new-large-file"],
     ),
+    (
+        "coverage-gaps",
+        RuleSurface::Health,
+        &["untested-file", "untested-export"],
+    ),
 ];
 
 impl RuleSurface {
@@ -122,7 +127,7 @@ impl RuleSurface {
         match self {
             Self::DeadCode => matches!(check, "deps" | "files" | "visibility"),
             Self::Architecture => matches!(check, "boundaries"),
-            Self::Health => matches!(check, "size" | "complexity"),
+            Self::Health => matches!(check, "size" | "complexity" | "coverage-gaps"),
             Self::Duplication => matches!(check, "duplication"),
         }
     }
@@ -277,6 +282,14 @@ impl RuleSelection {
                 .filter(|rule| rule.check == check && rule.id != "boundaries")
                 .all(|rule| !excluded.contains(rule.id)),
         }
+    }
+
+    /// True when `--only-rules` names a rule of `check`. An opt-in check runs
+    /// then without its own flag.
+    pub fn names_rule_of(&self, check: &str) -> bool {
+        matches!(self, Self::Only(allowed) if crate::registry::RULES
+            .iter()
+            .any(|rule| rule.check == check && allowed.contains(rule.id)))
     }
 
     /// True when a check can still produce findings under this selection.

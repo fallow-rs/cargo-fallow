@@ -132,6 +132,7 @@ pub const fn file_message(name: RustGateName, file: &GateFile) -> &'static str {
             | RustGateName::DuplicationThreshold
             | RustGateName::FileGrowth
             | RustGateName::StaleBaseline
+            | RustGateName::HealthCoverageGaps
             | RustGateName::HealthFindings
             | RustGateName::TestIntegrityFindings
             | RustGateName::UnusedFiles,

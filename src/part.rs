@@ -7,6 +7,7 @@ use fallow_report_protocol::exit_code::{EXIT_GATE_FAILED, EXIT_OK};
 use serde_json::{Value, json};
 
 use crate::api;
+use crate::coverage_gaps;
 use crate::deps::report::DepsReport;
 use crate::error::CliError;
 use crate::files;
@@ -48,6 +49,8 @@ pub enum Body {
     Boundaries(Report<boundaries::Summary, boundaries::Finding>),
     /// The report of `test-integrity`.
     TestIntegrity(Report<test_integrity::Summary, test_integrity::Finding>),
+    /// The report of `coverage-gaps`.
+    CoverageGaps(Report<coverage_gaps::Summary, coverage_gaps::Finding>),
 }
 
 impl From<DepsReport> for Body {
@@ -104,6 +107,12 @@ impl From<Report<boundaries::Summary, boundaries::Finding>> for Body {
     }
 }
 
+impl From<Report<coverage_gaps::Summary, coverage_gaps::Finding>> for Body {
+    fn from(report: Report<coverage_gaps::Summary, coverage_gaps::Finding>) -> Self {
+        Self::CoverageGaps(report)
+    }
+}
+
 impl From<Report<test_integrity::Summary, test_integrity::Finding>> for Body {
     fn from(report: Report<test_integrity::Summary, test_integrity::Finding>) -> Self {
         Self::TestIntegrity(report)
@@ -146,6 +155,7 @@ impl Part {
             Body::Dupes(report) => to_value(report.as_ref())?,
             Body::Boundaries(report) => to_value(report)?,
             Body::TestIntegrity(report) => to_value(report)?,
+            Body::CoverageGaps(report) => to_value(report)?,
         };
         if !self.section.gates.is_empty() {
             insert(&mut value, "gate_outcomes", to_value(&self.section.gates)?);

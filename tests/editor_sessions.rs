@@ -25,10 +25,15 @@ const LIMIT: Duration = Duration::from_secs(60);
 
 const MANIFEST: &str = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\nmembers = [\"helper\"]\n\n[dependencies]\n";
 
+/// Saves a file in one step. `fs::write` first empties the file, and a session
+/// that reads it at that moment gives one more answer.
 fn write(root: &Path, path: &str, text: &str) {
     let full = root.join(path);
     fs::create_dir_all(full.parent().expect("a parent")).expect("create a folder");
-    fs::write(full, text).expect("write a file");
+    // The `.gitignore` of the workspace has `*.tmp`.
+    let new = root.join("save.tmp");
+    fs::write(&new, text).expect("write a file");
+    fs::rename(new, full).expect("replace a file");
 }
 
 /// A git repository with a clean workspace: `demo`, and `helper`, which `demo`

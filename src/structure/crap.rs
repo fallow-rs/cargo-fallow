@@ -192,6 +192,14 @@ fn workspace_key(
     crate::modules::normalize(&relative)
 }
 
+impl Lcov {
+    /// The counts of the `DA` lines of one file, or `None` when the data does
+    /// not have the file.
+    pub fn lines_of(&self, path: &str) -> Option<&BTreeMap<u32, u64>> {
+        self.files.get(path)
+    }
+}
+
 /// Joins the LCOV data with the source files. Each stale file gives a
 /// warning. With no `SF` path in a source file of the workspace, the data
 /// cannot belong to the workspace, so the run stops.

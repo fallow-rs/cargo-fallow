@@ -431,3 +431,120 @@ fn a_boundary_rule_that_is_off_has_no_stale_baseline_entry() {
         assert_eq!(report["baseline"]["stale"], serde_json::json!([]), "{name}");
     }
 }
+
+const DEAD: &[&str] = &["dead-code", "--only-rules", "visibility"];
+
+/// Runs the visibility rules with the saved baseline and returns the lines of the
+/// findings and the number of stale entries.
+fn after_baseline(root: &Path) -> (Vec<u64>, Option<usize>) {
+    let args = ["--baseline", "base.json", "--format", "json"];
+    let report = run_in(root, &[DEAD, &args].concat());
+    let findings = report["findings"].as_array().expect("findings").iter();
+    let lines = findings.map(|finding| finding["location"]["line"].as_u64().expect("a line"));
+    let stale = report["baseline"]["stale"].as_array().map(Vec::len);
+    (lines.collect(), stale)
+}
+
+/// Two items with opposite conditions have one path. In a shared file, each crate
+/// has a copy of both.
+#[test]
+fn a_baseline_does_not_hide_a_new_item_with_the_path_of_an_old_one() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let root = dir.path();
+    let shared = "#[cfg(unix)]\npub(crate) fn inner() {}\npub(crate) fn outer() { inner() }\n";
+    let test = "mod common;\n#[test]\nfn t() { common::outer(); }\n";
+    write(root, "Cargo.toml", &manifest(""));
+    write(root, "src/lib.rs", "");
+    write(root, "tests/a.rs", test);
+    write(root, "tests/b.rs", test);
+    write(root, "tests/common/mod.rs", shared);
+    let save = ["--save-baseline", "base.json", "--format", "json"];
+    let report = run_in(root, &[DEAD, &save].concat());
+    assert_eq!(report["total_issues"], 1, "{report:#}");
+    assert_eq!(after_baseline(root), (vec![], Some(0)));
+
+    let both = format!("{shared}#[cfg(not(unix))]\npub(crate) fn inner() {{}}\n");
+    write(root, "tests/common/mod.rs", &both);
+    assert_eq!(after_baseline(root), (vec![5], Some(0)));
+
+    // A comment that hides the first item does not give its id to the second one.
+    let hidden = both.replace(
+        "#[cfg(unix)]\n",
+        "#[cfg(unix)]\n// fallow-ignore-next-line visibility\n",
+    );
+    write(root, "tests/common/mod.rs", &hidden);
+    assert_eq!(after_baseline(root).0, [6]);
+
+    write(root, "tests/common/mod.rs", &both);
+    run_in(root, &[DEAD, &save].concat());
+    assert_eq!(after_baseline(root), (vec![], Some(0)));
+}
+
+/// A new file can come before the old one in the order of the names.
+#[test]
+fn a_baseline_does_not_hide_a_new_item_in_another_file_of_the_module() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let root = dir.path();
+    let shared = "pub(crate) fn inner() {}\npub(crate) fn outer() { inner() }\n";
+    let test = "#[cfg(unix)]\nmod common;\n#[test]\nfn t() { common::outer(); }\n";
+    write(root, "Cargo.toml", &manifest(""));
+    write(root, "src/lib.rs", "");
+    write(root, "tests/a.rs", test);
+    write(root, "tests/b.rs", test);
+    write(root, "tests/common/mod.rs", shared);
+    let save = ["--save-baseline", "base.json", "--format", "json"];
+    run_in(root, &[DEAD, &save].concat());
+    let other = "#[cfg(not(unix))]\n#[path = \"common/alt.rs\"]\nmod common;\n";
+    write(root, "tests/a.rs", &format!("{test}{other}"));
+    write(root, "tests/common/alt.rs", shared);
+    let load = ["--baseline", "base.json", "--format", "json"];
+    let report = run_in(root, &[DEAD, &load].concat());
+    let path = &report["findings"][0]["location"]["path"];
+    assert_eq!(path, "tests/common/alt.rs", "{report:#}");
+    assert_eq!(after_baseline(root), (vec![1], Some(0)));
+}
+
+/// An item of a trait `impl` has no finding, so it has no part in the id.
+#[test]
+fn a_trait_impl_above_an_item_with_its_name_keeps_the_id() {
+    let own = "struct Foo;\nimpl Foo { pub(crate) /*own*/ fn default() -> Self { Self } }\npub /*go*/ fn go() { let _ = Foo::default(); }\n";
+    let of_trait = "impl Default for Foo { fn default() -> Self { Self } }\n";
+    let old = ids("", &format!("{own}{of_trait}"), DEAD);
+    assert_eq!(old.len(), 2, "{old:?}");
+    assert_eq!(old, ids("", &format!("{of_trait}{own}"), DEAD));
+}
+
+/// The crates of two packages can have one name.
+#[test]
+fn a_baseline_does_not_hide_an_item_of_another_package() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let root = dir.path();
+    let test = "mod m {\n    pub(crate) fn inner() {}\n    pub(crate) fn outer() { inner() }\n}\n#[test]\nfn t() { m::outer(); }\n";
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"one\", \"two\"]\n",
+    );
+    for name in ["one", "two"] {
+        let manifest = format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n"
+        );
+        write(root, &format!("{name}/Cargo.toml"), &manifest);
+        write(root, &format!("{name}/src/lib.rs"), "");
+    }
+    write(root, "two/tests/it.rs", test);
+    let save = ["--save-baseline", "base.json", "--format", "json"];
+    let report = run_in(root, &[DEAD, &save].concat());
+    assert_eq!(report["total_issues"], 1, "{report:#}");
+    // The new package is first in the graph.
+    write(root, "one/tests/it.rs", test);
+    let report = run_in(
+        root,
+        &[DEAD, &["--baseline", "base.json", "--format", "json"]].concat(),
+    );
+    assert_eq!(
+        report["findings"][0]["location"]["path"], "one/tests/it.rs",
+        "{report:#}"
+    );
+    assert_eq!(after_baseline(root), (vec![2], Some(0)));
+}

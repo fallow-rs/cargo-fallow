@@ -182,6 +182,9 @@ pub struct Owner {
     pub module: usize,
     /// The item path from the module of its file.
     pub path_in_file: String,
+    /// The number of the item among the items of the package with the same crate name,
+    /// file, path and kind.
+    pub twin: usize,
 }
 
 fn check_name<'de, D: serde::Deserializer<'de>>(input: D) -> Result<&'static str, D::Error> {

@@ -240,19 +240,11 @@ fn body(report: &AuditReport, counted: usize, omitted: usize) -> ReviewSummary {
 
 /// The body, the fingerprint and the truncation of the comment on `findings`.
 fn comment(findings: &[&Finding]) -> (String, String, bool) {
-    // Two packages can have libraries with one name, and then the ids of their
-    // items are equal.
-    let mut ids: Vec<[&str; 2]> = findings
-        .iter()
-        .map(|finding| {
-            let package = finding.owner.as_ref().map_or("", |owner| &owner.package);
-            [finding.id.as_str(), package]
-        })
-        .collect();
+    let mut ids: Vec<&str> = findings.iter().map(|finding| finding.id.as_str()).collect();
     ids.sort_unstable();
     let hash = match ids.as_slice() {
-        [[id, ""]] => format!("rust:{id}"),
-        _ => format!("rust:{}", fingerprint(&ids.concat())),
+        [id] => format!("rust:{id}"),
+        _ => format!("rust:{}", fingerprint(&ids)),
     };
     let parts: Vec<String> = findings
         .iter()

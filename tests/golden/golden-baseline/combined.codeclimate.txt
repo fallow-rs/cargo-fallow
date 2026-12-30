@@ -7,7 +7,7 @@
       "Bug Risk"
     ],
     "severity": "minor",
-    "fingerprint": "faa1828b939013b7",
+    "fingerprint": "d7a2ae2ab3eac98b",
     "location": {
       "path": "crates/process/src/lib.rs",
       "lines": {

@@ -75,7 +75,7 @@
   },
   "findings": [
     {
-      "id": "faa1828b939013b7",
+      "id": "d7a2ae2ab3eac98b",
       "check": "visibility",
       "rule": "dead-public",
       "severity": "error",

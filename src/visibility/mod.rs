@@ -168,11 +168,16 @@ impl Analysis {
                     )
             })
         });
+        let twins = std::cell::OnceCell::new();
+        let entry = |finding: &Finding| {
+            let twins = twins.get_or_init(|| shared::Twins::new(graph, self.findings.iter()));
+            report::baseline_entry(graph, twins, finding)
+        };
         // The baseline sees each copy, so no saved id of a copy is stale.
         let saved: FxHashSet<shared::Key<'_>> = self
             .findings
             .iter()
-            .filter(|finding| !scope.keeps_entry_of(|| report::baseline_entry(graph, finding)))
+            .filter(|finding| !scope.keeps_entry_of(|| entry(finding)))
             .map(|finding| shared::key(graph, finding))
             .collect();
         self.findings

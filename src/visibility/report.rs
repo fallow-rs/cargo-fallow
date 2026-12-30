@@ -223,14 +223,14 @@ pub struct FindingRow {
     /// `unnecessary-restricted-visibility` finding on an item that exists only in test
     /// builds has `false`.
     pub test_only: bool,
-    /// True when code outside `cfg(test)` names a `test_only` item. The message
-    /// and the step tell it.
-    #[serde(skip)]
-    pub named_outside_tests: bool,
     /// True when a build without tests can need a `test_only` item. The smaller keyword
     /// is then the step.
     #[serde(skip)]
     pub needed_outside_tests: bool,
+    /// True when code outside `cfg(test)` names a `test_only` item. The message
+    /// and the step tell it.
+    #[serde(skip)]
+    pub named_outside_tests: bool,
     /// The next steps.
     pub actions: Vec<Action>,
 }
@@ -716,8 +716,8 @@ fn row(graph: &Graph, finding: &Finding) -> FindingRow {
         visibility: written.clone(),
         suggested: suggested.clone(),
         test_only: finding.test_only,
-        named_outside_tests: finding.named_outside_tests,
         needed_outside_tests: needed_outside_tests(finding, item.kind),
+        named_outside_tests: finding.named_outside_tests,
         actions: actions(finding, item, written, suggested, range),
     }
 }
@@ -815,8 +815,8 @@ fn variant_row(graph: &Graph, finding: &Finding) -> FindingRow {
         visibility: String::new(),
         suggested: String::new(),
         test_only: finding.test_only,
-        named_outside_tests: finding.named_outside_tests,
         needed_outside_tests: needed_outside_tests(finding, item.kind),
+        named_outside_tests: finding.named_outside_tests,
         actions: vec![Action {
             kind: REMOVE_ACTION,
             auto_fixable: false,

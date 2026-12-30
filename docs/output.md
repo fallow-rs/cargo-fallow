@@ -321,7 +321,7 @@ cargo fallow --format json --explain
 | Code | Meaning |
 | --- | --- |
 | `0` | No enforced gate failed. |
-| `1` | An enforced gate failed (by default, any error-severity finding or surviving mutant; with `--fail-on-findings`, warnings too). |
+| `1` | An enforced gate failed (by default, any error-severity finding or surviving mutant; with `--fail-on-findings`, warnings too; with `--fail-on-timeout` or `--fail-on-no-coverage`, a mutant with that result). |
 | `2` | The input was not valid, or the run could not complete. |
 
 All commands use these exit codes and the same error document.

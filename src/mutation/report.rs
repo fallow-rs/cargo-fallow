@@ -71,6 +71,10 @@ pub struct MutantRow {
     /// mutant ran each test.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_line_data: bool,
+    /// True when no test executes the mutant and `--allow-no-coverage` names it, so
+    /// the `uncovered-mutants` gate does not count it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub accepted: bool,
     /// The tests that ran with an undecided mutant (a timeout, a runtime error, a
     /// flaky result), or that the coverage map selects for an excluded mutant, as
     /// `killed_by` names them, for the kill matrix. `None` when each nextest test
@@ -163,26 +167,84 @@ pub fn survivor_message(row: &MutantRow) -> String {
 /// result for some mutant gets `warn`, not `pass`, because the gate did not judge
 /// those mutants.
 pub fn survivor_gate(rows: &[MutantRow], no_run: bool, enforced: bool) -> GateOutcome {
+    row_gate(rows, no_run, enforced, |row| row.status == Status::Survived)
+}
+
+/// The gate flags of a run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GateFlags {
+    /// True when a survivor fails the run.
+    pub survivors: bool,
+    /// True when a mutant with `timeout` fails the run.
+    pub timeout: bool,
+    /// True when a mutant with `no_coverage` fails the run.
+    pub no_coverage: bool,
+    /// The ids of the mutants that can have `no_coverage`.
+    pub allowed_no_coverage: Vec<String>,
+    /// True when no gate fails the run.
+    pub report_only: bool,
+}
+
+impl GateFlags {
+    /// Marks a mutant that no test executes when `--allow-no-coverage` names it, so
+    /// that the report shows which mutants the gate does not count.
+    pub fn accept(&self, row: &mut MutantRow) {
+        row.accepted =
+            row.status == Status::NoCoverage && self.allowed_no_coverage.contains(&row.id);
+    }
+
+    /// The outcome of each gate. The survivor gate is always in the report. A flag
+    /// adds each other gate. Call `accept` on each row first.
+    pub fn outcomes(
+        &self,
+        rows: &[MutantRow],
+        no_run: bool,
+    ) -> BTreeMap<RustGateName, GateOutcome> {
+        let enforced = !self.report_only;
+        let mut gates = BTreeMap::from([(
+            RustGateName::SurvivingMutants,
+            survivor_gate(rows, no_run, self.survivors),
+        )]);
+        if self.timeout {
+            let gate = row_gate(rows, no_run, enforced, |row| row.status == Status::Timeout);
+            gates.insert(RustGateName::TimedOutMutants, gate);
+        }
+        if self.no_coverage {
+            let gate = row_gate(rows, no_run, enforced, |row| {
+                row.status == Status::NoCoverage && !row.accepted
+            });
+            gates.insert(RustGateName::UncoveredMutants, gate);
+        }
+        gates
+    }
+}
+
+/// The outcome of a gate that counts the rows that `fails` selects, by file.
+fn row_gate(
+    rows: &[MutantRow],
+    no_run: bool,
+    enforced: bool,
+    fails: impl Fn(&MutantRow) -> bool,
+) -> GateOutcome {
     let mut per_file: BTreeMap<&str, u32> = BTreeMap::new();
     let mut undecided = false;
     for row in rows {
-        match row.status {
-            Status::Survived => *per_file.entry(&row.file).or_default() += 1,
-            Status::Pending | Status::RuntimeError => undecided = true,
-            _ => {}
+        if fails(row) {
+            *per_file.entry(&row.file).or_default() += 1;
         }
+        undecided |= matches!(row.status, Status::Pending | Status::RuntimeError);
     }
-    let survivors: u32 = per_file.values().sum();
+    let observed: u32 = per_file.values().sum();
     let status = if no_run {
         GateStatus::Skipped
-    } else if survivors > 0 {
+    } else if observed > 0 {
         GateStatus::Fail
     } else if undecided {
         GateStatus::Warn
     } else {
         GateStatus::Pass
     };
-    let mut outcome = GateOutcome::measured(status, enforced, f64::from(survivors), 0.0);
+    let mut outcome = GateOutcome::measured(status, enforced, f64::from(observed), 0.0);
     outcome.files = per_file
         .into_iter()
         .map(|(path, error_count)| GateFile {
@@ -563,11 +625,13 @@ pub struct Report {
 }
 
 impl Report {
-    /// True when the gate is enforced, found no survivor, and the machine stopped
-    /// the run. The gate then has no verdict that a person chose to accept, so the
-    /// run is an execution error.
+    /// True when the machine stopped the run, no enforced gate failed, and an
+    /// enforced gate did not judge each mutant. The run then has no verdict that a
+    /// person chose to accept, so it is an execution error. A gate that failed is a
+    /// verdict, and the report must show it.
     pub fn gate_has_no_verdict(&self) -> bool {
         self.stopped_by == Some(StopReason::LowMemory)
+            && !self.gate_outcomes.values().any(GateOutcome::fails_run)
             && self
                 .gate_outcomes
                 .values()
@@ -678,6 +742,7 @@ mod tests {
             tests_run: 0,
             doctests_run: 0,
             no_line_data: false,
+            accepted: false,
             covering: None,
             actions: Vec::new(),
         }
@@ -742,6 +807,36 @@ mod tests {
     }
 
     #[test]
+    fn a_flag_adds_a_gate_and_an_allowed_mutant_does_not_fail_it() {
+        let flags = GateFlags {
+            timeout: true,
+            no_coverage: true,
+            allowed_no_coverage: vec!["00000000000000ab".to_owned()],
+            ..GateFlags::default()
+        };
+        let mut allowed = row("a.rs", Status::NoCoverage);
+        allowed.id = "00000000000000ab".to_owned();
+        let mut rows = [
+            allowed,
+            row("b.rs", Status::NoCoverage),
+            row("c.rs", Status::Timeout),
+        ];
+        for row in &mut rows {
+            flags.accept(row);
+        }
+        let gates = flags.outcomes(&rows, false);
+        for (name, file) in [
+            (RustGateName::UncoveredMutants, "b.rs"),
+            (RustGateName::TimedOutMutants, "c.rs"),
+        ] {
+            let gate = &gates[&name];
+            assert!(gate.fails_run(), "{name:?}");
+            assert!(gate.files.iter().map(|f| &f.path).eq([file]), "{name:?}");
+        }
+        assert_eq!(GateFlags::default().outcomes(&rows, false).len(), 1);
+    }
+
+    #[test]
     fn the_gate_names_each_file_once_with_its_count() {
         let rows = [
             row("b.rs", Status::Survived),
@@ -762,12 +857,12 @@ mod tests {
 
     #[test]
     fn an_enforced_gate_has_no_verdict_after_a_low_memory_stop() {
-        let verdict = |status: GateStatus, enforced: bool, stop: Option<StopReason>| {
-            let mut gates = BTreeMap::new();
-            gates.insert(
-                RustGateName::SurvivingMutants,
-                GateOutcome::measured(status, enforced, 0.0, 0.0),
-            );
+        let verdict = |statuses: &[GateStatus], enforced: bool, stop: Option<StopReason>| {
+            let gate = |status: &GateStatus| GateOutcome::measured(*status, enforced, 0.0, 0.0);
+            let gates = RustGateName::ALL
+                .into_iter()
+                .zip(statuses.iter().map(gate))
+                .collect();
             let report = Report {
                 workspace_tests: None,
                 protocol_version: crate::report::PROTOCOL_VERSION,
@@ -801,13 +896,14 @@ mod tests {
             report.gate_has_no_verdict()
         };
         let low = Some(StopReason::LowMemory);
-        assert!(verdict(GateStatus::Warn, true, low));
-        assert!(!verdict(GateStatus::Warn, false, low));
+        assert!(verdict(&[GateStatus::Warn], true, low));
+        assert!(!verdict(&[GateStatus::Warn], false, low));
         // A survivor is a verdict, also in a stopped run.
-        assert!(!verdict(GateStatus::Fail, true, low));
+        assert!(!verdict(&[GateStatus::Fail], true, low));
+        assert!(!verdict(&[GateStatus::Fail, GateStatus::Warn], true, low));
         // A time budget is a limit that a person chose.
         assert!(!verdict(
-            GateStatus::Warn,
+            &[GateStatus::Warn],
             true,
             Some(StopReason::TimeBudget)
         ));

@@ -116,6 +116,10 @@ pub const fn file_message(name: RustGateName, file: &GateFile) -> &'static str {
             "The file has a finding with the error severity."
         }
         (RustGateName::SurvivingMutants, _) => "The file has a mutant that no test detects.",
+        (RustGateName::TimedOutMutants, _) => {
+            "The file has a mutant whose tests did not finish in the time limit."
+        }
+        (RustGateName::UncoveredMutants, _) => "The file has a mutant that no test executes.",
         (RustGateName::VisibilityFindings, _) => {
             "The file has an item whose visibility can be smaller."
         }

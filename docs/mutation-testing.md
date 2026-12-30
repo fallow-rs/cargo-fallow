@@ -34,6 +34,9 @@ cargo fallow mutation --package my-crate --list --format json
 | `--timeout <SECONDS>` | The time limit of each mutant run. |
 | `--memory-limit <MIB>` | Kill a test process when its memory footprint is more than this value. The default is 4096. |
 | `--report-only`, `--no-findings-gate`, `--fail-on-findings`, `--ci` | Control gate enforcement. By default, surviving mutants exit 1. See [Gate](#gate). |
+| `--fail-on-timeout` | Exit 1 when a mutant gets the status `timeout`. See [Gate](#gate). |
+| `--fail-on-no-coverage` | Exit 1 when no test executes a mutant. See [Gate](#gate). |
+| `--allow-no-coverage <ID>` | With `--fail-on-no-coverage`: accept that no test executes the mutant with this id. You can repeat the flag. See [Gate](#gate). |
 | `--inspect <ID>` | Show one mutant and its tests. See [Inspect](#inspect). |
 | `--no-build` | With `--inspect`, read the coverage map only from the cache. The command compiles nothing and runs no test. |
 | `--list` | List the mutants, and do not run them. See [List](#list). |
@@ -92,6 +95,7 @@ These fields describe a mutant:
 | `killers` | Only with `--kill-matrix`: each test that kills the mutant. See [Kill matrix](#kill-matrix). |
 | `tests_run`, `doctests_run` | The number of tests that gave a result, over all runs. |
 | `duration_ms` | The wall time of the runs. |
+| `accepted` | Only when true: no test executes the mutant, and `--allow-no-coverage` names it. |
 | `actions` | The next steps. |
 
 cargo-fallow does not write tests or change your code. Each action is
@@ -119,17 +123,47 @@ number of survivors, and `files` lists each file with its count.
 | `warn` | No mutant survived, but a mutant is `pending` or has `runtime_error`. |
 | `skipped` | The run used `--no-run` or `--list`, so no mutant ran. |
 
-Only a `survived` mutant fails the gate. A mutant that no test executes gets
-`no_coverage`, and that status does not fail the gate. `summary.no_coverage` gives
-the number of these mutants.
+Only a `survived` mutant fails this gate. A mutant that no test executes gets
+`no_coverage`, and that status does not fail this gate. `summary.no_coverage`
+gives the number of these mutants.
 
 If `--time-budget` or `--max-mutants` leaves mutants `pending` and none
 survived, the gate reports `warn`. The command exits 0 because you set the
-limit. A survivor still gives `fail`.
+limit, unless another enforced gate failed. A survivor still gives `fail`.
 
-A low-memory stop causes exit code 2 when the gate is enforced (default)
-and reports `warn`. The command keeps the journal after each stop.
+A low-memory stop causes exit code 2 when an enforced gate reports `warn` and
+no enforced gate failed. The command keeps the journal after each stop.
 See [Cache and journal](#cache-and-journal).
+
+Two more gates are in the report only when you set their flags. They have the same
+fields and the same `status` values. `--no-findings-gate` keeps them enforced, and
+`--report-only` does not. The `human` format lists the mutants that fail them.
+The `sarif`, `markdown` and `github-summary` formats name only the failed gate.
+The `compact`, `codeclimate` and `github-annotations` formats show only survivors,
+so read the exit code.
+
+| Gate | Flag | What it counts |
+| --- | --- | --- |
+| `timed-out-mutants` | `--fail-on-timeout` | The mutants with the status `timeout`. |
+| `uncovered-mutants` | `--fail-on-no-coverage` | The mutants with the status `no_coverage` that no `--allow-no-coverage` names. |
+
+A `timeout` counts as detected in the score, so the `surviving-mutants` gate does
+not count it. `no_coverage` also includes a mutant that no build compiles, for
+example under a `cfg` that is off. It also includes a mutant that only passing
+doctests can execute. `reason` says which.
+
+`--allow-no-coverage <ID>` accepts a mutant that has no test for a good reason, for
+example code for another operating system:
+
+```bash
+cargo fallow mutation --package my-crate --fail-on-no-coverage --allow-no-coverage 04658712a47ab204
+```
+
+- The mutant keeps the status `no_coverage`, and it has `accepted: true` in the
+  JSON report.
+- When a test executes the mutant, the mutant runs, and it can survive.
+  `--exclude` never runs the mutant.
+- An id that names no mutant of the run has no effect.
 
 ## Exclude
 
@@ -782,8 +816,10 @@ The `gaps` part of the report counts the code that a run does not test:
   journal and repeats only this stage. A mutant that did not run in this stage
   keeps its package result. For example, suppose all mutants have
   `no_coverage` after the package tests. If low memory stops the run before
-  the first workspace job, all mutants keep `no_coverage`. The enforced gate
-  passes and the command exits 0. `stopped_by` shows that the run is not complete.
+  the first workspace job, all mutants keep `no_coverage`. The
+  `surviving-mutants` gate passes. With `--fail-on-no-coverage`, the
+  `uncovered-mutants` gate fails and the command exits 1. `stopped_by` shows that
+  the run is not complete.
   `workspace_tests` has the counts.
 - A `.cargo/config.toml` above the workspace root also applies to the copy. But a
   relative path in that file then starts at the work folder.

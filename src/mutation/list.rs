@@ -110,7 +110,7 @@ mod tests {
     use crate::mutation::engine::Engine;
     use crate::mutation::files::CrateFile;
     use crate::mutation::guard::Guard;
-    use crate::mutation::report::MapSource;
+    use crate::mutation::report::{GateFlags, MapSource};
     use crate::mutation::run::{Options, TierChoice};
     use crate::mutation::selection::Selector;
     use crate::mutation::sites::find_sites;
@@ -189,7 +189,7 @@ mod tests {
             files: vec!["src/a.rs".to_owned()],
             exclude: Vec::new(),
             in_diff: None,
-            fail_on_survivors: false,
+            gates: GateFlags::default(),
             inspect: None,
             no_build: false,
             list: true,

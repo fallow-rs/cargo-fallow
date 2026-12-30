@@ -56,6 +56,10 @@ pub enum RustGateName {
     SurvivingMutants,
     /// `test-integrity`: a preview test-integrity rule with error severity found a problem.
     TestIntegrityFindings,
+    /// `--fail-on-timeout`: the tests with a mutant did not finish in the time limit.
+    TimedOutMutants,
+    /// `--fail-on-no-coverage`: a mutant that no test executes.
+    UncoveredMutants,
     /// `files`: a `.rs` file that no target compiles.
     UnusedFiles,
     /// Fails when a `visibility` run has a finding.
@@ -64,7 +68,7 @@ pub enum RustGateName {
 
 impl RustGateName {
     /// Every gate name, in wire order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::ApiRemovals,
         Self::AuditVerdict,
         Self::BoundaryViolations,
@@ -77,6 +81,8 @@ impl RustGateName {
         Self::StaleBaseline,
         Self::SurvivingMutants,
         Self::TestIntegrityFindings,
+        Self::TimedOutMutants,
+        Self::UncoveredMutants,
         Self::UnusedFiles,
         Self::VisibilityFindings,
     ];
@@ -96,6 +102,8 @@ impl RustGateName {
             Self::StaleBaseline => "stale-baseline",
             Self::SurvivingMutants => "surviving-mutants",
             Self::TestIntegrityFindings => "test-integrity-findings",
+            Self::TimedOutMutants => "timed-out-mutants",
+            Self::UncoveredMutants => "uncovered-mutants",
             Self::UnusedFiles => "unused-files",
             Self::VisibilityFindings => "visibility-findings",
         }
@@ -122,6 +130,10 @@ impl RustGateName {
             Self::TestIntegrityFindings => {
                 "A test-integrity rule with error severity found a problem."
             }
+            Self::TimedOutMutants => {
+                "A mutant timed out: the tests did not finish in the time limit."
+            }
+            Self::UncoveredMutants => "No test executes a mutant.",
             Self::UnusedFiles => "A `.rs` file in a target folder is not part of a target.",
             Self::VisibilityFindings => "An item has a larger visibility than its uses need.",
         }

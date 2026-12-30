@@ -172,6 +172,38 @@ fn survivors_exit_0_without_the_gate_and_1_with_the_gate_in_each_format() {
     }
 }
 
+#[test]
+fn an_uncovered_mutant_fails_the_run_until_the_command_accepts_it() {
+    let source = fixture(&[("src/lib.rs", KNOWN)]);
+    let id = id_on_line(source.path(), 13);
+    // The fixture has a survivor, so only the explicit gates can fail the run.
+    let gated = mutants(
+        source.path(),
+        &with(&["--no-findings-gate", "--fail-on-no-coverage"]),
+    );
+    assert_eq!(gated.code, Some(1), "{}", gated.stderr);
+    let accepted = mutants(
+        source.path(),
+        &[
+            "--tier",
+            "schema",
+            "--format",
+            "json",
+            "--no-findings-gate",
+            "--fail-on-timeout",
+            "--fail-on-no-coverage",
+            "--allow-no-coverage",
+            &id,
+        ],
+    );
+    assert_eq!(accepted.code, Some(0), "{}", accepted.stderr);
+    let report = accepted.json();
+    assert_eq!(by_status(&report, "no_coverage")[0]["accepted"], true);
+    for gate in ["timed-out-mutants", "uncovered-mutants"] {
+        assert_eq!(report["gate_outcomes"][gate]["status"], "pass", "{report}");
+    }
+}
+
 fn assert_survivor_is_shown(format: &str, output: &Output, enforced: bool) {
     match format {
         "human" => {

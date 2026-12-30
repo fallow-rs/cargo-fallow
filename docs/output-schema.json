@@ -875,6 +875,8 @@
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
               "unused-files",
               "visibility-findings"
             ]
@@ -1633,6 +1635,8 @@
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
               "unused-files",
               "visibility-findings"
             ]
@@ -2609,6 +2613,8 @@
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
               "unused-files",
               "visibility-findings"
             ]
@@ -6187,6 +6193,10 @@
           "type": "boolean",
           "description": "True when the coverage map has no data on the lines of this mutant, so the\nmutant ran each test."
         },
+        "accepted": {
+          "type": "boolean",
+          "description": "True when no test executes the mutant and `--allow-no-coverage` names it, so\nthe `uncovered-mutants` gate does not count it."
+        },
         "actions": {
           "type": "array",
           "items": {
@@ -6280,6 +6290,8 @@
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
               "unused-files",
               "visibility-findings"
             ]
@@ -7054,6 +7066,8 @@
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
               "unused-files",
               "visibility-findings"
             ]
@@ -7137,6 +7151,8 @@
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
               "unused-files",
               "visibility-findings"
             ]
@@ -7220,6 +7236,8 @@
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
               "unused-files",
               "visibility-findings"
             ]
@@ -7303,6 +7321,8 @@
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
               "unused-files",
               "visibility-findings"
             ]
@@ -7386,6 +7406,8 @@
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
               "unused-files",
               "visibility-findings"
             ]
@@ -7469,6 +7491,8 @@
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
               "unused-files",
               "visibility-findings"
             ]
@@ -7552,6 +7576,8 @@
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
               "unused-files",
               "visibility-findings"
             ]
@@ -9729,6 +9755,8 @@
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
               "unused-files",
               "visibility-findings"
             ]
@@ -10823,6 +10851,8 @@
                   "stale-baseline",
                   "surviving-mutants",
                   "test-integrity-findings",
+                  "timed-out-mutants",
+                  "uncovered-mutants",
                   "unused-files",
                   "visibility-findings"
                 ]

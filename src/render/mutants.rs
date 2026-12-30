@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
+use fallow_report_protocol::GateStatus;
 use serde_json::Value;
 
 use super::human::plural;
@@ -29,11 +30,22 @@ const SURVIVOR_SEVERITY: crate::finding::Severity = crate::finding::Severity::Er
 /// JSON form has all lines.
 const MAX_CHANGE_LINES: usize = 20;
 
-/// The sections with one line for each mutant.
-const SECTIONS: [(Status, &str); 3] = [
-    (Status::Survived, "Survived"),
-    (Status::Flaky, "Flaky"),
-    (Status::RuntimeError, "Runtime error"),
+/// The sections with one line for each mutant. A section with a gate shows only
+/// when the report has that gate.
+const SECTIONS: [(Status, &str, Option<RustGateName>); 5] = [
+    (Status::Survived, "Survived", None),
+    (
+        Status::Timeout,
+        "Timeout",
+        Some(RustGateName::TimedOutMutants),
+    ),
+    (
+        Status::NoCoverage,
+        "No coverage",
+        Some(RustGateName::UncoveredMutants),
+    ),
+    (Status::Flaky, "Flaky", None),
+    (Status::RuntimeError, "Runtime error", None),
 ];
 
 /// The human body of the `mutants` report without its gate block: the summary
@@ -48,8 +60,10 @@ pub fn human_body(report: &Report) -> String {
         printable(&report.package_version)
     );
     summary_lines(&mut out, report);
-    for (status, title) in SECTIONS {
-        section(&mut out, &report.mutants, status, title);
+    for (status, title, gate) in SECTIONS {
+        if gate.is_none_or(|gate| report.gate_outcomes.contains_key(&gate)) {
+            section(&mut out, &report.mutants, status, title);
+        }
     }
     if let Some(matrix) = &report.kill_matrix {
         kill_matrix_lines(&mut out, matrix);
@@ -58,10 +72,13 @@ pub fn human_body(report: &Report) -> String {
     out
 }
 
-/// The text after the gate block: the next step when a mutant survived.
-pub const fn closing(report: &Report) -> &'static str {
-    if report.total_issues > 0 {
-        "\nInspect a mutant: cargo fallow mutation --inspect <id>\n"
+/// The text after the gate block: the next step when a mutant survived or failed a gate.
+pub fn closing(report: &Report) -> &'static str {
+    let mut gates = report.gate_outcomes.values();
+    if report.total_issues > 0 || gates.any(|gate| gate.status == GateStatus::Fail) {
+        "
+Inspect a mutant: cargo fallow mutation --inspect <id>
+"
     } else {
         ""
     }
@@ -308,7 +325,10 @@ fn gap_lines(out: &mut String, report: &Report) {
 fn section(out: &mut String, rows: &[MutantRow], status: Status, title: &str) {
     let mut by_file: BTreeMap<&str, Vec<&MutantRow>> = BTreeMap::new();
     let mut count = 0;
-    for row in rows.iter().filter(|row| row.status == status) {
+    for row in rows
+        .iter()
+        .filter(|row| row.status == status && !row.accepted)
+    {
         by_file.entry(&row.file).or_default().push(row);
         count += 1;
     }
@@ -503,8 +523,8 @@ mod tests {
     use crate::format::Format;
     use crate::mutation::kill_matrix::proposal::Removal;
     use crate::mutation::report::{
-        Baseline, Gaps, GuardInfo, RebuildInfo, SchemaInfo, SchemaStatus, SelectionInfo, Summary,
-        WorkspaceTests, survivor_gate,
+        Baseline, Gaps, GateFlags, GuardInfo, RebuildInfo, SchemaInfo, SchemaStatus, SelectionInfo,
+        Summary, WorkspaceTests, survivor_gate,
     };
     use crate::part::Single;
     use crate::render::sarif::{Log, Note};
@@ -589,9 +609,40 @@ mod tests {
             tests_run: 1,
             doctests_run: 0,
             no_line_data: false,
+            accepted: false,
             covering: None,
             actions: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_gated_status_has_a_section_and_an_accepted_mutant_is_not_in_it() {
+        let place = |line, status, accepted| MutantRow {
+            line,
+            status,
+            accepted,
+            ..survivor()
+        };
+        let mut report = report(vec![
+            place(1, Status::Timeout, false),
+            place(2, Status::NoCoverage, false),
+            place(3, Status::NoCoverage, true),
+        ]);
+        assert!(!human_body(&report).contains("(1)"));
+        let gates = GateFlags {
+            timeout: true,
+            no_coverage: true,
+            ..GateFlags::default()
+        };
+        report.gate_outcomes = gates.outcomes(&report.mutants, false);
+        let gated = human_body(&report);
+        assert!(
+            gated.ends_with(
+                "Timeout (1)\n  src/lib.rs\n    :1:7 binary `+` -> `-` [a1b2]\n\n\
+                 No coverage (1)\n  src/lib.rs\n    :2:7 binary `+` -> `-` [a1b2]\n\n"
+            ),
+            "{gated}"
+        );
     }
 
     #[test]

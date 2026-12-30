@@ -22,6 +22,7 @@ mod randomness;
 mod scan;
 mod secrets;
 mod transport;
+mod walk;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

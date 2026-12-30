@@ -1,9 +1,9 @@
 //! What the syntax says about a place, for example `user.password`: how code
-//! uses it, which condition says that it is empty, and which code writes to it
-//! through `&mut`.
+//! uses a reference to it, and which condition says that it is empty.
 
-use ra_ap_syntax::ast::{self, HasArgList, HasName};
-use ra_ap_syntax::{AstNode, NodeOrToken, SyntaxKind, SyntaxNode, WalkEvent};
+use ra_ap_syntax::ast::{self, HasArgList, HasName, LiteralKind};
+use ra_ap_syntax::{AstNode, NodeOrToken, SyntaxKind, SyntaxNode};
+use rustc_hash::FxHashSet;
 
 use crate::attrs::plain_name;
 use crate::security::flow::{is_macro, pattern_names, place, plain, root, variable};
@@ -54,25 +54,15 @@ const READS: [&str; 42] = [
     "trim",
 ];
 
-/// How the code around a reference uses the place behind it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Access {
-    /// The code does not change the place.
-    Read,
-    /// The code is the receiver of a call, the target of an assignment or
-    /// behind `&mut`, and the flow can apply the write itself.
-    Write,
-    /// The code can write anything, now or later.
-    Unknown,
-}
-
-/// The largest place that starts with `path`, for example `me.password` for the
-/// `me` in `me.password.len()`, and how the code uses it.
-pub fn access(path: &ast::PathExpr) -> (ast::Expr, Access) {
+/// The largest place that starts with the reference `path`, for example
+/// `me.password` for the `me` in `me.password.reset()`, when the code around it
+/// can write anything to the place, now or later. `None` when the code only
+/// reads the place, or when the flow applies the write.
+pub fn unknown_use(path: &ast::PathExpr) -> Option<ast::Expr> {
     let mut expr = ast::Expr::PathExpr(path.clone());
     loop {
         let Some(parent) = expr.syntax().parent() else {
-            return (expr, Access::Unknown);
+            return Some(expr);
         };
         let outer = ast::Expr::cast(parent.clone());
         let is_base = match &outer {
@@ -83,58 +73,49 @@ pub fn access(path: &ast::PathExpr) -> (ast::Expr, Access) {
         };
         match outer {
             Some(outer) if is_base => expr = outer,
-            outer => {
-                let access = access_of(&expr, &parent, outer);
-                return (expr, access);
-            }
+            Some(outer) => return (!is_known_use(&expr, &outer)).then_some(expr),
+            None => return (!is_macro_input(&expr, &parent)).then_some(expr),
         }
     }
 }
 
-fn access_of(expr: &ast::Expr, parent: &SyntaxNode, outer: Option<ast::Expr>) -> Access {
+/// True when `outer` reads the place `expr`, or writes to it in a way that the
+/// flow applies.
+fn is_known_use(expr: &ast::Expr, outer: &ast::Expr) -> bool {
     match outer {
-        Some(ast::Expr::MethodCallExpr(call)) => {
+        ast::Expr::MethodCallExpr(call) => {
             let name = call.name_ref().map_or_default(|name| plain(&name));
-            if READS.contains(&name.as_str()) {
-                Access::Read
-            } else if appends(&call) || removes(&call) || name == "truncate" {
-                Access::Write
-            } else {
-                Access::Unknown
-            }
+            READS.contains(&name.as_str()) || appends(call) || removes(call)
         }
-        Some(ast::Expr::RefExpr(reference)) if reference.mut_token().is_some() => Access::Write,
-        Some(ast::Expr::BinExpr(bin)) => match bin.op_kind() {
-            Some(ast::BinaryOp::Assignment { .. }) if bin.lhs().as_ref() == Some(expr) => {
-                Access::Write
-            }
+        ast::Expr::BinExpr(bin) => {
             // `other = reference` gives the reference another name.
-            Some(ast::BinaryOp::Assignment { op: None }) => Access::Unknown,
-            _ => Access::Read,
-        },
-        Some(
-            ast::Expr::RefExpr(_)
-            | ast::Expr::PrefixExpr(_)
-            | ast::Expr::CastExpr(_)
-            | ast::Expr::IndexExpr(_)
-            | ast::Expr::IfExpr(_)
-            | ast::Expr::WhileExpr(_),
-        ) => Access::Read,
-        // The scan makes a call of a macro such as `println!`.
-        None if ast::ArgList::can_cast(parent.kind()) => {
-            let call = parent.parent().and_then(ast::CallExpr::cast);
-            let reads = call.filter(is_macro).is_some_and(|call| {
-                let writes = call
-                    .expr()
-                    .and_then(|callee| variable(&callee))
-                    .is_some_and(|name| name.starts_with("write"));
-                let first = call.arg_list().and_then(|list| list.args().next());
-                !writes || first.as_ref() != Some(expr)
-            });
-            if reads { Access::Read } else { Access::Unknown }
+            let assigns = matches!(
+                bin.op_kind(),
+                Some(ast::BinaryOp::Assignment { op: None }) | None
+            );
+            !assigns || bin.lhs().as_ref() == Some(expr)
         }
-        _ => Access::Unknown,
+        ast::Expr::RefExpr(_)
+        | ast::Expr::PrefixExpr(_)
+        | ast::Expr::IndexExpr(_)
+        | ast::Expr::IfExpr(_)
+        | ast::Expr::WhileExpr(_) => true,
+        _ => false,
     }
+}
+
+/// True for an input of a macro such as `println!`, which the scan makes a call.
+/// The first argument of `write!` is no input.
+fn is_macro_input(expr: &ast::Expr, list: &SyntaxNode) -> bool {
+    let call = list.parent().and_then(ast::CallExpr::cast);
+    call.filter(is_macro).is_some_and(|call| {
+        let writes = call
+            .expr()
+            .and_then(|callee| variable(&callee))
+            .is_some_and(|name| name.starts_with("write"));
+        let first = call.arg_list().and_then(|list| list.args().next());
+        !writes || first.as_ref() != Some(expr)
+    })
 }
 
 /// The names, each with the field after it, in the tokens of a macro call.
@@ -170,28 +151,63 @@ pub fn macro_places(call: &ast::MacroCall) -> Vec<String> {
     places
 }
 
-/// The places that are empty when `condition` is true.
+/// The places that are empty after `condition` is true. A later part of the
+/// condition can fill a place, or give its name to another variable.
 pub fn empty_places(condition: &ast::Expr) -> Vec<ast::Expr> {
-    match condition {
-        ast::Expr::ParenExpr(inner) => inner.expr().map_or_default(|inner| empty_places(&inner)),
-        ast::Expr::BinExpr(bin)
-            if bin.op_kind() == Some(ast::BinaryOp::LogicOp(ast::LogicOp::And)) =>
-        {
-            let sides = [bin.lhs(), bin.rhs()].into_iter().flatten();
-            sides.flat_map(|side| empty_places(&side)).collect()
+    let mut parts = vec![condition.clone()];
+    let mut changed: FxHashSet<String> = FxHashSet::default();
+    let mut places = Vec::new();
+    // The last part comes first.
+    while let Some(part) = parts.pop() {
+        match &part {
+            ast::Expr::ParenExpr(inner) => parts.extend(inner.expr()),
+            ast::Expr::BinExpr(bin)
+                if bin.op_kind() == Some(ast::BinaryOp::LogicOp(ast::LogicOp::And)) =>
+            {
+                parts.extend([bin.lhs(), bin.rhs()].into_iter().flatten());
+            }
+            _ => {
+                let empty = tested_as_empty(&part).filter(|empty| {
+                    place(empty).is_some_and(|name| !changed.contains(root(&name)))
+                });
+                places.extend(empty);
+                changed.extend(changed_names(part.syntax()));
+            }
         }
-        ast::Expr::MethodCallExpr(call)
-            if call
-                .name_ref()
-                .is_some_and(|name| name.text() == "is_empty") =>
-        {
-            call.receiver()
-                .filter(|to| !has_index(to))
-                .into_iter()
-                .collect()
-        }
-        _ => Vec::new(),
     }
+    places
+}
+
+/// The place in `place.is_empty()`.
+fn tested_as_empty(test: &ast::Expr) -> Option<ast::Expr> {
+    let ast::Expr::MethodCallExpr(call) = test else {
+        return None;
+    };
+    let is_test = call.name_ref()?.text() == "is_empty";
+    call.receiver().filter(|to| is_test && !has_index(to))
+}
+
+/// The variables that a part of a condition makes, writes to or gives away.
+fn changed_names(part: &SyntaxNode) -> Vec<String> {
+    let mut names = Vec::new();
+    for node in part.descendants() {
+        if let Some(pat) = ast::Pat::cast(node.clone()) {
+            names.extend(pattern_names(&pat));
+        } else if let Some(path) = ast::PathExpr::cast(node) {
+            names.extend(variable(&ast::Expr::PathExpr(path.clone())).filter(|_| !is_read(&path)));
+        }
+    }
+    names
+}
+
+/// True for a variable that is only the receiver of a method that reads.
+fn is_read(path: &ast::PathExpr) -> bool {
+    let place = path.syntax().ancestors().find(|node| {
+        !ast::PathExpr::can_cast(node.kind()) && !ast::FieldExpr::can_cast(node.kind())
+    });
+    let call = place.and_then(ast::MethodCallExpr::cast);
+    call.and_then(|call| call.name_ref())
+        .is_some_and(|name| READS.contains(&name.text()))
 }
 
 /// True for one element of a value, for example `fields[1]`.
@@ -214,45 +230,24 @@ pub fn appends(call: &ast::MethodCallExpr) -> bool {
 /// True for a call that removes the old value of its receiver.
 pub fn removes(call: &ast::MethodCallExpr) -> bool {
     let first = call.arg_list().and_then(|list| list.args().next());
-    let is_zero = first.is_some_and(|arg| arg.syntax().text() == "0");
+    let is_zero = first.is_some_and(|arg| match arg {
+        ast::Expr::Literal(literal) => match literal.kind() {
+            LiteralKind::IntNumber(number) => number.value().is_ok_and(|value| value == 0),
+            _ => false,
+        },
+        _ => false,
+    });
     call.name_ref().is_some_and(|name| {
         REMOVES.contains(&name.text()) || (name.text() == "truncate" && is_zero)
     })
 }
 
-/// True for an append inside `if text.is_empty() { .. }` on the same text: the
-/// result can have only the new text.
-pub fn fills_empty(call: &ast::MethodCallExpr) -> bool {
-    let target = call.receiver().filter(|_| appends(call));
-    let Some(target) = target.and_then(|to| place(&to)) else {
-        return false;
-    };
-    let mut inner = call.syntax().clone();
-    while let Some(outer) = inner.parent() {
-        if let Some(branch) = ast::IfExpr::cast(outer.clone())
-            && branch
-                .then_branch()
-                .is_some_and(|then| *then.syntax() == inner)
-            && let Some(condition) = branch.condition()
-            && empty_places(&condition)
-                .iter()
-                .any(|empty| place(empty).as_ref() == Some(&target))
-        {
-            return true;
-        }
-        inner = outer;
-    }
-    false
-}
-
-/// The place, the name and `mut` of `let name = &mut place`.
+/// The name and the place of `let name = &mut place`.
 pub struct Borrow {
     /// The name of the reference.
     pub name: String,
     /// The place behind the reference.
     pub place: ast::Expr,
-    /// True when the name can get another reference later.
-    pub can_move: bool,
 }
 
 /// The parts of `let name = &mut place`.
@@ -267,112 +262,5 @@ pub fn borrowed(statement: &ast::LetStmt) -> Option<Borrow> {
     Some(Borrow {
         name: plain_name(&ident.name()?),
         place: reference.expr()?,
-        can_move: ident.mut_token().is_some(),
     })
-}
-
-/// The places behind each `&mut` in a statement, and each argument that `extra`
-/// accepts, when the variable is from outside the statement. A `let` in one
-/// branch does not hide the variable in another branch.
-pub fn lent_places(statement: &SyntaxNode, extra: impl Fn(&ast::Expr) -> bool) -> Vec<ast::Expr> {
-    let own = ast::LetStmt::cast(statement.clone())
-        .filter(|own| borrowed(own).is_some())
-        .and_then(|own| own.initializer());
-    let mut inner = InnerNames::default();
-    let mut found = Vec::new();
-    for event in statement.preorder() {
-        let node = match event {
-            WalkEvent::Enter(node) => node,
-            WalkEvent::Leave(node) => {
-                inner.leave(&node);
-                continue;
-            }
-        };
-        inner.enter(&node);
-        let writes = |expr: &ast::Expr| match expr {
-            ast::Expr::RefExpr(reference) => reference.mut_token().is_some(),
-            _ => extra(expr),
-        };
-        let written = ast::Expr::cast(node).filter(writes);
-        found.extend(written.filter(|expr| own.as_ref() != Some(expr) && !inner.hide(expr)));
-    }
-    found
-}
-
-/// The names that the code in a statement makes, at one point of a walk.
-#[derive(Default)]
-struct InnerNames {
-    names: Vec<String>,
-    /// The number of names before each open scope.
-    scopes: Vec<usize>,
-}
-
-impl InnerNames {
-    fn enter(&mut self, node: &SyntaxNode) {
-        if is_scope(node) {
-            self.scopes.push(self.names.len());
-        }
-        // The body of a loop has the names, and the iterable has not.
-        let is_body = ast::BlockExpr::can_cast(node.kind());
-        let owner = node.parent().filter(|_| is_body);
-        if let Some(pat) = owner.and_then(ast::ForExpr::cast).and_then(|a| a.pat()) {
-            self.names.extend(pattern_names(&pat));
-        }
-    }
-
-    fn leave(&mut self, node: &SyntaxNode) {
-        if is_scope(node)
-            && let Some(start) = self.scopes.pop()
-        {
-            self.names.truncate(start);
-        }
-        self.names.extend(bound_after(node));
-        // The `else` does not see the names of the condition.
-        let branch = node.parent().and_then(ast::IfExpr::cast);
-        let then = branch.and_then(|branch| branch.then_branch());
-        if then.is_some_and(|then| then.syntax() == node)
-            && let Some(&start) = self.scopes.last()
-        {
-            self.names.truncate(start);
-        }
-    }
-
-    /// True when `expr` names a variable of the statement, or no variable.
-    fn hide(&self, expr: &ast::Expr) -> bool {
-        place(expr).is_none_or(|place| self.names.iter().any(|name| name == root(&place)))
-    }
-}
-
-fn is_scope(node: &SyntaxNode) -> bool {
-    use SyntaxKind as K;
-    matches!(
-        node.kind(),
-        K::BLOCK_EXPR
-            | K::CLOSURE_EXPR
-            | K::FN
-            | K::FOR_EXPR
-            | K::IF_EXPR
-            | K::MATCH_ARM
-            | K::WHILE_EXPR
-    )
-}
-
-/// The names that the code after `node` sees, up to the end of the scope.
-fn bound_after(node: &SyntaxNode) -> Vec<String> {
-    if let Some(statement) = ast::LetStmt::cast(node.clone()) {
-        statement.pat().map_or_default(|pat| pattern_names(&pat))
-    } else if let Some(condition) = ast::LetExpr::cast(node.clone()) {
-        condition.pat().map_or_default(|pat| pattern_names(&pat))
-    } else if let Some(list) = ast::ParamList::cast(node.clone()) {
-        let pats = list.params().filter_map(|param| param.pat());
-        pats.flat_map(|pat| pattern_names(&pat)).collect()
-    } else if let Some(pat) = ast::Pat::cast(node.clone())
-        && node
-            .parent()
-            .is_some_and(|arm| ast::MatchArm::can_cast(arm.kind()))
-    {
-        pattern_names(&pat)
-    } else {
-        Vec::new()
-    }
 }

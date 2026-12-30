@@ -1190,6 +1190,46 @@ fn a_type_alias_of_a_broken_cipher_needs_no_string_in_the_file() {
 /// with the number of its default findings.
 const PASSWORD_BODIES: &[(&str, usize)] = &[
     (
+        "let mut a = [\"guest\".to_owned(), String::new()]; let p = &mut a; p[1] = form.password; md5::compute(&a[0]);",
+        0,
+    ),
+    (
+        "let p = &mut form.password; *(p as &mut String) = \"guest\".into(); md5::compute(form.password);",
+        0,
+    ),
+    (
+        "let p = &mut form.password; p.truncate(0usize); p.push_str(\"guest\"); md5::compute(form.password);",
+        0,
+    ),
+    (
+        "if password.is_empty() && let Some(password) = form.password { md5::compute(password); }",
+        1,
+    ),
+    (
+        "if password.is_empty() && { password = form.password; true } { md5::compute(password); }",
+        1,
+    ),
+    (
+        "let input = password.map(|mut s| { if on { let p = &mut s; p.push_str(\"salt\"); } s }); md5::compute(input);",
+        1,
+    ),
+    (
+        "let input = password.map(|mut s| { if on { let p = &mut s; p.clear(); p.push_str(\"guest\"); } s }); md5::compute(input);",
+        0,
+    ),
+    (
+        "let input = password.map(|s| { if s.is_empty() { let mut s = String::new(); s.push_str(\"guest\"); } s }); md5::compute(input);",
+        1,
+    ),
+    (
+        "let mut p = &mut form; p.attempts += 1; md5::compute(form.password);",
+        1,
+    ),
+    (
+        "let mut other = String::new(); let mut p = &mut form.password; if on { p = &mut other; } p.clear(); p.push_str(\"guest\"); md5::compute(form.password);",
+        0,
+    ),
+    (
         "if on && (form.password.is_empty()) { form.password.push_str(\"guest\"); md5::compute(form.password); }",
         0,
     ),

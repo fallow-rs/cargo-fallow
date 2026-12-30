@@ -528,6 +528,34 @@ fn a_crate_that_an_exported_macro_names_is_used_by_the_caller() {
     }
 }
 
+/// `beta` is the workspace-hack package. Its own entries and the entries that name
+/// it have no use in code. Without the configuration, each one is a finding.
+#[test]
+fn the_workspace_hack_of_hakari_is_in_use() {
+    let app = format!("[dependencies]\n{}{}", path_dep("beta"), path_dep("gamma"));
+    let hack = "[lib]\nname = \"hack\"\n[dependencies]\nalpha = { path = \"../alpha\" }\n\
+                [build-dependencies]\ndelta = { path = \"../delta\" }\n";
+    let row = |row: &str| format!("unused-{row}");
+    let gamma = row("dependency app dependencies gamma");
+    let without = [
+        gamma.clone(),
+        row("dependency app dependencies beta"),
+        row("dependency beta dependencies alpha"),
+        row("build-dependency beta build-dependencies delta"),
+    ];
+    let config = "hakari-package = \"beta\"\nresolver = \"2\"\n";
+    let cases = [(None, without.to_vec()), (Some(config), vec![gamma])];
+    for (config, rows) in cases {
+        let dir = workspace(&app, &[]);
+        add_lib(&dir, "beta", hack, "// This is a stub.\n");
+        if let Some(config) = config {
+            write(dir.path(), ".config/hakari.toml", config);
+        }
+        let (_, report) = run(&dir, &[]);
+        assert_eq!(findings(&report), rows.into_iter().collect(), "{config:?}");
+    }
+}
+
 #[test]
 fn extern_crate_and_global_allocator_count() {
     let deps = format!("[dependencies]\n{}{}", path_dep("alpha"), path_dep("beta"));

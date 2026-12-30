@@ -97,11 +97,17 @@ pub struct PackageUsage {
     /// The names in the output of the workspace proc-macros that the package can
     /// call, keyed by the crate that gives it the macro.
     pub outputs: BTreeMap<String, BTreeSet<String>>,
+    /// True for the workspace-hack package of `cargo hakari`. Each of its entries
+    /// is in use.
+    pub unifies_features: bool,
 }
 
 impl PackageUsage {
     /// The contexts that use `name`, with each `include!` context that can use it.
     pub fn contexts(&self, name: &str) -> BTreeSet<Context> {
+        if self.unifies_features {
+            return BTreeSet::from([Context::Lib, Context::Build]);
+        }
         let mut contexts = self.names.get(name).cloned().unwrap_or_default();
         // The output of a derive or macro crate names its runtime crate, for
         // example `serde_derive` output names `serde`.

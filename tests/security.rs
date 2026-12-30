@@ -1190,6 +1190,10 @@ fn a_type_alias_of_a_broken_cipher_needs_no_string_in_the_file() {
 /// with the number of its default findings.
 const PASSWORD_BODIES: &[(&str, usize)] = &[
     (
+        "let mut x = \"guest\".to_owned(); if on && x.is_empty() { log(); } else { x = form.password; } md5::compute(x);",
+        0,
+    ),
+    (
         "let mut a = [\"guest\".to_owned(), String::new()]; let p = &mut a; p[1] = form.password; md5::compute(&a[0]);",
         0,
     ),
@@ -1226,7 +1230,7 @@ const PASSWORD_BODIES: &[(&str, usize)] = &[
         1,
     ),
     (
-        "let mut other = String::new(); let mut p = &mut form.password; if on { p = &mut other; } p.clear(); p.push_str(\"guest\"); md5::compute(form.password);",
+        "let mut other = String::new(); let mut p = &mut form.password; if on { (p) = &mut other; } p.clear(); p.push_str(\"guest\"); md5::compute(form.password);",
         0,
     ),
     (

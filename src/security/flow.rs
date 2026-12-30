@@ -591,6 +591,12 @@ impl<'a> Flow<'a> {
         let mut branch = FxHashMap::default();
         for (name, old) in changed {
             let new = self.vars.get(&name).cloned().unwrap_or_default();
+            // A condition that says that a text is empty writes nothing to it.
+            let is_same = matches!(exit, Exit::Branch | Exit::Never) && new == Value::empty();
+            if is_same {
+                self.vars.insert(name, old);
+                continue;
+            }
             match exit {
                 Exit::Always => self.changes.push(Change::Updated(name, old)),
                 Exit::Maybe => {
@@ -1631,6 +1637,15 @@ pub fn variable(expr: &ast::Expr) -> Option<String> {
     }
 }
 
+/// The variable in `name` or `(name)`, and not in `*name`.
+fn whole_variable(expr: &ast::Expr) -> Option<String> {
+    match expr {
+        ast::Expr::ParenExpr(inner) => whole_variable(&inner.expr()?),
+        ast::Expr::PathExpr(_) => variable(expr),
+        _ => None,
+    }
+}
+
 /// The variable or the field that `expr` names, for example `user.password`.
 /// A reference and the value behind it are one place.
 pub fn place(expr: &ast::Expr) -> Option<String> {
@@ -1843,8 +1858,7 @@ pub fn assign(flow: &mut Flow<'_>, bin: &ast::BinExpr) {
     }
     let whole = matches!(target, ast::Expr::PathExpr(_) | ast::Expr::FieldExpr(_));
     if op.is_none()
-        && let ast::Expr::PathExpr(_) = left
-        && let Some(name) = variable(&left)
+        && let Some(name) = whole_variable(&left)
     {
         flow.move_reference(&name);
     }

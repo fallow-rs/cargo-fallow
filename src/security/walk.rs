@@ -89,6 +89,11 @@ pub fn enter(flow: &mut Flow<'_>, node: &SyntaxNode) {
     if runs_later(node) {
         flow.enter_body();
     }
+    open_scope(flow, node);
+}
+
+/// Opens the scope of a node with the names and the facts that its code has.
+fn open_scope(flow: &mut Flow<'_>, node: &SyntaxNode) {
     let bound = if let Some(closure) = ast::ClosureExpr::cast(node.clone()) {
         let input = flow.closure_input(&closure);
         flow.open();

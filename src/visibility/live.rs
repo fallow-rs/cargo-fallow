@@ -79,11 +79,46 @@ pub(super) fn live_items(
     // The group nodes are no items.
     production.retain(|&node| node < graph.items.len());
     any.retain(|&node| node < graph.items.len());
+    let paths = imported_paths(graph, credits, sites, all, &production);
+    production.extend(paths.into_iter().filter(|module| any.contains(module)));
     Live {
         production,
         any,
         named,
     }
+}
+
+/// The modules in the path of an import that a production build needs, because the
+/// import brings an item of `production` into scope. The walk has no edge for an
+/// import, so it does not reach these modules.
+fn imported_paths(
+    graph: &Graph,
+    credits: &[&Credit],
+    sites: &[&Site],
+    all: &Credits,
+    production: &FxHashSet<ItemId>,
+) -> Vec<ItemId> {
+    let direct = credits
+        .iter()
+        .map(|credit| (credit.source, std::slice::from_ref(&credit.item)));
+    let grouped = sites
+        .iter()
+        .map(|site| (site.credit.source, all.targets(site)));
+    let needed: FxHashSet<usize> = direct
+        .chain(grouped)
+        .filter(|(_, items)| items.iter().any(|item| production.contains(item)))
+        .filter_map(|(source, _)| match source {
+            Source::Import(index) => Some(index),
+            Source::Ref(_) => None,
+        })
+        .collect();
+    credits
+        .iter()
+        .filter(|credit| matches!(credit.source, Source::Import(index) if needed.contains(&index)))
+        .filter(|credit| graph.items[credit.item].kind == ItemKind::Module)
+        .filter(|credit| names_outside_tests(graph, credit))
+        .map(|credit| credit.item)
+        .collect()
 }
 
 /// True for a use in code that a build without tests compiles. The code of an

@@ -127,8 +127,14 @@ pub fn paths_in_attribute_strings(node: &SyntaxNode, edition: Edition) -> Vec<To
         .filter_map(NodeOrToken::into_token)
         .filter(|token| token.kind() == SyntaxKind::STRING)
         .filter_map(|token| string_value(&token))
-        .filter(|text| is_code(text, edition))
-        .flat_map(|text| paths_in_code(&text, edition))
+        .flat_map(|text| {
+            let paths = paths_in_code(&text, edition);
+            // The check starts a parser, so a text without a name skips it.
+            if paths.is_empty() || !is_code(&text, edition) {
+                return Vec::new();
+            }
+            paths
+        })
         .collect()
 }
 
@@ -137,23 +143,29 @@ pub fn paths_in_attribute_strings(node: &SyntaxNode, edition: Edition) -> Vec<To
 fn is_code(text: &str, edition: Edition) -> bool {
     // Most strings of attributes are names or sentences, and need no parser.
     text.contains(['<', ':', '('])
-        && !is_sentence(text, edition)
+        && !is_sentence(text)
         && [
             format!("type T = {text};"),
-            format!(
-                "fn f() where {} {{}}",
-                text.strip_prefix("where ").unwrap_or(text)
-            ),
+            format!("fn f() where {} {{}}", where_bounds(text)),
             format!("const C: () = {text};"),
         ]
         .iter()
         .any(|code| with_parsed(code, edition, |_, _| ()).is_ok())
 }
 
+/// The bounds of a `where` clause, without the keyword when the text has it.
+fn where_bounds(text: &str) -> &str {
+    text.trim_start()
+        .strip_prefix("where")
+        .filter(|bounds| bounds.starts_with(char::is_whitespace))
+        .unwrap_or(text)
+}
+
 /// True for a text with two names in a row, which only the tokens of a macro call
-/// can have in code.
-fn is_sentence(text: &str, edition: Edition) -> bool {
-    let lexed = LexedStr::new(edition, text);
+/// can have in code. `dyn` is a name to the lexer of edition 2015, but
+/// `Box<dyn a::B>` is a type there too, so the words of edition 2018 count.
+fn is_sentence(text: &str) -> bool {
+    let lexed = LexedStr::new(Edition::Edition2018, text);
     let kinds: Vec<SyntaxKind> = (0..lexed.len())
         .map(|index| lexed.kind(index))
         .filter(|kind| !kind.is_trivia())

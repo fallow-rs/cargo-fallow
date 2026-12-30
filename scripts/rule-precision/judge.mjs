@@ -1,0 +1,244 @@
+/**
+ * Judges findings with the Rust compiler, which knows nothing of cargo-fallow.
+ *
+ * The judge applies the change that a finding asks for and compiles the whole
+ * workspace. When the build fails, the code still needs the old state, and the
+ * finding is noise. For `dead-public`, the compiler must also call the item dead
+ * after it is `pub(crate)`.
+ *
+ * The compiler sees only the targets and features that it builds. So the result
+ * also has the lines that name the item, and a person reads those before a
+ * verdict counts.
+ */
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { applyFinding } from "./edits.mjs";
+
+const MAX_BUFFER = 1 << 30;
+const MAX_MENTIONS = 8;
+/** Reports dead code also below an `allow` attribute. */
+const RUSTFLAGS =
+  "--force-warn dead_code --force-warn private_interfaces --force-warn private_bounds --cap-lints warn";
+/** These lints name an item that a more visible item has in its signature. */
+const SIGNATURE_LINTS = new Set(["private_interfaces", "private_bounds"]);
+const WINDOWS = "x86_64-pc-windows-gnu";
+
+/** The builds that can judge a finding. A project uses the ones that pass without a change. */
+export const BUILDS = [
+  { name: "all features", args: ["--workspace", "--all-targets", "--all-features"] },
+  { name: "default features", args: ["--workspace", "--all-targets"] },
+  { name: "windows", args: ["--workspace", "--target", WINDOWS] },
+];
+
+const cargo = (dir, args) =>
+  spawnSync("cargo", args, {
+    cwd: dir,
+    encoding: "utf8",
+    maxBuffer: MAX_BUFFER,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, RUSTFLAGS, CARGO_TERM_COLOR: "never", CARGO_INCREMENTAL: "1" },
+  });
+
+const jsonLines = (text) =>
+  text
+    .split("\n")
+    .filter((line) => line.startsWith("{"))
+    .map((line) => JSON.parse(line));
+
+/**
+ * The result of one build: the first error, and for each target of a package the
+ * places that the compiler calls dead.
+ */
+export const readBuild = (stdout, stderr, status) => {
+  const messages = jsonLines(stdout).filter((entry) => entry.reason === "compiler-message");
+  const errors = messages.filter((entry) => entry.message.level === "error");
+  const dead = new Map();
+  const signatures = new Map();
+  for (const { target, message } of messages) {
+    if (SIGNATURE_LINTS.has(message.code?.code)) {
+      // The place of the less visible item is in a note.
+      for (const span of message.children.flatMap((child) => child.spans)) {
+        signatures.set(`${span.file_name}:${span.line_start}`, message.message);
+      }
+    }
+    if (message.code?.code !== "dead_code") continue;
+    const places = dead.get(`${target.src_path}:${target.kind}`) ?? new Set();
+    for (const span of message.spans.filter((entry) => entry.is_primary)) {
+      places.add(`${span.file_name}:${span.line_start}`);
+    }
+    dead.set(`${target.src_path}:${target.kind}`, places);
+  }
+  if (status === 0) return { ok: true, dead, signatures };
+  const first = errors.find((entry) => entry.message.code) ?? errors[0];
+  const span = first?.message.spans.find((entry) => entry.is_primary);
+  const place = span ? ` at ${span.file_name}:${span.line_start}` : "";
+  const error = first
+    ? `${first.message.code?.code ?? "error"}: ${first.message.message}${place}`
+    : (stderr.split("\n").find((line) => line.startsWith("error")) ?? "the build failed");
+  return { ok: false, error, dead, signatures };
+};
+
+const check = (dir, build) => {
+  const run = cargo(dir, ["check", "--offline", "--message-format=json", ...build.args]);
+  return readBuild(run.stdout ?? "", run.stderr ?? "", run.status);
+};
+
+/** The builds that pass on the unchanged project. */
+const usableBuilds = (dir, log) =>
+  BUILDS.filter((build) => {
+    const result = check(dir, build);
+    log(`${build.name}: ${result.ok ? "passes" : `not used, ${result.error}`}`);
+    return result.ok;
+  });
+
+/** Runs `use` with the changes of `findings` in the files, and restores the files. */
+const withEdits = (dir, findings, use) => {
+  const lock = join(dir, "Cargo.lock");
+  const before = new Map([[lock, readFileSync(lock, "utf8")]]);
+  try {
+    // From the last place to the first, so an edit does not move the next one.
+    const ordered = findings.toSorted(
+      (a, b) =>
+        a.location.path.localeCompare(b.location.path) ||
+        b.location.line - a.location.line ||
+        (b.location.column ?? 0) - (a.location.column ?? 0),
+    );
+    const moved = ordered.filter((finding) => finding.rule === "misplaced-dependency");
+    for (const finding of [...ordered.filter((entry) => !moved.includes(entry)), ...moved]) {
+      const path = join(dir, finding.location.path);
+      const text = readFileSync(path, "utf8");
+      if (!before.has(path)) before.set(path, text);
+      writeFileSync(path, applyFinding(text, finding));
+    }
+    return use();
+  } finally {
+    for (const [path, text] of before) writeFileSync(path, text);
+  }
+};
+
+/** The first failed build with the changes of `findings`, or null when all pass. */
+const failure = (dir, builds, findings) =>
+  withEdits(dir, findings, () => {
+    for (const build of builds) {
+      const result = check(dir, build);
+      if (!result.ok) return `${build.name}: ${result.error}`;
+    }
+    return null;
+  });
+
+/**
+ * Splits findings into the ones whose change compiles and the ones whose change
+ * does not. Tries all changes together first and halves the list on a failure.
+ */
+export const splitByBuild = (findings, failureOf) => {
+  if (findings.length === 0) return [];
+  const error = failureOf(findings);
+  if (error === null) return findings.map((finding) => ({ finding, error: null }));
+  if (findings.length === 1) return [{ finding: findings[0], error }];
+  const middle = Math.ceil(findings.length / 2);
+  return [
+    ...splitByBuild(findings.slice(0, middle), failureOf),
+    ...splitByBuild(findings.slice(middle), failureOf),
+  ];
+};
+
+/** The dead places in each target, and the items in a more visible signature. */
+const lintPlaces = (dir, builds, findings) =>
+  withEdits(dir, findings, () => {
+    const dead = [];
+    const signatures = new Map();
+    for (const build of builds) {
+      const result = check(dir, build);
+      dead.push(...result.dead.values());
+      for (const [place, message] of result.signatures) signatures.set(place, message);
+    }
+    return { dead, signatures };
+  });
+
+/** The name of the item or the dependency that a finding is about. */
+export const subject = (finding) => {
+  const name = finding.message.match(/`([^`]+)`/u)?.[1] ?? "";
+  return name.split("::").at(-1);
+};
+
+/** The lines of the project that name the subject of a finding, without its own line. */
+const mentions = (dir, finding) => {
+  const name = subject(finding);
+  if (name === "") return [];
+  const word = finding.check === "deps" ? name.replaceAll("-", "_") : name;
+  const patterns = [...new Set([word, name])].flatMap((text) => ["-e", text]);
+  const run = spawnSync(
+    "git",
+    ["grep", "-nIwF", ...patterns, "--", "*.rs", "*.toml", "*.md", "*.yml", "*.yaml"],
+    { cwd: dir, encoding: "utf8", maxBuffer: MAX_BUFFER },
+  );
+  const own = `${finding.location.path}:${finding.location.line}:`;
+  return (run.stdout ?? "").split("\n").filter((line) => line !== "" && !line.startsWith(own));
+};
+
+/** Judges the findings of one project. Returns one result for each finding. */
+export const judgeProject = (dir, findings, log) => {
+  // A project without this target still has the other builds.
+  spawnSync("rustup", ["target", "add", WINDOWS], { cwd: dir, stdio: "ignore" });
+  const fetch = cargo(dir, ["fetch", "--locked"]);
+  if (fetch.status !== 0) throw new Error(`cargo fetch failed:\n${fetch.stderr}`);
+  const builds = usableBuilds(dir, log);
+  if (!builds.some((build) => build.name !== "windows")) {
+    throw new Error("no build of the unchanged project passes");
+  }
+  const results = [];
+  const byRule = Map.groupBy(findings, (finding) => finding.rule);
+  for (const [rule, group] of byRule) {
+    const editable = group.filter((finding) => {
+      const path = join(dir, finding.location.path);
+      return existsSync(path) && applyFinding(readFileSync(path, "utf8"), finding) !== null;
+    });
+    log(`${rule}: ${editable.length} of ${group.length} findings have an automatic change`);
+    const judged = new Map(
+      splitByBuild(editable, (part) => {
+        const error = failure(dir, builds, part);
+        log(`${rule}: ${part.length} changes: ${error ?? "pass"}`);
+        return error;
+      }).map((entry) => [entry.finding.id, entry.error]),
+    );
+    const passed = editable.filter((finding) => judged.get(finding.id) === null);
+    const lints = group[0].check === "visibility" ? lintPlaces(dir, builds, passed) : null;
+    for (const finding of group) {
+      const lines = mentions(dir, finding);
+      results.push({
+        id: finding.id,
+        rule,
+        message: finding.message,
+        path: finding.location.path,
+        line: finding.location.line,
+        builds: builds.map((build) => build.name),
+        ...compilerVerdict(finding, judged, lints),
+        mentions: lines.slice(0, MAX_MENTIONS).map((line) => line.slice(0, 200)),
+        mention_count: lines.length,
+      });
+    }
+  }
+  return results;
+};
+
+/** What the compiler says about a finding. `manual` needs a person. */
+const compilerVerdict = (finding, judged, lints) => {
+  const error = judged.get(finding.id);
+  if (error === undefined) return { compiler: "manual", evidence: "no automatic change" };
+  if (error !== null) return { compiler: "noise", evidence: error };
+  const place = `${finding.location.path}:${finding.location.line}`;
+  const signature = lints?.signatures.get(place);
+  if (signature) return { compiler: "manual", evidence: signature };
+  if (finding.rule !== "dead-public") return { compiler: "real", evidence: "the change compiles" };
+  const reported = lints.dead.filter((places) => places.has(place)).length;
+  return reported > 0
+    ? { compiler: "real", evidence: `dead_code in ${reported} targets` }
+    : {
+        compiler: "manual",
+        evidence: "it compiles as pub(crate), but rustc does not call it dead",
+      };
+};
+
+/** Removes the build output of a project. */
+export const clean = (dir) => rmSync(join(dir, "target"), { recursive: true, force: true });

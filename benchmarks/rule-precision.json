@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "corpus": {
+    "atuin": {
+      "repo": "atuinsh/atuin",
+      "commit": "201e13f4866cf522d55f8329e00249f2d13564cb",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "axum": {
+      "repo": "tokio-rs/axum",
+      "commit": "c53176cd714b21bbfe8abce95b2cfc029abd3151",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "dprint": {
+      "repo": "dprint/dprint",
+      "commit": "f195ce4915e9d2d2cfd821193094c491b95bd48e",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "gleam": {
+      "repo": "gleam-lang/gleam",
+      "commit": "b4591ec9097d89d65d7933131521de13729f4216",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "jj": {
+      "repo": "jj-vcs/jj",
+      "commit": "8867ef1a3a18719ed536f742e5e71267429a7833",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "lychee": {
+      "repo": "lycheeverse/lychee",
+      "commit": "7da85d3a0515aca3a2c954747e28a67d1eec1891",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "nushell": {
+      "repo": "nushell/nushell",
+      "commit": "4c7459c247af17540af364dae4c0219a3502a95e",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "ratatui": {
+      "repo": "ratatui/ratatui",
+      "commit": "6db589aae4b03d43382bbebc1c85b706ca4a25a6",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "typst": {
+      "repo": "typst/typst",
+      "commit": "172df910adba27499c471d187b2b4461ea109828",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "watchexec": {
+      "repo": "watchexec/watchexec",
+      "commit": "be6862c55ca4b9235ee6cb5cf552c488264a2e54",
+      "role": "held_out",
+      "tuned_by": []
+    },
+    "yazi": {
+      "repo": "sxyazi/yazi",
+      "commit": "c462688f114c12177d4f6e91896001e4b635d87c",
+      "role": "held_out",
+      "tuned_by": []
+    }
+  },
+  "rows": []
+}

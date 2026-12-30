@@ -609,6 +609,40 @@ pub fn list_rust_files(workspace: &Path, folder: &Path, into: &mut BTreeSet<Stri
     }
 }
 
+/// The folder of each member, to find the package of a path.
+pub struct Packages<'a> {
+    /// The folder and the name of each member, the deepest folder first.
+    folders: Vec<(String, &'a str)>,
+}
+
+impl<'a> Packages<'a> {
+    /// The folders of the members of `workspace`.
+    pub fn new(workspace: &'a Workspace) -> Self {
+        let mut folders: Vec<(String, &'a str)> = workspace
+            .members
+            .iter()
+            .map(|member| {
+                (
+                    parent(&member.manifest_path).to_owned(),
+                    member.name.as_str(),
+                )
+            })
+            .collect();
+        folders.sort_by_key(|(folder, _)| std::cmp::Reverse(folder.len()));
+        Self { folders }
+    }
+
+    /// The package whose folder holds `path`.
+    pub fn of(&self, path: &str) -> Option<&'a str> {
+        self.folders
+            .iter()
+            .find(|(folder, _)| {
+                folder.is_empty() || matches_prefix(path, std::slice::from_ref(folder))
+            })
+            .map(|(_, name)| *name)
+    }
+}
+
 /// True when `path` is one of `prefixes` or is in a folder of `prefixes`.
 pub fn matches_prefix(path: &str, prefixes: &[String]) -> bool {
     prefixes.iter().any(|prefix| {

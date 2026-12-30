@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::human::plural;
 use super::sarif::{Place, Row, rule_description};
 use crate::console::printable;
+use crate::mutation::equivalent::{Reason, SkippedMutant};
 use crate::mutation::kill_matrix::proposal::{Proposal, Weight};
 use crate::mutation::kill_matrix::replay::Replay;
 use crate::mutation::kill_matrix::{KillMatrix, MatrixStatus};
@@ -67,6 +68,9 @@ pub fn human_body(report: &Report) -> String {
     }
     if let Some(matrix) = &report.kill_matrix {
         kill_matrix_lines(&mut out, matrix);
+    }
+    if let Some(skipped) = &report.skipped {
+        skipped_lines(&mut out, skipped, report.summary.skipped_by_reason.as_ref());
     }
     out.push('\n');
     out
@@ -279,6 +283,41 @@ fn own_note(matrix: &KillMatrix, test: &str) -> String {
     }
 }
 
+/// The mutants that the run left out: the count of each reason, then each of
+/// them.
+fn skipped_lines(
+    out: &mut String,
+    skipped: &[SkippedMutant],
+    counts: Option<&BTreeMap<Reason, usize>>,
+) {
+    if skipped.is_empty() {
+        out.push_str("\nNo mutant is skipped as equivalent.\n");
+        return;
+    }
+    let _ = writeln!(out, "\nSkipped as equivalent ({}):", skipped.len());
+    for (reason, count) in counts
+        .into_iter()
+        .flatten()
+        .filter(|(_, count)| **count > 0)
+    {
+        let _ = writeln!(out, "  {}: {count}", reason.as_str());
+    }
+    for mutant in skipped {
+        let _ = writeln!(
+            out,
+            "  {}:{}:{}  {} `{}` -> `{}`  {}  {}",
+            printable(&mutant.location.file),
+            mutant.location.line,
+            mutant.location.column,
+            mutant.operator,
+            printable(&mutant.change.from),
+            printable(&mutant.change.to),
+            mutant.reason.as_str(),
+            mutant.mutant_id,
+        );
+    }
+}
+
 /// The facts that change how a person reads the verdicts.
 fn gap_lines(out: &mut String, report: &Report) {
     if !report.baseline.regressions.is_empty() {
@@ -309,6 +348,16 @@ fn gap_lines(out: &mut String, report: &Report) {
             workspace.detected,
             workspace.mutants_run,
             plural(workspace.mutants_run, "mutant", "mutants"),
+        );
+    }
+    if let Some(check) = &report.typecheck {
+        let _ = writeln!(
+            out,
+            "type check: {} {} checked, {} with a compile error, {} with no answer",
+            check.checked,
+            plural(check.checked, "mutant", "mutants"),
+            check.compile_errors,
+            check.unchecked,
         );
     }
     let dependents = &report.gaps.untested_dependents;
@@ -553,6 +602,8 @@ mod tests {
     fn report(mutants: Vec<MutantRow>) -> Report {
         let summary = Summary::of(&mutants);
         Report {
+            skipped: None,
+            typecheck: None,
             protocol_version: crate::report::PROTOCOL_VERSION,
             schema_version: 1,
             version: "0.0.0",

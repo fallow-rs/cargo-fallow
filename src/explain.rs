@@ -80,6 +80,11 @@ mod tests {
                 .map(|rule| rule.as_str().to_owned()),
         );
         names.extend(
+            crate::coverage_gaps::Rule::ALL
+                .iter()
+                .map(|rule| rule.as_str().to_owned()),
+        );
+        names.extend(
             [
                 crate::files::RULE,
                 crate::report::RustGateName::ParseError.as_str(),
@@ -128,7 +133,9 @@ mod tests {
         size: crate::structure::size::Kind,
         boundary: crate::structure::boundaries::Kind,
         test_integrity: crate::test_integrity::Rule,
+        coverage_gaps: crate::coverage_gaps::Rule,
     ) -> usize {
+        use crate::coverage_gaps::Rule as C;
         use crate::deps::report::Rule as D;
         use crate::structure::boundaries::Kind as B;
         use crate::structure::size::Kind as S;
@@ -166,7 +173,10 @@ mod tests {
                 T::ALL.len()
             }
         };
-        deps + kind + size + boundary + test_integrity
+        let coverage_gaps = match coverage_gaps {
+            C::UntestedFile | C::UntestedExport => C::ALL.len(),
+        };
+        deps + kind + size + boundary + test_integrity + coverage_gaps
     }
 
     #[test]

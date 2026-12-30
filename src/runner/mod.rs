@@ -21,6 +21,7 @@ use clap::ValueEnum;
 use serde::Serialize;
 
 use crate::console::{self, Progress};
+use crate::coverage_gaps;
 use crate::error::{CliError, ErrorCode};
 use crate::files::{self, Scan};
 use crate::finding::{Action, Category, Draft, Finding, Impact, Location, Severity};
@@ -112,11 +113,13 @@ pub enum CheckName {
     Duplication,
     /// Preview test-integrity checks on the workspace syntax trees and module graph.
     TestIntegrity,
+    /// Code that no test runs (`health --coverage-gaps`).
+    CoverageGaps,
 }
 
 impl CheckName {
     /// Each check, in run and report order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Parse,
         Self::Deps,
         Self::Files,
@@ -126,7 +129,17 @@ impl CheckName {
         Self::Complexity,
         Self::Duplication,
         Self::TestIntegrity,
+        Self::CoverageGaps,
     ];
+
+    /// The checks of a run that selects no check: each check that needs no flag of
+    /// its own.
+    pub fn without_opt_in() -> Vec<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|check| *check != Self::CoverageGaps)
+            .collect()
+    }
 
     /// The name in the report.
     pub const fn as_str(self) -> &'static str {
@@ -140,6 +153,7 @@ impl CheckName {
             Self::Complexity => "complexity",
             Self::Duplication => "duplication",
             Self::TestIntegrity => "test-integrity",
+            Self::CoverageGaps => "coverage-gaps",
         }
     }
 
@@ -158,6 +172,7 @@ impl CheckName {
                 RustGateName::DuplicationThreshold,
             ],
             Self::TestIntegrity => &[RustGateName::TestIntegrityFindings],
+            Self::CoverageGaps => &[RustGateName::HealthCoverageGaps],
         }
     }
 }
@@ -174,13 +189,16 @@ struct SourceSettings {
     dupes: Option<config::Duplication>,
     /// The LCOV data of `--coverage`.
     coverage: Option<crap::Lcov>,
+    /// The `exclude` list of `health`, for `coverage-gaps`.
+    gaps_exclude: Vec<String>,
 }
 
 impl SourceSettings {
     /// The tables of the checks of the run.
     fn read(workspace: &Workspace, spec: &RunSpec) -> Result<Self, CliError> {
         let runs = |check: CheckName| spec.checks.contains(&check);
-        let needs_health = runs(CheckName::Size) || runs(CheckName::Complexity);
+        let needs_health =
+            runs(CheckName::Size) || runs(CheckName::Complexity) || runs(CheckName::CoverageGaps);
         let health = needs_health
             .then(|| config::health_section(workspace))
             .transpose()?;
@@ -199,6 +217,10 @@ impl SourceSettings {
             .filter(|_| runs(CheckName::Complexity))
             .map(|table| complexity_settings(table.to_complexity(), spec.limits))
             .transpose()?;
+        let gaps_exclude = health
+            .as_ref()
+            .filter(|_| runs(CheckName::CoverageGaps))
+            .map_or_default(|table| table.exclude.clone());
         let dupes = runs(CheckName::Duplication)
             .then(|| clone_settings(workspace, &spec.clones))
             .transpose()?;
@@ -206,6 +228,7 @@ impl SourceSettings {
             scores: false,
             changes: None,
             coverage: None,
+            gaps_exclude,
             size,
             complexity,
             dupes,
@@ -308,6 +331,9 @@ type FilesChecked = Checked<StructureReport<files::Summary, files::Finding>>;
 type TestIntegrityChecked =
     Checked<StructureReport<test_integrity::Summary, test_integrity::Finding>>;
 
+/// The checked report of `coverage-gaps`.
+type CoverageGapsChecked = Checked<StructureReport<coverage_gaps::Summary, coverage_gaps::Finding>>;
+
 /// What the graph thread gives back.
 #[derive(Default)]
 struct GraphPart {
@@ -317,6 +343,7 @@ struct GraphPart {
     deps: Option<Checked<deps::report::DepsReport>>,
     visibility: Option<Checked<visibility::report::VisibilityReport>>,
     test_integrity: Option<TestIntegrityChecked>,
+    coverage_gaps: Option<CoverageGapsChecked>,
     public_items: Option<usize>,
     dead_public: Option<usize>,
     unused_deps: Option<usize>,
@@ -746,6 +773,7 @@ fn source_needs(
         parse: runs(CheckName::Parse),
         graph: runs(CheckName::Deps)
             || runs(CheckName::Visibility)
+            || runs(CheckName::CoverageGaps)
             || boundary_graph
             || test_integrity,
         scan: runs(CheckName::Files),
@@ -814,7 +842,9 @@ impl ResolvedRun<'_> {
             self.runs(CheckName::Visibility) && has_consumers(&self.workspace, &self.visibility);
         // `deps` and `test-integrity` build the workspace graph before the
         // consumer graph. The boundary rules alone build it after.
-        let workspace_first = self.runs(CheckName::Deps) || self.test_integrity_active();
+        let workspace_first = self.runs(CheckName::Deps)
+            || self.runs(CheckName::CoverageGaps)
+            || self.test_integrity_active();
         let release_first = !consumers || (share_graph && !workspace_first);
         let release_consumer = !share_graph || workspace_first;
         Session::new(
@@ -1117,8 +1147,10 @@ struct Results {
 
 /// Runs the checks on one thread for each group.
 fn run_threads(run: &ResolvedRun<'_>) -> Result<Results, CliError> {
-    let needs_graph =
-        run.runs(CheckName::Deps) || run.runs(CheckName::Visibility) || run.test_integrity_active();
+    let needs_graph = run.runs(CheckName::Deps)
+        || run.runs(CheckName::Visibility)
+        || run.runs(CheckName::CoverageGaps)
+        || run.test_integrity_active();
     let drift_members = drift_members(run)?;
     let share_graph =
         needs_graph && run.runs(CheckName::Boundaries) && shares_graph(&run.workspace);
@@ -1191,6 +1223,7 @@ fn join_parts(
         (CheckName::Complexity, source.complexity.map(part)),
         (CheckName::Duplication, source.dupes.map(part)),
         (CheckName::TestIntegrity, graph.test_integrity.map(part)),
+        (CheckName::CoverageGaps, graph.coverage_gaps.map(part)),
     ];
     parts.extend(
         checked
@@ -1378,6 +1411,9 @@ fn graph_sections(
             &loaded_tests,
         ));
     }
+    if run.runs(CheckName::CoverageGaps) {
+        part.coverage_gaps = Some(coverage_gaps_section(run, workspace, session.graph()));
+    }
     if run.runs(CheckName::Visibility) {
         let options = &run.visibility;
         if !inputs.share_graph && has_consumers(workspace, options) {
@@ -1412,6 +1448,27 @@ fn graph_sections(
         part.visibility = Some(report.checked());
     }
     Ok(part)
+}
+
+/// The `coverage-gaps` section on the module graph of the workspace.
+fn coverage_gaps_section(
+    run: &ResolvedRun<'_>,
+    workspace: &Workspace,
+    module_graph: &Graph,
+) -> CoverageGapsChecked {
+    coverage_gaps::section(&coverage_gaps::Inputs {
+        graph: module_graph,
+        workspace,
+        lcov: run.source.coverage.as_ref(),
+        lines: &|path| {
+            let entry = run.files.loaded(path)?;
+            entry.as_ref().as_ref().ok().map(|data| data.lines)
+        },
+        exclude: &run.source.gaps_exclude,
+        enforced: run.enforces(RustGateName::HealthCoverageGaps),
+        scope: &run.scope,
+        progress: run.progress,
+    })
 }
 
 /// The `pub` items and the `dead_public` findings of each file, for the

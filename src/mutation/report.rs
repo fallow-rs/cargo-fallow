@@ -5,8 +5,10 @@ use std::collections::BTreeMap;
 use fallow_report_protocol::{GateFile, GateOutcome, GateStatus};
 use serde::Serialize;
 
+use crate::mutation::equivalent::{Reason, SkippedMutant};
 use crate::mutation::kill_matrix::KillMatrix;
 use crate::mutation::removal::{RoundRecord, Via};
+use crate::mutation::run::TypecheckMode;
 use crate::mutation::status::{Status, Tier, score};
 use crate::mutation::testrun::TestRun;
 use crate::report::RustGateName;
@@ -258,7 +260,7 @@ fn row_gate(
 }
 
 /// The count of each status.
-#[derive(Debug, Clone, Copy, Default, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, schemars::JsonSchema)]
 #[schemars(rename = "MutantsSummary")]
 pub struct Summary {
     /// All mutants.
@@ -283,6 +285,10 @@ pub struct Summary {
     pub excluded: usize,
     /// Detected mutants in percent, or `None` with no test result.
     pub score: Option<f64>,
+    /// With `--list --skipped`: the number of mutants of each skip reason. `total`
+    /// does not count them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped_by_reason: Option<BTreeMap<Reason, usize>>,
 }
 
 impl Summary {
@@ -461,6 +467,11 @@ pub struct Gaps {
     pub let_chain: u32,
     /// Operators in test code.
     pub test_code: u32,
+    /// The mutants that the run left out, because the syntax proves that they cannot
+    /// change a result. A replacement that is already the body of the function does not
+    /// count. `--list --skipped` shows both. Absent when there is none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub equivalent: usize,
     /// The features of this run. Other feature sets are not compiled.
     pub features: &'static str,
     /// True when the doctests ran for the survivors.
@@ -468,6 +479,14 @@ pub struct Gaps {
     /// The workspace members that depend on the package and whose tests did not run.
     /// `--test-workspace` runs them.
     pub untested_dependents: Vec<String>,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes the field by reference"
+)]
+const fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// The run of the survivors against the tests of each workspace member.
@@ -481,6 +500,38 @@ pub struct WorkspaceTests {
     pub elapsed_ms: u64,
     /// The tests that fail with no mutant in the workspace run.
     pub failures: Vec<String>,
+}
+
+/// The result of `--typecheck`: the schema mutants that `cargo check` compiled alone.
+#[derive(Debug, Clone, Copy, Serialize, schemars::JsonSchema)]
+pub struct TypecheckInfo {
+    /// The mutants that the flag selects.
+    pub mode: TypecheckMode,
+    /// True when each selected mutant has an answer.
+    pub completed: bool,
+    /// The mutants with an answer.
+    pub checked: usize,
+    /// The mutants that do not compile alone. They have the status `compile_error`.
+    pub compile_errors: usize,
+    /// The part of `compile_errors` that the run found before a test ran.
+    pub compile_errors_before_tests: usize,
+    /// The mutants with no answer, for example after a time limit. They keep the
+    /// status of their tests.
+    pub unchecked: usize,
+}
+
+impl TypecheckInfo {
+    /// The result before the first check.
+    pub const fn new(mode: TypecheckMode) -> Self {
+        Self {
+            mode,
+            completed: false,
+            checked: 0,
+            compile_errors: 0,
+            compile_errors_before_tests: 0,
+            unchecked: 0,
+        }
+    }
 }
 
 /// Where the coverage map of a run comes from.
@@ -615,11 +666,18 @@ pub struct Report {
     pub selection: SelectionInfo,
     /// The run of the survivors against the tests of the workspace.
     pub workspace_tests: Option<WorkspaceTests>,
+    /// The result of `--typecheck`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typecheck: Option<TypecheckInfo>,
     /// The memory guard.
     pub guard: GuardInfo,
     /// The kill matrix of a `--kill-matrix` run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kill_matrix: Option<KillMatrix>,
+    /// With `--list --skipped`: the mutants that the run left out, because they
+    /// cannot change a result, by file and offset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<Vec<SkippedMutant>>,
     /// Each mutant, by tier, file and offset.
     pub mutants: Vec<MutantRow>,
 }
@@ -865,6 +923,7 @@ mod tests {
                 .collect();
             let report = Report {
                 workspace_tests: None,
+                typecheck: None,
                 protocol_version: crate::report::PROTOCOL_VERSION,
                 schema_version: 1,
                 version: "0",
@@ -891,6 +950,7 @@ mod tests {
                     jobs: 1,
                 },
                 kill_matrix: None,
+                skipped: None,
                 mutants: Vec::new(),
             };
             report.gate_has_no_verdict()

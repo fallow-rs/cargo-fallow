@@ -1,9 +1,10 @@
-//! The gate flags of `mutation`.
+//! The gate flags of `mutation`, and the flags that add detail to a run.
 
 use clap::Args;
 
 use super::{GatePolicy, mutant_id_arg};
 use crate::mutation::report::GateFlags;
+use crate::mutation::run::TypecheckMode;
 
 #[derive(Debug, Args)]
 pub(super) struct GateArgs {
@@ -24,6 +25,28 @@ pub(super) struct GateArgs {
         value_parser = mutant_id_arg
     )]
     allow_no_coverage: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub(super) struct DepthArgs {
+    /// With `--list`: also list the mutants that a run leaves out, because the
+    /// syntax proves that they cannot change a result.
+    #[arg(long, requires = "list")]
+    pub(super) skipped: bool,
+    /// Compile schema mutants alone with `cargo check`. A mutant that fails gets the
+    /// status `compile_error` and leaves the score. `survivors` checks each survivor
+    /// after its tests, and `all` checks each mutant that a test executes before its
+    /// tests.
+    #[arg(
+        long,
+        value_name = "MODE",
+        value_enum,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "survivors",
+        conflicts_with_all = ["inspect", "list", "from_report", "no_run"]
+    )]
+    pub(super) typecheck: Option<TypecheckMode>,
 }
 
 impl GateArgs {

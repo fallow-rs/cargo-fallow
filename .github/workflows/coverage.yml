@@ -40,7 +40,7 @@ jobs:
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-nextest,cargo-llvm-cov
-      # The three mutation test binaries build their own coverage maps, which
+      # The four mutation test binaries build their own coverage maps, which
       # clash with the instrumentation of this run. CI runs them without it.
       - name: Run the tests with coverage
         env:
@@ -50,7 +50,7 @@ jobs:
         run: |
           mkdir -p coverage
           cargo llvm-cov nextest --profile ci --locked --lcov --output-path coverage/lcov.info \
-            -E 'not (binary(mutation) | binary(mutation_verdicts) | binary(mutants_cli))'
+            -E 'not (binary(mutation) | binary(mutation_typecheck) | binary(mutation_verdicts) | binary(mutants_cli))'
       # Raise the floor when the coverage rises. Never lower it.
       - name: Check the coverage floor
         env:

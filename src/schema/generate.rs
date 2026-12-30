@@ -267,6 +267,7 @@ fn utility_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
         "duplication-trace" => {
             generator.subschema_for::<crate::structure::dupes::trace::DupesTrace>()
         }
+        "similar-code" => generator.subschema_for::<crate::structure::similar::Report>(),
         "explain" => generator.subschema_for::<crate::rule_texts::Explanation>(),
         "init" => generator.subschema_for::<crate::init::InitReport>(),
         "doctor" => generator.subschema_for::<crate::doctor::DoctorReport>(),

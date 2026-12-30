@@ -156,6 +156,14 @@ struct Sections {
             crate::test_integrity::Finding,
         >,
     >,
+    /// The report of `health --coverage-gaps`.
+    #[schemars(rename = "coverage-gaps", skip_serializing_if = "Option::is_none")]
+    coverage_gaps: Option<
+        crate::structure::report::Report<
+            crate::coverage_gaps::Summary,
+            crate::coverage_gaps::Finding,
+        >,
+    >,
 }
 
 /// The workspace part of the report.

@@ -13,7 +13,9 @@ use std::ops::Range;
 use ra_ap_syntax::ast::{self, HasName};
 use ra_ap_syntax::{AstNode, Direction, SourceFile, SyntaxKind, SyntaxNode, SyntaxToken};
 
+use crate::mutation::equivalent::{self, Reason};
 use crate::mutation::id::{IdInput, mutant_id};
+use crate::mutation::operand_types::Types;
 use crate::mutation::schema::PROBE_PREFIX;
 use crate::mutation::sites::{
     Group, Mutant, OffsetMap, Shape, Site, attr_context, grouping, has_chain_let,
@@ -58,6 +60,8 @@ pub struct Rewrite {
     pub probe: ProbeSpot,
     /// The schema site of the mutant, or `None` when the mutant needs a rebuild.
     pub schema: Option<SchemaForm>,
+    /// Why the mutant cannot change a result, when the syntax proves it.
+    pub equivalent: Option<Reason>,
 }
 
 /// The place of a rebuild mutant in the schema.
@@ -88,6 +92,7 @@ pub fn find_rewrites(
     with_parsed(source, edition, |file, text| {
         let mut walk = Walk {
             offsets: &offsets,
+            types: Types::new(file.syntax()),
             text,
             file_key,
             occurrences: BTreeMap::new(),
@@ -101,6 +106,7 @@ pub fn find_rewrites(
 }
 
 struct Walk<'a> {
+    types: Types,
     offsets: &'a OffsetMap,
     text: &'a str,
     file_key: &'a str,
@@ -119,6 +125,7 @@ struct Part<'a> {
     probe: ProbeSpot,
     /// The range of the switch and its shape, in normalized offsets.
     schema: Option<(Range<usize>, Shape)>,
+    equivalent: Option<Reason>,
 }
 
 impl Walk<'_> {
@@ -172,6 +179,7 @@ impl Walk<'_> {
                 under_cfg,
                 probe: ProbeSpot::Wrap(range_of(binary.syntax())),
                 schema: Some((range_of(binary.syntax()), splice(&range))),
+                equivalent: equivalent::arithmetic(binary, replacement, &self.types),
             });
         }
     }
@@ -198,6 +206,7 @@ impl Walk<'_> {
             under_cfg,
             probe: ProbeSpot::Wrap(range_of(prefix.syntax())),
             schema: Some((range_of(prefix.syntax()), splice(&token_range(&token)))),
+            equivalent: equivalent::unary(prefix),
         });
     }
 
@@ -241,9 +250,6 @@ impl Walk<'_> {
             .trim();
         for value in &values {
             let is_same = inner == value || (value == "()" && inner.is_empty());
-            if is_same {
-                continue;
-            }
             self.push(Part {
                 site: function.syntax(),
                 operator: "return-value",
@@ -252,6 +258,7 @@ impl Walk<'_> {
                 under_cfg,
                 probe: ProbeSpot::AfterBrace(range.start + 1),
                 schema: schema.clone(),
+                equivalent: is_same.then_some(Reason::SameValue),
             });
         }
     }
@@ -271,7 +278,10 @@ impl Walk<'_> {
         if !arms.iter().any(is_catch_all) {
             return;
         }
-        for arm in arms.iter().filter(|arm| !is_catch_all(arm)) {
+        for (arm, equivalent) in arms.iter().zip(equivalent::deleted_arms(&arms)) {
+            if is_catch_all(arm) {
+                continue;
+            }
             let Some(expr) = arm.expr() else {
                 continue;
             };
@@ -283,6 +293,7 @@ impl Walk<'_> {
                 under_cfg,
                 probe: ProbeSpot::ArmBody(range_of(expr.syntax())),
                 schema: arm_guard_form(arm),
+                equivalent,
             });
         }
     }
@@ -311,6 +322,7 @@ impl Walk<'_> {
                     range_of(condition.syntax()),
                     splice(&range_of(condition.syntax())),
                 )),
+                equivalent: equivalent::guard(&condition, replacement),
             });
         }
     }
@@ -355,6 +367,7 @@ impl Walk<'_> {
                 under_cfg: field_cfg,
                 probe,
                 schema: None,
+                equivalent: None,
             });
         }
     }
@@ -424,6 +437,7 @@ impl Walk<'_> {
             constant: self.constant,
             probe,
             schema,
+            equivalent: part.equivalent,
         });
     }
 }
@@ -810,6 +824,7 @@ pub fn schema_sites(rewrites: &[Rewrite]) -> Vec<Site> {
             operator: rewrite.operator,
             text: Some(rewrite.replacement.clone()),
             group: rewrite.group.as_ref().map(|(group, _)| *group),
+            equivalent: rewrite.equivalent,
         };
         let same = sites.iter_mut().find(|site| {
             site.range == form.range
@@ -1102,10 +1117,12 @@ mod tests {
     }
 
     /// The operator and the text after the splice, without the id.
+    /// The mutants of a run, so without the equivalent ones.
     fn results(source: &str) -> Vec<(&'static str, String)> {
         found(source)
             .rewrites
             .iter()
+            .filter(|r| r.equivalent.is_none())
             .map(|r| (r.operator, apply(source, &r.range, &r.replacement)))
             .collect()
     }
@@ -1156,7 +1173,7 @@ mod tests {
             ("<<=", &[">>="]),
             (">>=", &["<<="]),
         ] {
-            let source = |op: &str| format!("fn f(mut a: u8) {{ a {op} 1; }}");
+            let source = |op: &str| format!("fn f(mut a: u8) {{ a {op} 2; }}");
             let expected: Vec<String> = swapped.iter().map(|op| source(op)).collect();
             assert_eq!(
                 only_operator(&source(op), "arithmetic-operator"),

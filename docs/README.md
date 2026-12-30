@@ -14,6 +14,8 @@ for each command.
 | [Unused files](unused-files.md) | How `dead-code` finds `.rs` files that no target compiles |
 | [Visibility](visibility.md) | Visibility rules of `dead-code`, and precise mode |
 | [Structure checks](structure.md) | `architecture`, `health` and `duplication` |
+| [Coverage gaps](coverage-gaps.md) | `health --coverage-gaps`: files and public functions that no test runs |
+| [Similar code](similar-code.md) | `similar-code`: pairs of functions that do the same work in other words |
 | [API changes](api.md) | `api --base <REF>` |
 | [Inspect and guard](lookup.md) | References, complexity, hotspots, findings and rules for proposed files |
 | [Trace](trace.md) | Shortest import paths and traces of symbols, dependencies and clone groups |

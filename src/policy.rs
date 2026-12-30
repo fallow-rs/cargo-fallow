@@ -211,6 +211,7 @@ fn findings_gate_for(kind: &str) -> Option<RustGateName> {
         "complexity" | "size" => Some(RustGateName::HealthFindings),
         "duplication" => Some(RustGateName::DuplicationFindings),
         "test-integrity" => Some(RustGateName::TestIntegrityFindings),
+        "coverage-gaps" => Some(RustGateName::HealthCoverageGaps),
         _ => None,
     }
 }

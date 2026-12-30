@@ -44,6 +44,8 @@ pub enum RustGateName {
     ErrorSeverityFindings,
     /// `size --base` or `size --staged`: a file over the line limit grew.
     FileGrowth,
+    /// `health --coverage-gaps`: a coverage gap with the error severity.
+    HealthCoverageGaps,
     /// `complexity`: a function is over a limit.
     HealthFindings,
     /// Fails when a target root file does not parse.
@@ -66,13 +68,14 @@ pub enum RustGateName {
 
 impl RustGateName {
     /// Every gate name, in wire order.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::ApiRemovals,
         Self::BoundaryViolations,
         Self::DuplicationFindings,
         Self::DuplicationThreshold,
         Self::ErrorSeverityFindings,
         Self::FileGrowth,
+        Self::HealthCoverageGaps,
         Self::HealthFindings,
         Self::ParseError,
         Self::StaleBaseline,
@@ -92,6 +95,7 @@ impl RustGateName {
             Self::DuplicationFindings => "duplication-findings",
             Self::DuplicationThreshold => "duplication-threshold",
             Self::FileGrowth => "file-growth",
+            Self::HealthCoverageGaps => "health-coverage-gaps",
             Self::HealthFindings => "health-findings",
             Self::ErrorSeverityFindings => "error-severity-findings",
             Self::ParseError => "parse-error",
@@ -118,6 +122,9 @@ impl RustGateName {
             }
             Self::ErrorSeverityFindings => "A `deps` finding has the error severity.",
             Self::FileGrowth => "A file over the line limit grew.",
+            Self::HealthCoverageGaps => {
+                "A file or a public function with no test has the error severity."
+            }
             Self::HealthFindings => "A function is over a complexity limit.",
             Self::ParseError => "A target root file does not parse.",
             Self::StaleBaseline => "The baseline has an entry with no finding in the run.",

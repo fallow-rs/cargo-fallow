@@ -3,7 +3,7 @@
 
 use crate::error::CliError;
 use crate::mutation::coverage::CoverageMap;
-use crate::mutation::engine::{Engine, Stages, sort_rows};
+use crate::mutation::engine::{Engine, FoundRewrites, Stages, sort_rows};
 use crate::mutation::plan::{Planned, rebuild_mutants, schema_mutants};
 use crate::mutation::report::{Baseline, MapSource, MutantRow, RebuildInfo, SchemaInfo};
 use crate::mutation::rewrites::FileRewrites;
@@ -59,7 +59,11 @@ impl Engine<'_> {
     /// candidate: a run can find that no build reads it. A map in the cache fills
     /// only the selection part.
     pub fn list(&self) -> Result<(Vec<MutantRow>, Stages), CliError> {
-        let (rewrites, rewrites_outside_diff) = self.find_rewrites();
+        let FoundRewrites {
+            files: rewrites,
+            outside_diff: rewrites_outside_diff,
+            skipped,
+        } = self.find_rewrites();
         let mut rows: Vec<MutantRow> = self
             .schema_tier_mutants()
             .into_iter()
@@ -94,7 +98,9 @@ impl Engine<'_> {
             doctests: false,
             selection,
             rewrites_outside_diff,
+            skipped,
             workspace: None,
+            typecheck: None,
         };
         Ok((rows, stages))
     }
@@ -131,6 +137,48 @@ mod tests {
         }
     }
 
+    fn options_of_one_file(file: &str) -> Options {
+        Options {
+            manifest_path: None,
+            cargo_flags: Vec::new(),
+            package: None,
+            work_dir: None,
+            target_cache: None,
+            tier: TierChoice::All,
+            jobs: 1,
+            build_jobs: 1,
+            memory_limit_mib: 0,
+            low_memory_percent: 0,
+            memory_guard: false,
+            timeout: None,
+            time_budget: None,
+            max_mutants: None,
+            retry: true,
+            kill_matrix: true,
+            keep: Vec::new(),
+            weight: None,
+            from_report: None,
+            doctests: false,
+            no_schema: false,
+            selection: true,
+            cache: true,
+            no_run: false,
+            keep_work_dir: false,
+            test_workspace: false,
+            files: vec![file.to_owned()],
+            exclude: Vec::new(),
+            in_diff: None,
+            gates: GateFlags::default(),
+            inspect: None,
+            no_build: false,
+            list: true,
+            show_skipped: false,
+            typecheck: None,
+            format: Format::Json,
+            quiet: true,
+        }
+    }
+
     #[test]
     fn narrow_file_scope_limits_own_lines_with_a_cached_full_map() {
         let Ok(dir) = tempfile::tempdir() else {
@@ -159,43 +207,7 @@ mod tests {
         };
         let selector = Selector::new(map);
         let guard = Guard::disabled();
-        let mut options = Options {
-            manifest_path: None,
-            cargo_flags: Vec::new(),
-            package: None,
-            work_dir: None,
-            target_cache: None,
-            tier: TierChoice::All,
-            jobs: 1,
-            build_jobs: 1,
-            memory_limit_mib: 0,
-            low_memory_percent: 0,
-            memory_guard: false,
-            timeout: None,
-            time_budget: None,
-            max_mutants: None,
-            retry: true,
-            kill_matrix: true,
-            keep: Vec::new(),
-            weight: None,
-            from_report: None,
-            doctests: false,
-            no_schema: false,
-            selection: true,
-            cache: true,
-            no_run: false,
-            keep_work_dir: false,
-            test_workspace: false,
-            files: vec!["src/a.rs".to_owned()],
-            exclude: Vec::new(),
-            in_diff: None,
-            gates: GateFlags::default(),
-            inspect: None,
-            no_build: false,
-            list: true,
-            format: Format::Json,
-            quiet: true,
-        };
+        let mut options = options_of_one_file("src/a.rs");
         let selection = |opts: &Options| {
             let engine = Engine {
                 options: opts,

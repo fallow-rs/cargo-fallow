@@ -15,6 +15,8 @@
 //!
 //! - [`sites`] and [`rewrites`] find the mutants in one file, and [`id`] gives
 //!   each mutant its stable id.
+//! - [`equivalent`] finds the mutants that cannot change a result, with the types
+//!   of [`operand_types`].
 //! - [`schema`] writes one file with a runtime switch at each site.
 //! - [`files`] walks the module tree and copies a source tree.
 //! - [`removal`] compiles, removes the mutants that break the build, and repeats.
@@ -35,6 +37,7 @@ mod cache;
 pub mod coverage;
 pub mod diff;
 mod engine;
+pub mod equivalent;
 mod errors;
 mod files;
 pub mod guard;
@@ -42,6 +45,7 @@ mod id;
 mod journal;
 pub mod kill_matrix;
 mod list;
+mod operand_types;
 mod plan;
 mod probe;
 pub mod process;

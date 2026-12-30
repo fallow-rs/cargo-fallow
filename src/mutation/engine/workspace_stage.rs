@@ -2,10 +2,13 @@
 
 use std::collections::BTreeSet;
 use std::io;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use super::typecheck::{Selection, TypeCheck};
 use super::{Engine, Job, RunState, SchemaStage, TierRun, rebuild_limit, workspace_select};
 use crate::mutation::errors::detail;
+use crate::mutation::journal::Journal;
 use crate::mutation::report::{MutantRow, StopReason, WorkspaceTests};
 use crate::mutation::run::millis;
 use crate::mutation::status::{Status, Tier};
@@ -22,6 +25,27 @@ pub(super) struct WorkspacePhase<'a, 'w> {
     pub(super) schema: TestTree<'a>,
     pub(super) clean: TestTree<'a>,
     pub(super) rebuild_limit: Duration,
+    /// The state of `--typecheck`.
+    pub(super) typecheck: Option<&'a Mutex<TypeCheck>>,
+    pub(super) journal: Option<&'a Journal>,
+}
+
+/// The trees of a type check with `--test-workspace`. The workspace turns on the
+/// features that its members ask for, and the package must also compile without them.
+pub(super) const fn selections<'a>(
+    clean: TestTree<'a>,
+    workspace: &'a [String],
+) -> [(Selection, TestTree<'a>); 2] {
+    [
+        (Selection::Package, clean),
+        (
+            Selection::Workspace,
+            TestTree {
+                select: workspace,
+                ..clean
+            },
+        ),
+    ]
 }
 
 /// Builds the test binaries of a tree. A build error stops the stage.
@@ -84,6 +108,7 @@ impl Engine<'_> {
             return Ok((info, None));
         }
         let no_tests = BTreeSet::new();
+        phase.rebuild_limit = rebuild_limit;
         let mut clean_setup =
             self.clean_setup(clean_tree, clean_meta, &clean, &no_tests, rebuild_limit)?;
         clean_setup.order = None;
@@ -132,6 +157,19 @@ impl Engine<'_> {
             rows,
             &mut phase.stage.info,
         );
+        let checking = RunState {
+            selector: None,
+            // A compile error needs no test, so a later run can read it.
+            journal: phase.journal,
+            typecheck: phase.typecheck,
+        };
+        let trees = selections(phase.clean, &select);
+        let (schema_jobs, stopped) =
+            self.check_before_tests(schema_jobs, &clean_setup, &trees, checking, rows)?;
+        if stopped.is_some() {
+            info.elapsed_ms = millis(start.elapsed());
+            return Ok((info, stopped));
+        }
         let setups = (schema_part.as_ref().map(|(setup, _)| setup), &clean_setup);
         let stopped = self.run_open_jobs(&schema_jobs, &rebuild_jobs, setups, rows, &mut info)?;
         info.elapsed_ms = millis(start.elapsed());
@@ -156,6 +194,7 @@ impl Engine<'_> {
         let state = RunState {
             selector: None,
             journal: None,
+            typecheck: None,
         };
         let mut stopped = match schema_setup {
             Some(setup) => self.run_schema_jobs(schema_jobs, setup, state, rows)?,

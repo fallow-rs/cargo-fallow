@@ -54,6 +54,9 @@ pub(super) fn validate(
             }
             Format::Human
         }
+        Parsed::SimilarCode(_) => {
+            return super::similar_code::validate(output, matches).map(|()| parsed);
+        }
         Parsed::Run(options) | Parsed::DeadCodePrecise(options) => options.format,
         Parsed::Architecture { format, .. }
         | Parsed::Duplication {
@@ -76,19 +79,24 @@ pub(super) fn validate(
             ));
         }
     };
+    output.validate(format, &input_paths(&parsed, matches))?;
+    Ok(parsed)
+}
+
+/// The files that an analysis reads. An output file must not replace one of them.
+fn input_paths<'a>(parsed: &'a Parsed, matches: &'a ArgMatches) -> Vec<&'a Path> {
     let mut inputs: Vec<&Path> = ["manifest_path", "baseline", "save_baseline"]
         .into_iter()
         .filter_map(|id| matches.get_one::<PathBuf>(id).map(PathBuf::as_path))
         .collect();
-    if let Parsed::Run(options) | Parsed::DeadCodePrecise(options) = &parsed {
+    if let Parsed::Run(options) | Parsed::DeadCodePrecise(options) = parsed {
         inputs.extend(options.coverage.path.as_deref());
         inputs.extend(options.health.trend_from.as_deref());
         if let Some(path) = &options.health.save_snapshot {
             inputs.push(Path::new(path));
         }
     }
-    output.validate(format, &inputs)?;
-    Ok(parsed)
+    inputs
 }
 
 pub(super) fn check_flags(matches: &ArgMatches, extra: &[&str]) -> Result<(), CliError> {

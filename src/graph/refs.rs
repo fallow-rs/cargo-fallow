@@ -148,7 +148,7 @@ impl<'g> RefPath<'g> {
     }
 
     /// The segments.
-    pub(super) fn names(self) -> impl Iterator<Item = &'g str> {
+    pub fn names(self) -> impl Iterator<Item = &'g str> {
         self.symbols.names(self.segments)
     }
 

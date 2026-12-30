@@ -80,7 +80,7 @@ not check cycles inside one layer without an explicit order rule.
 | `L7` | `check`, `fix`, `init`, `hooks`, `agent`, `doctor`, `rpc`, `watch`, `mcp`, `lsp` |
 | `L6` | `render` |
 | `L5` | `runner`, `part` |
-| `L4` | `deps`, `files`, `visibility`, `structure`, `api`, `hotspots`, `health`, `trace` |
+| `L4` | `deps`, `files`, `visibility`, `structure`, `api`, `hotspots`, `health`, `trace`, `test_integrity`, `coverage_gaps` |
 | `L3` | `rules`, `suppress`, `baseline`, `gates`, `scope`, `policy`, `section`, `rule_texts` |
 | `L2` | `source_set`, `graph` |
 | `L1` | `parse`, `attrs`, `modules`, `macro_modules`, `workspace`, `diff` |
@@ -106,7 +106,8 @@ These rules keep the `mutants` command safe and its output stable:
   `tests/support/memory_guard.rs` adds the flag there.
 - `tests/mutation.rs` and `tests/mutation_schema.rs` test the engine. `tests/mutants_cli.rs`
   tests the product surface: each exit code and each format, on a fixture with a known
-  killed mutant and a known surviving mutant.
+  killed mutant and a known surviving mutant. `tests/mutation_typecheck.rs` tests
+  `--typecheck`.
 - These tests use `git`, `cargo-nextest` and the `llvm-tools` component.
   `.config/nextest.toml` reserves every test thread for timing-sensitive,
   worker-overlap, and memory-guard tests so they run alone. Other isolated

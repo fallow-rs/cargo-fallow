@@ -12,6 +12,7 @@ pub mod crap;
 pub mod dupes;
 pub mod git;
 pub mod report;
+pub mod similar;
 pub mod size;
 pub mod source;
 

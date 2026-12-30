@@ -54,6 +54,8 @@ compile the workspace first.
 | Which dependencies, `pub` items or `.rs` files are unused? | [Unused dependencies](docs/dependencies.md), [visibility leaks](docs/visibility.md), and [unused `.rs` files](docs/unused-files.md), with an [auto-fix](docs/fix.md) that keeps `Cargo.toml` formatting | `cargo fallow dead-code`, `cargo fallow fix` |
 | What is copied? | [Clone groups](docs/structure.md) on normalized token streams, in three modes (`exact`, `structural`, `loose`) | `cargo fallow duplication` |
 | Where is the code hard to change or growing too large? | [Functions over cyclomatic or cognitive limits](docs/structure.md), [CRAP score from LCOV](docs/structure.md#crap-score), [file and function line limits](docs/structure.md), and a [0 to 100 health score](docs/check.md#health-score) | `cargo fallow health` |
+| Which files and public functions does no test run? | [Coverage gaps](docs/coverage-gaps.md) from LCOV data or from the module graph (opt-in) | `cargo fallow health --coverage-gaps` |
+| Which functions did a person write two times? | [Similar functions](docs/similar-code.md) with other names or another structure (opt-in, local) | `cargo fallow similar-code` |
 | Do crates and modules follow your dependency rules? | [Crate, module, source, item, glob re-export and `cfg` rules](docs/structure.md#item-rules-and-glob-re-export-rules) in `Cargo.toml` | `cargo fallow architecture` |
 | What does a change affect? | [Items, references, complexity, hotspots and findings](docs/lookup.md) | `cargo fallow inspect --file src/lib.rs` |
 | Which rules apply to a new file? | [Boundary rules for a path](docs/lookup.md#check-the-rules-for-file-paths) | `cargo fallow guard src/new.rs` |
@@ -385,6 +387,8 @@ skill against `cargo fallow --help`.
 | [Unused files](docs/unused-files.md) | How `dead-code` finds `.rs` files that no target compiles |
 | [Visibility](docs/visibility.md) | Visibility rules of `dead-code`, and precise mode |
 | [Structure checks](docs/structure.md) | `architecture`, `health` and `duplication` |
+| [Coverage gaps](docs/coverage-gaps.md) | `health --coverage-gaps`: files and public functions that no test runs |
+| [Similar code](docs/similar-code.md) | `similar-code`: pairs of functions that do the same work in other words |
 | [API changes](docs/api.md) | `api --base <REF>` |
 | [Mutation testing](docs/mutation-testing.md) | `mutation`: tiers, status, test selection and safety |
 | [Test selection](docs/test-selection.md) | `tests map` and `tests select`: run only the tests that a change can affect |

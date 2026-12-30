@@ -153,7 +153,25 @@ pub fn load(workspace: &Workspace, needs: Needs) -> Loaded {
 /// each file.
 pub fn load_from(workspace: &Workspace, needs: Needs, files: &Files<'_>) -> Loaded {
     let root = workspace.root.as_std_path();
-    let roots: Vec<TargetRoot> = workspace
+    load_roots(root, &target_roots(workspace), needs, files)
+}
+
+/// Walks the module tree of each target in `roots`.
+pub fn load_roots(root: &Path, roots: &[TargetRoot], needs: Needs, files: &Files<'_>) -> Loaded {
+    // The walk visits test code last, so a file that a test target and
+    // another target both reach does not count as test code.
+    let walked = walk(root, roots, |visit, skipped| {
+        load_file(root, visit, needs, files, skipped)
+    });
+    Loaded {
+        files: walked.files,
+        skipped: walked.skipped,
+    }
+}
+
+/// The root file of each target of each member.
+pub fn target_roots(workspace: &Workspace) -> Vec<TargetRoot> {
+    workspace
         .members
         .iter()
         .flat_map(|member| &member.targets)
@@ -162,16 +180,7 @@ pub fn load_from(workspace: &Workspace, needs: Needs, files: &Files<'_>) -> Load
             edition: parse_edition(&target.edition),
             test_only: target.kind.iter().any(|kind| kind == "test"),
         })
-        .collect();
-    // The walk visits test code last, so a file that a test target and
-    // another target both reach does not count as test code.
-    let walked = walk(root, &roots, |visit, skipped| {
-        load_file(root, visit, needs, files, skipped)
-    });
-    Loaded {
-        files: walked.files,
-        skipped: walked.skipped,
-    }
+        .collect()
 }
 
 fn read_direct(

@@ -59,6 +59,9 @@
       "$ref": "#/$defs/document-duplication"
     },
     {
+      "$ref": "#/$defs/document-similar-code"
+    },
+    {
       "$ref": "#/$defs/document-api"
     },
     {
@@ -967,6 +970,11 @@
           "type": "string",
           "const": "test-integrity",
           "description": "Preview test-integrity checks on the workspace syntax trees and module graph."
+        },
+        {
+          "type": "string",
+          "const": "coverage-gaps",
+          "description": "Code that no test runs (`health --coverage-gaps`)."
         }
       ],
       "description": "One check of the run."
@@ -1089,6 +1097,7 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -1247,6 +1256,17 @@
             }
           ],
           "description": "The report of the preview `test-integrity` check."
+        },
+        "coverage-gaps": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Report_of_CoverageGapsSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The report of `health --coverage-gaps`."
         }
       },
       "description": "The schema of the `sections` member: the report of each check that ran.\nThe report writes the map, so the type only describes it."
@@ -1551,6 +1571,148 @@
         "skipped_files"
       ],
       "description": "The summary of a complexity run."
+    },
+    "CoverageGapsFinding": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "`untested-file` or `untested-export`."
+        },
+        "path": {
+          "type": "string",
+          "description": "The file, relative to the workspace root."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based line of the function name. An `untested-file` finding has\nnone."
+        },
+        "column": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based column of the function name. An `untested-file` finding\nhas none."
+        },
+        "export": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The path of the function from its crate root. An `untested-file` finding\nhas none."
+        },
+        "functions": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of functions in the file, for an `untested-file` finding."
+        },
+        "message": {
+          "type": "string",
+          "description": "The message."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StructureAction"
+          },
+          "description": "The next steps."
+        }
+      },
+      "required": [
+        "rule",
+        "path",
+        "message",
+        "actions"
+      ],
+      "description": "One coverage gap."
+    },
+    "CoverageGapsSource": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "lcov",
+          "description": "The `DA` lines of the LCOV file of `--coverage`."
+        },
+        {
+          "type": "string",
+          "const": "static",
+          "description": "The module graph: the code that the test code can use."
+        }
+      ],
+      "description": "The data that decides which code a test runs."
+    },
+    "CoverageGapsSummary": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/CoverageGapsSource",
+          "description": "The data that decides which code a test runs."
+        },
+        "runtime_files": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The library and binary files with a function outside test code and outside\n`impl Trait for Type` blocks."
+        },
+        "covered_files": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The runtime files with a function that a test runs."
+        },
+        "file_coverage_pct": {
+          "type": "number",
+          "format": "double",
+          "description": "`covered_files` as a percentage of the runtime files that the data\ndecides, rounded to 1 decimal. It is 100 when the data decides no file."
+        },
+        "untested_files": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The `untested-file` findings."
+        },
+        "untested_exports": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The `untested-export` findings."
+        },
+        "undecided_files": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The runtime files that the data does not decide. They give no finding."
+        },
+        "undecided_packages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The packages with code that the module graph does not have, or that such\ncode can call. Only a run without `--coverage` has them."
+        }
+      },
+      "required": [
+        "source",
+        "runtime_files",
+        "covered_files",
+        "file_coverage_pct",
+        "untested_files",
+        "untested_exports",
+        "undecided_files",
+        "undecided_packages"
+      ],
+      "description": "The counts of the check."
     },
     "CoverageSource": {
       "oneOf": [
@@ -1866,6 +2028,7 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -3243,6 +3406,12 @@
           "format": "uint32",
           "minimum": 0,
           "description": "Operators in test code."
+        },
+        "equivalent": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The mutants that the run left out, because the syntax proves that they cannot\nchange a result. A replacement that is already the body of the function does not\ncount. `--list --skipped` shows both. Absent when there is none."
         },
         "features": {
           "type": "string",
@@ -5392,6 +5561,36 @@
       ],
       "description": "One mutant in the report."
     },
+    "MutantSkipReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "identity-operand",
+          "description": "Both operators give the other operand back, for example `x * 1` and `x / 1`."
+        },
+        {
+          "type": "string",
+          "const": "literal-truth",
+          "description": "The guard is already the literal of the replacement."
+        },
+        {
+          "type": "string",
+          "const": "proven-comparison",
+          "description": "Both operands are integer literals, and both operators give one result."
+        },
+        {
+          "type": "string",
+          "const": "same-value",
+          "description": "The body of the function already is the replacement value."
+        },
+        {
+          "type": "string",
+          "const": "same-arm",
+          "description": "The value of a deleted match arm goes to another arm with the same body."
+        }
+      ],
+      "description": "Why a mutant cannot change a result."
+    },
     "MutantsReport": {
       "type": "object",
       "properties": {
@@ -5451,6 +5650,7 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -5522,6 +5722,17 @@
           ],
           "description": "The run of the survivors against the tests of the workspace."
         },
+        "typecheck": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TypecheckInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The result of `--typecheck`."
+        },
         "guard": {
           "$ref": "#/$defs/GuardInfo",
           "description": "The memory guard."
@@ -5536,6 +5747,16 @@
             }
           ],
           "description": "The kill matrix of a `--kill-matrix` run."
+        },
+        "skipped": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/SkippedMutant"
+          },
+          "description": "With `--list --skipped`: the mutants that the run left out, because they\ncannot change a result, by file and offset."
         },
         "mutants": {
           "type": "array",
@@ -5639,6 +5860,18 @@
           ],
           "format": "double",
           "description": "Detected mutants in percent, or `None` with no test result."
+        },
+        "skipped_by_reason": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "description": "With `--list --skipped`: the number of mutants of each skip reason. `total`\ndoes not count them."
         }
       },
       "required": [
@@ -6226,6 +6459,7 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -6310,6 +6544,7 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -6394,6 +6629,92 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
+              "health-findings",
+              "parse-error",
+              "stale-baseline",
+              "surviving-mutants",
+              "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
+              "unused-files",
+              "visibility-findings"
+            ]
+          }
+        }
+      },
+      "required": [
+        "protocol_version",
+        "schema_version",
+        "version",
+        "kind",
+        "language",
+        "summary",
+        "total_issues",
+        "findings",
+        "gate_outcomes"
+      ],
+      "description": "The report of one structure check. The field order is the wire order."
+    },
+    "Report_of_CoverageGapsSummary": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the report shape."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "The name of the subcommand."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "summary": {
+          "$ref": "#/$defs/CoverageGapsSummary",
+          "description": "The counts and the settings of the run."
+        },
+        "total_issues": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of findings."
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageGapsFinding"
+          },
+          "description": "The findings, in a fixed order."
+        },
+        "gate_outcomes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/GateOutcome"
+          },
+          "description": "The gate outcomes, keyed by gate name.",
+          "propertyNames": {
+            "enum": [
+              "api-removals",
+              "boundary-violations",
+              "duplication-findings",
+              "duplication-threshold",
+              "error-severity-findings",
+              "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -6478,6 +6799,7 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -6562,6 +6884,7 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -6646,6 +6969,7 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -6730,6 +7054,7 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -7200,6 +7525,197 @@
       ],
       "description": "Severity level of a finding."
     },
+    "SimilarCodeCandidate": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "A stable id: `sc_` and a hash of the paths and the names."
+        },
+        "score": {
+          "type": "number",
+          "format": "double",
+          "description": "The mean of `shape` and `names`, from 0 to 1."
+        },
+        "shape": {
+          "type": "number",
+          "format": "double",
+          "description": "The similarity of the control flow and the operations, from 0 to 1."
+        },
+        "names": {
+          "type": "number",
+          "format": "double",
+          "description": "The similarity of the names that the functions use from other code, from\n0 to 1."
+        },
+        "shared_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The rarest names that both functions use."
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SimilarCodeFunction"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "The two functions, sorted by file and line."
+        }
+      },
+      "required": [
+        "id",
+        "score",
+        "shape",
+        "names",
+        "shared_names",
+        "functions"
+      ],
+      "description": "Two functions that can do the same work."
+    },
+    "SimilarCodeFunction": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string",
+          "description": "The package."
+        },
+        "name": {
+          "type": "string",
+          "description": "The name, with the type or the trait of its block."
+        },
+        "path": {
+          "type": "string",
+          "description": "The file, relative to the workspace root."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based line of the name."
+        },
+        "end_line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based last line."
+        }
+      },
+      "required": [
+        "package",
+        "name",
+        "path",
+        "line",
+        "end_line"
+      ],
+      "description": "One function of a candidate."
+    },
+    "SimilarCodeReport": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the document shape."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Always `similar-code`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "summary": {
+          "$ref": "#/$defs/SimilarCodeSummary",
+          "description": "The counts and the settings of the run."
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SimilarCodeCandidate"
+          },
+          "description": "The candidates, the highest score first."
+        }
+      },
+      "required": [
+        "protocol_version",
+        "schema_version",
+        "version",
+        "kind",
+        "language",
+        "summary",
+        "candidates"
+      ],
+      "description": "The document of `similar-code`."
+    },
+    "SimilarCodeSummary": {
+      "type": "object",
+      "properties": {
+        "functions": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The functions with enough code to compare."
+        },
+        "total_candidates": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The pairs at or over `min_score`. The report can show fewer, see `top`."
+        },
+        "min_score": {
+          "type": "number",
+          "format": "double",
+          "description": "The smallest score of a candidate, from 0 to 1."
+        },
+        "min_tokens": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The smallest body of a function, in tokens."
+        },
+        "top": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The most candidates that the report shows."
+        },
+        "cross_crate": {
+          "type": "boolean",
+          "description": "True when only pairs with functions of two packages count."
+        },
+        "skipped_files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Skipped"
+          },
+          "description": "The files that the search did not read."
+        }
+      },
+      "required": [
+        "functions",
+        "total_candidates",
+        "min_score",
+        "min_tokens",
+        "top",
+        "cross_crate",
+        "skipped_files"
+      ],
+      "description": "The counts and the settings of a run."
+    },
     "SizeFinding": {
       "type": "object",
       "properties": {
@@ -7378,6 +7894,96 @@
         "reason"
       ],
       "description": "A file that a check skips, with the reason."
+    },
+    "SkippedMutant": {
+      "type": "object",
+      "properties": {
+        "mutant_id": {
+          "type": "string",
+          "description": "The stable id: 16 hexadecimal digits. `--inspect` accepts it."
+        },
+        "operator": {
+          "type": "string",
+          "description": "The operator name."
+        },
+        "reason": {
+          "$ref": "#/$defs/MutantSkipReason",
+          "description": "Why the mutant cannot change a result."
+        },
+        "location": {
+          "$ref": "#/$defs/SkippedMutantLocation",
+          "description": "The place of the change."
+        },
+        "change": {
+          "$ref": "#/$defs/SkippedMutantChange",
+          "description": "The change."
+        }
+      },
+      "required": [
+        "mutant_id",
+        "operator",
+        "reason",
+        "location",
+        "change"
+      ],
+      "description": "One mutant that a run leaves out, because it cannot change a result."
+    },
+    "SkippedMutantChange": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "The start of the original text."
+        },
+        "to": {
+          "type": "string",
+          "description": "The replacement text."
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "description": "The change of a skipped mutant."
+    },
+    "SkippedMutantLocation": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The file, relative to the workspace root."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The line, from 1."
+        },
+        "column": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The column, from 1, in bytes."
+        },
+        "span": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "The byte offsets of the replaced text: the start and the end."
+        }
+      },
+      "required": [
+        "file",
+        "line",
+        "column",
+        "span"
+      ],
+      "description": "The place of a skipped mutant."
     },
     "SkippedRow": {
       "type": "object",
@@ -8417,6 +9023,67 @@
       ],
       "description": "The type analysis status of the run. `enabled` is true when rust-analyzer decided a candidate of `visibility --precise`. `version` is then the version of the `ra_ap_*` crates, and `null` in each other report."
     },
+    "TypecheckInfo": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/TypecheckMode",
+          "description": "The mutants that the flag selects."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "True when each selected mutant has an answer."
+        },
+        "checked": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The mutants with an answer."
+        },
+        "compile_errors": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The mutants that do not compile alone. They have the status `compile_error`."
+        },
+        "compile_errors_before_tests": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The part of `compile_errors` that the run found before a test ran."
+        },
+        "unchecked": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The mutants with no answer, for example after a time limit. They keep the\nstatus of their tests."
+        }
+      },
+      "required": [
+        "mode",
+        "completed",
+        "checked",
+        "compile_errors",
+        "compile_errors_before_tests",
+        "unchecked"
+      ],
+      "description": "The result of `--typecheck`: the schema mutants that `cargo check` compiled alone."
+    },
+    "TypecheckMode": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "survivors",
+          "description": "Each mutant that survived."
+        },
+        {
+          "type": "string",
+          "const": "all",
+          "description": "Each mutant that a test executes, before its tests."
+        }
+      ],
+      "description": "The schema mutants that `--typecheck` compiles alone."
+    },
     "Via": {
       "oneOf": [
         {
@@ -8545,6 +9212,7 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "health-coverage-gaps",
               "health-findings",
               "parse-error",
               "stale-baseline",
@@ -9544,6 +10212,7 @@
                   "duplication-threshold",
                   "error-severity-findings",
                   "file-growth",
+                  "health-coverage-gaps",
                   "health-findings",
                   "parse-error",
                   "stale-baseline",
@@ -9639,6 +10308,38 @@
           "properties": {
             "kind": {
               "const": "path-trace"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-similar-code": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/SimilarCodeReport"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "similar-code"
             },
             "language": {
               "const": "rust"

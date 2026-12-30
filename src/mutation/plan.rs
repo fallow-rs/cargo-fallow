@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use crate::mutation::coverage::LineRange;
+use crate::mutation::equivalent::Reason;
 use crate::mutation::files::CrateFile;
 use crate::mutation::id::id_text;
 use crate::mutation::report::MutantRow;
@@ -33,6 +34,11 @@ pub struct Planned {
     pub constant: bool,
     /// The place of the probe in a rebuild.
     pub probe: ProbeSpot,
+    /// Why the mutant cannot change a result, when the syntax proves it.
+    pub equivalent: Option<Reason>,
+    /// The offset of the line and the column of the row: the operator of a binary
+    /// expression, else the start of the change.
+    pub position: usize,
     /// The row of the report.
     pub row: MutantRow,
 }
@@ -97,6 +103,7 @@ pub fn schema_mutants(files: &[CrateFile]) -> Vec<Planned> {
                 let report_range = range.clone();
                 let group = mutant.group.map(|group| (group, &site.range));
                 let (range, text) = grouped(&file.original, group, range, text);
+                let position = operator_position(site);
                 planned.push(Planned {
                     id: mutant.id,
                     file: index,
@@ -107,7 +114,7 @@ pub fn schema_mutants(files: &[CrateFile]) -> Vec<Planned> {
                             id: mutant.id,
                             operator: mutant.operator,
                             range: &report_range,
-                            position: operator_position(site),
+                            position,
                             replacement,
                             item: &site.item,
                             under_cfg: site.under_cfg,
@@ -120,6 +127,8 @@ pub fn schema_mutants(files: &[CrateFile]) -> Vec<Planned> {
                     range,
                     text,
                     constant: false,
+                    equivalent: mutant.equivalent,
+                    position,
                 });
             }
         }
@@ -168,6 +177,8 @@ fn rebuild_mutant(file: &CrateFile, index: usize, rewrite: &Rewrite) -> Planned 
         text,
         constant: rewrite.constant,
         probe: rewrite.probe.clone(),
+        equivalent: rewrite.equivalent,
+        position: rewrite.range.start,
         row: row(
             file,
             &RowInput {

@@ -464,6 +464,9 @@ cargo fallow health --coverage lcov.info
   The `complexity` key does not change a finding that only the CRAP limit
   gives.
 
+[`--coverage-gaps`](coverage-gaps.md) also reports the files and the public
+functions that no test runs.
+
 The score uses line coverage only. It does not use branch coverage or an
 estimate of the coverage.
 

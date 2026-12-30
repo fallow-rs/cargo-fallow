@@ -119,6 +119,58 @@ fn the_step_of_a_test_only_item_tells_when_other_code_names_it() {
     );
 }
 
+/// `cfg(test)` on a module or an enum removes its items too. So it is not the step
+/// when production code uses one of the items through an import, and only a test
+/// names the module or the enum itself.
+#[test]
+fn a_holder_of_a_production_item_is_not_test_only() {
+    let found = steps(&[
+        ("app/src/main.rs", "mod a;\nfn main() { a::g(); }\n"),
+        (
+            "app/src/a.rs",
+            "use self::path::f;\nuse self::outer::inner;\nuse self::inner::chain;\n\
+             use self::Choice::One;\nuse self::helper::only_a_test;\n\
+             pub(super) mod path { pub(super) fn f() {} }\n\
+             pub(super) mod outer { pub(crate) mod inner { pub(crate) fn chain() {} } }\n\
+             pub(super) mod block { pub(super) fn local() {} }\n\
+             pub(super) enum Choice { One }\n\
+             pub(super) mod helper { pub(super) fn only_a_test() {} }\n\
+             pub(super) fn g() { use self::block::local; f(); chain(); local(); let _ = One; }\n\
+             fn unused() { only_a_test(); }\n\
+             #[cfg(test)]\nmod t {\n#[test]\nfn t() {\n\
+             super::path::f(); super::outer::inner::chain(); super::block::local();\n\
+             let _ = super::Choice::One; super::helper::only_a_test(); super::unused();\n}\n}\n",
+        ),
+    ]);
+    assert_eq!(
+        found,
+        [
+            "a::path: private",
+            "a::outer: private",
+            "a::block: private",
+            "a::Choice: private",
+            "a::helper: cfg(test) on each",
+        ]
+    );
+}
+
+/// Two `mod` items with opposite conditions are one module, and each of them needs
+/// the same step.
+#[test]
+fn each_cfg_twin_of_a_needed_module_keeps_its_production_step() {
+    let found = steps(&[
+        (
+            "app/src/main.rs",
+            "use self::imp::f;\n#[cfg(unix)]\n#[path = \"one.rs\"]\npub(crate) mod imp;\n\
+             #[cfg(not(unix))]\n#[path = \"two.rs\"]\npub(crate) mod imp;\n\
+             fn main() { f(); }\n#[cfg(test)]\nmod t { #[test] fn t() { super::imp::f(); } }\n",
+        ),
+        ("app/src/one.rs", "pub(super) fn f() {}\n"),
+        ("app/src/two.rs", "pub(super) fn f() {}\n"),
+    ]);
+    assert_eq!(found, ["imp: private", "imp: private"]);
+}
+
 /// The string of an attribute can hold a type, bounds or an expression. The words
 /// of a sentence are no uses.
 #[test]
@@ -131,14 +183,15 @@ fn the_code_in_an_attribute_string_is_a_use() {
              #[builder(default = \"schema::build(1)\")]\nb: u8,\n\
              #[serde(bound = \"u8: schema::Bound\")]\nc: u8,\n\
              #[educe(bound = \"where u8: schema::Where\")]\ne: u8,\n\
+             #[educe(bound = \" where\\tu8: schema::Spaced\")]\nf: u8,\n\
              #[arg(help = \"Use a Sentence (schema::Sentence) for this\")]\nd: u8,\n}\n\
              fn main() {}\n",
         ),
         (
             "app/src/schema.rs",
             "pub(super) struct Listed;\npub(super) fn build(x: u8) -> u8 { x }\n\
-             pub(super) trait Bound {}\npub(super) trait Where {}\npub(super) struct Sentence;\n\
-             fn _own(_: Listed, _: Sentence) -> u8 where u8: Bound + Where { build(2) }\n",
+             pub(super) trait Bound {}\npub(super) trait Where {}\npub(super) trait Spaced {}\npub(super) struct Sentence;\n\
+             fn _own(_: Listed, _: Sentence) -> u8 where u8: Bound + Where + Spaced { build(2) }\n",
         ),
     ]);
     assert_eq!(found, ["schema::Sentence: private"]);

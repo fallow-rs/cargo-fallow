@@ -12,7 +12,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, normalize } from "node:path";
 import { applyFinding } from "./edits.mjs";
 
 const MAX_BUFFER = 1 << 30;
@@ -82,21 +82,28 @@ const sourcesOf = (output) => {
   return rules.filter((line) => line.endsWith(".rs:")).map((line) => line.slice(0, -1));
 };
 
+/** The file and line of a span. A `#[path]` attribute can put `../` inside a path. */
+const placeOf = (span) => `${normalize(span.file_name)}:${span.line_start}`;
+
 /**
  * The places that the compiler calls dead in each compilation of the file. Cargo
  * compiles a library with and without its unit tests, and two targets can share a
- * file. `counts` has the number of warnings for each place. Without the source
- * files of the compilations, no place counts as dead.
+ * file. `counts` has the number of warnings for each column of each place: a line can
+ * hold two items, and each compilation must call every one of them dead. Without the
+ * source files of the compilations, no place counts as dead.
  */
 const deadEverywhere = (counts, artifacts, sources) => {
   const compiled = new Map();
   for (const { filenames } of artifacts) {
-    for (const file of filenames.length > 0 ? sources(filenames[0]) : []) {
+    const files = filenames.length > 0 ? sources(filenames[0]) : [];
+    for (const file of new Set(files.map((path) => normalize(path)))) {
       compiled.set(file, (compiled.get(file) ?? 0) + 1);
     }
   }
-  const isDead = ([place, count]) =>
-    count >= (compiled.get(place.slice(0, place.lastIndexOf(":"))) ?? Infinity);
+  const isDead = ([place, columns]) => {
+    const wanted = compiled.get(place.slice(0, place.lastIndexOf(":"))) ?? Infinity;
+    return [...columns.values()].every((count) => count >= wanted);
+  };
   return new Set([...counts].filter(isDead).map(([place]) => place));
 };
 
@@ -112,20 +119,21 @@ export const readBuild = (stdout, stderr, status, sources = sourcesOf) => {
     if (SIGNATURE_LINTS.has(message.code?.code)) {
       // The place of the less visible item is in a note.
       for (const span of message.children.flatMap((child) => child.spans)) {
-        signatures.set(`${span.file_name}:${span.line_start}`, message.message);
+        signatures.set(placeOf(span), message.message);
       }
     }
     if (message.code?.code !== "dead_code") continue;
     for (const span of message.spans.filter((entry) => entry.is_primary)) {
-      const place = `${span.file_name}:${span.line_start}`;
-      counts.set(place, (counts.get(place) ?? 0) + 1);
+      const columns = counts.get(placeOf(span)) ?? new Map();
+      columns.set(span.column_start, (columns.get(span.column_start) ?? 0) + 1);
+      counts.set(placeOf(span), columns);
     }
   }
   const dead = deadEverywhere(counts, artifacts, sources);
   if (status === 0) return { ok: true, dead, signatures };
   const first = errors.find((entry) => entry.message.code) ?? errors[0];
   const span = first?.message.spans.find((entry) => entry.is_primary);
-  const place = span ? ` at ${span.file_name}:${span.line_start}` : "";
+  const place = span ? ` at ${placeOf(span)}` : "";
   const error = first
     ? `${first.message.code?.code ?? "error"}: ${first.message.message}${place}`
     : (stderr.split("\n").find((line) => line.startsWith("error")) ?? "the build failed");

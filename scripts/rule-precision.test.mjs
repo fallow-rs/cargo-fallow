@@ -295,7 +295,7 @@ test("the judge finds each change that does not compile", () => {
 });
 
 test("the judge reads the dead code of each target and the first error", () => {
-  const message = (level, code, text) =>
+  const message = (level, code, text, file = "src/a.rs", column = 1) =>
     JSON.stringify({
       reason: "compiler-message",
       target: { src_path: "/p/src/lib.rs", kind: ["lib"] },
@@ -303,7 +303,7 @@ test("the judge reads the dead code of each target and the first error", () => {
         level,
         code: { code },
         message: text,
-        spans: [{ is_primary: true, file_name: "src/a.rs", line_start: 3 }],
+        spans: [{ is_primary: true, file_name: file, line_start: 3, column_start: column }],
       },
     });
   const dead = message("warning", "dead_code", "never used");
@@ -317,6 +317,14 @@ test("the judge reads the dead code of each target and the first error", () => {
   assert.deepEqual(deadIn(files, dead, dead, lib, unit), new Set(["src/a.rs:3"]));
   assert.deepEqual(deadIn(files, dead, lib, unit), new Set());
   assert.deepEqual(deadIn({}, dead, lib), new Set());
+  // Another target reaches the same file through a `#[path]` attribute.
+  const shared = { "/t/lib": ["src/a.rs"], "/t/bin": ["b/../src/a.rs"] };
+  const deadThere = message("warning", "dead_code", "never used", "b/../src/a.rs");
+  assert.deepEqual(deadIn(shared, dead, lib, bin), new Set());
+  assert.deepEqual(deadIn(shared, dead, deadThere, lib, bin), new Set(["src/a.rs:3"]));
+  // Two items on one line, which the unit tests use.
+  const second = message("warning", "dead_code", "never used", "src/a.rs", 20);
+  assert.deepEqual(deadIn(files, dead, second, lib, unit), new Set());
   const failed = readBuild(message("error", "E0603", "`a` is private"), "", 101);
   assert.equal(failed.error, "E0603: `a` is private at src/a.rs:3");
 });

@@ -654,8 +654,12 @@ impl Scope {
                 let mut stale = baseline.stale(&checks);
                 stale.retain(|entry| {
                     // The entry of a boundary rule does not tell the kind of the
-                    // rule, and a flag can leave out a kind.
-                    (entry.check != "boundaries" || self.rule_selection.is_all())
+                    // rule, and a flag or a level can leave out a kind.
+                    let is_judged = entry.check != "boundaries"
+                        || (self.rule_selection.is_all()
+                            && !self.is_off("boundaries", &entry.rule)
+                            && !self.is_off("boundaries", "boundaries"));
+                    is_judged
                         && sections
                             .iter()
                             .find(|facts| check(facts) == entry.check)

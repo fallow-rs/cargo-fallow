@@ -1,10 +1,9 @@
 //! The boundary findings in the shared shape, with their ids.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 
 use super::{Finding, Kind, Spot, Summary, sources};
-use crate::call::{self, Place};
+use crate::call::Place;
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::structure::report::{Report, shared_actions};
 use crate::workspace::Workspace;
@@ -16,7 +15,7 @@ pub(super) fn shared_findings(
     workspace: &Workspace,
     report: &Report<Summary, Finding>,
 ) -> Vec<shared::Finding> {
-    let mut calls = calls(workspace, &report.findings);
+    let calls = calls(workspace, &report.findings);
     let mut ids = shared::Ids::default();
     report
         .findings
@@ -38,13 +37,11 @@ pub(super) fn shared_findings(
                 impact: Impact::Major,
             })
             .with_actions(shared_actions(&finding.actions));
-            if let Some(place) = use_place(finding)
-                && let Some(call) = calls
-                    .get_mut(&finding.path)
-                    .and_then(|calls| calls.remove(&place))
-            {
-                shared = shared.with_anchor(&[&call.function, &call.key]);
-                shared.call = Some(call);
+            // More than one rule can deny a call, so the call stays in the map.
+            let call = calls.get(&finding.path).zip(use_place(finding));
+            if let Some(call) = call.and_then(|(calls, place)| calls.get(&place)) {
+                shared = shared.with_anchor(&[&call.function, &call.key, &call.strings]);
+                shared.call = Some(call.clone());
             }
             ids.unique(shared)
         })
@@ -77,11 +74,5 @@ fn calls(
             places.entry(&finding.path).or_default().insert(place);
         }
     }
-    let files: Vec<_> = places.into_iter().collect();
-    let found = sources::parallel_map(&files, |(path, places)| {
-        let text = fs::read(workspace.root.as_std_path().join(path)).unwrap_or_default();
-        call::calls(&String::from_utf8_lossy(&text), places)
-    });
-    let paths = files.iter().map(|(path, _)| (*path).to_owned());
-    paths.zip(found).collect()
+    sources::read_calls(workspace, places)
 }

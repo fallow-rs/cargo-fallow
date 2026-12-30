@@ -17,12 +17,12 @@
     {
       "check": "boundaries",
       "rule": "render-does-not-run",
-      "id": "8152a0ed5cf1b45a"
+      "id": "392a98f1abddc16a"
     },
     {
       "check": "boundaries",
       "rule": "render-does-not-run",
-      "id": "c41dbe7af6fa9f11"
+      "id": "4514f8c82009c09f"
     },
     {
       "check": "complexity",

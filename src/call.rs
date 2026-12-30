@@ -10,7 +10,7 @@ use ra_ap_syntax::{
     Direction, Edition, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, TextSize, WalkEvent,
 };
 
-use crate::attrs::item_path;
+use crate::attrs::{item_path, join_tokens, token_text};
 use crate::finding::Call;
 use crate::parse::with_parsed;
 
@@ -26,8 +26,9 @@ pub struct Place {
     pub name: Option<String>,
 }
 
-/// The findings of one source text, by the offset of the finding.
-type Offsets = BTreeMap<usize, Place>;
+/// The findings of one source text, each with its offset. Two rules can have a
+/// finding at one offset.
+type Offsets = BTreeSet<(usize, Place)>;
 
 #[derive(Default)]
 struct Found {
@@ -52,7 +53,7 @@ struct Arguments {
 /// arguments of a function, or as statements.
 const WRAPPERS: [(&str, &str); 2] = [("fn f(){g(", ")}"), ("fn f(){", "}")];
 
-/// The most elements on each side of a token that [`statement_key`] reads.
+/// The most elements on each side of a token that [`statement`] reads.
 const MAX_STATEMENT: usize = 64;
 
 /// The most commas of one macro that [`read`] tries as the end of the first
@@ -60,55 +61,39 @@ const MAX_STATEMENT: usize = 64;
 const MAX_FIRST_COMMAS: usize = 8;
 
 /// The call at each place of a Rust file. A file that does not parse has none.
-/// A finding in a macro with a syntax of its own has only its function and the
-/// tokens around it, and a finding in a comment only its function and its line.
+/// A finding in a macro with a syntax of its own has only its function and its
+/// key.
 pub fn calls(source: &str, places: &BTreeSet<Place>) -> BTreeMap<Place, Call> {
     let parsed = with_parsed(source, Edition::CURRENT, |file, text| {
         let starts: Vec<usize> = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(index, _)| index + 1))
             .collect();
-        let line_at = |line: u32| {
-            let start = *starts.get(usize::try_from(line).ok()?.checked_sub(1)?)?;
-            Some((start, text[start..].lines().next().unwrap_or_default()))
-        };
-        let offset = |place: &Place| {
-            let (start, line) = line_at(place.line)?;
-            if let Some(name) = &place.name {
-                return Some(start + word(line, name)?);
+        let mut calls = BTreeMap::new();
+        let mut offsets = Offsets::new();
+        for place in places {
+            let line = usize::try_from(place.line).unwrap_or_default();
+            let Some(&start) = line.checked_sub(1).and_then(|line| starts.get(line)) else {
+                continue;
+            };
+            let line = text[start..].lines().next().unwrap_or_default();
+            let exact = in_line(line, place);
+            let end = start + line.len();
+            let Some(token) = code_token(file.syntax(), start + exact.unwrap_or(0), end) else {
+                continue;
+            };
+            if exact.is_some() {
+                offsets.insert((usize::from(token.text_range().start()), place.clone()));
             }
-            let skipped = usize::try_from(place.column).ok()?.checked_sub(1)?;
-            let (index, _) = line.char_indices().nth(skipped)?;
-            Some(start + index)
-        };
-        let offsets: Offsets = places
-            .iter()
-            .filter_map(|place| Some((offset(place)?, place.clone())))
-            .collect();
-        let lines: BTreeMap<Place, Call> = places
-            .iter()
-            .filter_map(|place| {
-                let (start, line) = line_at(place.line)?;
-                let indent = line.len() - line.trim_start().len();
-                let at = offset(place).unwrap_or(start + indent);
-                let token = TextSize::try_from(at)
-                    .ok()
-                    .and_then(|at| file.syntax().token_at_offset(at).right_biased());
-                let line_key = || line.split_whitespace().collect::<Vec<_>>().join(" ");
-                let call = Call {
-                    function: token
-                        .as_ref()
-                        .and_then(SyntaxToken::parent)
-                        .map_or_default(|node| item_path(&node)),
-                    key: token
-                        .as_ref()
-                        .and_then(statement_key)
-                        .unwrap_or_else(line_key),
-                    ..Call::default()
-                };
-                Some((place.clone(), call))
-            })
-            .collect();
-        (lines, find(file.syntax(), &offsets))
+            let (key, strings) = keys(&statement(&token));
+            let call = Call {
+                function: token.parent().map_or_default(|node| scope(&node)),
+                key,
+                strings,
+                ..Call::default()
+            };
+            calls.insert(place.clone(), call);
+        }
+        (calls, find(file.syntax(), &offsets))
     });
     let Ok((mut calls, found)) = parsed else {
         return BTreeMap::new();
@@ -128,6 +113,35 @@ pub fn calls(source: &str, places: &BTreeSet<Place>) -> BTreeMap<Place, Call> {
         }
     }
     calls
+}
+
+/// The place in the text of its line.
+fn in_line(line: &str, place: &Place) -> Option<usize> {
+    if let Some(name) = &place.name {
+        return word(line, name);
+    }
+    let skipped = usize::try_from(place.column).ok()?.checked_sub(1)?;
+    line.char_indices().nth(skipped).map(|(index, _)| index)
+}
+
+/// The first token from `offset` to `end` that is not a comment.
+fn code_token(root: &SyntaxNode, offset: usize, end: usize) -> Option<SyntaxToken> {
+    let first = root.token_at_offset(TextSize::try_from(offset).ok()?);
+    std::iter::successors(first.right_biased(), SyntaxToken::next_token)
+        .take_while(|token| usize::from(token.text_range().start()) < end)
+        .find(|token| !token.kind().is_trivia())
+}
+
+/// The items around a node, and the `let` names of the closures around it.
+fn scope(node: &SyntaxNode) -> String {
+    let mut scope = item_path(node);
+    let closures = node.ancestors().filter_map(ast::ClosureExpr::cast);
+    let statements = closures.filter_map(|closure| closure.syntax().parent());
+    for name in statements.filter_map(|parent| ast::LetStmt::cast(parent)?.pat()) {
+        scope.push_str("::");
+        scope.push_str(&token_text(name.syntax()));
+    }
+    scope
 }
 
 /// The offset of `name` in a line, as a whole word.
@@ -178,7 +192,8 @@ fn read(arguments: &Arguments) -> Option<Found> {
 /// The call at each offset, or the macro that has the offset in its arguments.
 fn find(root: &SyntaxNode, offsets: &Offsets) -> Found {
     let mut found = Found::default();
-    for (&offset, place) in offsets {
+    for (offset, place) in offsets {
+        let offset = *offset;
         let token = TextSize::try_from(offset)
             .ok()
             .and_then(|at| root.token_at_offset(at).right_biased());
@@ -215,7 +230,7 @@ fn find(root: &SyntaxNode, offsets: &Offsets) -> Found {
                 }
             });
             if let Some(offset) = offset.checked_sub(start) {
-                arguments.offsets.insert(offset, place.clone());
+                arguments.offsets.insert((offset, place.clone()));
             }
         } else if let Some(call) = call(&token) {
             found.calls.insert(place.clone(), call);
@@ -235,11 +250,13 @@ fn call(token: &SyntaxToken) -> Option<Call> {
         .collect();
     let (before, after) =
         tokens.split_at(tokens.partition_point(|token| token.text_range().start() < at));
+    let (key, strings) = keys(&key_tokens(&node));
     Some(Call {
-        receiver: join(before),
-        text: join(after),
+        receiver: join_tokens(before, SyntaxToken::text),
+        text: join_tokens(after, SyntaxToken::text),
         function: String::new(),
-        key: key(&node),
+        key,
+        strings,
     })
 }
 
@@ -256,84 +273,92 @@ fn call_node(token: &SyntaxToken) -> Option<SyntaxNode> {
     Some(node)
 }
 
-/// The [`Call::key`] of the call at `offset`, with an empty text for each string,
-/// because a string can hold a secret. The arguments of a macro have no key.
-pub fn key_without_strings(root: &SyntaxNode, offset: TextSize) -> String {
+/// The [`Call::key`] of the call at `offset`. The arguments of a macro have none.
+pub fn key_at(root: &SyntaxNode, offset: TextSize) -> String {
     let token = root.token_at_offset(offset).right_biased();
     token
         .and_then(|token| call_node(&token))
         .filter(|node| node.kind() != SyntaxKind::TOKEN_TREE)
-        .map_or_default(|node| {
-            let tokens = key_tokens(&node);
-            join_with(&tokens, |token| {
-                if ast::AnyString::can_cast(token.kind()) {
-                    "\"\""
-                } else {
-                    token.text()
-                }
-            })
-        })
+        .map_or_default(|node| key(&node))
 }
 
-/// The tokens of a node without the code in braces and without the bodies of
-/// closures. An edit of such code does not make another call.
+/// The [`Call::key`] of a node.
 pub fn key(node: &SyntaxNode) -> String {
-    join(&key_tokens(node))
+    keys(&key_tokens(node)).0
 }
 
-/// The key of a token in the arguments of a macro that do not parse as code:
-/// the tokens between two separators, without the code in braces.
-fn statement_key(token: &SyntaxToken) -> Option<String> {
-    let in_macro = token.parent()?.kind() == SyntaxKind::TOKEN_TREE;
-    if token.kind().is_trivia() || !in_macro {
-        return None;
+/// The values of [`Call::key`] and [`Call::strings`]. A string can hold a
+/// secret, so it is not in the key.
+fn keys(tokens: &[SyntaxToken]) -> (String, String) {
+    let is_string = |token: &SyntaxToken| ast::AnyString::can_cast(token.kind());
+    let key = join_tokens(tokens, |token| {
+        if is_string(token) {
+            "\"\""
+        } else {
+            token.text()
+        }
+    });
+    let strings = tokens.iter().filter(|token| is_string(token)).cloned();
+    let strings: Vec<SyntaxToken> = strings.collect();
+    (key, join_tokens(&strings, SyntaxToken::text))
+}
+
+/// The tokens of the call at a token. In the arguments of a macro, the tokens
+/// between two separators.
+fn statement(token: &SyntaxToken) -> Vec<SyntaxToken> {
+    if token.parent().map(|node| node.kind()) != Some(SyntaxKind::TOKEN_TREE) {
+        return call_node(token).map_or_default(|node| key_tokens(&node));
     }
     let side = |direction| {
         token
             .siblings_with_tokens(direction)
             .skip(1)
             .take(MAX_STATEMENT)
-            .take_while(|element| !is_separator(element.kind()))
+            .take_while(|element| !is_separator(element))
     };
     let mut elements: Vec<_> = side(Direction::Prev).collect();
     elements.reverse();
     elements.push(NodeOrToken::Token(token.clone()));
     elements.extend(side(Direction::Next));
-    let tokens: Vec<SyntaxToken> = elements
-        .into_iter()
-        .flat_map(|element| match element {
-            NodeOrToken::Node(node) if is_body(&node) => Vec::new(),
-            NodeOrToken::Node(node) => key_tokens(&node),
-            NodeOrToken::Token(token) if token.kind().is_trivia() => Vec::new(),
-            NodeOrToken::Token(token) => vec![token],
-        })
-        .collect();
-    Some(join(&tokens))
+    let tokens = elements.into_iter().flat_map(|element| match element {
+        NodeOrToken::Node(node) => key_tokens(&node),
+        NodeOrToken::Token(token) => vec![token],
+    });
+    tokens.collect()
 }
 
-/// True for a token that starts or ends a statement or an argument in a macro.
-fn is_separator(kind: SyntaxKind) -> bool {
-    matches!(
-        kind,
-        SyntaxKind::COMMA
-            | SyntaxKind::SEMICOLON
-            | SyntaxKind::L_CURLY
-            | SyntaxKind::R_CURLY
-            | SyntaxKind::L_PAREN
-            | SyntaxKind::R_PAREN
-            | SyntaxKind::L_BRACK
-            | SyntaxKind::R_BRACK
-    )
+/// True for a token that starts or ends a statement or an argument in a macro,
+/// and for a block. The arguments of a macro in braces are not a block.
+fn is_separator(element: &NodeOrToken<SyntaxNode, SyntaxToken>) -> bool {
+    match element {
+        NodeOrToken::Node(node) => {
+            let is_code = |element: &NodeOrToken<_, SyntaxToken>| !element.kind().is_trivia();
+            let mut before = node.siblings_with_tokens(Direction::Prev).skip(1);
+            node.first_token().map(|token| token.kind()) == Some(SyntaxKind::L_CURLY)
+                && before.find(is_code).map(|before| before.kind()) != Some(SyntaxKind::BANG)
+        }
+        NodeOrToken::Token(token) => matches!(
+            token.kind(),
+            SyntaxKind::COMMA
+                | SyntaxKind::SEMICOLON
+                | SyntaxKind::L_CURLY
+                | SyntaxKind::R_CURLY
+                | SyntaxKind::L_PAREN
+                | SyntaxKind::R_PAREN
+                | SyntaxKind::L_BRACK
+                | SyntaxKind::R_BRACK
+        ),
+    }
 }
 
+/// The tokens of a node without the bodies of closures. An edit of such a body
+/// does not make another call.
 fn key_tokens(node: &SyntaxNode) -> Vec<SyntaxToken> {
     let mut tokens = Vec::new();
     let mut walk = node.preorder_with_tokens();
     while let Some(event) = walk.next() {
         match event {
-            WalkEvent::Enter(NodeOrToken::Token(token)) if !token.kind().is_trivia() => {
-                tokens.push(token);
-            }
+            WalkEvent::Enter(NodeOrToken::Token(token)) => tokens.push(token),
             // The call itself can be the whole body of a closure.
             WalkEvent::Enter(NodeOrToken::Node(inner)) if inner != *node && is_body(&inner) => {
                 walk.skip_subtree();
@@ -344,12 +369,10 @@ fn key_tokens(node: &SyntaxNode) -> Vec<SyntaxToken> {
     tokens
 }
 
-/// True for a node in braces and for the body of a closure.
+/// True for the body of a closure.
 fn is_body(node: &SyntaxNode) -> bool {
     let is_closure = |parent: SyntaxNode| parent.kind() == SyntaxKind::CLOSURE_EXPR;
-    node.first_token()
-        .is_some_and(|token| token.kind() == SyntaxKind::L_CURLY)
-        || (ast::Expr::can_cast(node.kind()) && node.parent().is_some_and(is_closure))
+    ast::Expr::can_cast(node.kind()) && node.parent().is_some_and(is_closure)
 }
 
 /// True when `parent` is the rest of the path or of the call of `node`, and not
@@ -368,32 +391,6 @@ fn extends(node: &SyntaxNode, parent: &SyntaxNode) -> bool {
         }
         _ => false,
     }
-}
-
-fn join(tokens: &[SyntaxToken]) -> String {
-    join_with(tokens, SyntaxToken::text)
-}
-
-fn join_with(tokens: &[SyntaxToken], text: impl Fn(&SyntaxToken) -> &str) -> String {
-    let mut joined = String::new();
-    for (index, token) in tokens.iter().enumerate() {
-        let next = tokens.get(index + 1).map(SyntaxToken::kind);
-        let trailing = token.kind() == SyntaxKind::COMMA
-            && matches!(
-                next,
-                Some(
-                    SyntaxKind::R_PAREN
-                        | SyntaxKind::R_BRACK
-                        | SyntaxKind::R_CURLY
-                        | SyntaxKind::R_ANGLE
-                )
-            );
-        if !trailing {
-            joined.push_str(text(token));
-            joined.push(' ');
-        }
-    }
-    joined
 }
 
 #[cfg(test)]

@@ -81,10 +81,14 @@ pub struct Function {
     /// The first line of the function, without its attributes and its doc
     /// comments.
     pub start_line: u32,
+    /// The column of the first character on `start_line`.
+    pub start_column: u32,
     /// The first line of the attributes and the doc comments.
     pub attr_line: u32,
     /// The last line.
     pub end_line: u32,
+    /// The column of the last character.
+    pub end_column: u32,
     /// The standard cyclomatic complexity. The health score and the hotspots
     /// read this count.
     pub cyclomatic: u32,
@@ -232,14 +236,18 @@ impl Walker<'_, '_> {
         frame: &Frame,
     ) {
         let (line, column) = self.index.position(start);
+        let (start_line, start_column) = self.index.position(code_start(node));
+        let last = node.text_range().end() - ra_ap_syntax::TextSize::from(1);
         self.found.push(Function {
             anchor: anchor(node),
             name,
             line,
             column,
-            start_line: self.index.position(code_start(node)).0,
+            start_line,
+            start_column,
             attr_line: self.index.position(node.text_range().start()).0,
-            end_line: self.index.end_line(node.text_range().end()),
+            end_line: self.index.position(last).0,
+            end_column: self.index.position(last).1,
             cyclomatic: frame.cyclomatic,
             flat_match_arms: frame.flat_match_arms,
             cognitive: frame.cognitive,
@@ -792,13 +800,15 @@ fn shared_findings(report: &Report<Summary, Finding>) -> Vec<shared::Finding> {
         .findings
         .iter()
         .map(|finding| {
+            // The name in the report has the spaces of the source.
+            let name: String = finding.name.split_whitespace().collect();
             let shared = shared::Finding::new(Draft {
                 check: "complexity",
                 rule: finding.rule(),
                 severity: shared::Severity::Error,
                 message: message(finding),
                 location: Location::at(finding.path.clone(), finding.line, finding.col),
-                identity: &[&finding.path, &finding.name],
+                identity: &[&finding.path, &name],
                 category: Category::Complexity,
                 impact: impact(finding.severity),
             })
@@ -1231,8 +1241,10 @@ mod tests {
             line: 1,
             column: 4,
             start_line: 1,
+            start_column: 1,
             attr_line: 1,
             end_line: 3,
+            end_column: 1,
             cyclomatic: 20,
             flat_match_arms: 0,
             cognitive: 15,

@@ -188,7 +188,7 @@
       "Bug Risk"
     ],
     "severity": "major",
-    "fingerprint": "8152a0ed5cf1b45a",
+    "fingerprint": "4514f8c82009c09f",
     "location": {
       "path": "crates/app/src/render.rs",
       "lines": {
@@ -204,7 +204,7 @@
       "Bug Risk"
     ],
     "severity": "major",
-    "fingerprint": "c41dbe7af6fa9f11",
+    "fingerprint": "392a98f1abddc16a",
     "location": {
       "path": "crates/app/src/render.rs",
       "lines": {

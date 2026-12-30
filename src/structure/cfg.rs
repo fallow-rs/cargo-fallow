@@ -2,6 +2,7 @@
 //! condition every build meets, and which code a production build has.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use cargo_metadata::Package;
 use ra_ap_syntax::ast::{self, HasAttrs};
@@ -112,6 +113,25 @@ impl Condition {
             Self::Any(parts) => parts.iter().any(|part| part.holds(on)),
             Self::Not(part) => !part.holds(on),
             Self::Constant(value) => *value,
+        }
+    }
+}
+
+impl fmt::Display for Condition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let list = |f: &mut fmt::Formatter<'_>, name: &str, parts: &[Self]| {
+            write!(f, "{name}(")?;
+            for part in parts {
+                write!(f, "{part},")?;
+            }
+            write!(f, ")")
+        };
+        match self {
+            Self::Atom(atom) => write!(f, "{atom}"),
+            Self::All(parts) => list(f, "all", parts),
+            Self::Any(parts) => list(f, "any", parts),
+            Self::Not(part) => write!(f, "not({part})"),
+            Self::Constant(value) => write!(f, "{value}"),
         }
     }
 }

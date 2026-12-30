@@ -214,3 +214,220 @@ fn a_baseline_entry_of_a_boundary_violation_that_is_gone_is_stale() {
     write(dir.path(), "src/lib.rs", &without);
     assert_eq!(stale(), (Some(0), Some(1)));
 }
+
+/// The rule and the id of each finding, without a stale suppression comment of
+/// another check.
+fn rule_ids(rest: &str, source: &str, args: &[&str]) -> Vec<(String, String)> {
+    let args = [args, &["--format", "codeclimate"]].concat();
+    let report = run(&manifest(rest), source, &args);
+    let text = |finding: &Value, key: &str| finding[key].as_str().expect("a text").to_owned();
+    let findings = report.as_array().expect("findings").iter();
+    findings
+        .map(|finding| (text(finding, "check_name"), text(finding, "fingerprint")))
+        .collect()
+}
+
+const ARCHITECTURE: &[&str] = &["architecture"];
+const COMPLEXITY: &[&str] = &["health", "--only-rules", "complexity"];
+const COVERAGE: &[&str] = &["health", "--only-rules", "coverage-gaps", "--coverage-gaps"];
+const DUPLICATION: &[&str] = &["duplication"];
+const FLAGS: &[&str] = &["flags"];
+const SECURITY: &[&str] = &["security", "--candidates"];
+const INTEGRITY: &[&str] = &["--only-analyses", "test-integrity", "--preview"];
+const LIMITS: &str = "[workspace.metadata.fallow.health]\nmax-cyclomatic = 1\nmax-cognitive = 1\n";
+const CLONES: &str = "[workspace.metadata.fallow.duplication]\nmin-tokens = 20\nmin-lines = 3\n";
+const DISCARD: &str = "struct S { n: u8 }\nfn f(x: S, _: &str) -> u8 { x.n }\n#[test]\nfn check() {\n    let _ = f(S { n: 1 }, \"ABC\");\n    assert!(true);\n}\n";
+
+/// An edit that changes what a finding is about gives another id, so a baseline
+/// does not hide the new finding.
+#[test]
+fn another_finding_has_another_id() {
+    let mut wrong = Vec::new();
+    for (name, args, rest, source, from, to) in [
+        (
+            "the arguments of a macro in braces",
+            ARCHITECTURE,
+            PRINTS,
+            "pub fn a() { println! { \"old\" }; }\n",
+            "old",
+            "new",
+        ),
+        (
+            "a field of an argument",
+            INTEGRITY,
+            "",
+            DISCARD,
+            "n: 1",
+            "n: 2",
+        ),
+        (
+            "the type arguments of an `impl`",
+            COVERAGE,
+            "",
+            "pub fn used() {}\n#[test]\nfn works() { used() }\npub struct S<T>(T);\nimpl S<u8> { pub fn f() {} }\n",
+            "S<u8>",
+            "S<u16>",
+        ),
+        (
+            "a `cfg` in a `cfg_attr`",
+            ARCHITECTURE,
+            PRINTS,
+            "#[cfg_attr(all(), cfg(unix))]\npub fn a() { println!(\"x\"); }\n",
+            "unix",
+            "windows",
+        ),
+        (
+            "the name of a closure",
+            ARCHITECTURE,
+            PRINTS,
+            "pub fn a() { let left = || println!(\"x\"); left(); }\n",
+            "left",
+            "right",
+        ),
+        (
+            "the read of a variable",
+            FLAGS,
+            "",
+            "pub fn a() -> bool { std::env::var(\"DEMO_ENABLE_X\").is_ok() }\n",
+            "std::env::var(\"DEMO_ENABLE_X\").is_ok()",
+            "option_env!(\"DEMO_ENABLE_X\").is_some()",
+        ),
+    ] {
+        let old = rule_ids(rest, source, args);
+        let new = rule_ids(rest, &source.replace(from, to), args);
+        assert_eq!((old.len(), new.len()), (1, 1), "{name}: {old:?} {new:?}");
+        if old == new {
+            wrong.push(name);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// An edit of a comment, of the format, of a neighbor or of a text that can be
+/// secret does not change an id.
+#[test]
+fn an_edit_that_is_not_about_the_finding_keeps_its_id() {
+    let body = "    let mut total = 0;\n    for item in list {\n        total += item * 2;\n    }\n    total.min(100).max(3) + 7\n}\n";
+    let clones = format!(
+        "pub fn extra() {{}} pub fn one(list: &[u32]) -> u32 {{\n{body}pub fn two(list: &[u32]) -> u32 {{\n{body}"
+    );
+    let method = "pub struct S<T>(T);\nimpl S< u8 > { pub fn f(a: u8) -> u8 { if a > 1 { 1 } else if a > 0 { 2 } else { 3 } } }\n";
+    // Two parts, so that no scanner takes the text for a real secret.
+    let random = ["q8Zr2", "Lw7Xk", "9Vb4N", "t6Pd1"].concat();
+    let secret = format!(
+        "pub fn login() {{\n    let api_secret = \"{random}\";\n    let _ = api_secret;\n}}\n"
+    );
+    let mut wrong = Vec::new();
+    for (name, args, rest, source, from, to) in [
+        (
+            "a comment in a condition",
+            ARCHITECTURE,
+            PRINTS,
+            "#[cfg(unix)]\npub fn a() { println!(\"x\"); }\n",
+            "unix",
+            "/* linux */ unix,",
+        ),
+        (
+            "a comment in the condition of an export",
+            COVERAGE,
+            "",
+            "pub fn used() {}\n#[test]\nfn works() { used() }\n#[cfg(unix)]\npub fn f() {}\n",
+            "unix",
+            "/* linux */ unix",
+        ),
+        (
+            "a comment before the code under a suppression",
+            DUPLICATION,
+            "",
+            "// fallow-ignore-next-line code-duplication\npub fn a() {}\n",
+            "pub fn",
+            "/* simple */ pub fn",
+        ),
+        (
+            "spaces in the type of an `impl`",
+            COMPLEXITY,
+            LIMITS,
+            method,
+            "S< u8 >",
+            "S<u8>",
+        ),
+        (
+            "the name of the function before a clone",
+            DUPLICATION,
+            CLONES,
+            &clones,
+            "extra",
+            "different",
+        ),
+        (
+            "an attribute that the feature applies",
+            FLAGS,
+            "",
+            "#[cfg_attr(feature = \"missing\", my_attr(password = \"ABC\"))]\npub fn f() {}\n",
+            "ABC",
+            "XYZ",
+        ),
+        (
+            "a text in a discarded expression",
+            INTEGRITY,
+            "",
+            DISCARD,
+            "ABC",
+            "XYZ",
+        ),
+        (
+            "a text in the code under a suppression",
+            DUPLICATION,
+            "",
+            "pub fn a() {\n    // fallow-ignore-next-line code-duplication\n    login(\"ABC\");\n}\nfn login(_: &str) {}\n",
+            "ABC",
+            "XYZ",
+        ),
+        ("a secret", SECURITY, "", &secret, "q8Zr2", "q9Zr2"),
+    ] {
+        let old = rule_ids(rest, source, args);
+        let new = rule_ids(rest, &source.replace(from, to), args);
+        assert!(!old.is_empty(), "{name}");
+        if old != new {
+            wrong.push(name);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Two rules can deny one call. A rule does not change the ids of another rule,
+/// and each rule tells its calls apart.
+#[test]
+fn each_rule_on_one_call_has_the_id_of_the_call() {
+    let both = format!("{PRINTS}\n{}", PRINTS.replace("no-print", "second"));
+    let only = PRINTS.replace("no-print", "second");
+    let second = |rest: &str, source: &str| -> Vec<String> {
+        let ids = rule_ids(rest, source, ARCHITECTURE).into_iter();
+        ids.filter(|(rule, _)| rule == "fallow/second")
+            .map(|(_, id)| id)
+            .collect()
+    };
+    let old = "pub fn a() { println!(\"old\"); }\n";
+    let new = "pub fn b() { println!(\"new\"); }\n";
+    let id = second(&both, old);
+    assert_eq!(id.len(), 1);
+    assert_eq!(id, second(&only, old));
+    assert_ne!(id, second(&both, new));
+}
+
+/// A run that does not look for the findings of a rule cannot tell that they
+/// are gone.
+#[test]
+fn a_boundary_rule_that_is_off_has_no_stale_baseline_entry() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    write(dir.path(), "Cargo.toml", &manifest(PRINTS));
+    write(dir.path(), "src/lib.rs", MAIN);
+    let args = |flag| ["architecture", flag, "base.json", "--format", "json"];
+    run_in(dir.path(), &args("--save-baseline"));
+    for name in ["no-print", "source-pattern", "boundaries"] {
+        let rest = format!("{PRINTS}\n[workspace.metadata.fallow.rules]\n{name} = \"off\"\n");
+        write(dir.path(), "Cargo.toml", &manifest(&rest));
+        let report = run_in(dir.path(), &args("--baseline"));
+        assert_eq!(report["baseline"]["stale"], serde_json::json!([]), "{name}");
+    }
+}

@@ -175,7 +175,9 @@ cargo fallow --no-baseline
   - Entries of a check that did not run.
   - `visibility` entries of a kind excluded by `--only-rules`, `--skip-rules`
     or `[workspace.metadata.fallow.visibility].kinds`.
-  - `boundaries` entries in a run with `--only-rules` or `--skip-rules`.
+  - `boundaries` entries in a run with `--only-rules` or `--skip-rules`, or when
+    `[workspace.metadata.fallow.rules]` turns off the rule, `boundaries` or a
+    kind of boundary rule.
   - `size` entries in a run without `--changed-since` (`--base`) or `--staged`.
   - `complexity-crap` entries in a run without `--coverage`.
 - You cannot use `--save-baseline` with `--changed-since` or with

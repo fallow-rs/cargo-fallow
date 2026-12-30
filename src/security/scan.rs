@@ -7,7 +7,7 @@ use ra_ap_syntax::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::attrs::{item_path, plain_name};
-use crate::call::key_without_strings;
+use crate::call::key_at;
 use crate::parse::{Edition, with_parsed};
 use crate::security::flow::{EXPRESSION_MACROS, Flow, Origin, Text, read_into};
 use crate::security::{Rule, commands, crypto, randomness, secrets, transport, walk};
@@ -239,7 +239,7 @@ fn hits(
                 .right_biased()
                 .and_then(|token| token.parent())
                 .map_or_default(|node| item_path(&node)),
-            call: key_without_strings(file.syntax(), candidate.at),
+            call: key_at(file.syntax(), candidate.at),
             conditions: conditions(candidate.at),
             proofs: proofs
                 .get(&position)

@@ -160,12 +160,15 @@ pub struct Call {
     /// For example `.unwrap()`. It is empty for a call that has no syntax tree,
     /// for example in a macro with a syntax of its own.
     pub text: String,
-    /// The function that has the call, with its `impl` and its inline modules.
+    /// The function that has the call, with its `impl` and its inline modules,
+    /// and the `let` names of the closures around the call.
     pub function: String,
-    /// The receiver and the text without the code in braces and the bodies of
-    /// closures. For a call that has no syntax tree, the tokens around it. For a
-    /// comment, its line.
+    /// The receiver and the text without the bodies of closures and without the
+    /// contents of strings. For a call that has no syntax tree, the tokens
+    /// around it.
     pub key: String,
+    /// The strings of `key`.
+    pub strings: String,
 }
 
 /// The place of an item that its identity does not give.

@@ -19,16 +19,17 @@ use std::fmt::Write as _;
 use rustc_hash::FxHashSet;
 use serde::Serialize;
 
+use crate::call::Place;
 use crate::console::{Progress, printable};
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::count_gate;
 use crate::graph::extract::{ItemKind, Vis};
-use crate::graph::shared_list::SharedList;
 use crate::graph::{CrateKind, Graph, Item, ItemId};
 use crate::modules::matches_prefix;
 use crate::report::RustGateName as Gate;
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
+use crate::structure::boundaries::sources::read_calls;
 use crate::structure::crap::Lcov;
 use crate::structure::report::{Action, Report, plural, shared_actions};
 use crate::workspace::Workspace;
@@ -96,9 +97,6 @@ pub struct Finding {
     /// has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub export: Option<String>,
-    /// The `cfg` conditions of the function.
-    #[serde(skip)]
-    pub conditions: SharedList,
     /// The number of functions in the file, for an `untested-file` finding.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub functions: Option<usize>,
@@ -152,6 +150,9 @@ pub struct Inputs<'a> {
     /// The progress lines.
     pub progress: Progress,
 }
+
+/// The item at the place of each finding, by file.
+type Items = BTreeMap<String, BTreeMap<Place, shared::Call>>;
 
 /// The answer for one file or one function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -359,7 +360,6 @@ fn file_finding(path: &str, functions: usize, measured: bool) -> Finding {
         line: None,
         column: None,
         export: None,
-        conditions: SharedList::default(),
         functions: Some(functions),
         message: if measured {
             "The coverage data has no executed line in the functions of this file."
@@ -388,7 +388,6 @@ fn export_finding(graph: &Graph, path: &str, id: ItemId, measured: bool) -> Find
             format!("No test code can reach the public function `{export}`.")
         },
         export: Some(export),
-        conditions: item.cfg.clone(),
         functions: None,
         actions: vec![
             Action::manual("add-tests", "Add a test that calls the function"),
@@ -410,12 +409,13 @@ fn checked(
     findings: Vec<Finding>,
     inputs: &Inputs<'_>,
 ) -> Checked<Report<Summary, Finding>> {
+    let items = items(inputs.workspace, &findings);
     // Two `impl` blocks of one type can have a function with the same path.
     let mut ids = shared::Ids::default();
     let (findings, mut findings_shared): (Vec<Finding>, Vec<shared::Finding>) = findings
         .into_iter()
         .map(|finding| {
-            let shared = ids.unique(shared_finding(&finding));
+            let shared = ids.unique(shared_finding(&finding, &items));
             (finding, shared)
         })
         .filter(|(finding, _)| is_visible(inputs.scope, finding))
@@ -457,7 +457,27 @@ fn checked(
     }
 }
 
-fn shared_finding(finding: &Finding) -> shared::Finding {
+/// The place of the function of a finding.
+fn place_of(finding: &Finding) -> Option<Place> {
+    Some(Place {
+        line: finding.line?,
+        column: finding.column?,
+        name: None,
+    })
+}
+
+/// The call data of each function, for its `impl` and its `cfg` conditions.
+fn items(workspace: &Workspace, findings: &[Finding]) -> Items {
+    let mut places: BTreeMap<&str, BTreeSet<Place>> = BTreeMap::new();
+    for finding in findings {
+        if let Some(place) = place_of(finding) {
+            places.entry(&finding.path).or_default().insert(place);
+        }
+    }
+    read_calls(workspace, places)
+}
+
+fn shared_finding(finding: &Finding, items: &Items) -> shared::Finding {
     let location = Location {
         path: finding.path.clone(),
         line: finding.line,
@@ -465,7 +485,8 @@ fn shared_finding(finding: &Finding) -> shared::Finding {
         end_line: None,
     };
     let export = finding.export.as_deref().unwrap_or_default();
-    let conditions: Vec<&str> = finding.conditions.iter().map(String::as_str).collect();
+    let item = items.get(&finding.path).zip(place_of(finding));
+    let item = item.and_then(|(items, place)| items.get(&place));
     shared::Finding::new(Draft {
         check: CHECK,
         rule: finding.rule,
@@ -476,7 +497,7 @@ fn shared_finding(finding: &Finding) -> shared::Finding {
         category: Category::BugRisk,
         impact: Impact::Minor,
     })
-    .with_anchor(&conditions)
+    .with_anchor(&[item.map_or("", |item| &item.function)])
     .with_actions(shared_actions(&finding.actions))
 }
 

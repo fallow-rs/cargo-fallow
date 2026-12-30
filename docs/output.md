@@ -192,18 +192,33 @@ no findings, so these formats show no mutant.
 
 A finding `id` and a CodeClimate `fingerprint` have the same value. The value
 is 16 hex digits of an FNV-1a hash of the check, the rule and the identity of
-the finding. The identity never uses a line number or a count. It uses names, for
-example the dependency key, or the crate and the item path. Where a file can
-have more findings of one kind, it also uses the code of the finding, for
-example the function around a call and the text of the call.
+the finding. The identity uses names, for example the dependency key, or the
+crate and the item path. Where a file can have more findings of one kind, it
+also uses the code of the finding, for example the function around a call and
+the text of the call. It never uses a line number.
 
 - A line move, a change of only spaces, line breaks or comments, and a new
   finding above an old one do not change an id.
 - A change of the code that the identity uses gives a new id. Examples are
   another argument of a call, or another name for the function or the file.
 - When nothing tells two findings apart, for example two equal calls in one
-  function, the second one has its number in the id. A new equal call then adds
-  one id and does not change the others.
+  function, the first one has the plain id. Each later one also has its number
+  among the equal findings in the id. A new equal call then adds one id and does
+  not change the others.
+
+An id is a hash with no secret key, so a person who knows the code can guess and
+check the text behind it. The ids go to reports and to review comments. For this
+reason, the identity leaves out the contents of the strings in the code. These
+ids are the exceptions:
+
+- The id of a boundary finding uses the strings of the call, because often only a
+  string tells two calls apart, for example `println!("a")` and `println!("b")`.
+  Do not put a secret in a call that a boundary rule denies.
+- The fingerprint of a clone group is a hash of its tokens. To leave out the
+  strings, set `ignore-string-values = true` in
+  `[workspace.metadata.fallow.duplication]`.
+- The id of a mutant uses the text of the mutant.
+- A `cfg` condition keeps its strings, for example `feature = "std"`.
 
 The gates of `check` are the gates of the checks that ran: `parse-error`,
 `error-severity-findings` (deps), `unused-files` (files),

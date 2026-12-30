@@ -131,7 +131,7 @@ pub struct Instance {
     pub start_col: u32,
     /// The column after the last character.
     pub end_col: u32,
-    /// The sorted names of the functions that share a line with the place.
+    /// The sorted names of the functions that share code with the place.
     #[serde(skip)]
     pub functions: Vec<String>,
 }
@@ -487,13 +487,17 @@ fn count_tokens(file: &File, instance: &Instance) -> u32 {
     u32::try_from(end.saturating_sub(first)).unwrap_or(u32::MAX)
 }
 
-/// The sorted names of the functions that share a line with `instance`.
+/// The sorted names of the functions that share code with `instance`.
 fn touched_functions(file: &File, instance: &Instance) -> Vec<String> {
     let names: BTreeSet<&str> = file
         .functions
         .iter()
         .filter(|function| {
-            function.start_line <= instance.end_line && instance.start_line <= function.end_line
+            let start = (function.start_line, function.start_column);
+            let end = (function.end_line, function.end_column);
+            // The end column of a copy is after its last character.
+            start < (instance.end_line, instance.end_col)
+                && (instance.start_line, instance.start_col) <= end
         })
         .map(|function| function.name.as_str())
         .collect();

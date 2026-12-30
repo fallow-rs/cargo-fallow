@@ -21,6 +21,8 @@ pub(super) struct Live {
     /// The items that a build without tests needs or can need in one of the crates that
     /// hold the file of the item.
     needed: FxHashSet<ItemId>,
+    /// The items that the header of an `impl` block outside `cfg(test)` reaches.
+    in_headers: FxHashSet<ItemId>,
 }
 
 impl Live {
@@ -38,6 +40,12 @@ impl Live {
     /// True when only tests reach the item, but a build without tests can need it.
     pub(super) fn test_only_needed(&self, item: ItemId) -> bool {
         self.test_only(item) && self.needed.contains(&item)
+    }
+
+    /// True when only tests reach the item, but the header of an `impl` block outside
+    /// `cfg(test)` needs it.
+    pub(super) fn test_only_in_header(&self, item: ItemId) -> bool {
+        self.test_only(item) && self.in_headers.contains(&item)
     }
 }
 
@@ -98,9 +106,10 @@ pub(super) fn live_items(
     let holders = needed_holders(graph, credits, &production);
     production.extend(holders.into_iter().filter(|holder| any.contains(holder)));
     let headers = impl_header_items(graph, all);
-    let mut needed = reach(&walk.edges, headers.into_iter(), false);
-    needed.retain(|&node| node < graph.items.len());
-    needed.extend(production.iter().copied());
+    let mut in_headers = reach(&walk.edges, headers.into_iter(), false);
+    in_headers.retain(|&node| node < graph.items.len());
+    add_copies(graph, &mut in_headers);
+    let mut needed: FxHashSet<ItemId> = production.union(&in_headers).copied().collect();
     add_copies(graph, &mut needed);
     add_copies(graph, &mut named);
     Live {
@@ -108,6 +117,7 @@ pub(super) fn live_items(
         any,
         named,
         needed,
+        in_headers,
     }
 }
 

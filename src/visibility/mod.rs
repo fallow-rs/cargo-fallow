@@ -106,7 +106,8 @@ pub struct Finding {
     /// True when the check sees only test code that reaches the item. The step is
     /// `#[cfg(test)]`, not a smaller keyword. A module, an enum or a trait keeps the
     /// smaller keyword as its step, because other code can still need it. So does an item
-    /// that the header of an `impl` names or that another target with the file needs. An
+    /// that another target with the file needs, and a `pub` item that the header of an
+    /// `impl` names. A restricted item in such a header has no finding. An
     /// `unnecessary-restricted-visibility` finding on an item that exists only in test
     /// builds has `false`.
     pub test_only: bool,
@@ -1213,7 +1214,12 @@ fn judge(
                 needed_outside_tests,
             }),
         );
-        if restricted_finding(graph, surface, facts.uses, item) {
+        // The type or the trait of an `impl` block can be visible where a private item in
+        // its header is not. rustc then rejects a use of the block, and `#[cfg(test)]`
+        // removes the block. Code that uses a trait must name it, so a trait has a step.
+        let in_header =
+            facts.live.test_only_in_header(item) && graph.items[item].kind != ItemKind::Trait;
+        if !in_header && restricted_finding(graph, surface, facts.uses, item) {
             // An item that exists only in test builds already has its
             // `#[cfg(test)]`, and the compiler already checks it for dead code.
             // So the keyword change is its step.

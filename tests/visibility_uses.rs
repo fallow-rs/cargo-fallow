@@ -228,33 +228,47 @@ fn an_enum_with_publicly_re_exported_variants_stays_pub() {
 }
 
 /// Production code can use an `impl` block and not name the items in its header. An
-/// alias as the self type is such an item, but a struct as the self type is not.
+/// alias as the self type is such an item, but a struct as the self type is not. rustc
+/// can reject a private item in the header, so only a `pub` item gets a step.
 #[test]
 fn an_item_in_the_header_of_an_impl_keeps_out_of_cfg_test() {
-    let found = steps(&[
-        ("app/src/main.rs", "mod a;\nfn main() { a::g(); }\n"),
+    for (keyword, steps_of_items) in [
         (
-            "app/src/a.rs",
-            "pub(super) struct S;\npub(super) struct Own;\npub(super) struct Gated;\n\
-             pub(super) type D = R;\npub(super) const K: usize = 1;\n\
-             trait P<T> { fn m(&self) {} }\ntrait Q<const N: usize> { fn n(&self) {} }\nstruct R;\n\
-             impl P<S> for R {}\nimpl Q<{ K }> for R {}\nimpl D { fn d(&self) {} }\n\
-             impl Own { fn o(&self) {} }\n#[cfg(test)]\nimpl P<Gated> for u8 {}\n\
-             pub(super) fn g() { R.m(); R.n(); R.d(); }\n\
-             #[cfg(test)]\nmod t { #[test] fn t() {\n\
-             let _: super::D = super::R; let _ = (super::S, super::K, super::Gated); super::Own.o();\n} }\n",
+            "pub",
+            [
+                "a::S: 'pub(crate)' or cfg(test)",
+                "a::Own: cfg(test) on each",
+                "a::Gated: cfg(test)",
+                "a::D: 'pub(crate)' or cfg(test)",
+                "a::K: 'pub(crate)' or cfg(test)",
+            ]
+            .as_slice(),
         ),
-    ]);
-    assert_eq!(
-        found,
-        [
-            "a::S: '' or cfg(test)",
-            "a::Own: cfg(test) on each",
-            "a::Gated: cfg(test)",
-            "a::D: '' or cfg(test)",
-            "a::K: '' or cfg(test)",
-        ]
-    );
+        (
+            "pub(super)",
+            ["a::Own: cfg(test) on each", "a::Gated: cfg(test)"].as_slice(),
+        ),
+    ] {
+        let part = format!(
+            "{keyword} struct S;\n{keyword} struct Own;\n{keyword} struct Gated;\n\
+             {keyword} type D = R;\n{keyword} const K: usize = 1;\n\
+             trait P<T> {{ fn m(&self) {{}} }}\ntrait Q<const N: usize> {{ fn n(&self) {{}} }}\n\
+             struct R;\nimpl P<S> for R {{}}\nimpl Q<{{ K }}> for R {{}}\n\
+             impl D {{ fn d(&self) {{}} }}\nimpl Own {{ fn o(&self) {{}} }}\n\
+             #[cfg(test)]\nimpl P<Gated> for u8 {{}}\n\
+             pub fn g() {{ R.m(); R.n(); R.d(); }}\n\
+             #[cfg(test)]\nmod t {{ #[test] fn t() {{\n\
+             let _: super::D = super::R; let _ = (super::S, super::K, super::Gated);\n\
+             super::Own.o();\n}} }}\n"
+        );
+        let found = steps(&[
+            ("app/src/main.rs", "fn main() {}\n"),
+            ("tool/src/lib.rs", "pub mod a;\n"),
+            ("tool/src/a.rs", &part),
+            ("tool/examples/e.rs", "fn main() { tool::a::g(); }\n"),
+        ]);
+        assert_eq!(found, steps_of_items, "{keyword}");
+    }
 }
 
 /// One `#[cfg(test)]` applies to each target that holds the file, and Cargo builds an

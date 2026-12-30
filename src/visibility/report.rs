@@ -221,7 +221,8 @@ pub struct FindingRow {
     /// True when the check sees only test code that reaches the item. The step is
     /// `#[cfg(test)]`, not a smaller keyword. A module, an enum or a trait keeps the
     /// smaller keyword as its step, because other code can still need it. So does an item
-    /// that the header of an `impl` names or that another target with the file needs. An
+    /// that another target with the file needs, and a `pub` item that the header of an
+    /// `impl` names. A restricted item in such a header has no finding. An
     /// `unnecessary-restricted-visibility` finding on an item that exists only in test
     /// builds has `false`.
     pub test_only: bool,

@@ -336,11 +336,14 @@ A `change-visibility` action of a finding has `auto_fixable: true`, and
   code outside `cfg(test)` can need one of its items in a way that the check does not
   see. The step names `#[cfg(test)]` only as a second choice. Two other cases have the
   same step:
-  - The header of an `impl` block names a struct, a type alias, a constant or a
+  - The header of an `impl` block names a `pub` struct, type alias, constant or
     function, for example `S` in `impl P<S> for R`. Production code can use the block
     and not name the item. A struct as the self type, as in `impl S`, does not count.
     When the type of the block has a finding too, change both. rustc reports
-    `private_bounds` for a `pub(crate)` item in a bound of a `pub` type.
+    `private_bounds` for a `pub(crate)` item in a bound of a `pub` type. A `pub(crate)`
+    or `pub(super)` item in such a header has no finding when only tests use it. rustc
+    can reject the private item, and `#[cfg(test)]` can remove a block that production
+    code needs.
   - An example has the file of the item too, through `#[path = ".."]`, and needs its own
     copy of the item. Cargo builds an example without `cfg(test)`. When that copy has
     the same finding, `test_only` is `false` and the step is only the smaller keyword.

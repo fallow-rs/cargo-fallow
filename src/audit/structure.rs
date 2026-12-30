@@ -456,6 +456,12 @@ fn public_api(
     deltas.public_api_added = report.summary.added;
     deltas.public_api_removed = report.summary.removed;
     deltas.public_api_changed = report.summary.changed;
+    deltas.public_api_skipped = report
+        .summary
+        .skipped_packages
+        .iter()
+        .map(|skipped| format!("{}: {}", skipped.package, skipped.reason))
+        .collect();
     let mut crates: BTreeMap<&str, Vec<&api::Finding>> = BTreeMap::new();
     for finding in &report.findings {
         crates.entry(&finding.krate).or_default().push(finding);

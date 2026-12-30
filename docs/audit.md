@@ -140,6 +140,8 @@ that git ignores.
   with their lines.
 - `deltas`: the new boundary violations, the changes of the
   [public API](api.md), the new dependencies and the new members.
+  `public_api_skipped` lists each library that the run cannot compare, with the
+  reason. `--decisions` has this list too.
 - `decisions`: the structural decisions of the change, as questions.
 
 `--decisions` prints only the decisions. A decision is a new external package,

@@ -2345,6 +2345,13 @@
           "format": "uint",
           "minimum": 0,
           "description": "The number of decisions before the limit."
+        },
+        "public_api_skipped": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The libraries whose API the run did not compare, as `package: reason`.\nTheir changes give no decision."
         }
       },
       "required": [
@@ -2356,7 +2363,8 @@
         "base_sha",
         "head_sha",
         "decisions",
-        "signal_count"
+        "signal_count",
+        "public_api_skipped"
       ],
       "description": "The document of `--decisions`. The field order is the wire order."
     },
@@ -7681,6 +7689,13 @@
           "minimum": 0,
           "description": "The number of public API items whose signature changes."
         },
+        "public_api_skipped": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The libraries whose API the run did not compare, as `package: reason`."
+        },
         "dependency_added": {
           "type": "array",
           "items": {
@@ -7708,6 +7723,7 @@
         "public_api_added",
         "public_api_removed",
         "public_api_changed",
+        "public_api_skipped",
         "dependency_added",
         "workspace_dependency_added",
         "workspace_package_added"

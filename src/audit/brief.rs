@@ -147,6 +147,8 @@ pub struct ReviewDeltas {
     pub public_api_removed: usize,
     /// The number of public API items whose signature changes.
     pub public_api_changed: usize,
+    /// The libraries whose API the run did not compare, as `package: reason`.
+    pub public_api_skipped: Vec<String>,
     /// The new dependencies on external packages, as `manifest::package`.
     pub dependency_added: Vec<String>,
     /// The new dependencies between members, as `manifest::package`.
@@ -264,6 +266,9 @@ pub struct DecisionSurface {
     truncated: Option<DecisionTruncation>,
     /// The number of decisions before the limit.
     signal_count: usize,
+    /// The libraries whose API the run did not compare, as `package: reason`.
+    /// Their changes give no decision.
+    public_api_skipped: Vec<String>,
 }
 
 /// The document of `--brief`. The field order is the wire order.
@@ -313,6 +318,9 @@ pub struct AuditBrief<'a> {
     findings: &'a [AuditFinding],
 }
 
+/// The note of a library in `public_api_skipped`.
+const API_SKIPPED: &str = "API not compared";
+
 /// The text of `--brief` when `full`, else of `--decisions`.
 pub(super) fn text(
     report: &AuditReport,
@@ -346,12 +354,16 @@ pub(super) fn text(
             decisions,
             truncated,
             signal_count,
+            public_api_skipped: facts.deltas.public_api_skipped.clone(),
         };
         if format == Format::Json {
             return report_text(&surface);
         }
         let mut page = Page::new(format, "Decisions", report);
         page.decisions(&surface.decisions, surface.truncated.as_ref());
+        for key in &surface.public_api_skipped {
+            page.item(key, API_SKIPPED);
+        }
         return Ok(page.text);
     }
     let brief = AuditBrief {
@@ -427,6 +439,7 @@ fn page(brief: &AuditBrief<'_>, report: &AuditReport, format: Format) -> String 
         deltas.public_api_added, deltas.public_api_removed, deltas.public_api_changed
     ));
     for (what, keys) in [
+        (API_SKIPPED, &deltas.public_api_skipped),
         ("new boundary violation", &deltas.boundary_introduced),
         ("new dependency", &deltas.dependency_added),
         ("new member dependency", &deltas.workspace_dependency_added),

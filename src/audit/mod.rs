@@ -11,6 +11,7 @@
 //!
 //! - [`base`] finds the base ref and runs the checks on the base commit.
 //! - [`changes`] reads the lines and the renames of the diff.
+//! - [`line`] compares the text around two findings.
 //! - [`report`] holds the verdict and the JSON report.
 //! - [`output`] writes the report in each format.
 //! - [`review`] writes the pull request comments and the reviews.
@@ -20,6 +21,7 @@
 mod base;
 pub mod brief;
 mod changes;
+mod line;
 mod output;
 pub mod report;
 pub mod review;

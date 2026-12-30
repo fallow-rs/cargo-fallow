@@ -5,6 +5,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use super::line::Line;
 use super::{Head, PARSE};
 use crate::baseline::{Entry, File, Loaded};
 use crate::check::{self, report::CheckReport};
@@ -325,34 +326,6 @@ struct Traits<'a> {
     line: Option<Line>,
 }
 
-/// The text of a source line on each side of the column.
-#[derive(PartialEq)]
-struct Line {
-    /// Without the indent.
-    before: String,
-    after: String,
-}
-
-/// The start of `text` up to the end of its first pair of brackets, or all of it.
-fn call(text: &str) -> &str {
-    let mut depth = 0_usize;
-    for (index, ch) in text.char_indices() {
-        match ch {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' if depth <= 1 => return &text[..=index],
-            ')' | ']' | '}' => depth -= 1,
-            _ => {}
-        }
-    }
-    text
-}
-
-/// The path or the field access at the end of `text`.
-fn receiver(text: &str) -> &str {
-    let part = |ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '.' | ':');
-    &text[text.trim_end_matches(part).len()..]
-}
-
 impl Traits<'_> {
     /// True when both findings have the same rule and the same identity. The
     /// identity of a parse error is only its file, so its reason counts too.
@@ -383,20 +356,10 @@ impl Traits<'_> {
         self.line.is_some() && self.line == other.line
     }
 
-    /// How much the text around two places has in common: the same call, then
-    /// the same receiver, then the number of equal characters next to the column.
+    /// See [`Line::likeness`].
     fn likeness(&self, other: &Self) -> (bool, bool, usize) {
-        let (Some(one), Some(two)) = (&self.line, &other.line) else {
-            return (false, false, 0);
-        };
-        let equal = |(a, b): &(char, char)| a == b;
-        let after = one.after.chars().zip(two.after.chars());
-        let before = one.before.chars().rev().zip(two.before.chars().rev());
-        (
-            call(&one.after) == call(&two.after),
-            receiver(&one.before) == receiver(&two.before),
-            after.take_while(equal).count() + before.take_while(equal).count(),
-        )
+        let lines = self.line.as_ref().zip(other.line.as_ref());
+        lines.map_or_default(|(one, two)| one.likeness(two))
     }
 
     /// The crate, the module path with the name, and the kind of an item.
@@ -505,15 +468,8 @@ impl<'a> Sources<'a> {
         let place = &finding.location;
         let old = renames.get(&place.path);
         let skipped = place.column.map_or(0, |column| column.saturating_sub(1));
-        let line = self.line(place).map(|line| {
-            let skipped = usize::try_from(skipped).unwrap_or(0);
-            let split = line.char_indices().nth(skipped);
-            let (before, after) = line.split_at(split.map_or(line.len(), |(index, _)| index));
-            Line {
-                before: before.trim_start().to_owned(),
-                after: after.trim_end().to_owned(),
-            }
-        });
+        let skipped = usize::try_from(skipped).unwrap_or(0);
+        let line = self.line(place).and_then(|line| Line::new(line, skipped));
         Traits {
             finding,
             identity,
@@ -521,7 +477,7 @@ impl<'a> Sources<'a> {
             moved: old.is_some(),
             added: false,
             old_package: None,
-            line: line.filter(|line| !(line.before.is_empty() && line.after.is_empty())),
+            line,
         }
     }
 }

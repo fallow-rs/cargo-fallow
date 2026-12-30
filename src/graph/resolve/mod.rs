@@ -13,6 +13,7 @@
 //! crate of the proc-macro crate count in the same crates.
 
 mod alias;
+mod cycles;
 mod index;
 mod origins;
 mod refs;
@@ -31,6 +32,8 @@ use crate::graph::extract::{ALL_FIELDS, Binding, ItemKind, Origin, UNKNOWN_CFG};
 use crate::graph::{CrateId, Extern, Graph, ImportScope, Item, ItemId, ModuleId};
 use crate::parse::Edition;
 
+use self::cycles::Cycles;
+
 /// The names that resolve outside the workspace when no item has them.
 const OUTSIDE_ROOTS: [&str; 5] = ["std", "core", "alloc", "proc_macro", "test"];
 
@@ -42,6 +45,10 @@ const MAX_GLOB_DEPTH: usize = 16;
 /// such paths are short. The limit keeps a run bounded when the rounds do not
 /// settle.
 const MAX_SETTLE_ROUNDS: usize = MAX_GLOB_DEPTH;
+
+/// The most rounds of a cycle of named imports. Real cycles settle in two or
+/// three rounds. The limit keeps a run bounded when the rounds do not settle.
+const MAX_CYCLE_ROUNDS: usize = MAX_GLOB_DEPTH;
 
 /// What a name resolves to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -228,10 +235,7 @@ pub struct Resolver<'g> {
     lookup_memo: RefCell<Vec<FxHashMap<String, Rc<[Target]>>>>,
     /// The results of [`Resolver::seen_through`] by module and name.
     seen_memo: RefCell<Vec<FxHashMap<String, Seen>>>,
-    active: RefCell<FxHashSet<usize>>,
-    /// True when a cycle cut an [`Self::import_targets`] walk that runs now
-    /// short.
-    import_cut: Cell<bool>,
+    cycles: Cycles,
     /// For each lookup at depth 0 that runs now, the modules that its glob walk
     /// expanded, with the smallest depth. A nested lookup gets its own map.
     expanded: RefCell<Vec<FxHashMap<ModuleId, usize>>>,
@@ -446,8 +450,7 @@ impl<'g> Resolver<'g> {
             glob_memo: RefCell::new(FxHashMap::default()),
             lookup_memo: RefCell::new(vec![FxHashMap::default(); graph.modules.len()]),
             seen_memo: RefCell::new(vec![FxHashMap::default(); graph.modules.len()]),
-            active: RefCell::new(FxHashSet::default()),
-            import_cut: Cell::new(false),
+            cycles: Cycles::default(),
             expanded: RefCell::new(Vec::new()),
             origin_memo: RefCell::new(FxHashMap::default()),
             origin_active: RefCell::new(FxHashSet::default()),
@@ -1680,13 +1683,18 @@ impl<'g> Resolver<'g> {
             .collect()
     }
 
-    /// The targets of `name` in the scope of `module`, in each namespace. The
-    /// result of a call with no glob in progress is kept, because a glob cycle
-    /// can cut a result short.
+    /// The targets of `name` in the scope of `module`, in each namespace. While
+    /// a cycle of imports runs, a result that reads the cycle is kept only for
+    /// the current round of the cycle.
     fn lookup(&self, module: ModuleId, name: &str) -> Rc<[Target]> {
         if let Some(found) = self.lookup_memo.borrow()[module].get(name) {
             return Rc::clone(found);
         }
+        if let Some(found) = self.cycles.lookup(module, name) {
+            return found;
+        }
+        let start = self.cycles.depth();
+        let outer = self.cycles.enter();
         let mut walks: Vec<Vec<Target>> = Vec::new();
         for space in self.namespaces(name) {
             self.expanded.borrow_mut().push(FxHashMap::default());
@@ -1704,8 +1712,11 @@ impl<'g> Resolver<'g> {
         found.sort_unstable();
         found.dedup();
         let found: Rc<[Target]> = Rc::from(found);
-        if self.active.borrow().is_empty() {
-            self.lookup_memo.borrow_mut()[module].insert(name.to_owned(), Rc::clone(&found));
+        match self.cycles.leave(outer, start) {
+            None => {
+                self.lookup_memo.borrow_mut()[module].insert(name.to_owned(), Rc::clone(&found));
+            }
+            Some(head) => self.cycles.keep_lookup(module, name, &found, head),
         }
         found
     }
@@ -1844,18 +1855,25 @@ impl<'g> Resolver<'g> {
             self.keep_namespace(targets, space);
             !targets.is_empty()
         });
+        // An import whose path has no result yet, for example in a cycle, has only
+        // the item of its `pub use`. The glob import can be the source of its name.
+        let is_real = |targets: &[Target]| {
+            targets
+                .iter()
+                .any(|&target| target == Target::Outside || self.is_known(target))
+        };
         let mut found = Vec::new();
         if depth < MAX_GLOB_DEPTH {
             for &index in &self.globs[module] {
-                let hidden = names.iter().any(|(name, _)| self.hides(*name, index));
-                if hidden || self.active.borrow().contains(&index) {
+                let hidden = names
+                    .iter()
+                    .any(|(name, targets)| is_real(targets) && self.hides(*name, index));
+                if hidden {
                     continue;
                 }
-                self.active.borrow_mut().insert(index);
                 for &source in self.glob_targets(index).iter() {
                     found.extend(self.glob_step(source, name, space, depth + 1));
                 }
-                self.active.borrow_mut().remove(&index);
             }
         }
         found.extend(names.into_iter().flat_map(|(_, targets)| targets));
@@ -1892,15 +1910,57 @@ impl<'g> Resolver<'g> {
 
     /// The targets of a named import. A named `pub` re-export also gives its
     /// own item, so a path through the re-export credits it.
+    ///
+    /// Imports can form a cycle, for example `use super::*` in a module and `pub
+    /// use child::Name` in its parent. A walk that meets an import in progress
+    /// reads the targets of the previous round of that import. The first import
+    /// of the cycle repeats the round until its targets stay the same. Each round
+    /// resolves each import of the cycle once, so the time does not grow with the
+    /// number of paths through the cycle.
     fn import_targets(&self, index: usize) -> Rc<[Target]> {
         if let Some(found) = self.memo.borrow().get(&index) {
             return Rc::clone(found);
         }
-        if !self.active.borrow_mut().insert(index) {
-            self.import_cut.set(true);
-            return Rc::from([]);
+        if let Some(found) = self.cycles.import(index) {
+            return found;
         }
-        let outer_cut = self.import_cut.replace(false);
+        let place = self.cycles.start(index);
+        for _ in 0..MAX_CYCLE_ROUNDS {
+            let changes = self.cycles.changes();
+            let outer = self.cycles.enter();
+            let targets = self.resolve_named(index);
+            let head = self.cycles.leave(outer, place);
+            match head {
+                None => {
+                    self.cycles.finish(index);
+                    self.memo.borrow_mut().insert(index, Rc::clone(&targets));
+                    return targets;
+                }
+                Some(head) if head < place => {
+                    self.cycles.keep_import(index, &targets, place, head);
+                    self.cycles.finish(index);
+                    return targets;
+                }
+                Some(_) => {
+                    if self.cycles.settled(index, &targets, place, changes) {
+                        break;
+                    }
+                }
+            }
+        }
+        let targets = self.cycles.value(index);
+        self.cycles.finish(index);
+        let (imports, lookups) = self.cycles.take(place);
+        self.memo.borrow_mut().extend(imports);
+        for ((module, name), found) in lookups {
+            self.lookup_memo.borrow_mut()[module].insert(name, found);
+        }
+        self.memo.borrow_mut().insert(index, Rc::clone(&targets));
+        targets
+    }
+
+    /// Resolves the path of a named import once.
+    fn resolve_named(&self, index: usize) -> Rc<[Target]> {
         let import = &self.graph.imports[index];
         let path = self.edition_path(import.krate, import.global, &import.path);
         let (mut targets, class, _) =
@@ -1911,14 +1971,10 @@ impl<'g> Resolver<'g> {
         if let Some(item) = import.item {
             targets.push(Target::Item(item));
         }
-        self.active.borrow_mut().remove(&index);
-        let cut = self.import_cut.get();
-        self.import_cut.set(outer_cut || cut);
-        let targets: Rc<[Target]> = Rc::from(targets);
-        if !cut || self.active.borrow().is_empty() {
-            self.memo.borrow_mut().insert(index, Rc::clone(&targets));
-        }
-        targets
+        // In a cycle, the path of the import can lead to its own item.
+        targets.sort_unstable();
+        targets.dedup();
+        Rc::from(targets)
     }
 
     /// In edition 2015 an import path starts at the crate root.

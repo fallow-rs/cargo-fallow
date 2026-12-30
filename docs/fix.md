@@ -158,8 +158,9 @@ cargo fallow fix --yes --only-rules visibility  # only the visibility edits
     `[dev-dependencies]` entry and test code, a bench or an example. The
     command cannot read the code that such a macro writes, and that code can
     name the entry. See
-    [External macros](dependencies.md#external-macros),
-  - a workspace entry that one of these member entries inherits.
+    [External macros](dependencies.md#external-macros).
+
+  A workspace entry that one of these member entries inherits has no finding.
 - The command keeps the comments and the format of each `Cargo.toml`. When the
   command removes or moves an entry, the comment above the entry is removed
   or moved with it.

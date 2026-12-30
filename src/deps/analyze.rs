@@ -27,8 +27,6 @@ const MANUAL_EXTERNAL_MACRO: &str = "A target uses a macro of a crate outside th
 /// What `fix` does for an entry where a target calls a macro of an unrelated
 /// crate outside the workspace.
 const GUARDED_EXTERNAL_MACRO: &str = "A target uses a macro of a crate outside the workspace, so `cargo fallow fix` runs `cargo check` after the edit and keeps the entry when the build fails.";
-/// Why `fix` leaves a workspace entry.
-const MANUAL_INHERITED: &str = "A member entry that `fix` keeps inherits it.";
 
 /// The table of the cargo-fallow ignore list in a package.
 const PACKAGE_IGNORE_TABLE: &str = "package.metadata.fallow.deps";
@@ -155,9 +153,6 @@ pub fn analyze_with(
     let mut out_of_package_keys: BTreeSet<String> = BTreeSet::new();
     let empty = PackageUsage::default();
     let removed = removed_entries(metadata, &skipped, &usage);
-    // The workspace keys that a member entry inherits, where `fix` keeps the
-    // member entry. Without the workspace entry, that member entry breaks.
-    let mut kept_inherited: BTreeSet<String> = BTreeSet::new();
     // The workspace keys that a member entry with a guarded edit inherits,
     // with the code name of the entry. When the guard keeps the member entry,
     // the workspace entry must stay too.
@@ -208,8 +203,10 @@ pub fn analyze_with(
             .cloned()
             .collect();
         member_keys.extend(inherited_keys(&entries, &all_removed));
+        // Something can still need a member entry that `fix` keeps, and that
+        // entry needs the workspace entry.
+        member_keys.extend(kept_inherited_keys(&entries, &removed));
         out_of_package_keys.extend(matched_inherited_keys(&entries, &out_of_package));
-        kept_inherited.extend(kept_inherited_keys(&entries, &removed));
         guarded_inherited.extend(guarded_inherited_keys(&entries, &removed));
         for name in ignores.redundant() {
             let finding = redundant_ignore(
@@ -229,7 +226,6 @@ pub fn analyze_with(
         workspace,
         &member_keys,
         &Inherited {
-            kept: kept_inherited,
             guarded: guarded_inherited,
             out_of_package: out_of_package_keys,
         },
@@ -239,11 +235,9 @@ pub fn analyze_with(
     analysis
 }
 
-/// The workspace keys that member entries inherit, where `fix` keeps the
-/// member entry, checks its removal with `cargo check`, or leaves it out
-/// because of `--package`.
+/// The workspace keys that member entries inherit, where `fix` checks the removal
+/// of the member entry with `cargo check`, or leaves it out because of `--package`.
 struct Inherited {
-    kept: BTreeSet<String>,
     guarded: BTreeMap<String, String>,
     out_of_package: BTreeSet<String>,
 }
@@ -301,13 +295,7 @@ fn workspace_finding(root_path: &str, entry: &Entry, inherited: &Inherited) -> F
     );
     root_path.clone_into(&mut finding.manifest_path);
     finding.line = Some(entry.line);
-    finding.manual = inherited
-        .kept
-        .contains(&entry.key)
-        .then_some(MANUAL_INHERITED);
-    if finding.manual.is_none() {
-        finding.guard = inherited.guarded.get(&entry.key).cloned();
-    }
+    finding.guard = inherited.guarded.get(&entry.key).cloned();
     finding.actions = actions(&finding);
     finding
 }
@@ -473,9 +461,8 @@ const fn is_removal(rule: Rule) -> bool {
     )
 }
 
-/// The keys that the entries inherit from `[workspace.dependencies]`, without
-/// the entries that a finding in `removed` removes.
-/// The keys of the inheriting entries that `fix` keeps.
+/// The keys of the inheriting entries with a finding in `removed` that `fix`
+/// leaves for a person.
 fn kept_inherited_keys<'a>(
     entries: &'a [Entry],
     removed: &'a [Finding],
@@ -510,6 +497,8 @@ fn guarded_inherited_keys<'a>(
         })
 }
 
+/// The keys that the entries inherit from `[workspace.dependencies]`, without
+/// the entries that a finding in `removed` removes.
 fn inherited_keys(entries: &[Entry], removed: &[Finding]) -> Vec<String> {
     entries
         .iter()

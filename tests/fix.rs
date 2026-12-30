@@ -283,6 +283,11 @@ fn workspace_entry_that_a_kept_member_entry_inherits_stays() {
     assert_eq!(code, 0, "{stderr} {stdout}");
     let report = json(&stdout);
     assert_eq!(report["total_fixed"], 0, "{report}");
+    // The member entry is the only finding: something can still need it, so the
+    // workspace entry has a use.
+    assert_eq!(report["skipped"], 1, "{report}");
+    let findings = deps_json(&dir, &[]);
+    assert!(!has_workspace_finding(&findings, "beta"), "{findings}");
     assert_eq!(read(&dir, "Cargo.toml"), before);
 }
 

@@ -151,6 +151,12 @@ expansion:
 An enum keeps `pub` when a `pub use` re-exports its variants, for example
 `pub use E::A;`. rustc rejects the `use` when the enum is `pub(crate)`.
 
+An item that only tests use has no finding when the header of an `impl` block names it,
+for example `S` in `impl P<S> for R`. Production code can use the block and not name the
+item. `#[cfg(test)]` then removes the block, and rustc can reject a smaller keyword. A
+struct as the self type, as in `impl S`, does not count. A trait and a `pub use` keep
+their finding, with the smaller keyword as the step.
+
 Three other uses keep an item at its visibility, because the change would add
 a warning:
 
@@ -334,19 +340,11 @@ A `change-visibility` action of a finding has `auto_fixable: true`, and
   `cfg(test)` names the item, that code needs the attribute too, and the message
   tells it. The step of a module, an enum or a trait is the smaller keyword, because
   code outside `cfg(test)` can need one of its items in a way that the check does not
-  see. The step names `#[cfg(test)]` only as a second choice. Two other cases have the
-  same step:
-  - The header of an `impl` block names a `pub` struct, type alias, constant or
-    function, for example `S` in `impl P<S> for R`. Production code can use the block
-    and not name the item. A struct as the self type, as in `impl S`, does not count.
-    When the type of the block has a finding too, change both. rustc reports
-    `private_bounds` for a `pub(crate)` item in a bound of a `pub` type. A `pub(crate)`
-    or `pub(super)` item in such a header has no finding when only tests use it. rustc
-    can reject the private item, and `#[cfg(test)]` can remove a block that production
-    code needs.
-  - An example has the file of the item too, through `#[path = ".."]`, and needs its own
-    copy of the item. Cargo builds an example without `cfg(test)`. When that copy has
-    the same finding, `test_only` is `false` and the step is only the smaller keyword.
+  see. The step names `#[cfg(test)]` only as a second choice. An example can
+  have the file of an item too, through `#[path = ".."]`, and need its own copy of the
+  item. Cargo builds an example without `cfg(test)`, so the item has the same step. When
+  that copy has the same finding, `test_only` is `false` and the step is only the
+  smaller keyword.
 
   `test_only` is `false` for an item of a library that an example, a doc test or a test
   of another crate uses through the library. Cargo builds such an item without

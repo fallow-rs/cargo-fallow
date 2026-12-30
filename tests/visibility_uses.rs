@@ -228,27 +228,10 @@ fn an_enum_with_publicly_re_exported_variants_stays_pub() {
 }
 
 /// Production code can use an `impl` block and not name the items in its header. An
-/// alias as the self type is such an item, but a struct as the self type is not. rustc
-/// can reject a private item in the header, so only a `pub` item gets a step.
+/// alias as the self type is such an item, but a struct as the self type is not.
 #[test]
-fn an_item_in_the_header_of_an_impl_keeps_out_of_cfg_test() {
-    for (keyword, steps_of_items) in [
-        (
-            "pub",
-            [
-                "a::S: 'pub(crate)' or cfg(test)",
-                "a::Own: cfg(test) on each",
-                "a::Gated: cfg(test)",
-                "a::D: 'pub(crate)' or cfg(test)",
-                "a::K: 'pub(crate)' or cfg(test)",
-            ]
-            .as_slice(),
-        ),
-        (
-            "pub(super)",
-            ["a::Own: cfg(test) on each", "a::Gated: cfg(test)"].as_slice(),
-        ),
-    ] {
+fn a_test_item_in_the_header_of_an_impl_has_no_finding() {
+    for keyword in ["pub", "pub(super)"] {
         let part = format!(
             "{keyword} struct S;\n{keyword} struct Own;\n{keyword} struct Gated;\n\
              {keyword} type D = R;\n{keyword} const K: usize = 1;\n\
@@ -267,7 +250,11 @@ fn an_item_in_the_header_of_an_impl_keeps_out_of_cfg_test() {
             ("tool/src/a.rs", &part),
             ("tool/examples/e.rs", "fn main() { tool::a::g(); }\n"),
         ]);
-        assert_eq!(found, steps_of_items, "{keyword}");
+        assert_eq!(
+            found,
+            ["a::Own: cfg(test) on each", "a::Gated: cfg(test)"],
+            "{keyword}"
+        );
     }
 }
 

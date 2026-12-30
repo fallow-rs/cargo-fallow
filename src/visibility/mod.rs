@@ -106,8 +106,7 @@ pub struct Finding {
     /// True when the check sees only test code that reaches the item. The step is
     /// `#[cfg(test)]`, not a smaller keyword. A module, an enum or a trait keeps the
     /// smaller keyword as its step, because other code can still need it. So does an item
-    /// that another target with the file needs, and a `pub` item that the header of an
-    /// `impl` names. A restricted item in such a header has no finding. An
+    /// that another target with the file needs. An
     /// `unnecessary-restricted-visibility` finding on an item that exists only in test
     /// builds has `false`.
     pub test_only: bool,
@@ -1202,6 +1201,14 @@ fn judge(
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
     for item in 0..graph.items.len() {
+        // No step is always correct for such an item. Production code can use the `impl`
+        // block and not name the item: `#[cfg(test)]` then removes the block, and rustc
+        // can reject a smaller keyword. A `use` and an implemented trait are only names
+        // for the code that uses the block, so the smaller keyword stays their step.
+        let only_name = matches!(graph.items[item].kind, ItemKind::Trait | ItemKind::Use);
+        if !only_name && facts.live.test_only_in_header(item) {
+            continue;
+        }
         let test_only = facts.live.test_only(item);
         let named_outside_tests = facts.live.test_only_named(item);
         let needed_outside_tests = facts.live.test_only_needed(item);
@@ -1214,12 +1221,7 @@ fn judge(
                 needed_outside_tests,
             }),
         );
-        // The type or the trait of an `impl` block can be visible where a private item in
-        // its header is not. rustc then rejects a use of the block, and `#[cfg(test)]`
-        // removes the block. Code that uses a trait must name it, so a trait has a step.
-        let in_header =
-            facts.live.test_only_in_header(item) && graph.items[item].kind != ItemKind::Trait;
-        if !in_header && restricted_finding(graph, surface, facts.uses, item) {
+        if restricted_finding(graph, surface, facts.uses, item) {
             // An item that exists only in test builds already has its
             // `#[cfg(test)]`, and the compiler already checks it for dead code.
             // So the keyword change is its step.

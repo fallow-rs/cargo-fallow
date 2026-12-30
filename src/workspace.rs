@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use cargo_metadata::camino::{Utf8Path, Utf8PathBuf};
@@ -114,7 +114,9 @@ pub struct Target {
 /// network and does not write `Cargo.lock`. `cargo_flags` go to
 /// `cargo metadata`, for example `--offline`.
 pub fn load(manifest_path: Option<&Path>, cargo_flags: &[String]) -> Result<Workspace, CliError> {
-    metadata(manifest_path, false, cargo_flags).map(|metadata| model(&metadata))
+    let metadata = metadata(manifest_path, false, cargo_flags)?;
+    keep_inputs(&metadata)?;
+    Ok(model(&metadata))
 }
 
 /// Reads the workspace and resolves the dependencies with all features on.
@@ -130,6 +132,7 @@ pub fn load_resolved(
     let metadata = keep_lock(root.as_std_path(), cargo_flags, |flags| {
         metadata(manifest_path, true, flags)
     })??;
+    keep_inputs(&metadata)?;
     Ok((model(&metadata), metadata))
 }
 
@@ -303,26 +306,95 @@ pub fn forget_loaded() {
     *lock_loaded() = None;
 }
 
+/// The files that the user told the run to write.
+#[derive(Debug, Default)]
+pub struct Outputs {
+    /// The report files, the snapshot and the test map.
+    pub files: Vec<PathBuf>,
+    /// The file of `--save-baseline`. It can replace the configured baseline.
+    pub baseline: Option<PathBuf>,
+    /// The files of the input flags, which no output can replace.
+    pub inputs: Vec<PathBuf>,
+}
+
+static OUTPUTS: Mutex<Outputs> = Mutex::new(Outputs {
+    files: Vec::new(),
+    baseline: None,
+    inputs: Vec::new(),
+});
+
+/// Sets the files that the next run writes. Each read of a workspace checks
+/// them, so a command cannot start its work with an output that is an input.
+pub fn set_outputs(outputs: Outputs) {
+    *OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner) = outputs;
+}
+
+/// Refuses an output that is a manifest, the lock file, a target file or the
+/// configured baseline of the workspace. Each of them can be a link, so the
+/// name of the output does not decide this.
+fn keep_inputs(metadata: &Metadata) -> Result<(), CliError> {
+    let outputs = OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner);
+    if outputs.files.is_empty() && outputs.baseline.is_none() {
+        return Ok(());
+    }
+    let root = metadata.workspace_root.as_std_path();
+    let mut inputs = outputs.inputs.clone();
+    inputs.extend([root.join("Cargo.toml"), root.join(LOCK_FILE)]);
+    for package in metadata.packages.iter().filter(|p| p.source.is_none()) {
+        inputs.push(package.manifest_path.clone().into());
+        inputs.extend(package.targets.iter().map(|t| t.src_path.clone().into()));
+        let folders = package.dependencies.iter().filter_map(|d| d.path.as_ref());
+        inputs.extend(folders.map(|folder| folder.join("Cargo.toml").into()));
+    }
+    if let Some(path) = &outputs.baseline {
+        check_output(path, &inputs)?;
+    }
+    inputs.extend(outputs.baseline.clone());
+    let baseline = metadata.workspace_metadata.pointer("/fallow/baseline");
+    inputs.extend(baseline.and_then(Value::as_str).map(|path| root.join(path)));
+    outputs
+        .files
+        .iter()
+        .try_for_each(|path| check_output(path, &inputs))
+}
+
+/// Refuses the output `path` when it has the name of a source file, or when it
+/// is one of `inputs` through a link or another spelling.
+pub fn check_output(path: &Path, inputs: &[impl AsRef<Path>]) -> Result<(), CliError> {
+    let refuse = |text: &str| {
+        Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            format!("{} {text}", path.display()),
+        ))
+    };
+    let real = crate::fsio::resolve(path);
+    if is_source(path) || real.as_deref().is_some_and(is_source) {
+        return refuse("is a source file of the project");
+    }
+    let is_input = |input: &Path| crate::fsio::resolve(input) == real;
+    if real.is_some() && inputs.iter().any(|input| is_input(input.as_ref())) {
+        return refuse(
+            "is an input or another output of the run. Use distinct paths for the input and output files",
+        );
+    }
+    Ok(())
+}
+
+/// True for the name of a file that Cargo or the Rust compiler reads.
+fn is_source(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| {
+        name == "Cargo.toml" || name == LOCK_FILE || name.as_encoded_bytes().ends_with(b".rs")
+    })
+}
+
 /// The absolute target folder without `.`, `..` and links, in the form of the
 /// paths under `root`. Cargo keeps the dots of a relative setting, and the
 /// folder does not always exist. When a link has no target, the place is not
 /// known and the path stays as it is.
 pub fn target_dir(root: &Path, setting: &Path) -> PathBuf {
-    let mut folder = PathBuf::new();
-    for part in setting.components() {
-        match part {
-            Component::ParentDir => {
-                folder.pop();
-            }
-            Component::CurDir => {}
-            _ => folder.push(part),
-        }
-        if let Ok(real) = crate::fsio::canonical(&folder) {
-            folder = real;
-        } else if folder.is_symlink() {
-            return setting.to_path_buf();
-        }
-    }
+    let Some(folder) = crate::fsio::resolve(setting) else {
+        return setting.to_path_buf();
+    };
     let inside = crate::fsio::canonical(root)
         .ok()
         .and_then(|real| Some(root.join(folder.strip_prefix(real).ok()?)));

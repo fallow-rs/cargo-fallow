@@ -8,6 +8,7 @@ use clap::parser::ValueSource;
 use super::{CliError, Format, Output, Parsed};
 use crate::audit::{Options, View};
 use crate::render::output::invalid;
+use crate::workspace::Outputs;
 
 pub(super) fn format_was_explicit(matches: &ArgMatches) -> bool {
     let mut current = matches;
@@ -75,6 +76,28 @@ pub(super) fn validate(
     };
     output.validate(format, &input_paths(&parsed, matches))?;
     Ok(parsed)
+}
+
+/// The files that the command writes. The read of the workspace checks them.
+pub(super) fn written_files(parsed: &Parsed, output: &Output, matches: &ArgMatches) -> Outputs {
+    let path = |id: &str| matches.get_one::<PathBuf>(id).cloned();
+    let mut files: Vec<PathBuf> = output.files().map(Path::to_path_buf).collect();
+    let mut inputs = Vec::from_iter(path("baseline"));
+    if let Parsed::Run(options) | Parsed::DeadCodePrecise(options) = parsed {
+        let snapshot = options.health.save_snapshot.as_deref();
+        // The snapshot can replace the file of `--trend-from`: the run reads the
+        // old snapshot first.
+        files.extend(snapshot.filter(|path| !path.is_empty()).map(PathBuf::from));
+        inputs.extend(options.coverage.path.clone());
+    }
+    if let Parsed::Tests(crate::affected::Action::Map(options)) = parsed {
+        files.extend(options.out.clone());
+    }
+    Outputs {
+        files,
+        baseline: path("save_baseline"),
+        inputs,
+    }
 }
 
 /// The files that an analysis reads. An output file must not replace one of them.

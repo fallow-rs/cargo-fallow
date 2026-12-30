@@ -290,6 +290,14 @@ pub fn git_on_index(root: &Path, index: Option<&Path>, args: &[&str]) -> Result<
     Ok(output.stdout)
 }
 
+/// The text that git prints for one value, without the line end. A path can
+/// start or end with a space, so nothing else goes.
+pub fn git_line(root: &Path, args: &[&str]) -> Result<String, String> {
+    let output = git(root, args)?;
+    let text = String::from_utf8_lossy(&output);
+    Ok(text.trim_end_matches(['\r', '\n']).to_owned())
+}
+
 /// A copy of the index that also lists the untracked files, in a temporary
 /// folder. A diff on it sees an untracked file as a new file, so the result is
 /// the same before and after `git add`. The repository does not change.
@@ -306,12 +314,9 @@ impl WorkIndex {
         if untracked.is_empty() {
             return Ok(None);
         }
-        let line = |args: &[&str]| {
-            git(root, args).map(|output| String::from_utf8_lossy(&output).trim_end().to_owned())
-        };
-        let prefix = line(&["rev-parse", "--show-prefix"])?;
-        let index = root.join(line(&["rev-parse", "--git-path", "index"])?);
-        let format = line(&["rev-parse", "--show-object-format"])?;
+        let prefix = git_line(root, &["rev-parse", "--show-prefix"])?;
+        let index = root.join(git_line(root, &["rev-parse", "--git-path", "index"])?);
+        let format = git_line(root, &["rev-parse", "--show-object-format"])?;
         let dir = tempfile::tempdir().map_err(|err| err.to_string())?;
         let path = dir.path().join("index");
         if index.is_file() {

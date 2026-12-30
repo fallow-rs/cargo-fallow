@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
+use crate::workspace::check_output;
 use crate::{console, fsio, section};
 
 /// The file and JSON options of an analysis or a saved report.
@@ -39,28 +40,27 @@ impl Output {
         if self.pretty && self.json_file.is_none() && !format.is_json() {
             return Err(invalid("`--pretty` requires JSON output"));
         }
-        let mut paths = Vec::new();
-        for path in [&self.primary_file, &self.json_file, &self.sarif_file]
-            .into_iter()
-            .flatten()
-        {
-            let full = file_key(path)?;
-            if paths.contains(&full) || inputs.iter().any(|p| file_key(p).is_ok_and(|p| p == full))
-            {
-                return Err(invalid("Use distinct paths for the input and output files"));
-            }
+        let mut taken = inputs.to_vec();
+        for path in self.files() {
+            // The write needs the folder. Without it, the run stops here and
+            // not after the analysis.
+            let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+            fsio::canonical(parent.unwrap_or_else(|| Path::new(".")))
+                .map_err(|err| write_error(path, &err))?;
+            check_output(path, &taken)?;
             if path.symlink_metadata().is_ok_and(|m| !m.is_file()) {
                 return Err(invalid(format!("{} is not a regular file", path.display())));
             }
-            if is_source(path) {
-                return Err(invalid(format!(
-                    "{} is a source file of the project",
-                    path.display()
-                )));
-            }
-            paths.push(full);
+            taken.push(path);
         }
         Ok(())
+    }
+
+    /// The files that the run writes.
+    pub fn files(&self) -> impl Iterator<Item = &Path> {
+        [&self.primary_file, &self.json_file, &self.sarif_file]
+            .into_iter()
+            .filter_map(|path| path.as_deref())
     }
 
     /// Render each requested format once. The full JSON file never uses the lean profile.
@@ -106,31 +106,8 @@ impl Output {
     }
 }
 
-/// True for the name of a file that Cargo or the Rust compiler reads.
-fn is_source(path: &Path) -> bool {
-    path.file_name().is_some_and(|name| {
-        name == "Cargo.toml" || name == "Cargo.lock" || name.as_encoded_bytes().ends_with(b".rs")
-    })
-}
-
 pub(super) fn compact(value: &Value) -> Result<String, CliError> {
     serde_json::to_string(value).map_err(|err| CliError::output(&std::io::Error::other(err)))
-}
-
-/// Compare a path before the analysis creates the file, also through a directory link.
-fn file_key(path: &Path) -> Result<PathBuf, CliError> {
-    if let Ok(existing) = fsio::canonical(path) {
-        return Ok(existing);
-    }
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let dir = fsio::canonical(parent).map_err(|err| write_error(path, &err))?;
-    let name = path
-        .file_name()
-        .ok_or_else(|| invalid("Expected an output file name"))?;
-    Ok(dir.join(name))
 }
 
 fn write(path: &Path, text: &str) -> Result<(), CliError> {

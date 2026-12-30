@@ -92,7 +92,7 @@ pub fn find_tools(dir: &Path) -> Result<Tools, String> {
         .lines()
         .find_map(|line| line.strip_prefix("host: "))
         .ok_or_else(|| "`rustc -vV` does not name the host".to_owned())?;
-    let bin = Path::new(sysroot.trim())
+    let bin = Path::new(sysroot.trim_end_matches(['\r', '\n']))
         .join("lib/rustlib")
         .join(host)
         .join("bin");

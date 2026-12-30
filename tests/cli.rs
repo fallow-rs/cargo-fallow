@@ -1605,6 +1605,49 @@ fn saved_artifacts_do_not_replace_other_inputs_or_outputs() {
 }
 
 #[test]
+fn an_output_does_not_replace_an_input_of_the_workspace() {
+    let manifest = b"[package]\nname = \"single\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace.metadata.fallow]\nbaseline = \"known.json\"\n";
+    let fixture = Fixture::package(&[("Cargo.toml", manifest), ("src/lib.rs", b"")]);
+    let root = fixture.dir.path();
+    let fallow = |args: &[&str]| {
+        let mut command = cargo_fallow();
+        command.current_dir(root);
+        run(command, args)
+    };
+    let saved = fallow(&["--save-baseline", "known.json"]);
+    assert_eq!(saved.code, 0, "{}", saved.stderr);
+    let baseline = fs::read(root.join("known.json")).expect("read the baseline");
+    let refuse = |args: &[&str]| {
+        let result = fallow(args);
+        assert_eq!(result.code, 2, "{args:?}: {}", result.stderr);
+        assert_eq!(
+            fs::read(root.join("known.json")).expect("read the baseline"),
+            baseline,
+            "{args:?}"
+        );
+    };
+    refuse(&["--json-file", "src/../known.json"]);
+    refuse(&["dead-code", "-o", "known.json"]);
+    refuse(&["viz", "-o", "known.json"]);
+    refuse(&["--save-snapshot", "missing/../known.json"]);
+    refuse(&["--save-baseline", "new.json", "--json-file", "known.json"]);
+    assert!(!root.join("new.json").exists());
+    refuse(&["--save-baseline", "Cargo.toml"]);
+    #[cfg(unix)]
+    {
+        fs::rename(root.join("Cargo.toml"), root.join("real.toml")).expect("move the manifest");
+        std::os::unix::fs::symlink("real.toml", root.join("Cargo.toml")).expect("a link");
+        refuse(&["--json-file", "real.toml"]);
+        let kept = fs::read(root.join("real.toml")).expect("read the manifest");
+        assert_eq!(kept, manifest);
+    }
+    // The save replaces the configured baseline, and a free path is accepted.
+    let saved = fallow(&["--save-baseline", "known.json", "--json-file", "ok.json"]);
+    assert_eq!(saved.code, 0, "{}", saved.stderr);
+    assert!(root.join("ok.json").exists());
+}
+
+#[test]
 fn saved_viz_includes_resolved_imports_and_escapes_paths() {
     let fixture = Fixture::package(&[
         (

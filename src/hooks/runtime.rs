@@ -20,7 +20,7 @@ use super::classify::{GitWrite, WriteKind, git_write};
 use super::report::{self, ReportTarget};
 use crate::check::{self, report::CheckReport};
 use crate::console::printable;
-use crate::diff::git;
+use crate::diff::{git, git_line};
 use crate::finding::{Finding, Severity};
 use crate::format::Format;
 use crate::report::TOOL_VERSION;
@@ -264,15 +264,8 @@ fn audit_dirs(session: &Path, write: &GitWrite) -> Vec<PathBuf> {
 
 /// A path that `git rev-parse <flag>` gives for `dir`, as a canonical path.
 fn git_path(dir: &Path, flag: &str) -> Option<PathBuf> {
-    let out = git(dir, &["rev-parse", flag]).ok()?;
-    let text = String::from_utf8_lossy(&out).trim().to_owned();
-    let path = PathBuf::from(text);
-    let path = if path.is_absolute() {
-        path
-    } else {
-        dir.join(path)
-    };
-    path.canonicalize().ok()
+    let path = git_line(dir, &["rev-parse", flag]).ok()?;
+    dir.join(path).canonicalize().ok()
 }
 
 /// The result of the check of one folder.

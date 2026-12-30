@@ -197,9 +197,7 @@ cargo fallow audit --format review-github --quiet > review.json
 
 The [file options](output.md#save-and-reuse-a-report) `--output-file`,
 `--json-file`, `--sarif-file` and `--pretty` also work here. The run exits 2 with
-`--lean`, with `--sarif-file` next to `--brief` or `--decisions`, and when an
-output file is a manifest of the workspace, `Cargo.lock` or the configured
-baseline.
+`--lean`, and with `--sarif-file` next to `--brief` or `--decisions`.
 `report --from` does not read an `audit` report.
 
 ## Differences from fallow for JavaScript

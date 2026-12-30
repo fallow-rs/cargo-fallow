@@ -663,11 +663,12 @@ fn the_manager_command_checks_a_workspace_below_the_git_top_level() {
 }
 
 /// A git repository whose workspace is in a subfolder. The folder name holds
-/// shell code, which the generated scripts must not run.
+/// shell code, which the generated scripts must not run. It starts with a space,
+/// which the paths from git must keep.
 fn nested_repo() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("create a temporary directory");
     let top = dir.path().join("repo");
-    let workspace = top.join("rust$(touch${IFS}PWNED)`touch${IFS}PWNED2`");
+    let workspace = top.join(" rust$(touch${IFS}PWNED)`touch${IFS}PWNED2`");
     fs::create_dir_all(&workspace).expect("a folder");
     let base = repo();
     for path in [

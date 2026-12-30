@@ -23,7 +23,7 @@ use std::process::{Command, Stdio};
 
 use crate::baseline::Loaded;
 use crate::check;
-use crate::diff::git;
+use crate::diff::git_line;
 use crate::fsio::Mode;
 use crate::report::TOOL_VERSION;
 
@@ -62,13 +62,11 @@ struct CacheLocation {
 /// Resolves the git top level, workspace prefix and cache path for `commit`.
 fn cache_location(root: &Path, commit: &str) -> Result<CacheLocation, String> {
     let line = |args: &[&str]| {
-        git(root, args)
-            .map(|out| String::from_utf8_lossy(&out).trim().to_owned())
-            .map_err(|detail| format!("git {} failed ({})", args[0], detail.trim()))
+        git_line(root, args).map_err(|detail| format!("git {} failed ({})", args[0], detail.trim()))
     };
     let top = PathBuf::from(line(&["rev-parse", "--show-toplevel"])?);
     let prefix = line(&["rev-parse", "--show-prefix"])?;
-    let cache_dir = absolute(root, &line(&["rev-parse", "--git-path", CACHE_DIR])?);
+    let cache_dir = root.join(line(&["rev-parse", "--git-path", CACHE_DIR])?);
     let key = xxhash_rust::xxh3::xxh3_64(prefix.as_bytes());
     let cache = cache_dir.join(format!("base-{commit}-{TOOL_VERSION}-{key:016x}.json"));
     Ok(CacheLocation {
@@ -155,16 +153,6 @@ pub fn baseline(root: &Path, commit: &str, options: &check::Options) -> Result<B
                 _temp: Some(export),
             })
         }
-    }
-}
-
-/// A path that git printed, relative to `root` when it is not absolute.
-fn absolute(root: &Path, path: &str) -> PathBuf {
-    let path = PathBuf::from(path);
-    if path.is_absolute() {
-        path
-    } else {
-        root.join(path)
     }
 }
 

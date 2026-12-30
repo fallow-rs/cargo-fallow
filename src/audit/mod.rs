@@ -28,7 +28,7 @@ pub mod review;
 mod structure;
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use fallow_report_protocol::exit_code::{EXIT_GATE_FAILED, EXIT_OK};
 use fallow_report_protocol::{GateOutcome, GateStatus};
@@ -155,7 +155,6 @@ struct Head<'a> {
 pub fn run(options: &Options, output: &Output) -> Result<u8, CliError> {
     let progress = Progress::new(options.quiet);
     let head = Head::load(options)?;
-    head.keep_inputs(output)?;
     let judged = head.judge(progress)?;
     let report = &judged.report;
     let fails = match options.view {
@@ -208,21 +207,6 @@ impl<'a> Head<'a> {
             diff,
             packages,
         })
-    }
-
-    /// Refuses an output file that is an input of the run: a manifest, the lock
-    /// file or the configured baseline. Each of them can be a link.
-    fn keep_inputs(&self, output: &Output) -> Result<(), CliError> {
-        let root = self.workspace.root.as_std_path();
-        let mut inputs = vec![root.join("Cargo.toml"), root.join("Cargo.lock")];
-        let members = self.workspace.members.iter();
-        inputs.extend(members.map(|member| root.join(&member.manifest_path)));
-        let baseline = self.workspace.metadata.pointer("/fallow/baseline");
-        if let Some(path) = baseline.and_then(serde_json::Value::as_str) {
-            inputs.push(root.join(path));
-        }
-        let inputs: Vec<&Path> = inputs.iter().map(PathBuf::as_path).collect();
-        output.validate(self.options.format, &inputs)
     }
 
     /// The tree of the base commit in a temporary folder.

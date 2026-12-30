@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use rustc_hash::FxHashSet;
 
 use super::{DoctorCheck, DoctorCheckStatus, DoctorWarning};
-use crate::diff::git;
+use crate::diff::git_line;
 use crate::hooks::install::display;
 
 /// Maximum file size scanned by `doctor` (1 MiB).
@@ -261,19 +261,10 @@ fn is_shell_script(path: &Path) -> bool {
 
 /// Lists non-sample regular files in the git hooks directory.
 fn git_hook_files(root: &Path) -> Vec<PathBuf> {
-    let hooks_dir = git(root, &["rev-parse", "--git-path", "hooks"])
-        .ok()
-        .map_or_else(
-            || root.join(".git").join("hooks"),
-            |out| {
-                let path = PathBuf::from(String::from_utf8_lossy(&out).trim());
-                if path.is_absolute() {
-                    path
-                } else {
-                    root.join(path)
-                }
-            },
-        );
+    let hooks_dir = root.join(
+        git_line(root, &["rev-parse", "--git-path", "hooks"])
+            .unwrap_or_else(|_| ".git/hooks".to_owned()),
+    );
     let Ok(entries) = fs::read_dir(hooks_dir) else {
         return Vec::new();
     };

@@ -56,8 +56,8 @@ pub fn path_prefix() -> String {
     {
         return prefix.clone();
     }
-    let prefix = match crate::diff::git(&root, &["rev-parse", "--show-prefix"]) {
-        Ok(output) => String::from_utf8_lossy(&output).trim().to_owned(),
+    let prefix = match crate::diff::git_line(&root, &["rev-parse", "--show-prefix"]) {
+        Ok(prefix) => prefix,
         // Outside a work tree each path stays relative to the workspace.
         Err(detail) if detail.contains("not a git repository") => String::new(),
         Err(detail) => {

@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::diff::{
-    BatchBlob, WorkIndex, cat_file_blobs, git, git_on_index, is_shallow, run_git_on_index,
+    BatchBlob, WorkIndex, cat_file_blobs, git, git_line, git_on_index, is_shallow, run_git_on_index,
 };
 use crate::error::{CliError, ErrorCode};
 use crate::fsio;
@@ -272,10 +272,9 @@ fn canonical(path: &Path) -> Result<PathBuf, CliError> {
 
 /// The path that `git rev-parse <flag>` prints.
 fn rev_parse_path(root: &Path, flag: &str) -> Result<PathBuf, CliError> {
-    let output = git(root, &["rev-parse", flag])
-        .map_err(|detail| cannot_read("the staged changes", &detail))?;
-    let path = text(output, "the staged changes")?;
-    Ok(PathBuf::from(path.strip_suffix('\n').unwrap_or(&path)))
+    git_line(root, &["rev-parse", flag])
+        .map(PathBuf::from)
+        .map_err(|detail| cannot_read("the staged changes", &detail))
 }
 
 /// Reads the text of each blob in `specs` using one `git cat-file --batch`

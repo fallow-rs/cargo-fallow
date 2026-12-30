@@ -15,7 +15,7 @@ use super::files::{self, Outcome, ScriptState};
 use super::settings::{self, Harness};
 use super::{InstallArgs, StatusArgs, Target};
 use crate::console;
-use crate::diff::git;
+use crate::diff::git_line;
 use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
 use crate::report::TOOL_VERSION;
@@ -131,10 +131,9 @@ pub struct Root {
 pub fn install_root(manifest_path: Option<&Path>) -> Result<Root, CliError> {
     let workspace = crate::workspace::load(manifest_path, &["--offline".to_owned()])?;
     let workspace_root = workspace.root.as_std_path().to_path_buf();
-    let top = git(&workspace_root, &["rev-parse", "--show-toplevel"])
+    let top = git_line(&workspace_root, &["rev-parse", "--show-toplevel"])
         .ok()
-        .map(|out| PathBuf::from(String::from_utf8_lossy(&out).trim()))
-        .and_then(|top| top.canonicalize().ok());
+        .and_then(|top| Path::new(&top).canonicalize().ok());
     let workspace_root = workspace_root.canonicalize().unwrap_or(workspace_root);
     let Some(top) = top.filter(|top| workspace_root.starts_with(top)) else {
         return Ok(Root {
@@ -378,7 +377,7 @@ fn git_hook_path(root: &Path) -> Result<PathBuf, CliError> {
     if root.join(".husky").is_dir() {
         return Ok(root.join(".husky").join(PRE_COMMIT));
     }
-    let out = git(root, &["rev-parse", "--git-path", "hooks"]).map_err(|detail| {
+    let hooks = git_line(root, &["rev-parse", "--git-path", "hooks"]).map_err(|detail| {
         CliError::new(
             ErrorCode::InvalidArgument,
             format!(
@@ -388,13 +387,7 @@ fn git_hook_path(root: &Path) -> Result<PathBuf, CliError> {
         )
         .with_help("Run `git init` first, or use `--target agent`.")
     })?;
-    let hooks = PathBuf::from(String::from_utf8_lossy(&out).trim());
-    let hooks = if hooks.is_absolute() {
-        hooks
-    } else {
-        root.join(hooks)
-    };
-    Ok(hooks.join(PRE_COMMIT))
+    Ok(root.join(hooks).join(PRE_COMMIT))
 }
 
 impl HooksReport {

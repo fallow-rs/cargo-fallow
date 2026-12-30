@@ -741,7 +741,10 @@ pub fn parse_with_output(args: &[OsString]) -> (Parsed, Output) {
     };
     let output = std::mem::take(&mut cli.output);
     let parsed = build_parsed(cli, explicit_format)
-        .and_then(|parsed| reporting::validate(parsed, &output, &matches));
+        .and_then(|parsed| reporting::validate(parsed, &output, &matches))
+        .inspect(|parsed| {
+            crate::workspace::set_outputs(reporting::written_files(parsed, &output, &matches));
+        });
     (
         parsed.unwrap_or_else(|err| emit_cli_error(&err, args)),
         output,

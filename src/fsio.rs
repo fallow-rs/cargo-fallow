@@ -7,7 +7,7 @@
 
 use std::fs;
 use std::io::{self, Read, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The canonical form of `path`, in a form that other programs read.
 ///
@@ -26,6 +26,31 @@ pub fn canonical(path: &Path) -> io::Result<PathBuf> {
         return Ok(PathBuf::from(plain));
     }
     Ok(full)
+}
+
+/// The absolute form of `path` without `.`, `..` and links, also when the last
+/// parts of the path do not exist. A link with no target has an unknown place,
+/// so the result is `None`.
+pub fn resolve(path: &Path) -> Option<PathBuf> {
+    if let Ok(real) = canonical(path) {
+        return Some(real);
+    }
+    let mut resolved = PathBuf::new();
+    for part in std::path::absolute(path).ok()?.components() {
+        match part {
+            Component::ParentDir => {
+                resolved.pop();
+            }
+            Component::CurDir => {}
+            _ => resolved.push(part),
+        }
+        if let Ok(real) = canonical(&resolved) {
+            resolved = real;
+        } else if resolved.is_symlink() {
+            return None;
+        }
+    }
+    Some(resolved)
 }
 
 /// Reads a regular UTF-8 file of at most `limit` bytes.

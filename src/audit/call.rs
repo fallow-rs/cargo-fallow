@@ -34,14 +34,22 @@ struct Found {
 /// The arguments of a macro.
 struct Arguments {
     text: String,
-    /// The place of the first comma in `text`.
-    comma: Option<usize>,
+    /// The places in `text` of the commas that can end the first argument. With
+    /// a guard, a comma before the end is in `<...>`. Without one, only the
+    /// first comma is here, so a macro with a syntax of its own costs one parse.
+    commas: Vec<usize>,
+    /// The place of a comma after the last argument.
+    trailing: Option<usize>,
     offsets: Offsets,
 }
 
 /// The code around the arguments of a macro that makes them Rust code: as the
 /// arguments of a function, or as statements.
 const WRAPPERS: [(&str, &str); 2] = [("fn f(){g(", ")}"), ("fn f(){", "}")];
+
+/// The most commas of one macro that [`read`] tries as the end of the first
+/// argument. Each one costs a parse.
+const MAX_FIRST_COMMAS: usize = 8;
 
 /// The call at each place of a Rust file. A file that does not parse has none,
 /// and neither has a macro with a syntax of its own.
@@ -85,29 +93,38 @@ pub(super) fn calls(source: &str, places: &BTreeSet<Place>) -> BTreeMap<Place, C
 
 /// Reads the arguments of one macro, with one parse for all its findings.
 fn read(arguments: &Arguments) -> Option<Found> {
-    let parse = |before: &str, source: &str, after: &str| {
+    // The code around the arguments, and the comma that it replaces.
+    let parse = |before: &str, comma: Option<(usize, &str)>, after: &str| {
+        let mut source = arguments.text.clone();
+        if let Some(trailing) = arguments.trailing.filter(|_| comma.is_some()) {
+            source.replace_range(trailing..=trailing, " ");
+        }
+        if let Some((at, with)) = comma {
+            source.replace_range(at..=at, with);
+        }
         let text = format!("{before}{source}{after}");
+        let moved = |offset: usize| match comma {
+            Some((at, with)) if offset > at => offset + with.len() - 1,
+            _ => offset,
+        };
         let offsets = arguments
             .offsets
             .iter()
-            .map(|(offset, place)| (before.len() + offset, *place))
+            .map(|(offset, place)| (before.len() + moved(*offset), *place))
             .collect();
         with_parsed(&text, Edition::CURRENT, |file, _| {
             find(file.syntax(), &offsets)
         })
         .ok()
     };
-    let source = &arguments.text;
     WRAPPERS
         .iter()
-        .find_map(|(before, after)| parse(before, source, after))
+        .find_map(|(before, after)| parse(before, None, after))
         .or_else(|| {
             // `matches!(value, pattern if guard)` is an arm of a `match`. The
-            // brace has the width of the comma, so each offset stays the same.
-            let mut source = source.clone();
-            let comma = arguments.comma?;
-            source.replace_range(comma..=comma, "{");
-            parse("fn f(){match ", &source, "=>{}}}")
+            // value is in parentheses, because it can be a struct literal.
+            let mut commas = arguments.commas.iter();
+            commas.find_map(|&comma| parse("fn f(){match (", Some((comma, "){")), "=>{}}}"))
         })
 }
 
@@ -148,11 +165,27 @@ fn find(root: &SyntaxNode, offsets: &Offsets) -> Found {
             let arguments = found.macros.entry(start).or_insert_with(|| {
                 let text = tree.text().to_string();
                 let inner = text.get(1..text.len().saturating_sub(1));
-                let mut tokens = tree.children_with_tokens();
-                let comma = tokens.find(|token| token.kind() == SyntaxKind::COMMA);
+                let mut commas = Vec::new();
+                let mut trailing = None;
+                let mut guard = None;
+                let last = tree.last_token();
+                for element in tree.children_with_tokens() {
+                    if element.kind() == SyntaxKind::COMMA {
+                        trailing = Some(usize::from(element.text_range().start()) - start);
+                        commas.extend(trailing);
+                    } else if !element.kind().is_trivia() && element.as_token() != last.as_ref() {
+                        trailing = None;
+                        if element.kind() == SyntaxKind::IF_KW {
+                            guard = Some(commas.len());
+                        }
+                    }
+                }
+                commas.retain(|comma| Some(*comma) != trailing);
+                commas.truncate(guard.unwrap_or(1).clamp(1, MAX_FIRST_COMMAS));
                 Arguments {
                     text: inner.unwrap_or_default().to_owned(),
-                    comma: comma.map(|comma| usize::from(comma.text_range().start()) - start),
+                    commas,
+                    trailing,
                     offsets: Offsets::new(),
                 }
             });
@@ -270,6 +303,25 @@ mod tests {
             ("return env!(\"A\")", "env!", "", "env!(\"A\")"),
             (
                 "matches!(g(\"é\", 1), Some(x) if x < b.unwrap())",
+                ".unwrap",
+                "b",
+                ".unwrap()",
+            ),
+            (
+                "matches!(g::<u8, u16>(), Some(x) if b.unwrap() > x, /* y */)",
+                ".unwrap",
+                "b",
+                ".unwrap()",
+            ),
+            (
+                "matches!(L { size: 1 }, L { size } if b.unwrap() > size)",
+                ".unwrap",
+                "b",
+                ".unwrap()",
+            ),
+            // The `if` of the value is not a guard.
+            (
+                "matches!(if b.unwrap() > x { a } else { c }, Some(ref x))",
                 ".unwrap",
                 "b",
                 ".unwrap()",

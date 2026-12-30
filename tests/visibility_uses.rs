@@ -209,12 +209,16 @@ fn an_enum_with_publicly_re_exported_variants_stays_pub() {
         ("mod q { pub use crate::p::E::A; }", call, true),
         ("", shared, true),
         ("pub(crate) use self::E::A;", call, false),
+        ("pub use crate::other::E::A;", call, false),
     ] {
         let part =
             format!("pub enum E {{ A, B }}\n{code}\npub fn r() {{ let _ = (E::A, E::B); }}\n");
         let found = steps(&[
             ("app/src/main.rs", "fn main() {}\n"),
-            ("tool/src/lib.rs", "pub mod p;\n"),
+            (
+                "tool/src/lib.rs",
+                "pub mod p;\npub mod other { pub enum E { A } }\n",
+            ),
             ("tool/src/p.rs", &part),
             ("tool/examples/e.rs", example),
         ]);

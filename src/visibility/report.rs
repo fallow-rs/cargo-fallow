@@ -733,17 +733,20 @@ fn actions(
     suggested: String,
     range: Option<Range>,
 ) -> Vec<Action> {
+    let group = item.in_use_group
+        && finding.kind == FindingKind::UnnecessaryPublic
+        && (!finding.test_only || finding.needed_outside_tests);
     let change = Action {
         kind: CHANGE_ACTION,
         auto_fixable: false,
-        description: if needed_outside_tests(finding, item.kind) {
+        description: if group {
+            USE_GROUP_STEP
+        } else if needed_outside_tests(finding, item.kind) {
             holder_step(finding.kind)
         } else if finding.named_outside_tests {
             TEST_ONLY_NAMED_STEP
         } else if finding.test_only {
             TEST_ONLY_STEP
-        } else if item.in_use_group && finding.kind == FindingKind::UnnecessaryPublic {
-            USE_GROUP_STEP
         } else {
             description(finding.kind)
         },

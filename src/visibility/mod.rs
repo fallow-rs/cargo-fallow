@@ -256,8 +256,9 @@ pub fn analyze(graph: &Graph, options: &Options) -> Analysis {
 fn analyze_with_context(graph: &Graph, options: &Options) -> (Analysis, Credits, Surface) {
     // Each item that a name can mean is a use. An exported item must be the one
     // that the re-export means.
-    let credits = Resolver::wide(graph).credits();
-    let surface = Surface::new(graph, &Resolver::new(graph), options);
+    let wide = Resolver::wide(graph);
+    let credits = wide.credits();
+    let surface = Surface::new(graph, &Resolver::new(graph), &wide, options);
     let findings = decide(graph, &surface, &credits, options, |_| true);
     // A doc block credit and a doc link credit stay: a type-aware check of
     // the crate cannot see the doc tests and the doc links either.
@@ -571,7 +572,7 @@ fn hold_opaque(graph: &Graph, options: &Options, credits: &Credits, analysis: &m
 /// groups, and files in more than one crate.
 pub fn refine(graph: &Graph, options: &Options, analysis: &mut Analysis) {
     let resolver = Resolver::new(graph);
-    let surface = Surface::new(graph, &resolver, options);
+    let surface = Surface::new(graph, &resolver, &Resolver::wide(graph), options);
     wait_for_reexports(graph, &surface, &mut analysis.findings);
     if options.uniform_fields {
         keep_field_groups(graph, &surface, &mut analysis.findings);
@@ -617,21 +618,21 @@ struct Surface {
 }
 
 impl Surface {
-    /// Fills [`Self::use_targets`] and [`Self::public_variant_enums`].
-    fn add_use_targets(&mut self, graph: &Graph, resolver: &Resolver<'_>) {
+    /// Fills [`Self::use_targets`] and [`Self::public_variant_enums`]. `wide` gives each
+    /// enum that a `use` can name in one of the builds.
+    fn add_use_targets(&mut self, graph: &Graph, resolver: &Resolver<'_>, wide: &Resolver<'_>) {
         for (index, import) in graph.imports.iter().enumerate() {
             if import.vis == Vis::Private {
                 continue;
             }
-            let enums: Vec<ItemId> = if import.binding == Binding::Glob {
-                resolver.glob_sources(index).1
+            let path = wide.resolve_import(index);
+            let mut enums = if import.binding == Binding::Glob {
+                path.items
             } else {
-                let items = resolver.import_items(index).0;
-                self.use_targets.extend(items.iter().copied());
-                let entries = items.iter().map(|&item| &graph.items[item]);
-                let variants = entries.filter(|entry| entry.kind == ItemKind::Variant);
-                variants.filter_map(|entry| entry.parent).collect()
+                self.use_targets.extend(resolver.import_items(index).0);
+                path.through
             };
+            enums.retain(|&item| graph.items[item].kind == ItemKind::Enum);
             if import.vis == Vis::Public {
                 self.public_variant_enums.extend(enums.iter().copied());
             }
@@ -640,7 +641,7 @@ impl Surface {
         live::add_copies(graph, &mut self.public_variant_enums);
     }
 
-    fn new(graph: &Graph, resolver: &Resolver<'_>, options: &Options) -> Self {
+    fn new(graph: &Graph, resolver: &Resolver<'_>, wide: &Resolver<'_>, options: &Options) -> Self {
         let excluded: FxHashSet<usize> = graph
             .crates
             .iter()
@@ -710,7 +711,7 @@ impl Surface {
                 break;
             }
         }
-        surface.add_use_targets(graph, resolver);
+        surface.add_use_targets(graph, resolver, wide);
         surface.exported = (0..graph.items.len())
             .map(|item| surface.compute_exported(graph, item))
             .collect();

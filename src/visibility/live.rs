@@ -97,16 +97,8 @@ pub(super) fn live_items(
     any.retain(|&node| node < graph.items.len());
     let holders = needed_holders(graph, credits, &production);
     production.extend(holders.into_iter().filter(|holder| any.contains(holder)));
-    let direct = credits
-        .iter()
-        .filter(|credit| in_impl_header(graph, credit, &[credit.item]));
-    let grouped = sites
-        .iter()
-        .filter(|site| in_impl_header(graph, &site.credit, all.targets(site)));
-    let headers = direct
-        .map(|credit| credit.item)
-        .chain(grouped.map(|site| group_node(site.group)));
-    let mut needed = reach(&walk.edges, headers, false);
+    let headers = impl_header_items(graph, all);
+    let mut needed = reach(&walk.edges, headers.into_iter(), false);
     needed.retain(|&node| node < graph.items.len());
     needed.extend(production.iter().copied());
     add_copies(graph, &mut needed);
@@ -136,10 +128,28 @@ pub(super) fn add_copies(graph: &Graph, items: &mut FxHashSet<ItemId>) {
     items.extend((0..graph.items.len()).filter(|&item| places.contains(&place(item))));
 }
 
+/// The items that the headers of the `impl` blocks outside `cfg(test)` name. It reads each
+/// credit, also when the walk has only the credits with a type: `--precise` mode does not
+/// judge the step.
+fn impl_header_items(graph: &Graph, all: &Credits) -> FxHashSet<ItemId> {
+    let direct = all.direct.iter();
+    let mut items: FxHashSet<ItemId> = direct
+        .filter(|credit| in_impl_header(graph, credit, &[credit.item]))
+        .map(|credit| credit.item)
+        .collect();
+    let sites = all.sites.iter();
+    let groups: FxHashSet<usize> = sites
+        .filter(|site| in_impl_header(graph, &site.credit, all.targets(site)))
+        .map(|site| site.group)
+        .collect();
+    items.extend(groups.into_iter().flat_map(|group| &all.groups[group]));
+    items
+}
+
 /// True when the header of an `impl` block outside `cfg(test)` names `items`, but not as
 /// the self type. Production code can use the block and not name the item, and the
-/// check does not see that. An alias as the self type is such a name too: the block
-/// belongs to another type.
+/// check does not see that. An alias or a `use .. as ..` as the self type is such a name
+/// too: the block belongs to another type.
 fn in_impl_header(graph: &Graph, credit: &Credit, items: &[ItemId]) -> bool {
     let (Some(owner), Source::Ref(index)) = (credit.owner, credit.source) else {
         return false;
@@ -153,7 +163,8 @@ fn in_impl_header(graph: &Graph, credit: &Credit, items: &[ItemId]) -> bool {
         .impl_self
         .as_ref()
         .is_some_and(|self_path| path.is_some_and(|path| path.names().eq(self_path)));
-    let alias = |&item: &ItemId| graph.items[item].kind == ItemKind::TypeAlias;
+    let alias =
+        |&item: &ItemId| matches!(graph.items[item].kind, ItemKind::TypeAlias | ItemKind::Use);
     !self_type || items.iter().any(alias)
 }
 

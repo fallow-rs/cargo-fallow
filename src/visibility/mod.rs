@@ -259,6 +259,8 @@ fn analyze_with_context(graph: &Graph, options: &Options) -> (Analysis, Credits,
     let wide = Resolver::wide(graph);
     let credits = wide.credits();
     let surface = Surface::new(graph, &Resolver::new(graph), &wide, options);
+    // The resolver is large, and the check does not read it again.
+    drop(wide);
     let findings = decide(graph, &surface, &credits, options, |_| true);
     // A doc block credit and a doc link credit stay: a type-aware check of
     // the crate cannot see the doc tests and the doc links either.
@@ -606,6 +608,9 @@ struct Surface {
     api: FxHashSet<usize>,
     /// The types of each crate by name, for the self type of an `impl` block.
     types: FxHashMap<(usize, String), Vec<ItemId>>,
+    /// The items that the self type path of each `impl` block without a trait names, when
+    /// the path resolves in each build.
+    impl_types: FxHashMap<ItemId, Vec<ItemId>>,
     /// The result of [`Surface::exported`] for each item.
     exported: Vec<bool>,
     /// True for each item that an attribute macro covers: on the item, on an
@@ -630,7 +635,11 @@ impl Surface {
                 path.items
             } else {
                 self.use_targets.extend(resolver.import_items(index).0);
-                path.through
+                let holds = |&owner: &ItemId| {
+                    let mut items = path.items.iter();
+                    items.any(|&item| graph.items[item].parent == Some(owner))
+                };
+                path.through.iter().copied().filter(holds).collect()
             };
             enums.retain(|&item| graph.items[item].kind == ItemKind::Enum);
             if import.vis == Vis::Public {
@@ -675,6 +684,7 @@ impl Surface {
             excluded,
             api,
             types: FxHashMap::default(),
+            impl_types: impl_types(graph, wide),
             exported: Vec::new(),
             macro_covered: Vec::new(),
             dead_allowed: Vec::new(),
@@ -1375,7 +1385,7 @@ fn required_items(
     let groups = SignatureGroups::new(graph, names);
     let mut expanded: FxHashSet<usize> = FxHashSet::default();
     work.extend(groups.seeds(graph, names, &mut expanded));
-    let members = members_of_types(graph);
+    let members = members_of_types(graph, surface, &signature);
     work.extend(start_work(graph, surface, uses, held));
     let mut required: FxHashSet<ItemId> = FxHashSet::default();
     let mut holding: FxHashSet<ItemId> = FxHashSet::default();
@@ -1385,12 +1395,16 @@ fn required_items(
             Work::Hold(item) if !required.contains(&item) && holding.insert(item) => item,
             _ => continue,
         };
+        // The header of an `impl` block needs the type that a re-export names, and not
+        // the re-export.
+        let block = graph.items[item].kind == ItemKind::Impl;
         work.extend(
             signature
                 .get(&item)
                 .into_iter()
                 .flatten()
                 .copied()
+                .filter(|&target| !(block && graph.items[target].kind == ItemKind::Use))
                 .map(Work::Require),
         );
         // A group needs its items once, for the first owner that needs it.
@@ -1625,10 +1639,21 @@ fn variant_enum(graph: &Graph, field: ItemId) -> Option<ItemId> {
 
 /// The members of each item: the fields of a struct, the variants of an enum,
 /// the fields of a variant and the items of a trait. A type also has each
-/// `impl` block with the type as self type, and the items of those blocks.
-fn members_of_types(graph: &Graph) -> FxHashMap<ItemId, Vec<ItemId>> {
+/// `impl` block with the type as self type, and the items of those blocks. An `impl`
+/// for an alias belongs to the types that the alias names in `signature`.
+fn members_of_types(
+    graph: &Graph,
+    surface: &Surface,
+    signature: &FxHashMap<ItemId, Vec<ItemId>>,
+) -> FxHashMap<ItemId, Vec<ItemId>> {
     let types = types_by_name(graph);
-    let types_of = |block: &crate::graph::Item| -> Vec<ItemId> {
+    let types_of = |id: ItemId| -> Vec<ItemId> {
+        let known = surface.impl_types.get(&id);
+        let resolved = known.map(|items| through_aliases(graph, signature, items));
+        if let Some(resolved) = resolved.filter(|resolved| !resolved.is_empty()) {
+            return resolved;
+        }
+        let block = &graph.items[id];
         block
             .impl_self
             .as_ref()
@@ -1645,19 +1670,57 @@ fn members_of_types(graph: &Graph) -> FxHashMap<ItemId, Vec<ItemId>> {
     };
     for (id, entry) in graph.items.iter().enumerate() {
         if entry.kind == ItemKind::Impl {
-            add(&types_of(entry), id);
+            add(&types_of(id), id);
         }
         let Some(parent) = entry.parent else {
             continue;
         };
         let owner = &graph.items[parent];
         if owner.kind == ItemKind::Impl {
-            add(&types_of(owner), id);
+            add(&types_of(parent), id);
         } else {
             add(&[parent], id);
         }
     }
     members
+}
+
+/// The result of [`Surface::impl_types`].
+fn impl_types(graph: &Graph, wide: &Resolver<'_>) -> FxHashMap<ItemId, Vec<ItemId>> {
+    let blocks = graph.items.iter().enumerate();
+    blocks
+        .filter(|(_, entry)| entry.kind == ItemKind::Impl && !entry.impl_trait)
+        .filter_map(|(id, entry)| {
+            let path = entry.impl_self.as_ref()?;
+            let found = wide.resolve(entry.krate, entry.module, path, false);
+            found.exact.then_some((id, found.items))
+        })
+        .collect()
+}
+
+/// The structs, enums and unions in `items`, and those that the type aliases in `items`
+/// name.
+fn through_aliases(
+    graph: &Graph,
+    signature: &FxHashMap<ItemId, Vec<ItemId>>,
+    items: &[ItemId],
+) -> Vec<ItemId> {
+    let mut types = Vec::new();
+    let mut seen: FxHashSet<ItemId> = FxHashSet::default();
+    let mut waiting = items.to_vec();
+    while let Some(item) = waiting.pop() {
+        if !seen.insert(item) {
+            continue;
+        }
+        match graph.items[item].kind {
+            ItemKind::Struct | ItemKind::Enum | ItemKind::Union => types.push(item),
+            ItemKind::TypeAlias => {
+                waiting.extend(signature.get(&item).into_iter().flatten().copied());
+            }
+            _ => {}
+        }
+    }
+    types
 }
 
 /// The structs, enums and unions of each crate by name, at module level.

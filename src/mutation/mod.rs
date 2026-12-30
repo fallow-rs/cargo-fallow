@@ -5,9 +5,10 @@
 //!
 //! The engine has two tiers:
 //!
-//! - The schema tier puts all mutants outside a constant context into one build,
+//! - The schema tier puts the mutants outside a constant context into one build,
 //!   and a runtime switch selects one mutant in each test process. A mutant that
-//!   breaks the build goes back to the rebuild tier.
+//!   breaks the build goes back to the rebuild tier. A mutant whose switch would
+//!   change the code around it starts there.
 //! - The rebuild tier runs each other mutant in its own rebuild of one reused
 //!   scratch copy, in the style of cargo-mutants. There is no rebuild for a mutant
 //!   when the schema build shows that it does not compile.
@@ -18,7 +19,8 @@
 //!   each mutant its stable id.
 //! - [`equivalent`] finds the mutants that cannot change a result, with the types
 //!   of [`operand_types`].
-//! - [`schema`] writes one file with a runtime switch at each site.
+//! - [`schema`] writes one file with a runtime switch at each site, and
+//!   [`switch_form`] keeps the code around the switch the same.
 //! - [`files`] walks the module tree and copies a source tree.
 //! - [`removal`] compiles, removes the mutants that break the build, and repeats.
 //!   [`refusal`] finds the ones that do not compile in a rebuild.
@@ -61,6 +63,7 @@ mod schema_build;
 mod selection;
 mod sites;
 pub mod status;
+mod switch_form;
 mod target_cache;
 mod testrun;
 mod workdir;

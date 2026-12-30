@@ -2,8 +2,8 @@
 //!
 //! `a + b` can be a type with no `Sub`, a replaced body can have the wrong
 //! type, and a deleted arm can leave a match without an arm for a value. Each
-//! mutant outside a constant context also gets a schema form. Such a mutant
-//! goes into the schema, and the removal loop moves it to a rebuild when it
+//! mutant outside a constant context also gets a schema form, unless a switch
+//! changes the code around it (see [`switch_form`]). Such a mutant goes into the schema, and the removal loop moves it to a rebuild when it
 //! breaks the build. In a rebuild, a mutant that does not compile gets the
 //! status `compile_error`.
 
@@ -21,6 +21,7 @@ use crate::mutation::sites::{
     Group, Mutant, OffsetMap, Shape, Site, attr_context, grouping, has_chain_let,
     in_constant_context, item_of, range_of, scope_of,
 };
+use crate::mutation::switch_form::{self, SwitchForm};
 use crate::parse::{Edition, ParseOutcome, with_parsed};
 
 /// Where a probe build puts its undefined name.
@@ -71,6 +72,8 @@ pub struct SchemaForm {
     pub range: Range<usize>,
     /// The shape of the switch.
     pub shape: Shape,
+    /// The parts of the switch that keep the code around it the same.
+    pub form: SwitchForm,
 }
 
 /// The result of the walk over one file.
@@ -92,6 +95,7 @@ pub fn find_rewrites(
     with_parsed(source, edition, |file, text| {
         let mut walk = Walk {
             offsets: &offsets,
+            edition,
             types: Types::new(file.syntax()),
             text,
             file_key,
@@ -107,6 +111,7 @@ pub fn find_rewrites(
 
 struct Walk<'a> {
     types: Types,
+    edition: Edition,
     offsets: &'a OffsetMap,
     text: &'a str,
     file_key: &'a str,
@@ -123,8 +128,8 @@ struct Part<'a> {
     replacement: String,
     under_cfg: bool,
     probe: ProbeSpot,
-    /// The range of the switch and its shape, in normalized offsets.
-    schema: Option<(Range<usize>, Shape)>,
+    /// The place of the switch, in normalized offsets.
+    schema: Option<SchemaForm>,
     equivalent: Option<Reason>,
 }
 
@@ -156,6 +161,7 @@ impl Walk<'_> {
         let Some(swaps) = arithmetic_swaps(token.kind()) else {
             return;
         };
+        let form = switch_form::binary(binary, &self.types, self.edition);
         for &replacement in swaps {
             let operator = token_range(&token);
             // `a as u32 << b` does not parse, so the mutant puts the left
@@ -178,7 +184,11 @@ impl Walk<'_> {
                 replacement: text,
                 under_cfg,
                 probe: ProbeSpot::Wrap(range_of(binary.syntax())),
-                schema: Some((range_of(binary.syntax()), splice(&range))),
+                schema: form.clone().map(|form| SchemaForm {
+                    range: range_of(binary.syntax()),
+                    shape: splice(&range),
+                    form,
+                }),
                 equivalent: equivalent::arithmetic(binary, replacement, &self.types),
             });
         }
@@ -205,7 +215,11 @@ impl Walk<'_> {
             replacement: String::new(),
             under_cfg,
             probe: ProbeSpot::Wrap(range_of(prefix.syntax())),
-            schema: Some((range_of(prefix.syntax()), splice(&token_range(&token)))),
+            schema: switch_form::prefix(prefix, &self.types, self.edition).map(|form| SchemaForm {
+                range: range_of(prefix.syntax()),
+                shape: splice(&token_range(&token)),
+                form,
+            }),
             equivalent: equivalent::unary(prefix),
         });
     }
@@ -242,7 +256,11 @@ impl Walk<'_> {
                 .descendants()
                 .any(|node| node.kind() == SyntaxKind::IMPL_TRAIT_TYPE)
         });
-        let schema = (!has_impl_trait).then(|| (range.clone(), Shape::Block));
+        let schema = (!has_impl_trait).then(|| SchemaForm {
+            range: range.clone(),
+            shape: Shape::Block,
+            form: SwitchForm::default(),
+        });
         let body_text = self.text.get(range.clone()).unwrap_or_default();
         let inner = body_text
             .trim_start_matches('{')
@@ -318,10 +336,11 @@ impl Walk<'_> {
                 replacement: replacement.to_owned(),
                 under_cfg,
                 probe: ProbeSpot::ArmBody(range_of(expr.syntax())),
-                schema: Some((
-                    range_of(condition.syntax()),
-                    splice(&range_of(condition.syntax())),
-                )),
+                schema: Some(SchemaForm {
+                    range: range_of(condition.syntax()),
+                    shape: splice(&range_of(condition.syntax())),
+                    form: SwitchForm::default(),
+                }),
                 equivalent: equivalent::guard(&condition, replacement),
             });
         }
@@ -405,26 +424,27 @@ impl Walk<'_> {
             ProbeSpot::AfterBrace(offset) => ProbeSpot::AfterBrace(self.offsets.original(offset)),
         };
         // A switch reads a runtime value, and a constant context cannot.
-        let schema = part
-            .schema
-            .filter(|_| !self.constant)
-            .map(|(range, shape)| {
-                let at = |offset: usize| self.offsets.original(offset);
-                SchemaForm {
-                    range: map(range),
-                    shape: match shape {
-                        Shape::Splice { start, end } => Shape::Splice {
-                            start: at(start),
-                            end: at(end),
+        let schema =
+            part.schema
+                .filter(|_| !self.constant)
+                .map(|SchemaForm { range, shape, form }| {
+                    let at = |offset: usize| self.offsets.original(offset);
+                    SchemaForm {
+                        range: map(range),
+                        shape: match shape {
+                            Shape::Splice { start, end } => Shape::Splice {
+                                start: at(start),
+                                end: at(end),
+                            },
+                            Shape::ArmGuard { pattern_end, guard } => Shape::ArmGuard {
+                                pattern_end: at(pattern_end),
+                                guard: guard.map(|(start, end)| (at(start), at(end))),
+                            },
+                            other => other,
                         },
-                        Shape::ArmGuard { pattern_end, guard } => Shape::ArmGuard {
-                            pattern_end: at(pattern_end),
-                            guard: guard.map(|(start, end)| (at(start), at(end))),
-                        },
-                        other => other,
-                    },
-                }
-            });
+                        form: form.map_offsets(at),
+                    }
+                });
         self.found.rewrites.push(Rewrite {
             id,
             operator: part.operator,
@@ -469,7 +489,7 @@ const fn splice(range: &Range<usize>) -> Shape {
 
 /// The schema form of a deleted arm: a new guard after the pattern. A guard with
 /// `let` has bindings, and the new guard cannot join it.
-fn arm_guard_form(arm: &ast::MatchArm) -> Option<(Range<usize>, Shape)> {
+fn arm_guard_form(arm: &ast::MatchArm) -> Option<SchemaForm> {
     let pattern = arm.pat()?;
     let guard = match arm.guard() {
         Some(guard) => {
@@ -482,13 +502,14 @@ fn arm_guard_form(arm: &ast::MatchArm) -> Option<(Range<usize>, Shape)> {
         }
         None => None,
     };
-    Some((
-        range_of(arm.syntax()),
-        Shape::ArmGuard {
+    Some(SchemaForm {
+        range: range_of(arm.syntax()),
+        shape: Shape::ArmGuard {
             pattern_end: range_of(pattern.syntax()).end,
             guard,
         },
-    ))
+        form: SwitchForm::default(),
+    })
 }
 
 fn token_range(token: &SyntaxToken) -> Range<usize> {
@@ -836,6 +857,7 @@ pub fn schema_sites(rewrites: &[Rewrite]) -> Vec<Site> {
             None => sites.push(Site {
                 range: form.range.clone(),
                 shape: form.shape,
+                form: form.form.clone(),
                 mutants: vec![mutant],
                 item: rewrite.item.clone(),
                 under_cfg: rewrite.under_cfg,

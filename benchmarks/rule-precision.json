@@ -446,6 +446,43 @@
           "verdicts": []
         },
         {
+          "project": "meilisearch",
+          "commit": "e324d79e79413bb557f30c66eecb127ae028a6a0",
+          "findings": 5,
+          "verdicts": [
+            {
+              "id": "62a87a054492dbb8",
+              "place": "crates/milli/Cargo.toml:25",
+              "verdict": "real",
+              "reason": "no source file of the package names the crate, and it compiles without the entry (default features and windows)"
+            },
+            {
+              "id": "bae4987462e7139c",
+              "place": "crates/fuzzers/Cargo.toml:21",
+              "verdict": "real",
+              "reason": "no source file of the package names the crate, and it compiles without the entry (default features and windows)"
+            },
+            {
+              "id": "3465bf28e9e02d83",
+              "place": "crates/milli/Cargo.toml:57",
+              "verdict": "real",
+              "reason": "no source file of the package names the crate, and it compiles without the entry (default features and windows)"
+            },
+            {
+              "id": "25b74e48c62a1e2d",
+              "place": "crates/meilisearch/Cargo.toml:51",
+              "verdict": "real",
+              "reason": "no source file of the package names the crate, and it compiles without the entry (default features and windows)"
+            },
+            {
+              "id": "d7edcb7c7864487a",
+              "place": "crates/milli/Cargo.toml:66",
+              "verdict": "real",
+              "reason": "no source file of the package names the crate, and it compiles without the entry (default features and windows)"
+            }
+          ]
+        },
+        {
           "project": "nushell",
           "commit": "4c7459c247af17540af364dae4c0219a3502a95e",
           "findings": 5,
@@ -487,6 +524,20 @@
           ]
         },
         {
+          "project": "rust-analyzer",
+          "commit": "fbe7817207cf3e3163db4a1255bd5fad30cf91bd",
+          "findings": 1,
+          "verdicts": [
+            {
+              "id": "e31367b1b724ff5f",
+              "place": "crates/hir/Cargo.toml:25",
+              "verdict": "noise",
+              "class": "macro",
+              "reason": "the derive macro `SalsaValue` expands to paths of the crate, so the build fails without it"
+            }
+          ]
+        },
+        {
           "project": "starship",
           "commit": "93b589773716eed5ecc4f648fce38ece1659426d",
           "findings": 0,
@@ -495,6 +546,12 @@
         {
           "project": "tree-sitter",
           "commit": "0386ef2470de37f3221acaa96e845f1d695c791e",
+          "findings": 0,
+          "verdicts": []
+        },
+        {
+          "project": "uv",
+          "commit": "26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d",
           "findings": 0,
           "verdicts": []
         },
@@ -637,6 +694,12 @@
           "verdicts": []
         },
         {
+          "project": "meilisearch",
+          "commit": "e324d79e79413bb557f30c66eecb127ae028a6a0",
+          "findings": 0,
+          "verdicts": []
+        },
+        {
           "project": "nushell",
           "commit": "4c7459c247af17540af364dae4c0219a3502a95e",
           "findings": 8,
@@ -693,6 +756,93 @@
           ]
         },
         {
+          "project": "rust-analyzer",
+          "commit": "fbe7817207cf3e3163db4a1255bd5fad30cf91bd",
+          "findings": 13,
+          "verdicts": [
+            {
+              "id": "38ba25878609781b",
+              "place": "crates/ide-diagnostics/Cargo.toml:32",
+              "verdict": "real",
+              "reason": "no source file of the package names the crate, and it compiles without the entry (default features and windows)"
+            },
+            {
+              "id": "7cf595c3ce7d5132",
+              "place": "crates/hir/Cargo.toml:44",
+              "verdict": "real",
+              "reason": "no source file of the package names the crate, and it compiles without the entry (default features and windows)"
+            },
+            {
+              "id": "a06f84e89bbcf68b",
+              "place": "crates/ide-ssr/Cargo.toml:27",
+              "verdict": "real",
+              "reason": "no source file of the package names the crate, and it compiles without the entry (default features and windows)"
+            },
+            {
+              "id": "a1bb1234fa3aebde",
+              "place": "crates/hir/Cargo.toml:50",
+              "verdict": "real",
+              "reason": "no source file of the package names the crate, and it compiles without the entry (default features and windows)"
+            },
+            {
+              "id": "ddfc04ed0b7ab98b",
+              "place": "crates/hir/Cargo.toml:42",
+              "verdict": "real",
+              "reason": "no source file of the package names the crate, and it compiles without the entry (default features and windows)"
+            },
+            {
+              "id": "3259ac29d2b17b44",
+              "place": "crates/hir/Cargo.toml:45",
+              "verdict": "real",
+              "reason": "no source file of the package names the crate, and it compiles without the entry (default features and windows)"
+            },
+            {
+              "id": "fc326bc002d1b125",
+              "place": "crates/rust-analyzer/Cargo.toml:90",
+              "verdict": "real",
+              "reason": "no source file of the package names the crate, and it compiles without the entry (default features and windows)"
+            },
+            {
+              "id": "543ed2539d3d3b75",
+              "place": "crates/proc-macro-srv-cli/Cargo.toml:27",
+              "verdict": "real",
+              "reason": "no source file of the package names the crate, and it compiles without the entry (default features and windows)"
+            },
+            {
+              "id": "0b913be4dc00ec8f",
+              "place": "crates/hir/Cargo.toml:49",
+              "verdict": "real",
+              "reason": "no source file of the package names the crate, and it compiles without the entry (default features and windows)"
+            },
+            {
+              "id": "b7eef8f937c8978f",
+              "place": "crates/rust-analyzer/Cargo.toml:96",
+              "verdict": "noise",
+              "class": "feature-only",
+              "reason": "the entry turns on the `prevent-gc` feature for the tests; no other entry turns it on"
+            },
+            {
+              "id": "b06ce8113a40a785",
+              "place": "crates/proc-macro-api/Cargo.toml:39",
+              "verdict": "noise",
+              "class": "feature-only",
+              "reason": "the package turns on two of its own features for its tests, as its comment says"
+            },
+            {
+              "id": "c8ed2f3cd63dd97b",
+              "place": "crates/hir/Cargo.toml:48",
+              "verdict": "real",
+              "reason": "no source file of the package names the crate, and it compiles without the entry (default features and windows)"
+            },
+            {
+              "id": "b59e79d42a288d86",
+              "place": "crates/rust-analyzer/Cargo.toml:94",
+              "verdict": "real",
+              "reason": "no source file of the package names the crate, and it compiles without the entry (default features and windows)"
+            }
+          ]
+        },
+        {
           "project": "starship",
           "commit": "93b589773716eed5ecc4f648fce38ece1659426d",
           "findings": 0,
@@ -701,6 +851,12 @@
         {
           "project": "tree-sitter",
           "commit": "0386ef2470de37f3221acaa96e845f1d695c791e",
+          "findings": 0,
+          "verdicts": []
+        },
+        {
+          "project": "uv",
+          "commit": "26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d",
           "findings": 0,
           "verdicts": []
         },
@@ -757,8 +913,20 @@
           "verdicts": []
         },
         {
+          "project": "meilisearch",
+          "commit": "e324d79e79413bb557f30c66eecb127ae028a6a0",
+          "findings": 0,
+          "verdicts": []
+        },
+        {
           "project": "nushell",
           "commit": "4c7459c247af17540af364dae4c0219a3502a95e",
+          "findings": 0,
+          "verdicts": []
+        },
+        {
+          "project": "rust-analyzer",
+          "commit": "fbe7817207cf3e3163db4a1255bd5fad30cf91bd",
           "findings": 0,
           "verdicts": []
         },
@@ -771,6 +939,12 @@
         {
           "project": "tree-sitter",
           "commit": "0386ef2470de37f3221acaa96e845f1d695c791e",
+          "findings": 0,
+          "verdicts": []
+        },
+        {
+          "project": "uv",
+          "commit": "26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d",
           "findings": 0,
           "verdicts": []
         },
@@ -828,6 +1002,12 @@
           "verdicts": []
         },
         {
+          "project": "meilisearch",
+          "commit": "e324d79e79413bb557f30c66eecb127ae028a6a0",
+          "findings": 0,
+          "verdicts": []
+        },
+        {
           "project": "nushell",
           "commit": "4c7459c247af17540af364dae4c0219a3502a95e",
           "findings": 1,
@@ -842,6 +1022,12 @@
           ]
         },
         {
+          "project": "rust-analyzer",
+          "commit": "fbe7817207cf3e3163db4a1255bd5fad30cf91bd",
+          "findings": 0,
+          "verdicts": []
+        },
+        {
           "project": "starship",
           "commit": "93b589773716eed5ecc4f648fce38ece1659426d",
           "findings": 0,
@@ -850,6 +1036,12 @@
         {
           "project": "tree-sitter",
           "commit": "0386ef2470de37f3221acaa96e845f1d695c791e",
+          "findings": 0,
+          "verdicts": []
+        },
+        {
+          "project": "uv",
+          "commit": "26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d",
           "findings": 0,
           "verdicts": []
         },
@@ -930,6 +1122,37 @@
           "verdicts": []
         },
         {
+          "project": "meilisearch",
+          "commit": "e324d79e79413bb557f30c66eecb127ae028a6a0",
+          "findings": 4,
+          "verdicts": [
+            {
+              "id": "0612a909731f2309",
+              "place": "crates/meilisearch/Cargo.toml:108",
+              "verdict": "real",
+              "reason": "only tests or benches name the crate, and each target compiles after the move (default features and windows)"
+            },
+            {
+              "id": "1a1788047ab5aa71",
+              "place": "crates/milli/Cargo.toml:54",
+              "verdict": "real",
+              "reason": "only tests or benches name the crate, and each target compiles after the move (default features and windows)"
+            },
+            {
+              "id": "e42d476fddb17641",
+              "place": "crates/meilisearch/Cargo.toml:41",
+              "verdict": "real",
+              "reason": "only tests or benches name the crate, and each target compiles after the move (default features and windows)"
+            },
+            {
+              "id": "857df41dfccd5f32",
+              "place": "crates/meilisearch/Cargo.toml:36",
+              "verdict": "real",
+              "reason": "only tests or benches name the crate, and each target compiles after the move (default features and windows)"
+            }
+          ]
+        },
+        {
           "project": "nushell",
           "commit": "4c7459c247af17540af364dae4c0219a3502a95e",
           "findings": 2,
@@ -949,6 +1172,19 @@
           ]
         },
         {
+          "project": "rust-analyzer",
+          "commit": "fbe7817207cf3e3163db4a1255bd5fad30cf91bd",
+          "findings": 1,
+          "verdicts": [
+            {
+              "id": "ed648ee24212bc8d",
+              "place": "crates/hir-ide/Cargo.toml:23",
+              "verdict": "real",
+              "reason": "only tests or benches name the crate, and each target compiles after the move (default features and windows)"
+            }
+          ]
+        },
+        {
           "project": "starship",
           "commit": "93b589773716eed5ecc4f648fce38ece1659426d",
           "findings": 0,
@@ -959,6 +1195,43 @@
           "commit": "0386ef2470de37f3221acaa96e845f1d695c791e",
           "findings": 0,
           "verdicts": []
+        },
+        {
+          "project": "uv",
+          "commit": "26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d",
+          "findings": 5,
+          "verdicts": [
+            {
+              "id": "7fd698bfbfeb0ef1",
+              "place": "crates/uv-build-backend/Cargo.toml:49",
+              "verdict": "real",
+              "reason": "only tests or benches name the crate, and each target compiles after the move (all features, default features and windows)"
+            },
+            {
+              "id": "452f064e6814538f",
+              "place": "crates/uv-workspace/Cargo.toml:45",
+              "verdict": "real",
+              "reason": "only tests or benches name the crate, and each target compiles after the move (all features, default features and windows)"
+            },
+            {
+              "id": "cd594a33a2e987d8",
+              "place": "crates/uv-requirements-txt/Cargo.toml:30",
+              "verdict": "real",
+              "reason": "only tests or benches name the crate, and each target compiles after the move (all features, default features and windows)"
+            },
+            {
+              "id": "a585af6d933595a9",
+              "place": "crates/uv-python-discovery/Cargo.toml:51",
+              "verdict": "real",
+              "reason": "only tests or benches name the crate, and each target compiles after the move (all features, default features and windows)"
+            },
+            {
+              "id": "0664bdd26b1792e4",
+              "place": "crates/uv-test/Cargo.toml:58",
+              "verdict": "real",
+              "reason": "only tests or benches name the crate, and each target compiles after the move (all features, default features and windows)"
+            }
+          ]
         },
         {
           "project": "zellij",
@@ -1025,8 +1298,20 @@
           "verdicts": []
         },
         {
+          "project": "meilisearch",
+          "commit": "e324d79e79413bb557f30c66eecb127ae028a6a0",
+          "findings": 0,
+          "verdicts": []
+        },
+        {
           "project": "nushell",
           "commit": "4c7459c247af17540af364dae4c0219a3502a95e",
+          "findings": 0,
+          "verdicts": []
+        },
+        {
+          "project": "rust-analyzer",
+          "commit": "fbe7817207cf3e3163db4a1255bd5fad30cf91bd",
           "findings": 0,
           "verdicts": []
         },
@@ -1039,6 +1324,12 @@
         {
           "project": "tree-sitter",
           "commit": "0386ef2470de37f3221acaa96e845f1d695c791e",
+          "findings": 0,
+          "verdicts": []
+        },
+        {
+          "project": "uv",
+          "commit": "26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d",
           "findings": 0,
           "verdicts": []
         },
@@ -1095,8 +1386,183 @@
           "verdicts": []
         },
         {
+          "project": "meilisearch",
+          "commit": "e324d79e79413bb557f30c66eecb127ae028a6a0",
+          "findings": 27,
+          "verdicts": [
+            {
+              "id": "03051469a7b076b5",
+              "place": "external-crates/async-openai/src/messages.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "a237180d470ff48d",
+              "place": "external-crates/async-openai/src/moderation.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "09e118b89b3c079f",
+              "place": "external-crates/async-openai/src/runs.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "2b42679c143d5471",
+              "place": "external-crates/async-openai/src/vector_stores.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "948b5ef7fc9cc2cb",
+              "place": "external-crates/async-openai/src/projects.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "2fc531db6385fdf6",
+              "place": "external-crates/async-openai/src/model.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "3d8fd3e2eb7aebfe",
+              "place": "external-crates/async-openai/src/embedding.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "b5201511cb0e7fe1",
+              "place": "external-crates/async-openai/src/uploads.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "1fcb61d2e0221c8c",
+              "place": "external-crates/async-openai/src/steps.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "36ba5cd03def6bed",
+              "place": "external-crates/async-openai/src/project_users.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "632d4b8057854286",
+              "place": "crates/milli/src/facet/facet_value.rs",
+              "verdict": "real",
+              "reason": "no `mod` item names the file"
+            },
+            {
+              "id": "24cdf2513bd9fd79",
+              "place": "external-crates/async-openai/src/audio.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "8443d964f0a5ada9",
+              "place": "external-crates/async-openai/src/invites.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "0de570694ce2e1ce",
+              "place": "external-crates/async-openai/src/threads.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "f987725843d9a86f",
+              "place": "external-crates/async-openai/src/fine_tuning.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "ea8b4425549c5e18",
+              "place": "external-crates/async-openai/src/vector_store_file_batches.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "06ada571b1a4ce2a",
+              "place": "external-crates/async-openai/src/project_api_keys.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "f38d25c42277f80b",
+              "place": "external-crates/async-openai/src/batches.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "894016f86f4cc858",
+              "place": "crates/meilisearch/src/analytics/mock_analytics.rs",
+              "verdict": "real",
+              "reason": "no `mod` item names the file"
+            },
+            {
+              "id": "f485758e0e52e2bf",
+              "place": "external-crates/async-openai/src/file.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "ed07c0d4404a9ec0",
+              "place": "external-crates/async-openai/src/vector_store_files.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "4559860b129c9cec",
+              "place": "external-crates/async-openai/src/assistants.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "64d92be502c98fa9",
+              "place": "external-crates/async-openai/src/download.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "d1eced159276ace2",
+              "place": "external-crates/async-openai/src/audit_logs.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "2dcd24e2d32beddb",
+              "place": "external-crates/async-openai/src/users.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "95e7e6d4845a86be",
+              "place": "external-crates/async-openai/src/image.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            },
+            {
+              "id": "cfdd2029a4fdd5fb",
+              "place": "external-crates/async-openai/src/project_service_accounts.rs",
+              "verdict": "real",
+              "reason": "the `mod` item of the file is a comment in `lib.rs`, so no target compiles it"
+            }
+          ]
+        },
+        {
           "project": "nushell",
           "commit": "4c7459c247af17540af364dae4c0219a3502a95e",
+          "findings": 0,
+          "verdicts": []
+        },
+        {
+          "project": "rust-analyzer",
+          "commit": "fbe7817207cf3e3163db4a1255bd5fad30cf91bd",
           "findings": 0,
           "verdicts": []
         },
@@ -1109,6 +1575,12 @@
         {
           "project": "tree-sitter",
           "commit": "0386ef2470de37f3221acaa96e845f1d695c791e",
+          "findings": 0,
+          "verdicts": []
+        },
+        {
+          "project": "uv",
+          "commit": "26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d",
           "findings": 0,
           "verdicts": []
         },
@@ -1903,6 +2375,193 @@
           ]
         },
         {
+          "project": "meilisearch",
+          "commit": "e324d79e79413bb557f30c66eecb127ae028a6a0",
+          "findings": 62,
+          "verdicts": [
+            {
+              "id": "9338e54c5132a781",
+              "place": "crates/milli/src/search/new/tests/mod.rs:18",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "8df308bb48972add",
+              "place": "crates/index-scheduler/src/scheduler/mod.rs:59",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "52e95163cce09256",
+              "place": "crates/index-scheduler/src/lib.rs:281",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "5cfc53273fa5df34",
+              "place": "crates/milli/src/search/facet/mod.rs:60",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "a4d80321d51ce975",
+              "place": "external-crates/async-openai/src/client.rs:199",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "76f971e005d0d04d",
+              "place": "crates/milli/src/search/new/tests/mod.rs:12",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "13300f74b50abaee",
+              "place": "external-crates/async-openai/src/client.rs:236",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "c68b8b9fc9eb74de",
+              "place": "crates/index-scheduler/src/lib.rs:187",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "159e37ff6f166a57",
+              "place": "crates/index-scheduler/src/queue/tasks.rs:115",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "599694ac7f71beed",
+              "place": "crates/milli/src/documents/geo_sort.rs:280",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "a11c91433218d934",
+              "place": "crates/milli/src/search/new/distinct.rs:85",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "3b0bcb2db8a4cf7c",
+              "place": "crates/milli/src/update/settings.rs:1574",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "6ebb5ae74600bdd1",
+              "place": "crates/index-scheduler/src/insta_snapshot.rs:377",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "20c8334b5d5e9579",
+              "place": "crates/index-scheduler/src/insta_snapshot.rs:190",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "a2f769429c35b4e4",
+              "place": "crates/index-scheduler/src/insta_snapshot.rs:180",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "16d2946f1acc72bc",
+              "place": "crates/index-scheduler/src/lib.rs:194",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "f1f033cec4fe0582",
+              "place": "crates/milli/src/search/facet/mod.rs:84",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "d132aea5a7bff0ce",
+              "place": "crates/index-scheduler/src/queue/mod.rs:141",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "bd98af13cc965619",
+              "place": "crates/milli/src/update/settings.rs:1565",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "4d687a1ab81ab1bb",
+              "place": "external-crates/async-openai/src/client.rs:467",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "ba53582bb13eb20d",
+              "place": "crates/milli/src/search/new/tests/mod.rs:6",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "93547725bb16aa43",
+              "place": "crates/milli/src/search/new/mod.rs:981",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "ff9755010339bfb9",
+              "place": "external-crates/async-openai/src/client.rs:444",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "c7ade40aea0fdecd",
+              "place": "crates/index-scheduler/src/insta_snapshot.rs:223",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "86a1d2397a737ebb",
+              "place": "crates/index-scheduler/src/queue/batches.rs:121",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "0c9b59597714612a",
+              "place": "crates/index-scheduler/src/queue/batches.rs:356",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "f9f91947c16ebc88",
+              "place": "external-crates/async-openai/src/util.rs:10",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "74998ce6d3d5f4db",
+              "place": "crates/milli/src/index.rs:1222",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "5020b9d69be41554",
+              "place": "crates/milli/src/update/facet/mod.rs:305",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "c7b9a2dd190aba0e",
+              "place": "crates/index-scheduler/src/insta_snapshot.rs:343",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            }
+          ]
+        },
+        {
           "project": "nushell",
           "commit": "4c7459c247af17540af364dae4c0219a3502a95e",
           "findings": 145,
@@ -2090,6 +2749,195 @@
           ]
         },
         {
+          "project": "rust-analyzer",
+          "commit": "fbe7817207cf3e3163db4a1255bd5fad30cf91bd",
+          "findings": 252,
+          "verdicts": [
+            {
+              "id": "b70e083207cc2b04",
+              "place": "crates/hir/src/source_analyzer.rs:1872",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "bbe7c7e055d37003",
+              "place": "crates/hir-ty/src/generics.rs:255",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "804b2c9e24c724ff",
+              "place": "crates/rust-analyzer/src/diagnostics.rs:48",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "525f1db995986ff3",
+              "place": "crates/hir-ty/src/next_solver/inspect.rs:239",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "29b41bc41bc95124",
+              "place": "crates/hir-ty/src/mir/lower/pattern_matching.rs:28",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "d2960f19aa37e4d6",
+              "place": "crates/hir-ty/src/lower.rs:3189",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "1d2f14633f163670",
+              "place": "crates/hir-ty/src/infer.rs:2238",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "c4c400c5acd320a6",
+              "place": "crates/proc-macro-srv-cli/src/version.rs:9",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "bbdf0e5e92443faa",
+              "place": "crates/hir-def/src/expr_store/lower.rs:735",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "a8f70275df8fe8e4",
+              "place": "crates/proc-macro-srv-cli/tests/common/utils.rs:61",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "ad3ff58f2cdfdfae",
+              "place": "crates/hir/src/source_analyzer.rs:128",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "3ff03cdb5137b56d",
+              "place": "crates/ide-completion/src/completions.rs:317",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "04d7d024c89e29e7",
+              "place": "crates/ide/src/runnables.rs:400",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "501581f3fe5ed5ca",
+              "place": "crates/rust-analyzer/src/config.rs:2512",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "75baf4c876c0a32f",
+              "place": "crates/rust-analyzer/src/lsp/to_proto.rs:1069",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "49865d7f565369fe",
+              "place": "crates/hir/src/semantics/source_to_def.rs:309",
+              "verdict": "noise",
+              "class": "macro",
+              "reason": "a macro of `semantics.rs` calls the method through a name that it receives as an argument"
+            },
+            {
+              "id": "20ef8e0f84674e8b",
+              "place": "crates/hir/src/semantics/source_to_def.rs:261",
+              "verdict": "noise",
+              "class": "macro",
+              "reason": "a macro of `semantics.rs` calls the method through a name that it receives as an argument"
+            },
+            {
+              "id": "6287885766707894",
+              "place": "crates/hir/src/lib.rs:3499",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "f026eabe2f0dfb53",
+              "place": "crates/proc-macro-srv/src/server_impl/bridge.rs:140",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "e7b66c89db6bb4b5",
+              "place": "crates/proc-macro-srv/src/server_impl/bridge.rs:67",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "3d4741d246ab6438",
+              "place": "crates/proc-macro-srv/src/server_impl/bridge.rs:123",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "257e2b91e9db9710",
+              "place": "crates/hir-ty/src/next_solver/infer/snapshot/undo_log.rs:17",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "45e1de47ba914efd",
+              "place": "crates/hir-def/src/lib.rs:589",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "fb970ca8e76b618d",
+              "place": "crates/hir-ty/src/infer/place_op.rs:188",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "6d91ae6ae5d3c5ab",
+              "place": "crates/ide/src/navigation_target.rs:354",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "848ad8eb599df189",
+              "place": "crates/hir-def/src/expr_store/lower.rs:898",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "a728c2802c8c780d",
+              "place": "crates/hir-expand/src/lib.rs:1733",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "1ab34cfb98685782",
+              "place": "crates/rust-analyzer/src/global_state.rs:869",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "6989433208743750",
+              "place": "crates/rust-analyzer/src/config.rs:3110",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "477d418b58bc5691",
+              "place": "crates/hir-def/src/expr_store/pretty.rs:1247",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its module"
+            }
+          ]
+        },
+        {
           "project": "starship",
           "commit": "93b589773716eed5ecc4f648fce38ece1659426d",
           "findings": 5,
@@ -2194,6 +3042,157 @@
             {
               "id": "bb961a1806baaa56",
               "place": "crates/generate/src/grammars.rs:104",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            }
+          ]
+        },
+        {
+          "project": "uv",
+          "commit": "26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d",
+          "findings": 24,
+          "verdicts": [
+            {
+              "id": "588fbeb22ca56380",
+              "place": "crates/uv-client/src/base_client.rs:1251",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "3e4baad0ccd5d4b8",
+              "place": "crates/uv-lock/src/lock/mod.rs:481",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "0a67364cd4143456",
+              "place": "crates/uv-git/src/git.rs:106",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "dcd8875bb287d2c0",
+              "place": "crates/uv-resolver/src/resolver/batch_prefetch.rs:57",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "774c20906ed80d00",
+              "place": "crates/uv-build-backend/src/lib.rs:166",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "71bde0b6a11f9fd6",
+              "place": "crates/uv-build-backend/src/lib.rs:472",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "1869860f4a742f0a",
+              "place": "crates/uv-client/tests/it/http_util.rs:219",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "a01541f5f660a9b3",
+              "place": "crates/uv-keyring/tests/common/mod.rs:15",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "3009ee2af81bc8d1",
+              "place": "crates/uv-python-discovery/src/discovery.rs:49",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "671aa2c1cd0b44dc",
+              "place": "crates/uv/src/commands/mod.rs:71",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "5614096bdd39581f",
+              "place": "crates/uv-build-backend/src/metadata.rs:1066",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "71755c946d81fff5",
+              "place": "crates/uv-sigstore/src/dsse.rs:16",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "32f1714ec827c201",
+              "place": "crates/uv-requirements/src/lib.rs:100",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "24fb27fdbfd16e6b",
+              "place": "crates/uv-pep508/src/lib.rs:802",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "99fd856a6f939c76",
+              "place": "crates/uv-extract/src/lib.rs:30",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "e6fcc939c667d78f",
+              "place": "crates/uv-cli/src/version.rs:9",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "75a052fd46a15939",
+              "place": "crates/uv/src/commands/diagnostics.rs:65",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "1e0b6e5767145e1a",
+              "place": "crates/uv-python-interpreter/src/virtualenv.rs:45",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "d66ed4194f6ce1a7",
+              "place": "crates/uv-build-backend/src/lib.rs:461",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "085642693ccb8f0c",
+              "place": "crates/uv-resolver/src/manifest.rs:54",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "11cc5bf5a1af959f",
+              "place": "crates/uv-python-commands/src/lib.rs:12",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "e4f06f660f34a8a5",
+              "place": "crates/uv-lock/src/lock/mod.rs:352",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "17f78c18d35613dd",
+              "place": "crates/uv-keyring/tests/common/mod.rs:15",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
+            },
+            {
+              "id": "ce9e9ea4a6d58fb6",
+              "place": "crates/uv-normalize/src/lib.rs:17",
               "verdict": "real",
               "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its module"
             }
@@ -2742,6 +3741,193 @@
           "verdicts": []
         },
         {
+          "project": "meilisearch",
+          "commit": "e324d79e79413bb557f30c66eecb127ae028a6a0",
+          "findings": 88,
+          "verdicts": [
+            {
+              "id": "b81a2122550071a4",
+              "place": "crates/milli/src/dynamic_search_rules/mod.rs:39",
+              "verdict": "real",
+              "reason": "no path names the re-export; both editions import the enum from the parent module `preview`"
+            },
+            {
+              "id": "d8f9a572e2fc0889",
+              "place": "crates/milli/src/documents/builder.rs:84",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "7340ebe9794a7b96",
+              "place": "crates/index-scheduler/src/scheduler/community_edition.rs:42",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "b48ecf845084b57c",
+              "place": "crates/meilisearch-types/src/settings.rs:766",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "e6086d176c3aa15c",
+              "place": "crates/milli/src/proximity.rs:17",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "33aa6813c3cffd0b",
+              "place": "crates/milli/src/lib.rs:125",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "0408412f9121b603",
+              "place": "crates/milli/src/database_stats.rs:65",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "2cbb1b2c75f048de",
+              "place": "crates/milli/src/database_stats.rs:45",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "a1f5ceeee1983f17",
+              "place": "crates/milli/src/vector/embedder/rest.rs:75",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "eaa788898cc304fc",
+              "place": "crates/milli/src/search/new/query_graph.rs:234",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "91d8d8129ce9e345",
+              "place": "crates/milli/src/vector/embedder/hf.rs:479",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "f990087ecf54a027",
+              "place": "crates/milli/src/vector/extractor.rs:147",
+              "verdict": "real",
+              "reason": "only `into_list_of_changes` calls the method, and nothing calls that one"
+            },
+            {
+              "id": "cf13029afadb88b0",
+              "place": "crates/milli/src/fields_ids_map/metadata.rs:546",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "8c105bd5bf9d938b",
+              "place": "crates/milli/src/vector/embedder/mod.rs:301",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "e28d691c22d26dde",
+              "place": "crates/milli/src/lib.rs:124",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "a55fa8df1e0dbb51",
+              "place": "crates/milli/src/vector/embedder/ollama.rs:132",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "6de767ddfcbfd3a1",
+              "place": "crates/milli/src/vector/embedder/rest.rs:316",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "cfc99165356f6d96",
+              "place": "crates/milli/src/vector/embedder/composite.rs:227",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "d9c4370c18e516fb",
+              "place": "crates/tracing-trace/src/layer.rs:46",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "7dd62ddd92a9fc5d",
+              "place": "crates/milli/src/index.rs:1324",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "aa01596f73321618",
+              "place": "external-crates/reqwest-eventsource/src/event_source.rs:44",
+              "verdict": "real",
+              "reason": "only `ready_state` makes the variant, and nothing calls that method"
+            },
+            {
+              "id": "e9c26bef6fe09c56",
+              "place": "external-crates/reqwest-eventsource/src/retry.rs:104",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "231aaaafa732735d",
+              "place": "crates/milli/src/fields_ids_map/metadata.rs:229",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "a1d4fab6eb1bcb41",
+              "place": "crates/milli/src/vector/parsed_vectors.rs:485",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "bfe654060f9c4cf1",
+              "place": "crates/milli/src/index.rs:107",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "1e0ebdaa497cf4e6",
+              "place": "external-crates/reqwest-eventsource/src/event_source.rs:48",
+              "verdict": "real",
+              "reason": "only `ready_state` makes the variant, and nothing calls that method"
+            },
+            {
+              "id": "186d3eb81b42b67d",
+              "place": "crates/milli/src/vector/store.rs:73",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "3dc9035012d49d9f",
+              "place": "crates/milli/src/proximity.rs:27",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "3f66865b4a7a71ad",
+              "place": "crates/milli/src/search/new/query_graph.rs:213",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "0244cb26d66ee86c",
+              "place": "crates/milli/src/lib.rs:123",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            }
+          ]
+        },
+        {
           "project": "nushell",
           "commit": "4c7459c247af17540af364dae4c0219a3502a95e",
           "findings": 59,
@@ -2929,6 +4115,193 @@
           ]
         },
         {
+          "project": "rust-analyzer",
+          "commit": "fbe7817207cf3e3163db4a1255bd5fad30cf91bd",
+          "findings": 329,
+          "verdicts": [
+            {
+              "id": "778a711ef2b719ba",
+              "place": "crates/hir-def/src/hir.rs:514",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "6a8cc278bfcc594e",
+              "place": "crates/hir-expand/src/lib.rs:1369",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "8daa7433910deca9",
+              "place": "crates/syntax/src/ast/generated/nodes.rs:2088",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "9a0fafa793e04e47",
+              "place": "crates/syntax/src/ast/generated/nodes.rs:1778",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "407d581549ab19b4",
+              "place": "crates/ide-db/src/famous_defs.rs:41",
+              "verdict": "real",
+              "reason": "only `builtin_crates` calls the method, and nothing calls `builtin_crates`"
+            },
+            {
+              "id": "f8b88afaa6fa0a99",
+              "place": "lib/la-arena/src/map.rs:99",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "cdd8f6aa1faf6c05",
+              "place": "crates/hir-ty/src/next_solver/infer/mod.rs:486",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "b0e9312742364f57",
+              "place": "crates/hir-ty/src/next_solver/predicate.rs:230",
+              "verdict": "real",
+              "reason": "only `flip_polarity` of `PredicateObligation` calls the method, and nothing calls that one"
+            },
+            {
+              "id": "9eed05387f072a59",
+              "place": "crates/hir-ty/src/next_solver/infer/mod.rs:1317",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "f845c1a5ad47e1c9",
+              "place": "lib/smol_str/src/lib.rs:121",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "3aed38be20fa82fa",
+              "place": "lib/lsp-server/src/msg.rs:113",
+              "verdict": "real",
+              "reason": "no code of the workspace names the variant; the `rust-analyzer` crate uses lsp-server 0.7.9 from crates.io, not this package"
+            },
+            {
+              "id": "bf643dfe7f5e33e0",
+              "place": "crates/syntax/src/ast/generated/nodes.rs:454",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "2782020f90eead41",
+              "place": "crates/hir-def/src/builtin_type.rs:175",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "c11f0a01d4fb1aef",
+              "place": "crates/hir/src/lib.rs:466",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "808537b3d0429fb2",
+              "place": "crates/hir/src/lib.rs:1910",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "9ffa61f5b1d7dd17",
+              "place": "lib/lsp-server/src/msg.rs:116",
+              "verdict": "real",
+              "reason": "no code of the workspace names the variant; the variant in `MirEvalError` is another one"
+            },
+            {
+              "id": "1bf3a045961cae69",
+              "place": "lib/lsp-server/src/req_queue.rs:39",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "ca673808c15d8ce5",
+              "place": "crates/syntax/src/ast/generated/nodes.rs:205",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "87371b9190d7e9f4",
+              "place": "lib/lsp-server/src/req_queue.rs:78",
+              "verdict": "real",
+              "reason": "only `has_pending` of `ReqQueue` calls the method, and nothing calls that one"
+            },
+            {
+              "id": "8cf0f1a4c2e27e7f",
+              "place": "crates/hir-def/src/expr_store/body.rs:167",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "0ca5e87f2319b212",
+              "place": "crates/hir-expand/src/proc_macro.rs:261",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "637df526e538f308",
+              "place": "lib/la-arena/src/map.rs:241",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "e00f4780f29ff4f9",
+              "place": "crates/hir-ty/src/next_solver/infer/mod.rs:656",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "9c00f7f6a6f5cacc",
+              "place": "crates/rust-analyzer/src/config.rs:2406",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "de1be2c1b9bea12e",
+              "place": "crates/syntax/src/ast/generated/nodes.rs:171",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "53aa648fa5fad1d6",
+              "place": "crates/hir-ty/src/next_solver/infer/region_constraints/mod.rs:325",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "cd34c92a67b8b72d",
+              "place": "crates/hir-expand/src/files.rs:376",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "17da2a066ef971fc",
+              "place": "crates/hir-ty/src/next_solver/predicate.rs:481",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "461f5cb46abd35f5",
+              "place": "crates/syntax/src/ast/generated/nodes.rs:1681",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "21e034157250dd50",
+              "place": "crates/hir-def/src/item_tree.rs:639",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+            }
+          ]
+        },
+        {
           "project": "starship",
           "commit": "93b589773716eed5ecc4f648fce38ece1659426d",
           "findings": 5,
@@ -3004,6 +4377,37 @@
             {
               "id": "6fad21f83a52bafe",
               "place": "crates/cli/src/init.rs:949",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+            }
+          ]
+        },
+        {
+          "project": "uv",
+          "commit": "26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d",
+          "findings": 4,
+          "verdicts": [
+            {
+              "id": "a5610f8c14c4dce4",
+              "place": "crates/uv-dispatch/src/lib.rs:271",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "38a81163d4697f3a",
+              "place": "crates/uv-pep508/src/marker/tree.rs:42",
+              "verdict": "real",
+              "reason": "no code makes or matches the variant"
+            },
+            {
+              "id": "b17c1d7ae3454cad",
+              "place": "crates/uv-client/src/base_client.rs:458",
+              "verdict": "real",
+              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+            },
+            {
+              "id": "7fd22ee73a8dd815",
+              "place": "crates/uv-client/src/registry_client.rs:138",
               "verdict": "real",
               "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
             }
@@ -3961,6 +5365,193 @@
           "verdicts": []
         },
         {
+          "project": "meilisearch",
+          "commit": "e324d79e79413bb557f30c66eecb127ae028a6a0",
+          "findings": 1554,
+          "verdicts": [
+            {
+              "id": "aa7b4218933713bf",
+              "place": "crates/milli/src/index.rs:1400",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "0144d2db39dfc43c",
+              "place": "external-crates/async-openai/src/types/thread.rs:123",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "d71c19b15f50df9c",
+              "place": "external-crates/async-openai/src/types/assistant.rs:164",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "fcdeb4538ecd203f",
+              "place": "crates/milli/src/vector/error.rs:155",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "920495c32c2303f4",
+              "place": "crates/milli/src/update/new/mod.rs:34",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "5d9891eacc88f8e1",
+              "place": "external-crates/async-openai/src/types/assistant.rs:49",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "23a14ecdbf37983c",
+              "place": "crates/milli/src/index.rs:1174",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "4d0736d5a4c69c74",
+              "place": "external-crates/async-openai/src/types/fine_tuning.rs:304",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "caa8da4c51b7b61c",
+              "place": "external-crates/async-openai/src/types/embedding.rs:44",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "6b476ae095e60f92",
+              "place": "external-crates/async-openai/src/types/image.rs:158",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "60a265acb42bf908",
+              "place": "external-crates/async-openai/src/types/batch.rs:65",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "3293b18f7211f54c",
+              "place": "crates/milli/src/vector/json_template/injectable_value.rs:424",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "37ce4c7071b017a5",
+              "place": "crates/milli/src/search/mod.rs:62",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "eee16c1b993ebb11",
+              "place": "crates/milli/src/index.rs:109",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "4d9be3be82433690",
+              "place": "crates/milli/src/vector/embedder/composite.rs:280",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "72ef415408147479",
+              "place": "crates/milli/src/index.rs:120",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "a8b996dee0f48be6",
+              "place": "crates/milli/src/index.rs:1376",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "b7f8aa5ae75e7323",
+              "place": "crates/milli/src/index.rs:166",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "04d318258738a749",
+              "place": "crates/milli/src/vector/db.rs:247",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "4db8c777bfc42504",
+              "place": "external-crates/async-openai/src/types/moderation.rs:90",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "04225be85427d4e7",
+              "place": "crates/milli/src/vector/parsed_vectors.rs:445",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "dbcc473853eaabba",
+              "place": "external-crates/async-openai/src/types/chat.rs:504",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "ebe575bdbb489ebd",
+              "place": "external-crates/async-openai/src/types/completion.rs:48",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "23d0adc5f5a324c1",
+              "place": "external-crates/async-openai/src/types/assistant.rs:101",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "270407c88df84fe2",
+              "place": "crates/milli/src/vector/settings.rs:1183",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "2959d40883b41f92",
+              "place": "external-crates/reqwest-eventsource/src/retry.rs:114",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "0e44656c274828b2",
+              "place": "crates/milli/src/update/new/document.rs:794",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "c333850d20c1b8c2",
+              "place": "external-crates/async-openai/src/types/fine_tuning.rs:264",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "2302c0e00c065283",
+              "place": "crates/milli/src/index.rs:95",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "eb517e6206f55077",
+              "place": "external-crates/async-openai/src/types/message.rs:73",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            }
+          ]
+        },
+        {
           "project": "nushell",
           "commit": "4c7459c247af17540af364dae4c0219a3502a95e",
           "findings": 603,
@@ -4142,6 +5733,194 @@
             {
               "id": "07c583269123a3c7",
               "place": "crates/nu-command/src/database/values/sqlite.rs:319",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            }
+          ]
+        },
+        {
+          "project": "rust-analyzer",
+          "commit": "fbe7817207cf3e3163db4a1255bd5fad30cf91bd",
+          "findings": 1025,
+          "verdicts": [
+            {
+              "id": "74e0551425e66774",
+              "place": "crates/rust-analyzer/src/lsp/ext.rs:515",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "1c9048388315943d",
+              "place": "crates/syntax/src/ast/make.rs:1186",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "9e7719693e4a5c94",
+              "place": "crates/hir-def/src/nameres/diagnostics.rs:89",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "65ab3f375d91df79",
+              "place": "crates/hir-ty/src/next_solver/region.rs:129",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "d6a64bc86f96569c",
+              "place": "crates/rust-analyzer/src/lsp/ext.rs:260",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "9662bead1232d141",
+              "place": "crates/hir-ty/src/next_solver/infer/snapshot/fudge.rs:93",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "8969b8401cdfeca0",
+              "place": "crates/syntax/src/ast/make.rs:1047",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "3679fe723b2bd833",
+              "place": "crates/hir-ty/src/lower.rs:2016",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "d8f2c73ddd525ef1",
+              "place": "crates/syntax/src/ast/make.rs:713",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "5907bf81ce21543c",
+              "place": "crates/hir-ty/src/next_solver/infer/mod.rs:909",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "eb96e03486bcabbd",
+              "place": "crates/hir-def/src/import_map.rs:34",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "28ac159ddaabfcbd",
+              "place": "crates/hir-def/src/builtin_type.rs:162",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "d437d4a022383ef2",
+              "place": "crates/syntax/src/ast/make.rs:1325",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "0304ae97bedc8dd9",
+              "place": "crates/hir-ty/src/next_solver/infer/canonical/mod.rs:95",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "3c2258b6430f3740",
+              "place": "crates/hir-ty/src/next_solver.rs:112",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "08c457be542c8f49",
+              "place": "crates/syntax/src/ast/node_ext.rs:341",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "fca7c3b8a4d0099b",
+              "place": "crates/ide-db/src/imports/merge_imports.rs:655",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "75d3c43240a9d9ad",
+              "place": "crates/syntax/src/ast/make.rs:190",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "f8e3f0e05d138163",
+              "place": "crates/hir-ty/src/next_solver/infer/canonical/query_response.rs:43",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "01b9623f33f4d4d2",
+              "place": "crates/rust-analyzer/src/lsp/ext.rs:657",
+              "verdict": "noise",
+              "class": "private-in-public",
+              "reason": "a public field of the public struct `CodeAction` has the type, so the change alone gives a `private_interfaces` warning"
+            },
+            {
+              "id": "c6bc1e9cc83b7de3",
+              "place": "crates/hir-def/src/hir/format_args.rs:103",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "be2cc277bdd8f64b",
+              "place": "crates/hir-def/src/nameres.rs:593",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "9cb596a232987702",
+              "place": "crates/hir-ty/src/next_solver/consts/int.rs:21",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "c58650dab2599df8",
+              "place": "crates/rust-analyzer/src/lsp/ext.rs:661",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "ccd7fe0ad1aa711a",
+              "place": "crates/rust-analyzer/src/config.rs:1557",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "78d48c53816a3002",
+              "place": "crates/hir-ty/src/next_solver.rs:125",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "1e1ff9b4569c51ec",
+              "place": "crates/hir-ty/src/next_solver/infer/region_constraints/mod.rs:582",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "4864c455a75740fc",
+              "place": "crates/rust-analyzer/src/config.rs:1732",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "810d815943cc7fc4",
+              "place": "crates/hir-ty/src/next_solver/ty.rs:128",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "9e4cb9dc609ff7af",
+              "place": "crates/hir-def/src/expr_store/pretty.rs:217",
               "verdict": "real",
               "reason": "it compiles with the smaller visibility (default features and windows), and no use is outside its crate"
             }
@@ -4518,6 +6297,193 @@
             {
               "id": "91cbb4016d7debe3",
               "place": "crates/cli/src/fuzz.rs:42",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            }
+          ]
+        },
+        {
+          "project": "uv",
+          "commit": "26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d",
+          "findings": 201,
+          "verdicts": [
+            {
+              "id": "57bdabadf546778b",
+              "place": "crates/uv-cli/src/lib.rs:6066",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "2018de54d0f57b67",
+              "place": "crates/uv-cli/src/lib.rs:2330",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "b56ed2af7a2862d2",
+              "place": "crates/uv-cli/src/lib.rs:3355",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "2ff542792964605e",
+              "place": "crates/uv-cli/src/lib.rs:4353",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "c1bdaf46c8ac3bc3",
+              "place": "crates/uv-cli/src/lib.rs:7427",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "1eafbc133c3f9b5d",
+              "place": "crates/uv-cli/src/lib.rs:7513",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "b95fdba4150371da",
+              "place": "crates/uv-settings/src/lib.rs:1058",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "d002ed5ff98f86ba",
+              "place": "crates/uv-client/src/httpcache/control.rs:107",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "3f1897335886c1c0",
+              "place": "crates/uv-cli/src/lib.rs:4886",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "06c91018b575c2fb",
+              "place": "crates/uv-client/src/httpcache/control.rs:121",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "a57a97c410ada6c7",
+              "place": "crates/uv-cli/src/lib.rs:1961",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "75d134c4d8f0607a",
+              "place": "crates/uv-cli/src/lib.rs:3885",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "43d46fb3b3f82802",
+              "place": "crates/uv-cli/src/lib.rs:3482",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "8e9bb74c64d4c535",
+              "place": "crates/uv-cli/src/lib.rs:7397",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "68174b414539378b",
+              "place": "crates/uv-cli/src/lib.rs:4203",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "7922b21e225c96a3",
+              "place": "crates/uv-cli/src/lib.rs:4659",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "9f3792c960943c85",
+              "place": "crates/uv-netrc/src/netrc.rs:49",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "e077abe44bcf3a1e",
+              "place": "crates/uv-cli/src/lib.rs:3172",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "3951167c35ebb84d",
+              "place": "crates/uv-cli/src/lib.rs:4295",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "14b07b9c58827f1a",
+              "place": "crates/uv-cli/src/lib.rs:3784",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "857f9f0696f1c581",
+              "place": "crates/uv-cli/src/lib.rs:3072",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "855184b04db780fe",
+              "place": "crates/uv-cli/src/lib.rs:3034",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "208cd6ba95b8fcbc",
+              "place": "crates/uv-cli/src/lib.rs:4837",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "50a83f8f47950ff1",
+              "place": "crates/uv-cli/src/lib.rs:1492",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "b4a5e8ff951084f4",
+              "place": "crates/uv-cli/src/lib.rs:3882",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "33ed667475bf58fb",
+              "place": "crates/uv-cli/src/lib.rs:252",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "c35a8434a4a87d8f",
+              "place": "crates/uv-cli/src/lib.rs:4305",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "4a99194613f97d50",
+              "place": "crates/uv-client/src/registry_client.rs:1617",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "d803562d17558b1b",
+              "place": "crates/uv-resolver/src/python_requirement.rs:97",
+              "verdict": "real",
+              "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
+            },
+            {
+              "id": "51ad7183bd3e292e",
+              "place": "crates/uv-cli/src/lib.rs:2123",
               "verdict": "real",
               "reason": "it compiles with the smaller visibility (all features, default features and windows), and no use is outside its crate"
             }

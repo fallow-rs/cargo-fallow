@@ -8,25 +8,25 @@ count for the floor. See `docs/rule-precision.md` for the method.
 
 | Rule | Findings | Judged | Real | Noise | Unsure | Held-out precision | Tuning precision | Measured on |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `unused-dependency` | 33 | 33 | 28 | 5 | 0 | 100% (58 to 100) | 74% (46 to 94) | 0.8.0, 2026-12-30 |
-| `unused-dev-dependency` | 12 | 12 | 11 | 1 | 0 | 100% (1 to 100) | 90% (36 to 100) | 0.8.0, 2026-12-30 |
+| `unused-dependency` | 39 | 39 | 33 | 6 | 0 | 95% (47 to 100) | 74% (46 to 94) | 0.8.0, 2026-12-30 |
+| `unused-dev-dependency` | 25 | 25 | 22 | 3 | 0 | 87% (42 to 99) | 90% (36 to 100) | 0.8.0, 2026-12-30 |
 | `unused-build-dependency` | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.8.0, 2026-12-30 |
 | `unused-workspace-dependency` | 2 | 2 | 0 | 2 | 0 | n/a | 0% (0 to 99) | 0.8.0, 2026-12-30 |
-| `misplaced-dependency` | 10 | 10 | 10 | 0 | 0 | 100% (29 to 100) | 100% (33 to 100) | 0.8.0, 2026-12-30 |
+| `misplaced-dependency` | 20 | 20 | 20 | 0 | 0 | 100% (27 to 100) | 100% (33 to 100) | 0.8.0, 2026-12-30 |
 | `feature-unification-drift` | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.8.0, 2026-12-30 |
-| `unused-file` | 1 | 1 | 1 | 0 | 0 | n/a | 100% (2 to 100) | 0.8.0, 2026-12-30 |
-| `unnecessary-restricted-visibility` | 1615 | 199 | 197 | 2 | 0 | 100% (82 to 100) | 100% (86 to 100) | 0.8.0, 2026-12-30 |
-| `dead-public` with `public-crates = []` | 199 | 123 | 122 | 1 | 0 | 99% (74 to 100) | 100% (86 to 100) | 0.8.0, 2026-12-30 |
-| `unnecessary-public` with `public-crates = []` | 4076 | 240 | 237 | 3 | 0 | 98% (80 to 100) | 100% (86 to 100) | 0.8.0, 2026-12-30 |
+| `unused-file` | 28 | 28 | 28 | 0 | 0 | 100% (87 to 100) | 100% (2 to 100) | 0.8.0, 2026-12-30 |
+| `unnecessary-restricted-visibility` | 1953 | 283 | 279 | 4 | 0 | 99% (79 to 100) | 100% (86 to 100) | 0.8.0, 2026-12-30 |
+| `dead-public` with `public-crates = []` | 620 | 187 | 186 | 1 | 0 | 100% (80 to 100) | 100% (86 to 100) | 0.8.0, 2026-12-30 |
+| `unnecessary-public` with `public-crates = []` | 6856 | 330 | 326 | 4 | 0 | 99% (80 to 100) | 100% (86 to 100) | 0.8.0, 2026-12-30 |
 
 ## Causes of noise
 
-- `unused-dependency`: feature-only (2), macro (2), version-pin (1)
-- `unused-dev-dependency`: feature-only (1)
+- `unused-dependency`: macro (3), feature-only (2), version-pin (1)
+- `unused-dev-dependency`: feature-only (3)
 - `unused-workspace-dependency`: feature-only (1), macro (1)
-- `unnecessary-restricted-visibility`: trait-method (2)
+- `unnecessary-restricted-visibility`: macro (2), trait-method (2)
 - `dead-public`: template (1)
-- `unnecessary-public`: private-in-public (2), doc-test (1)
+- `unnecessary-public`: private-in-public (3), doc-test (1)
 
 ## Corpus
 

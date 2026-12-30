@@ -11,7 +11,7 @@
  * verdict counts.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { applyFinding } from "./edits.mjs";
 
@@ -22,6 +22,8 @@ const RUSTFLAGS =
   "--force-warn dead_code --force-warn private_interfaces --force-warn private_bounds --cap-lints warn";
 /** These lints name an item that a more visible item has in its signature. */
 const SIGNATURE_LINTS = new Set(["private_interfaces", "private_bounds"]);
+/** A build of the largest project needs less than this. */
+const MIN_FREE_BYTES = 15 * 1024 ** 3;
 const WINDOWS = "x86_64-pc-windows-gnu";
 
 /** The builds that can judge a finding. A project uses the ones that pass without a change. */
@@ -31,14 +33,34 @@ export const BUILDS = [
   { name: "windows", args: ["--workspace", "--target", WINDOWS] },
 ];
 
-const cargo = (dir, args) =>
-  spawnSync("cargo", args, {
+/** Removes the build output of a project. */
+export const clean = (dir) => rmSync(join(dir, "target"), { recursive: true, force: true });
+
+/**
+ * A change in a manifest gives new names to the build output of the packages that
+ * depend on it, and cargo keeps the old output. So a large project can fill the disk.
+ */
+const freeSpace = (dir) => {
+  const { bavail, bsize } = statfsSync(dir);
+  if (bavail * bsize < MIN_FREE_BYTES) clean(dir);
+};
+
+const cargo = (dir, args) => {
+  freeSpace(dir);
+  return spawnSync("cargo", args, {
     cwd: dir,
     encoding: "utf8",
     maxBuffer: MAX_BUFFER,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, RUSTFLAGS, CARGO_TERM_COLOR: "never", CARGO_INCREMENTAL: "1" },
+    env: {
+      ...process.env,
+      RUSTFLAGS,
+      CARGO_TERM_COLOR: "never",
+      CARGO_INCREMENTAL: "1",
+      CARGO_PROFILE_DEV_DEBUG: "0",
+    },
   });
+};
 
 const jsonLines = (text) =>
   text
@@ -271,6 +293,3 @@ const compilerVerdict = (finding, judged, lints) => {
         evidence: "it compiles as pub(crate), but rustc does not call it dead",
       };
 };
-
-/** Removes the build output of a project. */
-export const clean = (dir) => rmSync(join(dir, "target"), { recursive: true, force: true });

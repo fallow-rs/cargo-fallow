@@ -12,7 +12,7 @@ use crate::graph::includes::include_macros;
 use crate::graph::refs::{RefPath, RefView};
 use crate::graph::resolve::{Resolver, visible_crates};
 use crate::graph::test_code::{import_is_test, is_test_module, requires_test};
-use crate::graph::{CrateId, CrateKind, Graph, Import, ModuleId};
+use crate::graph::{CrateId, CrateKind, Graph, Import};
 use crate::modules::list_rust_files;
 
 /// The part of a package that uses a name. The labels are the names in the

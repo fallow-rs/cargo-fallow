@@ -66,6 +66,19 @@ def api_rows:
         | "| \(.crate // "" | cell) | \(.change // "" | cell) | \(.path | code) | \(.before | code) -> \(.after | code) |")
     end;
 
+# The verdict of an audit, with the same words as `--format github-summary`.
+def audit_line:
+  ([.findings[]? | select(.introduced == false)] | length) as $inherited
+  | ((.total_issues // 0) - $inherited) as $counted
+  | "Verdict: \(.verdict). " + (if .attribution.gate == "all" then "\($counted) in the changed files."
+      else "\($counted) introduced, \($inherited) inherited." end);
+
+# The results of an audit: the findings that count come first, and each
+# inherited finding has a mark.
+def audit_results:
+  sort_by({"error": 0, "warning": 1}[.level // "warning"] // 2)
+  | map(if .baselineState == "unchanged" then .message.text += " (inherited)" else . end);
+
 def findings($results):
   ($results | length) as $total
   | ($results[0:($max | tonumber)]) as $shown
@@ -89,14 +102,17 @@ if .error == true then
   "- Code: `\(.code // "" | cell)`",
   (if .help then "- Help: \(.help | prose)" else empty end)
 else
-  ((.kind // $command) as $title | if ($title == "" or $title == "combined") then "### cargo fallow" else "### cargo fallow \($title)" end),
+  .kind as $kind
+  | ((.kind // $command) as $title | if ($title == "" or $title == "combined") then "### cargo fallow" else "### cargo fallow \($title)" end),
   "",
   "\(plural(.total_issues // 0; "issue")), exit code \($exit_code).",
   (if (.kind == "mutation" or .kind == "mutants") and .summary.score != null then "", mutants_line else empty end),
   (if .kind == "api" then "", "\(.summary.added // 0) added, \(.summary.removed // 0) removed, \(.summary.changed // 0) changed against \(.summary.base // "the base" | cell)." else empty end),
+  (if .kind == "audit" then "", audit_line else empty end),
   "",
   "| Gate | Status | Enforced | Observed |",
   "| --- | --- | --- | --- |",
   gate_rows,
-  if .kind == "api" then api_rows else findings([$sarif[0].runs[]?.results[]?]) end
+  if .kind == "api" then api_rows
+  else findings([$sarif[0].runs[]?.results[]?] | if $kind == "audit" then audit_results else . end) end
 end

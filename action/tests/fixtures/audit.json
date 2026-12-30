@@ -1,0 +1,145 @@
+{
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  },
+  "version": "0.8.0",
+  "kind": "audit",
+  "language": "rust",
+  "command": "audit",
+  "verdict": "fail",
+  "base_ref": "836fc3f2363c238b43d77cc920a6b3d6534362ed",
+  "base_sha": "836fc3f2363c238b43d77cc920a6b3d6534362ed",
+  "head_sha": "510bdc365da5f8b4fbf8267cab3a5bc4c507b72d",
+  "changed_files_count": 1,
+  "analyses": [
+    "dead-code",
+    "architecture",
+    "duplication",
+    "health"
+  ],
+  "total_issues": 3,
+  "summary": {
+    "dead_code_findings": 3,
+    "architecture_findings": 0,
+    "complexity_findings": 0,
+    "duplication_clone_groups": 0,
+    "by_rule": {
+      "dead-public": 3
+    }
+  },
+  "attribution": {
+    "gate": "new-only",
+    "dead_code_introduced": 1,
+    "dead_code_inherited": 2,
+    "architecture_introduced": 0,
+    "architecture_inherited": 0,
+    "complexity_introduced": 0,
+    "complexity_inherited": 0,
+    "duplication_introduced": 0,
+    "duplication_inherited": 0,
+    "duplication_demoted": 0
+  },
+  "findings": [
+    {
+      "id": "ee00803760e65fa7",
+      "check": "visibility",
+      "rule": "dead-public",
+      "severity": "error",
+      "message": "No code reaches the function `old_unused`. Remove it when no code needs it.",
+      "location": {
+        "path": "core/src/lib.rs",
+        "line": 2,
+        "column": 8,
+        "end_line": 2
+      },
+      "actions": [
+        {
+          "type": "change-visibility",
+          "auto_fixable": false,
+          "description": "Make the item `pub(crate)` to let the compiler confirm the dead code. `fix` does not apply this step, because the dead code warning breaks a `-D warnings` build."
+        },
+        {
+          "type": "remove-item",
+          "auto_fixable": false,
+          "description": "Remove the item when no code needs it."
+        }
+      ],
+      "category": "bug-risk",
+      "impact": "minor",
+      "introduced": false
+    },
+    {
+      "id": "f28ad618dae17e0d",
+      "check": "visibility",
+      "rule": "dead-public",
+      "severity": "error",
+      "message": "No code reaches the function `old_second`. Remove it when no code needs it.",
+      "location": {
+        "path": "core/src/lib.rs",
+        "line": 3,
+        "column": 8,
+        "end_line": 3
+      },
+      "actions": [
+        {
+          "type": "change-visibility",
+          "auto_fixable": false,
+          "description": "Make the item `pub(crate)` to let the compiler confirm the dead code. `fix` does not apply this step, because the dead code warning breaks a `-D warnings` build."
+        },
+        {
+          "type": "remove-item",
+          "auto_fixable": false,
+          "description": "Remove the item when no code needs it."
+        }
+      ],
+      "category": "bug-risk",
+      "impact": "minor",
+      "introduced": false
+    },
+    {
+      "id": "c9a421ad35cb97cd",
+      "check": "visibility",
+      "rule": "dead-public",
+      "severity": "error",
+      "message": "No code reaches the function `brand_new`. Remove it when no code needs it.",
+      "location": {
+        "path": "core/src/lib.rs",
+        "line": 4,
+        "column": 8,
+        "end_line": 4
+      },
+      "actions": [
+        {
+          "type": "change-visibility",
+          "auto_fixable": false,
+          "description": "Make the item `pub(crate)` to let the compiler confirm the dead code. `fix` does not apply this step, because the dead code warning breaks a `-D warnings` build."
+        },
+        {
+          "type": "remove-item",
+          "auto_fixable": false,
+          "description": "Remove the item when no code needs it."
+        }
+      ],
+      "category": "bug-risk",
+      "impact": "minor",
+      "introduced": true
+    }
+  ],
+  "gate_outcomes": {
+    "audit-verdict": {
+      "status": "fail",
+      "enforced": true,
+      "observed": 1.0,
+      "threshold": 0.0
+    },
+    "parse-error": {
+      "status": "pass",
+      "enforced": false,
+      "observed": 0.0
+    }
+  },
+  "exit_code": 1
+}

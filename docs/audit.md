@@ -195,6 +195,9 @@ cargo fallow audit --format pr-comment-github --quiet > comment.md
 cargo fallow audit --format review-github --quiet > review.json
 ```
 
+The [GitHub Action](../action/README.md#audit-a-change) runs this command with
+`command: audit`. On a pull request, it writes both files and gives their paths as outputs.
+
 The [file options](output.md#save-and-reuse-a-report) `--output-file`,
 `--json-file`, `--sarif-file` and `--pretty` also work here. The run exits 2 with
 `--lean`, with `--sarif-file` next to `--brief` or `--decisions`, and when an

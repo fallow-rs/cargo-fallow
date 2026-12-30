@@ -16,7 +16,7 @@ The action is defined in `action.yml` at the root of this repository.
 - Install a Rust toolchain before the action step, because each command runs
   `cargo metadata`.
 - `mutation` also needs `cargo-nextest` and the `llvm-tools` component.
-- When you use `base` with `health`, `api` or `mutation`, the checkout needs the
+- When you use `audit`, or `base` with `health`, `api` or `mutation`, the checkout needs the
   history of the base ref. Set `fetch-depth: 0` on the checkout step.
 - `api` needs `base`. When `base: auto` finds no commit, for example on the
   first push of a branch, the `api` step fails. The comment shows the
@@ -71,6 +71,20 @@ This example runs the mutation tests on the changed lines of a pull request:
           mutation-time-budget: '1800'
 ```
 
+This example fails a pull request only for the findings that it introduces. See
+[Audit a change](#audit-a-change).
+
+```yaml
+      - uses: actions/checkout@<sha>
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # toolchain as above
+      - uses: fallow-rs/cargo-fallow@<sha>
+        with:
+          command: audit
+```
+
 With this configuration, the health findings go to code scanning, and the job
 does not fail on them:
 
@@ -91,7 +105,7 @@ does not fail on them:
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `command` | empty | Empty or `combined` for all static analyses, or `dead-code`, `duplication`, `architecture`, `health`, `mutation` or `api`. |
+| `command` | empty | Empty or `combined` for all static analyses, or `dead-code`, `duplication`, `architecture`, `health`, `mutation`, `api` or `audit`. |
 | `working-directory` | `.` | The folder in which the command runs. |
 | `manifest-path` | empty | The `Cargo.toml` of the workspace, relative to `working-directory`. |
 | `format` | `human` | The format of the report in the log and in the `report` output: `human`, `json` or `sarif`. |
@@ -100,7 +114,7 @@ does not fail on them:
 | `findings-gate` | `true` | Enforce error-severity findings gates by default. Set `false` to pass `--no-findings-gate`. |
 | `fail-on-findings` | `false` | Pass `--fail-on-findings`: promote warning-severity findings to gate failures. |
 | `args` | empty | More arguments, separated by spaces. The action does not expand them in a shell. The action rejects `--format` and `--quiet`, because it sets them itself. For example, `--changed-since origin/main` reports only the findings in the changed files. |
-| `base` | empty | The ref to compare with. The action passes it as `--base` to combined, `health` and `api`, and as `--in-diff` to `mutation`. `auto` uses the base commit of the pull request, or on a push, the commit before the push. See [Base](#base). |
+| `base` | empty | The ref to compare with. The action passes it as `--base` to combined, `health`, `api` and `audit`, and as `--in-diff` to `mutation`. `auto` uses the base commit of the pull request, or on a push, the commit before the push. For `audit`, empty means `auto`, unless the variable `FALLOW_AUDIT_BASE` is set. See [Base](#base). |
 | `install` | `auto` | See [Install](#install). |
 | `version` | empty | The version for `install: release` and `install: cargo`. When empty, the action uses the version of its own ref. |
 | `sarif` | `false` | Upload the SARIF log to code scanning. The action does not upload for a pull request from a fork, because the token of that run is read-only. |
@@ -125,7 +139,8 @@ does not fail on them:
 The `mutation-*` inputs apply only to `command: mutation`. For other flags, use
 `args`. The `changed-since`, `auto-changed-since`, `baseline` and `save-baseline`
 inputs apply only to the static commands. A `mutation` run ignores them and
-writes a warning.
+writes a warning. An `audit` run fails with `baseline` or `save-baseline`,
+because the base commit takes the place of a baseline.
 
 ### Base
 
@@ -138,23 +153,88 @@ writes a warning.
   growth gate, and `mutation` runs each mutant.
 - On another event, for example `workflow_dispatch`, `schedule` or
   `merge_group`, there is no commit to use, so the run also compares with no base.
+- In the last two cases, `audit` [finds a base itself](../docs/audit.md#the-base-ref),
+  for example `origin/main`. On the default branch, that audit has no change to judge.
 
 A shallow checkout can miss the commit. In that case, the action fetches only that
 commit with `--depth=1`, and the clone gets it as a shallow commit. After a force
 push, the old commit can be missing from the remote. Use `fetch-depth: 0` for a
-full comparison.
+full comparison. `audit` always needs `fetch-depth: 0`, because it compares with the
+merge base of `HEAD` and the base ref.
 
 When the action cannot read the commit, or the event gives a value that is not a
 commit SHA, the result depends on the command:
 
-- Combined, `health` and `mutation` need the base for a gate. Without it, the
-  growth gate or the in-diff selection passes without a check. So the step fails
-  with an error that tells you to use `fetch-depth: 0`. After a force push the
-  old commit is gone, so set `base` to a ref, for example `origin/main`.
+- Combined, `health`, `mutation` and `audit` need the base for a gate. Without it,
+  the growth gate or the in-diff selection passes without a check, and an audit
+  has no verdict. So the step fails with an error that tells you to use
+  `fetch-depth: 0`. After a force push the old commit is gone, so set `base` to a
+  ref, for example `origin/main`.
 - Each other command ignores the base, so the run writes a notice and goes on.
 
 The cases with no commit to read (no pull request base and no push, or the push
 of a new branch) stay a notice for each command.
+
+### Audit a change
+
+`command: audit` runs [`cargo fallow audit`](../docs/audit.md). Its verdict counts
+only the findings that the change introduces. The exit code, the summary, the
+annotations and the SARIF log work as for the other commands:
+
+- The verdict `fail` fails the job. `gates-failed`, `gates-warned` or
+  `gates-passed` has `audit-verdict`.
+- An inherited finding stays visible. It has the mark `(inherited)` in the
+  summary, and its annotation is a notice. The `issues` output counts it too.
+- The SARIF log has only the findings of the change. An upload on the default
+  branch closes the alerts of the other files in its category, so use `sarif: true`
+  with `audit` only on pull requests.
+- The command needs a cargo-fallow release after 0.8.0. With an older binary the step
+  fails, and the error names the version.
+- Do not put `artifacts-dir` in the repository, unless git ignores that folder. An
+  audit counts an untracked file as part of the change.
+
+On a pull request, the action also writes a comment and a review to files, and
+gives their paths in the outputs `pr-comment` and `review`. The action does not
+post these files, so the default needs no write permission. Each file takes one
+more run of the command. For a sticky comment with the job summary,
+use [`comment: true`](#pull-request-comment).
+
+This example posts the review. It leaves out each comment that the pull request
+already has:
+
+```yaml
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # checkout with fetch-depth: 0 and toolchain as above
+      - uses: fallow-rs/cargo-fallow@<sha>
+        id: audit
+        with:
+          command: audit
+      - name: Post the review
+        if: ${{ !cancelled() && steps.audit.outputs.review != '' && !github.event.pull_request.head.repo.fork }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+          REVIEW: ${{ steps.audit.outputs.review }}
+        run: |
+          posted="$(gh api --paginate "$PULL/comments" --jq '.[].body')"
+          printf '%s' "$posted" > "$RUNNER_TEMP/posted.txt"
+          jq --rawfile posted "$RUNNER_TEMP/posted.txt" \
+            '{event, body, comments: [.comments[] | .fingerprint as $id
+              | select($posted | contains($id) | not) | {path, line, side, body}]}' \
+            "$REVIEW" > "$RUNNER_TEMP/review.json"
+          if jq -e '.comments != []' "$RUNNER_TEMP/review.json" > /dev/null; then
+            gh api -X POST "$PULL/reviews" --input "$RUNNER_TEMP/review.json" > /dev/null
+          fi
+```
+
+A pull request from a fork has a read-only token, so the step does not run for it. The
+audit itself needs no token, and still gives its verdict. To post the comment file instead,
+find an earlier comment from the marker in its first line,
+`<!-- fallow-id: cargo-fallow-audit -->`.
 
 ### Pull request comment
 
@@ -164,7 +244,8 @@ The comment starts with a hidden marker that contains the `comment-key`. On the
 next run of the job, the action finds the comment from this marker and updates
 it. The action does not add a second comment.
 
-A clean run has no issue, exit code `0` and no gate that fails or warns. A
+A clean run has no issue, exit code `0` and no gate that fails or warns. In an
+`audit`, an inherited finding is not an issue here. A
 clean run posts no first comment, so a clean pull request gets no comment and
 no notification. When a comment of an earlier run exists, a clean run updates
 it, so the comment does not keep old findings. When the text of the comment
@@ -239,6 +320,8 @@ again for each format.
 | `issues` | The `total_issues` value of the report. |
 | `gates-failed`, `gates-warned`, `gates-passed`, `gates-skipped` | The names of the gates with each status, separated by commas. |
 | `mutation-score` | For `mutation` only, the mutation score in percent, with one decimal. |
+| `pr-comment` | For `audit` on a pull request only, the path of a Markdown comment. See [Audit a change](#audit-a-change). |
+| `review` | For `audit` on a pull request only, the path of a JSON review with inline comments. |
 | `error-code` | The `code` of the JSON error document, else empty. |
 | `install-method` | `path`, `release`, `cargo` or `source`. |
 
@@ -276,7 +359,8 @@ The action checks the signature first, and then the checksum:
 The action first runs the command with `--format json`. The action uses the exit
 code of that run to pass or fail the job. For a static command, the action runs the command
 again for the SARIF log by default. When `format` is `human`, it runs the command a third
-time for the human report. `mutation` runs the tests of each mutant, so the action
+time for the human report. An `audit` on a pull request has two more runs, for the comment
+and the review. `mutation` runs the tests of each mutant, so the action
 runs `mutation` only one time. The SARIF log of `mutation` comes from
 `action/jq/mutants-sarif.jq`. `action/tests/run.sh` compares the output of that
 filter with the SARIF output of a real run.

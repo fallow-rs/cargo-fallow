@@ -88,9 +88,11 @@ existing="${match%% *}"
 # A clean run has no issue, exit code 0 and no gate that fails or warns. Like
 # fallow, a clean run posts no first comment, because that comment only sends
 # a notification. A clean run still updates an old comment, so the comment
-# does not keep the findings of an earlier run.
+# does not keep the findings of an earlier run. In an audit, only the findings
+# that count are issues: an inherited finding has `introduced: false`.
 clean="$(jq -r --arg exit_code "$EXIT_CODE" \
-  '$exit_code == "0" and .error != true and (.total_issues // 0) == 0
+  '$exit_code == "0" and .error != true
+   and (if .kind == "audit" then [.findings[]? | select(.introduced != false)] | length else .total_issues // 0 end) == 0
    and ([(.gate_outcomes // {})[] | select(.status == "fail" or .status == "warn")] | length) == 0' \
   "$RESULTS_FILE" 2> /dev/null | tr -d '\r' || echo false)"
 

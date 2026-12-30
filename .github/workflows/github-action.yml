@@ -197,6 +197,13 @@ jobs:
         with:
           manifest-path: does-not-exist/Cargo.toml
 
+      - name: audit (report only)
+        id: audit
+        uses: ./
+        with:
+          command: audit
+          report-only: 'true'
+
       - name: mutation on a fixture crate
         id: mutants
         if: runner.os == 'Linux'
@@ -234,6 +241,12 @@ jobs:
           BROKEN_OUTCOME: ${{ steps.broken.outcome }}
           BROKEN_EXIT: ${{ steps.broken.outputs.exit-code }}
           BROKEN_CODE: ${{ steps.broken.outputs.error-code }}
+          AUDIT_EXIT: ${{ steps.audit.outputs.exit-code }}
+          AUDIT_RESULTS: ${{ steps.audit.outputs.results }}
+          AUDIT_SARIF: ${{ steps.audit.outputs.sarif }}
+          AUDIT_COMMENT: ${{ steps.audit.outputs.pr-comment }}
+          AUDIT_REVIEW: ${{ steps.audit.outputs.review }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           MUTANTS_SCORE: ${{ steps.mutants.outputs.mutation-score }}
           MUTANTS_SARIF: ${{ steps.mutants.outputs.sarif }}
           MUTANTS_FAILED: ${{ steps.mutants.outputs.gates-failed }}
@@ -272,6 +285,16 @@ jobs:
           expect "broken: the step fails" "$BROKEN_OUTCOME" "failure"
           expect "broken: exit code" "$BROKEN_EXIT" "2"
           expect "broken: error code" "$BROKEN_CODE" "CARGO_FALLOW_MANIFEST_NOT_FOUND"
+          expect "audit: exit code" "$AUDIT_EXIT" "0"
+          expect "audit: kind" "$(jq -r .kind "$AUDIT_RESULTS")" "audit"
+          expect "audit: SARIF results match issues" "$(jq '.runs[0].results | length' "$AUDIT_SARIF")" "$(jq .total_issues "$AUDIT_RESULTS")"
+          if [ -n "$PR_BASE_SHA" ]; then
+            expect "audit: base" "$(jq -r .base_ref "$AUDIT_RESULTS")" "$PR_BASE_SHA"
+            expect "audit: comment marker" "$(head -n 1 "$AUDIT_COMMENT")" "<!-- fallow-id: cargo-fallow-audit -->"
+            expect "audit: review" "$(jq -r .meta.provider "$AUDIT_REVIEW")" "github"
+          else
+            expect "audit: no review without a pull request" "$AUDIT_REVIEW" ""
+          fi
           if [ "$RUNNER_OS" = "Linux" ]; then
             expect "mutants: score" "$MUTANTS_SCORE" "66.7"
             expect "mutants: failed gate" "$MUTANTS_FAILED" "surviving-mutants"

@@ -12,7 +12,7 @@ branding:
 
 inputs:
   command:
-    description: 'The command to run: dead-code, duplication, architecture, health, mutation or api. Leave empty (or combined) for a combined run. api needs base.'
+    description: 'The command to run: dead-code, duplication, architecture, health, mutation, api or audit. Leave empty (or combined) for a combined run. api needs base. audit judges the findings that the change introduces.'
     required: false
     default: ''
   working-directory:
@@ -48,7 +48,7 @@ inputs:
     required: false
     default: ''
   base:
-    description: 'The git ref to compare with (alias of --changed-since). On combined and health, scopes findings to changed files and activates file-growth checks; on api, compares published library APIs; on mutation, runs mutants in the diff (--in-diff). `auto` takes the base commit of the pull request, or on a push the commit before the push. The checkout needs the history of that ref (fetch-depth: 0).'
+    description: 'The git ref to compare with (alias of --changed-since). On combined and health, scopes findings to changed files and activates file-growth checks; on api, compares published library APIs; on mutation, runs mutants in the diff (--in-diff); on audit, gives the start of the change, and empty means `auto`. `auto` takes the base commit of the pull request, or on a push the commit before the push. The checkout needs the history of that ref (fetch-depth: 0).'
     required: false
     default: ''
   changed-since:
@@ -163,6 +163,12 @@ outputs:
   mutation-score:
     description: 'mutation only: the mutation score in percent, with one decimal.'
     value: ${{ steps.analyze.outputs.mutation-score }}
+  pr-comment:
+    description: 'audit on a pull request only: the path of a Markdown comment (--format pr-comment-github). The action does not post it.'
+    value: ${{ steps.analyze.outputs.pr-comment }}
+  review:
+    description: 'audit on a pull request only: the path of a JSON review with inline comments (--format review-github). The action does not post it.'
+    value: ${{ steps.analyze.outputs.review }}
   error-code:
     description: 'The `code` of the JSON error document after an execution error, else empty.'
     value: ${{ steps.analyze.outputs.error-code }}

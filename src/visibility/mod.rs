@@ -107,7 +107,7 @@ pub struct Finding {
     /// `#[cfg(test)]`, not a smaller keyword. A module, an enum or a trait keeps the
     /// smaller keyword as its step, because other code can still need it. So does an item
     /// that another target with the file needs, and a `pub use` that the header of an
-    /// `impl` names. An
+    /// `impl` outside `cfg(test)` names. An
     /// `unnecessary-restricted-visibility` finding on an item that exists only in test
     /// builds has `false`.
     pub test_only: bool,
@@ -617,8 +617,9 @@ struct Surface {
     /// rustc rejects the `use` when the item becomes less visible.
     use_targets: FxHashSet<ItemId>,
     /// The items that a `pub use` needs, but that do not wait for a finding on the `use`:
-    /// an enum with a re-exported variant, the target of `as _`, and an item that an
-    /// example or another target re-exports from a shared file.
+    /// an enum with a re-exported variant, the target of `as _`, each target of a `use`
+    /// that has one for each `cfg`, and an item that an example or another target
+    /// re-exports from a shared file.
     needed_by_use: FxHashSet<ItemId>,
     excluded: FxHashSet<usize>,
     /// The library crates whose exported items are an external API: the
@@ -645,21 +646,26 @@ impl Surface {
             if import.vis == Vis::Private {
                 continue;
             }
-            let path = wide.resolve_import(index);
-            let library = graph.crates[import.krate].kind.is_library();
-            let no_finding = !library || import.binding == Binding::Underscore;
-            if import.vis == Vis::Public && no_finding && import.binding != Binding::Glob {
-                self.needed_by_use.extend(path.items.iter().copied());
+            let (items, through) = wide.import_trail(index);
+            let glob = import.binding == Binding::Glob;
+            if import.vis == Vis::Public && !glob {
+                let kind = |item: &&ItemId| graph.items[**item].kind;
+                let targets = items.iter().filter(|item| kind(item) != ItemKind::Use);
+                let library = graph.crates[import.krate].kind.is_library();
+                if !library || import.binding == Binding::Underscore || targets.count() > 1 {
+                    self.needed_by_use.extend(items.iter().copied());
+                }
             }
-            let mut enums = if import.binding == Binding::Glob {
-                path.items
+            let mut enums = if glob {
+                items
             } else {
                 self.use_targets.extend(resolver.import_items(index).0);
-                let items = path.items.iter();
-                let parents: FxHashSet<ItemId> =
-                    items.filter_map(|&item| graph.items[item].parent).collect();
-                let through = path.through.iter().copied();
-                through.filter(|owner| parents.contains(owner)).collect()
+                let parents: FxHashSet<ItemId> = items
+                    .iter()
+                    .filter_map(|&item| graph.items[item].parent)
+                    .collect();
+                let owners = through.into_iter();
+                owners.filter(|owner| parents.contains(owner)).collect()
             };
             enums.retain(|&item| graph.items[item].kind == ItemKind::Enum);
             if import.vis == Vis::Public {
@@ -1210,9 +1216,13 @@ fn judge(
     for item in 0..graph.items.len() {
         // No step is always correct for such an item. Production code can use the `impl`
         // block and not name the item: `#[cfg(test)]` then removes the block, and rustc
-        // can reject a smaller keyword. A `use` and an implemented trait are only names
-        // for the code that uses the block, so the smaller keyword stays their step.
-        let only_name = matches!(graph.items[item].kind, ItemKind::Trait | ItemKind::Use);
+        // can reject a smaller keyword. A module, a `use` and an implemented trait are
+        // only names for the code that uses the block, so the smaller keyword stays their
+        // step.
+        let only_name = matches!(
+            graph.items[item].kind,
+            ItemKind::Trait | ItemKind::Use | ItemKind::Module
+        );
         if !only_name && facts.live.test_only_in_header(item) {
             continue;
         }
@@ -1414,7 +1424,6 @@ fn required_items(
     work.extend(groups.seeds(graph, names, &mut expanded));
     let members = members_of_types(graph);
     work.extend(start_work(graph, surface, uses, held));
-    let linked = linked_targets(surface);
     let mut required: FxHashSet<ItemId> = FxHashSet::default();
     let mut holding: FxHashSet<ItemId> = FxHashSet::default();
     while let Some(next) = work.pop() {
@@ -1452,8 +1461,15 @@ fn required_items(
         if matches!(next, Work::Hold(_)) {
             continue;
         }
-        let targets = linked.get(&item).into_iter().flatten();
-        work.extend(targets.copied().map(Work::Require));
+        work.extend(
+            surface
+                .reexport_targets
+                .get(&item)
+                .into_iter()
+                .flatten()
+                .copied()
+                .map(Work::Require),
+        );
         let mut module = Some(graph.items[item].module);
         while let Some(id) = module {
             work.extend(graph.modules[id].item.map(Work::Require));
@@ -1519,20 +1535,6 @@ fn signature_map(
     (signature, work)
 }
 
-/// The items that must stay `pub` with a required item: the targets of a re-export. A
-/// `use` can have a target for each `cfg`. It stays `pub` when one of them is required,
-/// and rustc then needs the others, so each target leads to the next one in a ring.
-fn linked_targets(surface: &Surface) -> FxHashMap<ItemId, Vec<ItemId>> {
-    let mut linked = surface.reexport_targets.clone();
-    for targets in surface.reexport_targets.values() {
-        let next = targets.iter().cycle().skip(1);
-        for (&target, &next) in targets.iter().zip(next).filter(|(a, b)| a != b) {
-            linked.entry(target).or_default().push(next);
-        }
-    }
-    linked
-}
-
 /// The first steps of [`required_items`]: each item that another crate uses,
 /// each glob re-export, the API surface, and each item that stays `pub`
 /// without a path.
@@ -1552,12 +1554,6 @@ fn start_work(
             .filter(|&item| held.contains(&item) || surface.stays_exported(graph, item))
             .map(Work::Hold),
     );
-    // A `use` that another `use` needs keeps its own targets `pub`.
-    let targets = surface
-        .needed_by_use
-        .iter()
-        .filter_map(|item| surface.reexport_targets.get(item));
-    work.extend(targets.flatten().copied().map(Work::Require));
     work
 }
 

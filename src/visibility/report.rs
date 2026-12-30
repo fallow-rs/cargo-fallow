@@ -222,7 +222,7 @@ pub struct FindingRow {
     /// `#[cfg(test)]`, not a smaller keyword. A module, an enum or a trait keeps the
     /// smaller keyword as its step, because other code can still need it. So does an item
     /// that another target with the file needs, and a `pub use` that the header of an
-    /// `impl` names. An
+    /// `impl` outside `cfg(test)` names. An
     /// `unnecessary-restricted-visibility` finding on an item that exists only in test
     /// builds has `false`.
     pub test_only: bool,

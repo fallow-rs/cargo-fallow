@@ -151,11 +151,11 @@ expansion:
 An enum keeps `pub` when a `pub use` re-exports its variants, for example
 `pub use E::A;`. rustc rejects the `use` when the enum is `pub(crate)`.
 
-An item that only tests use has no finding when the header of an `impl` block names it,
-for example `S` in `impl P<S> for R`. Production code can use the block and not name the
-item. `#[cfg(test)]` then removes the block, and rustc can reject a smaller keyword. A
-struct as the self type, as in `impl S`, does not count. A trait and a `pub use` keep
-their finding, with the smaller keyword as the step.
+An item that only tests use has no finding when the header of an `impl` block outside
+`cfg(test)` names it, for example `S` in `impl P<S> for R`. Production code can use the
+block and not name the item. `#[cfg(test)]` then removes the block, and rustc can reject
+a smaller keyword. A struct as the self type, as in `impl S`, does not count. A trait, a
+module and a `pub use` keep their finding, with the smaller keyword as the step.
 
 Three other uses keep an item at its visibility, because the change would add
 a warning:

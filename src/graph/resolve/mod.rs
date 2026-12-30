@@ -605,6 +605,20 @@ impl<'g> Resolver<'g> {
         (modules, items)
     }
 
+    /// The items that the import at `index` can name, and the items that its path goes
+    /// through. It does not search for the import that supplies a segment.
+    pub fn import_trail(&self, index: usize) -> (Vec<ItemId>, Vec<ItemId>) {
+        let import = &self.graph.imports[index];
+        let path = self.edition_path(import.krate, import.global, &import.path);
+        let (targets, _, trail) =
+            self.resolve_path(import.krate, import.module, &path, import.global, false);
+        let items = targets.into_iter().filter_map(|target| match target {
+            Target::Item(item) => Some(item),
+            _ => None,
+        });
+        (items.collect(), trail.items)
+    }
+
     /// Resolves a path from `module`, for the item rules of `boundaries`.
     pub fn resolve(
         &self,

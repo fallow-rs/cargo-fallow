@@ -191,11 +191,8 @@ fn has_temporary(expr: &ast::Expr, is_borrowed: bool, types: &Types) -> bool {
     let is_value = || is_borrowed && types.of(expr).is_none();
     match expr {
         ast::Expr::Literal(_) => false,
-        // A borrow of a constant makes a new value. A constant can start with `_`.
-        ast::Expr::PathExpr(path) => {
-            let name = path.path().and_then(|path| path.segment()?.name_ref());
-            is_borrowed && name.is_none_or(|name| name.text().contains(char::is_uppercase))
-        }
+        // A borrow of a constant makes a new value.
+        ast::Expr::PathExpr(path) => is_borrowed && !types.is_variable(path),
         ast::Expr::ParenExpr(paren) => part(paren.expr(), is_borrowed),
         ast::Expr::CastExpr(cast) => part(cast.expr(), false),
         ast::Expr::FieldExpr(field) => part(field.expr(), true),
@@ -256,7 +253,7 @@ fn has_own_type(expr: &ast::Expr) -> bool {
         ast::Expr::IndexExpr(index) => part(index.base()),
         ast::Expr::TryExpr(attempt) => part(attempt.expr()),
         ast::Expr::AwaitExpr(future) => part(future.expr()),
-        ast::Expr::BinExpr(binary) => part(binary.lhs()) || part(binary.rhs()),
+        ast::Expr::BinExpr(binary) => operator_has_own_type(binary),
         ast::Expr::MethodCallExpr(call) => {
             part(call.receiver()) && is_closed(call.name_ref(), call.arg_list())
         }
@@ -268,6 +265,25 @@ fn has_own_type(expr: &ast::Expr) -> bool {
             _ => false,
         },
         _ => false,
+    }
+}
+
+/// The rule of [`has_own_type`] for the result of a binary operator.
+fn operator_has_own_type(binary: &ast::BinExpr) -> bool {
+    let (Some(left), Some(right)) = (binary.lhs(), binary.rhs()) else {
+        return false;
+    };
+    match binary.op_kind() {
+        // The result is a `bool`.
+        Some(ast::BinaryOp::LogicOp(_) | ast::BinaryOp::CmpOp(_)) => true,
+        // The type of the count of a shift is not the type of the result.
+        Some(ast::BinaryOp::ArithOp(ast::ArithOp::Shl | ast::ArithOp::Shr)) => has_own_type(&left),
+        Some(ast::BinaryOp::ArithOp(_)) => {
+            let (own_left, own_right) = (has_own_type(&left), has_own_type(&right));
+            let is_literal = |expr| matches!(expr, ast::Expr::Literal(_));
+            (own_left && (own_right || is_literal(right))) || (own_right && is_literal(left))
+        }
+        Some(ast::BinaryOp::Assignment { .. }) | None => false,
     }
 }
 
@@ -302,24 +318,36 @@ fn is_used_in_place(expr: &SyntaxNode) -> bool {
     let Some(parent) = node.parent() else {
         return false;
     };
-    match parent.kind() {
-        SyntaxKind::REF_EXPR
-        | SyntaxKind::MATCH_EXPR
-        | SyntaxKind::LET_EXPR
-        | SyntaxKind::METHOD_CALL_EXPR
-        | SyntaxKind::FIELD_EXPR
-        | SyntaxKind::INDEX_EXPR => true,
-        SyntaxKind::LET_STMT => !binds_value(parent),
-        SyntaxKind::BIN_EXPR => ast::BinExpr::cast(parent)
-            .and_then(|binary| binary.op_kind())
-            .is_some_and(|kind| {
-                matches!(
-                    kind,
-                    ast::BinaryOp::CmpOp(_) | ast::BinaryOp::Assignment { op: None }
-                )
-            }),
+    let moves = match parent.kind() {
+        SyntaxKind::ARG_LIST
+        | SyntaxKind::ARRAY_EXPR
+        | SyntaxKind::CAST_EXPR
+        | SyntaxKind::CLOSURE_EXPR
+        | SyntaxKind::EXPR_STMT
+        | SyntaxKind::IF_EXPR
+        | SyntaxKind::MATCH_ARM
+        | SyntaxKind::MATCH_GUARD
+        | SyntaxKind::RECORD_EXPR_FIELD
+        | SyntaxKind::RETURN_EXPR
+        | SyntaxKind::STMT_LIST
+        | SyntaxKind::TUPLE_EXPR
+        | SyntaxKind::WHILE_EXPR => true,
+        SyntaxKind::LET_STMT => binds_value(parent),
+        SyntaxKind::PREFIX_EXPR => ast::PrefixExpr::cast(parent)
+            .is_some_and(|prefix| prefix.op_kind() != Some(ast::UnaryOp::Deref)),
+        SyntaxKind::BIN_EXPR => {
+            ast::BinExpr::cast(parent).is_some_and(|binary| match binary.op_kind() {
+                Some(ast::BinaryOp::CmpOp(_)) | None => false,
+                // `_ = x` leaves `x` in its place.
+                Some(ast::BinaryOp::Assignment { op: None }) => {
+                    binary.lhs().is_some_and(|left| is_place(&left))
+                }
+                Some(_) => true,
+            })
+        }
         _ => false,
-    }
+    };
+    !moves
 }
 
 /// True for a `let` that moves its value into one variable.
@@ -389,7 +417,7 @@ mod tests {
 
     /// `plain`, `operands` or `rebuild` for the first operator in the body of a function.
     fn form_of(body: &str, edition: Edition) -> &'static str {
-        let source = format!("fn f() {{ {body} }}");
+        let source = format!("fn f(a: A, b: B, c: C, v: V) {{ {body} }}");
         let (Ok(found), Ok(rewrites)) = (
             find_sites(&source, edition, "src/lib.rs"),
             find_rewrites(&source, edition, "src/lib.rs"),
@@ -421,7 +449,8 @@ mod tests {
             ("g(a.b() == 1, h())", "operands"),
             ("g(-a.b(), h())", "operands"),
             ("g(a == EMPTY, h())", "operands"),
-            ("g(a == _EMPTY, h())", "operands"),
+            ("g(a == empty, h())", "operands"),
+            ("g(a == m::empty, h())", "operands"),
             ("match a.b() + 1 { _ => h() }", "operands"),
             ("for _ in a.b() + 1 {}", "operands"),
             ("let _ = a.b() + 1;", "operands"),
@@ -445,6 +474,9 @@ mod tests {
             ("g(a.b() + c.into(), h())", "rebuild"),
             ("g(a.b() + c.d(1), h())", "rebuild"),
             ("g(-a.b().sum(), h())", "rebuild"),
+            ("g(a.b() | (1 << c), h())", "rebuild"),
+            ("g(a.b() | (c << 1), h())", "operands"),
+            ("g(a.b() | (c + 1), h())", "operands"),
             ("g(a.b()? + c.d(1_u8), h())", "operands"),
             ("g(a.b() + (c.into() as u8), h())", "operands"),
             ("g(a.b() + d::e(c), h())", "operands"),
@@ -462,6 +494,10 @@ mod tests {
             ("match -(v.a) { _ => {} }", "rebuild"),
             ("(-v).abs();", "rebuild"),
             ("g(&!*v);", "rebuild"),
+            ("g(*!v);", "rebuild"),
+            ("(!v)();", "rebuild"),
+            ("_ = !v;", "rebuild"),
+            ("v.a = !v.a;", "plain"),
             ("let x = !v;", "plain"),
             ("g(-v);", "plain"),
             ("let v = 1_i8; (-v).abs();", "plain"),

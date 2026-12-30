@@ -34,6 +34,8 @@ struct Names {
     /// The items of the file, of each inline module and of each block, by the range
     /// of the list.
     scopes: FxHashMap<TextRange, Scope>,
+    /// The names that a pattern of a function binds, by the range of the function.
+    variables: FxHashMap<TextRange, FxHashSet<String>>,
 }
 
 /// The items of one list that can hide a name around it.
@@ -75,6 +77,24 @@ impl Types {
             }
             _ => None,
         }
+    }
+
+    /// True when `path` is `self` or a name that a pattern of its function binds. A
+    /// pattern can also name a constant, so a name with an uppercase letter is no
+    /// variable.
+    pub fn is_variable(&self, path: &ast::PathExpr) -> bool {
+        let Some(name) = path.path().and_then(|path| path.as_single_name_ref()) else {
+            return false;
+        };
+        let name = plain(name.text());
+        let function = path.syntax().ancestors().find_map(ast::Fn::cast);
+        name == "self"
+            || (!name.contains(char::is_uppercase)
+                && function.is_some_and(|function| {
+                    let range = function.syntax().text_range();
+                    let variables = self.names().variables.get(&range);
+                    variables.is_some_and(|variables| variables.contains(name))
+                }))
     }
 
     fn names(&self) -> &Names {
@@ -168,6 +188,13 @@ impl Names {
         for node in file.descendants() {
             if is_scope(&node) {
                 names.scopes.insert(node.text_range(), Scope::read(&node));
+            }
+            if let Some(name) = ast::IdentPat::cast(node.clone()).and_then(|pat| pat.name())
+                && let Some(function) = node.ancestors().find_map(ast::Fn::cast)
+            {
+                let range = function.syntax().text_range();
+                let variables = names.variables.entry(range).or_default();
+                variables.insert(plain(name.text()).to_owned());
             }
         }
         // Macro tokens have no tree, so the token before a name tells a declaration.

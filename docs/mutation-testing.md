@@ -349,8 +349,8 @@ macro call before the code can declare the variable again.
 
 | Tier | Operators | How it runs |
 | --- | --- | --- |
-| `schema` | In a run of both tiers, each operator outside a constant context. Else, only the type-safe operators. | All mutants go into one build. At run time, a switch selects one mutant in each test process, so a mutant needs no compile of its own. If a mutant breaks the build, the removal loop removes it, and that mutant goes to the rebuild tier. With `--tier schema`, it gets `compile_error`. |
-| `rebuild` | A mutant in a constant context of an operator that is not type-safe, a deleted arm with a `let` guard, a deleted struct field, a return value of an `impl Trait` type, and each mutant that the removal loop removed | Each mutant gets its own rebuild of one scratch copy that the command uses again for each mutant. The rebuild compiles only the test binaries of the selected tests. If the schema build shows that a mutant does not compile, there is no rebuild. |
+| `schema` | In a run of both tiers, each operator outside a constant context, except the operators of the `rebuild` row. Else, only the type-safe operators. | All mutants go into one build. At run time, a switch selects one mutant in each test process, so a mutant needs no compile of its own. If a mutant breaks the build, the removal loop removes it, and that mutant goes to the rebuild tier. With `--tier schema`, it gets `compile_error`. |
+| `rebuild` | A mutant in a constant context of an operator that is not type-safe, a deleted arm with a `let` guard, a deleted struct field, a return value of an `impl Trait` type, an arithmetic or unary operator that a switch cannot keep the same (see below), and each mutant that the removal loop removed | Each mutant gets its own rebuild of one scratch copy that the command uses again for each mutant. The rebuild compiles only the test binaries of the selected tests. If the schema build shows that a mutant does not compile, there is no rebuild. |
 
 `relational-operator`, `logical-operator` and `negate-condition` are type-safe by
 construction. `arithmetic-operator`, `unary-operator`, `return-value`,

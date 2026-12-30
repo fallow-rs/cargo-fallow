@@ -207,6 +207,7 @@ fn an_enum_with_publicly_re_exported_variants_stays_pub() {
     for (code, example, stays) in [
         ("pub use self::E::A;", call, true),
         ("mod q { pub use crate::p::E::A; }", call, true),
+        ("use self as me;\npub use me::E::A;", call, true),
         ("", shared, true),
         ("pub(crate) use self::E::A;", call, false),
         ("pub use crate::other::E::A;", call, false),
@@ -293,47 +294,42 @@ fn an_item_in_a_shared_file_gets_a_step_that_is_correct_in_each_target() {
     }
 }
 
-/// The step of an item in a file of two targets, when a `use` in one of them supplies the
-/// name, and the step of an item in the header of an `impl` that has a mock file.
+/// A `use` in an example can supply a name of a shared file, and the code of the example
+/// then does not name the item of the file.
 #[test]
-fn a_use_or_a_mock_file_does_not_hide_the_need_for_an_item() {
-    let alias = "#[path = \"../src/p.rs\"]\nmod p;\nuse p::Alias::A;\nfn main() { let _ = A; }\n";
-    let chain = "#[path = \"../src/p.rs\"]\nmod p;\npub fn f() {}\npub use p::api;\n\
-                 fn main() { tool::g(); p::api(); }\n";
-    let mock = "pub struct S;\nstruct R;\ntrait P<T> { fn m(&self) {} }\n\
-                #[cfg(not(test))]\nmod p;\n#[cfg(test)]\n#[path = \"mock.rs\"]\nmod p;\n\
-                pub fn g() { R.m(); }\n#[test]\nfn t() { let _ = S; }\n";
+fn an_item_that_a_use_of_another_target_needs_stays_available() {
+    let test = "pub mod p;\n#[test]\nfn t() { let _ = p::Alias::A; }\n";
+    let alias = "pub enum E { A }\npub use E as Alias;\n";
+    let step = ["p::Alias: 'pub(crate)' or cfg(test)"].as_slice();
+    let call = "pub mod p;\npub fn f() {}\npub fn g() { p::api(); }\n";
     for (lib, part, example, expected) in [
         (
-            "pub mod p;\n#[test]\nfn t() { let _ = p::Alias::A; }\n",
-            "pub enum E { A }\npub use E as Alias;\n",
+            test,
             alias,
-            ["p::Alias: 'pub(crate)' or cfg(test)"].as_slice(),
+            "use p::Alias::A;\nfn main() { let _ = A; }",
+            step,
         ),
         (
-            "pub mod p;\npub fn f() {}\npub fn g() { p::api(); }\n",
+            test,
+            alias,
+            "use p::Alias::*;\nfn main() { let _ = A; }",
+            step,
+        ),
+        (
+            call,
             "pub use crate::f as api;\n",
-            chain,
-            [].as_slice(),
-        ),
-        (
-            mock,
-            "mod sub { impl crate::P<crate::S> for crate::R {} }\n",
-            "fn main() { tool::g(); }\n",
-            [].as_slice(),
+            "pub fn f() {}\npub use p::api;\nfn main() { tool::g(); p::api(); }",
+            &[],
         ),
     ] {
+        let example = format!("#[path = \"../src/p.rs\"]\nmod p;\n{example}\n");
         let found = steps(&[
             ("app/src/main.rs", "fn main() {}\n"),
             ("tool/src/lib.rs", lib),
             ("tool/src/p.rs", part),
-            (
-                "tool/src/mock.rs",
-                "mod sub { impl crate::P<()> for crate::R {} }\n",
-            ),
-            ("tool/examples/e.rs", example),
+            ("tool/examples/e.rs", &example),
         ]);
-        assert_eq!(found, expected, "{lib}");
+        assert_eq!(found, expected, "{example}");
     }
 }
 

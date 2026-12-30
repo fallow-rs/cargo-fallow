@@ -53,7 +53,8 @@ pub fn flatten_use(
         out.push((path, global, Binding::Glob, tree.clone()));
         return;
     }
-    if path.last().is_some_and(|last| last == "self") {
+    // The path of `use self as name` is only `self`.
+    if path.len() > 1 && path.last().is_some_and(|last| last == "self") {
         path.pop();
     }
     let binding = match tree.rename() {

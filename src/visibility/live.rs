@@ -7,7 +7,7 @@ use crate::graph::credits::{Credits, Site};
 use crate::graph::extract::{ItemKind, Origin};
 use crate::graph::resolve::{Class, Credit, Source};
 use crate::graph::test_code::{import_is_test, is_test_module};
-use crate::graph::{CrateKind, Graph, ImportScope, ItemId, ModuleId};
+use crate::graph::{CrateId, CrateKind, Graph, ImportScope, ItemId, ModuleId};
 
 /// The items that a walk from the roots reaches.
 pub(super) struct Live {
@@ -110,7 +110,7 @@ pub(super) fn live_items(
     in_headers.retain(|&node| node < graph.items.len());
     add_copies(graph, &mut in_headers);
     let mut needed: FxHashSet<ItemId> = production.union(&in_headers).copied().collect();
-    add_import_aliases(graph, all, &mut needed);
+    needed.extend(import_aliases(graph, all));
     add_copies(graph, &mut needed);
     add_copies(graph, &mut named);
     Live {
@@ -122,46 +122,28 @@ pub(super) fn live_items(
     }
 }
 
-/// Adds each `use` item that an import outside `cfg(test)` goes through to a needed item,
-/// for example `Alias` in `use Alias::A`. The code that uses `A` does not name `Alias`, so
-/// the walk has no edge to it.
-fn add_import_aliases(graph: &Graph, all: &Credits, needed: &mut FxHashSet<ItemId>) {
-    let mut named: FxHashMap<usize, Vec<ItemId>> = FxHashMap::default();
-    for credit in &all.direct {
-        if let Source::Import(index) = credit.source
-            && !import_is_test(graph, &graph.imports[index])
-        {
-            named.entry(index).or_default().push(credit.item);
-        }
-    }
-    named.retain(|&index, items| {
-        let own = graph.imports[index].item;
-        items.iter().any(|&item| is_other_use(graph, own, item))
-    });
-    loop {
-        let before = needed.len();
-        for (&index, items) in &named {
-            let import = &graph.imports[index];
-            // A module on the way to the target tells nothing about the target.
-            let supplies = |&&item: &&ItemId| {
-                let entry = &graph.items[item];
-                needed.contains(&item)
-                    && (entry.kind != ItemKind::Module || import.path.last() == Some(&entry.name))
+/// The `use` items that an import outside `cfg(test)` goes through, for example `Alias` in
+/// `use Alias::A`. The code that uses `A` does not name `Alias`, so the walk has no edge to
+/// it. For a `use` in a block, the graph does not know if the function is a test.
+fn import_aliases(graph: &Graph, all: &Credits) -> impl Iterator<Item = ItemId> {
+    let direct = all.direct.iter();
+    direct
+        .filter(|credit| {
+            let Source::Import(index) = credit.source else {
+                return false;
             };
-            if items.iter().any(|item| supplies(&item)) {
-                let aliases = items.iter().copied();
-                needed.extend(aliases.filter(|&item| is_other_use(graph, import.item, item)));
-            }
-        }
-        if needed.len() == before {
-            return;
-        }
-    }
+            let import = &graph.imports[index];
+            graph.items[credit.item].kind == ItemKind::Use
+                && import.item != Some(credit.item)
+                && !is_test_target(graph, import.krate)
+                && !import_is_test(graph, import)
+        })
+        .map(|credit| credit.item)
 }
 
-/// True for a `use` item that is not `own`, the item of the import that names it.
-fn is_other_use(graph: &Graph, own: Option<ItemId>, item: ItemId) -> bool {
-    graph.items[item].kind == ItemKind::Use && own != Some(item)
+/// True for an integration test or a bench. Cargo sets `cfg(test)` for its crate.
+fn is_test_target(graph: &Graph, krate: CrateId) -> bool {
+    matches!(graph.crates[krate].kind, CrateKind::Test | CrateKind::Bench)
 }
 
 /// Adds the copies of each item in the other crates that hold its file. A change in the
@@ -305,13 +287,9 @@ fn module_chain(graph: &Graph, module: ModuleId) -> impl Iterator<Item = ModuleI
 
 /// True for a use in code that a build without tests compiles. The code of an
 /// item can name the item itself. For a `use` item in a block, the graph does not
-/// know the function, and the code of that function names the item too. Cargo sets
-/// `cfg(test)` for the crate of an integration test or a bench.
+/// know the function, and the code of that function names the item too.
 fn names_outside_tests(graph: &Graph, credit: &Credit) -> bool {
-    if matches!(
-        graph.crates[credit.krate].kind,
-        CrateKind::Test | CrateKind::Bench
-    ) {
+    if is_test_target(graph, credit.krate) {
         return false;
     }
     let test = match credit.source {

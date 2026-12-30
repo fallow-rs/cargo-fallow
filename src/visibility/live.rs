@@ -97,6 +97,13 @@ fn needed_holders(
     credits: &[&Credit],
     production: &FxHashSet<ItemId>,
 ) -> Vec<ItemId> {
+    // Two `mod` items with opposite `cfg` conditions share one module.
+    let mut declared: FxHashMap<ModuleId, Vec<ItemId>> = FxHashMap::default();
+    for (item, entry) in graph.items.iter().enumerate() {
+        if let Some(module) = entry.child_module {
+            declared.entry(module).or_default().push(item);
+        }
+    }
     let mut holders = Vec::new();
     for credit in credits {
         let live = production.contains(&credit.item)
@@ -123,7 +130,9 @@ fn needed_holders(
                 .take_while(|&module| {
                     module_chain(graph, credit.module).all(|outer| outer != module)
                 })
-                .filter_map(|module| graph.modules[module].item),
+                .filter_map(|module| declared.get(&module))
+                .flatten()
+                .copied(),
         );
     }
     holders

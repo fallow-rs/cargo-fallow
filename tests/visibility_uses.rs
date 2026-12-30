@@ -154,6 +154,23 @@ fn a_holder_of_a_production_item_is_not_test_only() {
     );
 }
 
+/// Two `mod` items with opposite conditions are one module, and each of them needs
+/// the same step.
+#[test]
+fn each_cfg_twin_of_a_needed_module_keeps_its_production_step() {
+    let found = steps(&[
+        (
+            "app/src/main.rs",
+            "use self::imp::f;\n#[cfg(unix)]\n#[path = \"one.rs\"]\npub(crate) mod imp;\n\
+             #[cfg(not(unix))]\n#[path = \"two.rs\"]\npub(crate) mod imp;\n\
+             fn main() { f(); }\n#[cfg(test)]\nmod t { #[test] fn t() { super::imp::f(); } }\n",
+        ),
+        ("app/src/one.rs", "pub(super) fn f() {}\n"),
+        ("app/src/two.rs", "pub(super) fn f() {}\n"),
+    ]);
+    assert_eq!(found, ["imp: private", "imp: private"]);
+}
+
 /// The string of an attribute can hold a type, bounds or an expression. The words
 /// of a sentence are no uses.
 #[test]

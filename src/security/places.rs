@@ -6,10 +6,10 @@ use ra_ap_syntax::{AstNode, NodeOrToken, SyntaxKind, SyntaxNode};
 use rustc_hash::FxHashSet;
 
 use crate::attrs::plain_name;
-use crate::security::flow::{is_macro, pattern_names, plain, variable};
+use crate::security::flow::{EXPRESSION_MACROS, plain, variable};
 
 /// Methods that only read their receiver, or that keep its content.
-const READS: [&str; 38] = [
+const READS: [&str; 28] = [
     "bytes",
     "capacity",
     "char_indices",
@@ -26,40 +26,57 @@ const READS: [&str; 38] = [
     "find",
     "first",
     "get",
+    "insert_str",
     "iter",
     "last",
     "len",
     "lines",
-    "matches",
     "ne",
     "parse",
     "repeat",
     "reserve",
     "reserve_exact",
     "rfind",
-    "rsplit",
-    "rsplit_once",
-    "rsplitn",
-    "shrink_to",
-    "shrink_to_fit",
-    "split",
-    "split_ascii_whitespace",
-    "split_once",
-    "split_whitespace",
-    "splitn",
     "starts_with",
 ];
-/// The first parts of the names of methods that only read, for example
-/// `is_ascii` and `trim_end`.
-const READ_STARTS: [&str; 6] = ["as_", "has_", "is_", "strip_", "to_", "trim"];
+/// The first parts of the names of such methods, for example `is_ascii`,
+/// `trim_end` and `make_ascii_lowercase`.
+const READ_STARTS: [&str; 12] = [
+    "as_",
+    "has_",
+    "is_",
+    "make_ascii_",
+    "match",
+    "rmatch",
+    "rsplit",
+    "shrink_to",
+    "split",
+    "strip_",
+    "to_",
+    "trim",
+];
 
 /// True for a method that only reads its receiver, or that keeps its content.
 fn reads(call: &ast::MethodCallExpr) -> bool {
     call.name_ref().is_some_and(|name| {
         let name = name.text();
         let has_start = READ_STARTS.iter().any(|start| name.starts_with(start));
-        READS.contains(&name) || (has_start && !name.ends_with("mut"))
+        // `as_mut_slice` gives a reference that can write.
+        let can_write = name == "split_off" || name.split('_').any(|word| word == "mut");
+        let cuts = name == "truncate" && int_argument(call).is_some();
+        READS.contains(&name) || (has_start && !can_write) || cuts
     })
+}
+
+/// The number in a call with a literal number as its first argument.
+fn int_argument(call: &ast::MethodCallExpr) -> Option<u128> {
+    let ast::Expr::Literal(literal) = call.arg_list()?.args().next()? else {
+        return None;
+    };
+    match literal.kind() {
+        LiteralKind::IntNumber(number) => number.value().ok(),
+        _ => None,
+    }
 }
 
 /// The largest place that starts with the reference `path`, for example
@@ -173,7 +190,7 @@ pub fn macro_places(call: &ast::MacroCall) -> Vec<String> {
 /// condition can fill a place, or give its name to another variable.
 pub fn empty_places(condition: &ast::Expr) -> Vec<ast::Expr> {
     let mut parts = vec![condition.clone()];
-    let mut changed: FxHashSet<String> = FxHashSet::default();
+    let mut changed = Changed::default();
     let mut places = Vec::new();
     // The last part comes first.
     while let Some(part) = parts.pop() {
@@ -185,11 +202,10 @@ pub fn empty_places(condition: &ast::Expr) -> Vec<ast::Expr> {
                 parts.extend([bin.lhs(), bin.rhs()].into_iter().flatten());
             }
             _ => {
-                let empty = tested_as_empty(&part).filter(|empty| {
-                    place(empty).is_some_and(|name| !changed.contains(root(&name)))
-                });
+                let empty = tested_as_empty(&part)
+                    .filter(|empty| place(empty).is_some_and(|name| !changed.touch(&name)));
                 places.extend(empty);
-                changed.extend(changed_names(part.syntax()));
+                changed.read(part.syntax());
             }
         }
     }
@@ -205,17 +221,47 @@ fn tested_as_empty(test: &ast::Expr) -> Option<ast::Expr> {
     call.receiver().filter(|to| is_test && !has_index(to))
 }
 
-/// The variables that a part of a condition makes, writes to or gives away.
-fn changed_names(part: &SyntaxNode) -> Vec<String> {
-    let mut names = Vec::new();
-    for node in part.descendants() {
-        if let Some(pat) = ast::Pat::cast(node.clone()) {
-            names.extend(pattern_names(&pat));
-        } else if let Some(path) = ast::PathExpr::cast(node) {
-            names.extend(variable(&ast::Expr::PathExpr(path.clone())).filter(|_| !is_read(&path)));
+/// The places that a part of a condition makes, writes to or gives away.
+#[derive(Default)]
+struct Changed {
+    places: FxHashSet<String>,
+    /// Each value that has one of the places in it.
+    around: FxHashSet<String>,
+}
+
+impl Changed {
+    fn read(&mut self, part: &SyntaxNode) {
+        for node in part.descendants() {
+            if let Some(ident) = ast::IdentPat::cast(node.clone()) {
+                self.places
+                    .extend(ident.name().map(|name| plain_name(&name)));
+            } else if let Some(path) = ast::PathExpr::cast(node)
+                && !is_read(&path)
+                && let Some(changed) = place(&largest_field(path))
+            {
+                self.around.extend(prefixes(&changed).map(str::to_owned));
+                self.places.insert(changed);
+            }
         }
     }
-    names
+
+    /// True when a change can touch `place`.
+    fn touch(&self, place: &str) -> bool {
+        self.around.contains(place) || prefixes(place).any(|part| self.places.contains(part))
+    }
+}
+
+/// `user`, `user.name` and `user.name.first` for the last one.
+fn prefixes(place: &str) -> impl Iterator<Item = &str> {
+    let ends = place.match_indices('.').map(|(at, _)| at);
+    ends.chain([place.len()]).map(|end| &place[..end])
+}
+
+/// `user.name` for the `user` in `user.name.len()`.
+fn largest_field(path: ast::PathExpr) -> ast::Expr {
+    let around = path.syntax().ancestors().skip(1);
+    let field = around.map_while(ast::FieldExpr::cast).last();
+    field.map_or(ast::Expr::PathExpr(path), ast::Expr::FieldExpr)
 }
 
 /// True for a variable or a field of it in a part that only reads it.
@@ -250,16 +296,24 @@ pub fn appends(call: &ast::MethodCallExpr) -> bool {
         .is_some_and(|name| APPENDS.contains(&name.text()))
 }
 
+/// True for an append that adds one element, for example `names.push(name)`. The
+/// new element says nothing about the others.
+pub fn adds_element(call: &ast::MethodCallExpr) -> bool {
+    let mut first = call.arg_list().and_then(|list| list.args().next());
+    while let Some(ast::Expr::RefExpr(inner)) = &first {
+        first = inner.expr();
+    }
+    call.name_ref().is_some_and(|name| match name.text() {
+        "push" => !matches!(first, Some(ast::Expr::Literal(_))),
+        "extend" => true,
+        "extend_from_slice" => matches!(first, Some(ast::Expr::ArrayExpr(_))),
+        _ => false,
+    })
+}
+
 /// True for a call that removes the old value of its receiver.
 pub fn removes(call: &ast::MethodCallExpr) -> bool {
-    let first = call.arg_list().and_then(|list| list.args().next());
-    let is_zero = first.is_some_and(|arg| match arg {
-        ast::Expr::Literal(literal) => match literal.kind() {
-            LiteralKind::IntNumber(number) => number.value().is_ok_and(|value| value == 0),
-            _ => false,
-        },
-        _ => false,
-    });
+    let is_zero = int_argument(call) == Some(0);
     call.name_ref().is_some_and(|name| {
         REMOVES.contains(&name.text()) || (name.text() == "truncate" && is_zero)
     })
@@ -311,6 +365,9 @@ pub fn place(expr: &ast::Expr) -> Option<String> {
         ast::Expr::PrefixExpr(inner) if inner.op_kind() == Some(ast::UnaryOp::Deref) => {
             place(&inner.expr()?)
         }
+        ast::Expr::CastExpr(inner) if matches!(inner.ty(), Some(ast::Type::RefType(_))) => {
+            place(&inner.expr()?)
+        }
         _ => variable(expr),
     }
 }
@@ -318,4 +375,20 @@ pub fn place(expr: &ast::Expr) -> Option<String> {
 /// The variable of a place or a key such as `user.password`.
 pub fn root(place: &str) -> &str {
     place.split_once('.').map_or(place, |(root, _)| root)
+}
+
+/// True for a call that is a macro in the source. The scan puts a space in the
+/// place of the `!`.
+pub fn is_macro(call: &ast::CallExpr) -> bool {
+    call.expr()
+        .zip(call.arg_list())
+        .is_some_and(|(callee, list)| {
+            let name = match &callee {
+                ast::Expr::PathExpr(path) => path.path().and_then(|path| path.segment()),
+                _ => None,
+            };
+            let name = name.and_then(|segment| segment.name_ref());
+            name.is_some_and(|name| EXPRESSION_MACROS.contains(&name.text()))
+                && callee.syntax().text_range().end() < list.syntax().text_range().start()
+        })
 }

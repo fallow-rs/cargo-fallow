@@ -17,8 +17,8 @@ use crate::attrs::plain_name;
 use crate::security::commands::Shell;
 use crate::security::names::{Rank, is_password, rank};
 use crate::security::places::{
-    appends, borrowed, empty_places, has_index, is_lent, macro_places, place, removes, root,
-    unknown_use, whole_variable,
+    adds_element, appends, borrowed, empty_places, has_index, is_lent, is_macro, macro_places,
+    place, removes, root, unknown_use, whole_variable,
 };
 use crate::security::walk;
 use crate::structure::imports::Names;
@@ -986,12 +986,23 @@ impl<'a> Flow<'a> {
         let Some(key) = self.key(expr) else {
             return;
         };
+        self.update_key(key, expr, !has_index(expr), change);
+    }
+
+    /// Changes the value with the key of `expr`.
+    fn update_key(
+        &mut self,
+        key: String,
+        expr: &ast::Expr,
+        is_whole: bool,
+        change: impl Fn(Value) -> Value,
+    ) {
         let old = if key.contains('.') {
             self.eval(expr)
         } else {
             self.stored(&key).cloned().unwrap_or_default()
         };
-        self.change(key, old, !has_index(expr), change);
+        self.change(key, old, is_whole, change);
     }
 
     /// Gives a variable a new value. When it holds a reference, the place behind
@@ -1018,7 +1029,8 @@ impl<'a> Flow<'a> {
             let next = self.behind(&key);
             is_whole &= !self.link(root(&key)).is_some_and(|link| link.has_moved);
             self.write(key, old, new);
-            let Some(target) = next.filter(|_| self.can_work(EVAL_WORK)) else {
+            // The list of changes keeps each key.
+            let Some(target) = next.filter(|key| self.can_work(EVAL_WORK + key.len())) else {
                 return;
             };
             old = self.value_at(&target);
@@ -1554,6 +1566,11 @@ impl<'a> Flow<'a> {
         {
             return self.eval(&args[0]);
         }
+        if let [old, _] = args.as_slice()
+            && tail.ends_with("mem::replace")
+        {
+            return self.eval(old);
+        }
         let args = self.merged(args.into_iter());
         Value {
             weak_random: args.weak_random,
@@ -1623,22 +1640,6 @@ impl<'a> Flow<'a> {
     }
 }
 
-/// True for a call that is a macro in the source. The scan puts a space in the
-/// place of the `!`.
-pub fn is_macro(call: &ast::CallExpr) -> bool {
-    call.expr()
-        .zip(call.arg_list())
-        .is_some_and(|(callee, list)| {
-            let name = match &callee {
-                ast::Expr::PathExpr(path) => path.path().and_then(|path| path.segment()),
-                _ => None,
-            };
-            let name = name.and_then(|segment| segment.name_ref());
-            name.is_some_and(|name| EXPRESSION_MACROS.contains(&name.text()))
-                && callee.syntax().text_range().end() < list.syntax().text_range().start()
-        })
-}
-
 /// The name in `name = value`.
 pub fn named_argument(arg: &ast::Expr) -> Option<String> {
     let ast::Expr::BinExpr(bin) = arg else {
@@ -1650,7 +1651,7 @@ pub fn named_argument(arg: &ast::Expr) -> Option<String> {
 
 /// The names of the variables that a pattern makes. A name in upper case is a
 /// constant or a variant.
-pub fn pattern_names(pat: &ast::Pat) -> Vec<String> {
+fn pattern_names(pat: &ast::Pat) -> Vec<String> {
     pat.syntax()
         .descendants()
         .filter_map(ast::IdentPat::cast)
@@ -1876,6 +1877,7 @@ pub fn assign(flow: &mut Flow<'_>, bin: &ast::BinExpr) {
     while let Some(inner) = match &target {
         ast::Expr::ParenExpr(inner) => inner.expr(),
         ast::Expr::PrefixExpr(inner) => inner.expr(),
+        ast::Expr::CastExpr(inner) => inner.expr(),
         _ => None,
     } {
         target = inner;
@@ -1971,7 +1973,10 @@ pub fn read_into(flow: &mut Flow<'_>, call: &ast::MethodCallExpr) {
         }
         _ if appends(call) => {
             let new = flow.eval(&first);
-            flow.update(&receiver, |old| appended(old, new.clone()));
+            if let Some(key) = flow.key(&receiver) {
+                let is_whole = !has_index(&receiver) && !adds_element(call);
+                flow.update_key(key, &receiver, is_whole, |old| appended(old, new.clone()));
+            }
         }
         _ => {}
     }

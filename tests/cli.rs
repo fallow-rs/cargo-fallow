@@ -1531,7 +1531,7 @@ fn saved_summaries_include_mutation_results_and_reject_other_input() {
     let folder = tempfile::tempdir().expect("create the report folder");
     let saved = check(&fixture, &["-f", "json", "--report-only"]);
     fs::write(folder.path().join("saved.json"), saved.stdout).expect("save the report");
-    let mutation = serde_json::json!({
+    let mut mutation = serde_json::json!({
         "kind":"mutation", "language":"rust", "protocol_version":1, "schema_version":1,
         "total_issues":1, "summary":{"score":75.0,"killed":3,"survived":1,"no_coverage":0,"timeout":0,"pending":0},
         "gate_outcomes":{"surviving-mutants":{"status":"fail","enforced":true,"observed":1}},
@@ -1555,6 +1555,17 @@ fn saved_summaries_include_mutation_results_and_reject_other_input() {
             assert_eq!(result.json()["meta"]["check_conclusion"], "failure");
         }
     }
+    mutation["gate_outcomes"] = serde_json::json!({
+        "surviving-mutants":{"status":"pass","enforced":true,"observed":0},
+        "uncovered-mutants":{"status":"fail","enforced":true,"observed":1},
+    });
+    fs::write(folder.path().join("mutants.json"), mutation.to_string())
+        .expect("save mutation results with an uncovered mutant");
+    let uncovered = saved_report(
+        folder.path(),
+        &["-f", "review-github", "--mutation-report", "mutants.json"],
+    );
+    assert_eq!(uncovered.json()["meta"]["check_conclusion"], "failure");
     fs::copy(
         folder.path().join("saved.json"),
         folder.path().join("other.json"),

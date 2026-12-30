@@ -2,6 +2,7 @@
 
 mod duplication;
 mod lookup;
+mod mutation;
 mod reporting;
 
 use std::ffi::OsString;
@@ -573,6 +574,8 @@ enum TierArg {
 #[derive(Debug, Args)]
 #[command(group(clap::ArgGroup::new("matrix").args(["kill_matrix", "from_report"])))]
 struct MutationArgs {
+    #[command(flatten)]
+    gates: mutation::GateArgs,
     /// A new folder for the copies and the build output.
     #[arg(long, value_name = "PATH")]
     work_dir: Option<PathBuf>,
@@ -693,7 +696,7 @@ fn parse_non_negative_f64(value: &str) -> Result<f64, String> {
     }
 }
 
-/// An id of `--exclude`: 16 hexadecimal digits, normalized to lower case.
+/// An id of `--exclude` or `--allow-no-coverage`: 16 hexadecimal digits, normalized to lower case.
 pub fn mutant_id_arg(value: &str) -> Result<String, String> {
     if value.len() == 16 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
         Ok(value.to_ascii_lowercase())
@@ -1178,10 +1181,8 @@ fn build_mutation(args: MutationArgs, resolved: ResolvedGlobal) -> Result<Parsed
         ));
     }
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    let fail_on_survivors = !args.list
-        && args.inspect.is_none()
-        && args.from_report.is_none()
-        && gate_policy.enforces_findings();
+    let mut gates = args.gates.flags(gate_policy);
+    gates.survivors &= !args.list && args.inspect.is_none() && args.from_report.is_none();
     Ok(Parsed::Mutation(Box::new(crate::mutation::run::Options {
         manifest_path: global.manifest_path,
         cargo_flags,
@@ -1220,7 +1221,7 @@ fn build_mutation(args: MutationArgs, resolved: ResolvedGlobal) -> Result<Parsed
         files: args.files,
         exclude: args.exclude,
         in_diff,
-        fail_on_survivors,
+        gates,
         inspect: args.inspect,
         no_build: args.no_build,
         list: args.list,
@@ -1944,14 +1945,14 @@ mod tests {
         let Parsed::Mutation(default_opts) = parse(&os(&["cargo-fallow", "mutation"])) else {
             panic!("valid mutation args");
         };
-        assert!(default_opts.fail_on_survivors);
+        assert!(default_opts.gates.survivors);
 
         let Parsed::Mutation(report_only) =
             parse(&os(&["cargo-fallow", "mutation", "--report-only"]))
         else {
             panic!("valid mutation --report-only args");
         };
-        assert!(!report_only.fail_on_survivors);
+        assert!(!report_only.gates.survivors);
     }
 
     #[test]

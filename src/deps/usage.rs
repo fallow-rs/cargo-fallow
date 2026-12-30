@@ -7,11 +7,12 @@ use std::path::Path;
 use rustc_hash::FxHashSet;
 
 use crate::graph::expansion::expansions;
-use crate::graph::extract::Origin;
+use crate::graph::extract::{Binding, Origin};
 use crate::graph::includes::include_macros;
 use crate::graph::refs::{RefPath, RefView};
 use crate::graph::resolve::{Resolver, visible_crates};
-use crate::graph::{CrateId, CrateKind, Graph, ModuleId};
+use crate::graph::test_code::{import_is_test, is_test_module, requires_test};
+use crate::graph::{CrateId, CrateKind, Graph, Import};
 use crate::modules::list_rust_files;
 
 /// The part of a package that uses a name. The labels are the names in the
@@ -486,7 +487,8 @@ fn output_names(graph: &Graph) -> BTreeMap<CrateId, BTreeSet<String>> {
 /// The names that each exported macro of the workspace writes into the crate with
 /// the call: the first name of each path in the tokens of the definition, with the
 /// crate of the definition. The names of a second macro that the tokens call count
-/// too. The match is by name, so it can only give too much credit.
+/// too, and so do the names of a macro under the new name of a `use .. as` item.
+/// The match is by name, so it can only give too much credit.
 fn macro_names(graph: &Graph) -> BTreeMap<&str, BTreeSet<(&str, CrateId)>> {
     let mut names: BTreeMap<&str, BTreeSet<(&str, CrateId)>> = BTreeMap::new();
     let mut calls = BTreeSet::new();
@@ -501,6 +503,7 @@ fn macro_names(graph: &Graph) -> BTreeMap<&str, BTreeSet<(&str, CrateId)>> {
             calls.insert((owner.name.as_str(), last));
         }
     }
+    add_renames(graph, &mut names, &mut calls);
     calls.retain(|(_, called)| names.contains_key(called));
     loop {
         let before = names.clone();
@@ -511,6 +514,35 @@ fn macro_names(graph: &Graph) -> BTreeMap<&str, BTreeSet<(&str, CrateId)>> {
             return names;
         }
     }
+}
+
+/// Adds each new name of a macro in `names`, also through a chain of renames. The
+/// new name is one more macro that calls the original.
+fn add_renames<'a>(
+    graph: &'a Graph,
+    names: &mut BTreeMap<&'a str, BTreeSet<(&'a str, CrateId)>>,
+    calls: &mut BTreeSet<(&'a str, &'a str)>,
+) {
+    let renames: BTreeSet<(&str, &str)> = graph.imports.iter().filter_map(renamed).collect();
+    let mut found = true;
+    while found {
+        found = false;
+        for &(name, original) in &renames {
+            if names.contains_key(original) && calls.insert((name, original)) {
+                names.entry(name).or_default();
+                found = true;
+            }
+        }
+    }
+}
+
+/// The new name and the original name of a `use path::original as name` item.
+fn renamed(import: &Import) -> Option<(&str, &str)> {
+    let Binding::Name(name) = &import.binding else {
+        return None;
+    };
+    let original = import.path.last()?;
+    (name != original).then_some((name, original))
 }
 
 /// The name of the macro that a reference can call. In the tokens of another
@@ -591,20 +623,6 @@ fn invoked_context(reference: RefView<'_>, context: Context) -> Context {
     }
 }
 
-/// True when a `cfg` condition with no whitespace holds only in a test build:
-/// `test`, or `all(..)` with such a part.
-fn requires_test(condition: &str) -> bool {
-    condition == "test"
-        || condition
-            .strip_prefix("all(")
-            .and_then(|rest| rest.strip_suffix(')'))
-            .is_some_and(|list| {
-                crate::attrs::split_list(list)
-                    .into_iter()
-                    .any(requires_test)
-            })
-}
-
 fn add_invoked(
     usage: &mut BTreeMap<String, PackageUsage>,
     package: &str,
@@ -640,48 +658,9 @@ const fn context_of(kind: CrateKind, test: bool, doc: bool) -> Option<Context> {
     Some(context)
 }
 
-/// True when `import` is inside a test module or gated by a test-only `cfg`.
-fn import_is_test(graph: &Graph, import: &crate::graph::Import) -> bool {
-    is_test_module(graph, import.module) || import.cfg.iter().any(|cfg| requires_test(cfg))
-}
-
-/// True when the module or a parent module exists only in test builds.
-fn is_test_module(graph: &Graph, module: ModuleId) -> bool {
-    let mut current = Some(module);
-    while let Some(id) = current {
-        if graph.modules[id]
-            .item
-            .is_some_and(|item| graph.items[item].test_only)
-        {
-            return true;
-        }
-        current = graph.modules[id].parent;
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_condition_holds_only_in_a_test_build_when_each_build_needs_test() {
-        for condition in [
-            "test",
-            "all(test,feature=\"a\")",
-            "all(unix,all(test,windows))",
-        ] {
-            assert!(requires_test(condition), "{condition}");
-        }
-        for condition in [
-            "unix",
-            "any(test,unix)",
-            "not(test)",
-            "all(unix,feature=\"test\")",
-        ] {
-            assert!(!requires_test(condition), "{condition}");
-        }
-    }
 
     fn usage_of(names: &[(&str, Context)]) -> PackageUsage {
         let mut usage = PackageUsage::default();

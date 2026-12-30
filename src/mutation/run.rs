@@ -18,13 +18,12 @@ use crate::mutation::plan::{
     schema_mutants,
 };
 use crate::mutation::report::{
-    CoverageState, DiffInfo, FileSkip, Gaps, GuardInfo, INSPECT_KIND, InspectCoverage,
+    CoverageState, DiffInfo, FileSkip, Gaps, GateFlags, GuardInfo, INSPECT_KIND, InspectCoverage,
     InspectReport, InspectedMutant, KIND, LANGUAGE, MapSource, MutantRow, Report, Summary,
-    actions_for, survivor_gate,
+    actions_for,
 };
 use crate::mutation::target_cache::{TargetState, WorkspaceTarget};
 use crate::mutation::workdir::{WorkDirs, prepare_copies};
-use crate::report::RustGateName;
 use crate::report::{PROTOCOL_VERSION, SCHEMA_VERSION, TOOL_VERSION};
 use crate::workspace::parse_edition;
 use crate::workspace::{self, Member, Workspace};
@@ -133,8 +132,9 @@ pub struct Options {
     pub exclude: Vec<String>,
     /// The ref of `--in-diff`.
     pub in_diff: Option<String>,
-    /// True when a survivor fails the run.
-    pub fail_on_survivors: bool,
+    /// The survivor gate, and the gates of `--fail-on-timeout` and
+    /// `--fail-on-no-coverage`.
+    pub gates: GateFlags,
     /// The id of `--inspect`.
     pub inspect: Option<String>,
     /// True when `--inspect` reads the map only from the cache.
@@ -416,11 +416,12 @@ impl<'a> Run<'a> {
         let (options, member, changed) = (self.options, self.member, self.changed);
         let inspect = inspect_command(options, &member.name);
         for row in &mut rows {
+            options.gates.accept(row);
             row.actions = actions_for(row, &inspect);
         }
         let summary = Summary::of(&rows);
         let no_run = options.no_run || options.list;
-        let gate = survivor_gate(&rows, no_run, options.fail_on_survivors);
+        let gates = options.gates.outcomes(&rows, no_run);
         let kill_matrix = options.kill_matrix.then(|| {
             let scope = crate::mutation::kill_matrix::Scope {
                 files: !options.files.is_empty(),
@@ -466,7 +467,7 @@ impl<'a> Run<'a> {
             package_version: member.version.clone(),
             total_issues: summary.survived,
             summary,
-            gate_outcomes: BTreeMap::from([(RustGateName::SurvivingMutants, gate)]),
+            gate_outcomes: gates,
             in_diff: changed.map(|changed| DiffInfo {
                 reference: changed.reference.clone(),
                 base: changed.base.clone(),

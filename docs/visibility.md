@@ -52,7 +52,7 @@ cargo fallow dead-code --only-rules visibility --precise
 
 | Flag | Meaning |
 | --- | --- |
-| `--production-bin <PACKAGE:BIN>` | A production binary. The flag can repeat. Without the flag, each binary is a production binary. Tests, benches, examples and doctests are roots of a different kind. An item that only these roots use has `test_only: true`, except for an `unnecessary-restricted-visibility` finding on a `#[cfg(test)]` item. Such an item already has `#[cfg(test)]`, so its step is the keyword change. |
+| `--production-bin <PACKAGE:BIN>` | A production binary. The flag can repeat. Without the flag, each binary is a production binary. A build script is a production root too, because each build runs it. Tests, benches, examples and doctests are roots of a different kind. An item that only these roots use has `test_only: true`, except for an `unnecessary-restricted-visibility` finding on a `#[cfg(test)]` item. Such an item already has `#[cfg(test)]`, so its step is the keyword change. |
 | `--exclude-crate <CRATE>` | A library whose public items are an external API. The flag can repeat. |
 | `--public-crate <CRATE>` | A library whose exported items are an external API. Each other library is internal. The flag can repeat. |
 | `--uniform-fields` | When all fields of a struct have the same written visibility, the command changes them as a group. |
@@ -122,7 +122,9 @@ expansion:
 - each item with a name in macro tokens, in an attribute or in a
   documentation code block. A string in macro tokens or an attribute can be a
   format string, so its captured names count as uses too. This covers `{name}`
-  and a width or a precision `name$`, as in `format!("{label:>width$}")`. A
+  and a width or a precision `name$`, as in `format!("{label:>width$}")`. An
+  attribute string can also hold code: a type, bounds or an expression, as in
+  `#[serde(bound = "T: codec::Read")]`. The paths in it count as uses. A
   name in the body of an exported macro counts in each crate that can call it,
 - each item with the last name of a path or an import that the command cannot
   follow, for example through a re-export in the body of a macro. An alias
@@ -318,7 +320,9 @@ A `change-visibility` action of a finding has `auto_fixable: true`, and
 - a `remove-item` action;
 - the action of a `dead-public` finding and of a finding with
   `test_only: true`, because a smaller keyword makes the compiler report dead
-  code. Put `#[cfg(test)]` on an item that only tests use;
+  code. Put `#[cfg(test)]` on an item that only tests use. When code outside
+  `cfg(test)` names the item, that code needs the attribute too, and the message
+  tells it;
 - the action of a name in a `pub use` with a `{...}` group, because the keyword
   applies to each name of the group. For an `unnecessary-public` finding with
   `test_only: false`, move the name to its own `pub(crate) use`;

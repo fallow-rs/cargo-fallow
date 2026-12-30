@@ -81,9 +81,9 @@ cargo fallow --format badge --quiet > fallow-badge.svg
 ## Save and reuse a report
 
 Bare `cargo fallow`, `dead-code`, `health`, `architecture`, `duplication`,
-`api`, `audit`, `mutation` and `report` accept these output options. `audit`
-does not accept `--lean`, and its `--brief` and `--decisions` do not accept
-`--sarif-file`.
+`api`, `audit`, `security`, `flags`, `mutation` and `report` accept these output
+options. `audit` does not accept `--lean`, and its `--brief` and `--decisions`
+do not accept `--sarif-file`.
 
 | Option | Effect |
 | --- | --- |
@@ -178,9 +178,9 @@ into quotes. When the run has an error,
 `github-annotations` writes an `::error` command, and `github-summary` writes
 a short summary.
 
-Each analysis supports `compact`, `markdown`, `github-annotations`,
-`github-summary` and the comment and review formats. The other commands do not
-have them. `inspect`, `guard`, `trace`, `--trace`, `mutation --inspect` and
+Each analysis, `security` and `flags` support `compact`, `markdown`,
+`github-annotations`, `github-summary` and the comment and review formats. The
+other commands do not have them. `inspect`, `guard`, `trace`, `--trace`, `mutation --inspect` and
 `mutation --from-report` have only
 `human` and `json`, and exit 2 with another format. A `mutants --list` run has
 no findings, so these formats show no mutant.
@@ -198,7 +198,8 @@ The gates of `check` are the gates of the checks that ran: `parse-error`,
 `health-findings` (complexity), `duplication-findings`,
 `duplication-threshold` (dupes), `health-coverage-gaps` (`health
 --coverage-gaps`) and `test-integrity-findings` (preview
-`test-integrity`). The gates `parse-error`,
+`test-integrity`). `security` has the `security-findings` gate, and `flags`
+has the `flag-findings` gate. The gates `parse-error`,
 `error-severity-findings`, `health-findings`, `duplication-findings`,
 `duplication-threshold` and `stale-baseline` have the same name as a gate of
 the JavaScript CLI. The gates `unused-files`, `visibility-findings`,

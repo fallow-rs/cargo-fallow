@@ -134,7 +134,7 @@ impl<'a> Saved<'a> {
                 }
                 (findings, checks)
             }
-            "architecture" | "duplication" | "api" | "mutation" => (
+            "architecture" | "duplication" | "api" | "security" | "flags" | "mutation" => (
                 data.findings
                     .take()
                     .ok_or_else(|| invalid("Missing shared findings"))?,
@@ -273,6 +273,9 @@ impl<'a> Saved<'a> {
                 }
             }
             rows.push(row);
+        }
+        if matches!(self.kind, "security" | "flags") {
+            rows.extend(crate::render::sarif::parse_rows(&self.gates).rows);
         }
         Ok(Log {
             rules: self.data.rules.clone(),

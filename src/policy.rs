@@ -210,6 +210,8 @@ fn findings_gate_for(kind: &str) -> Option<RustGateName> {
         "boundaries" => Some(RustGateName::BoundaryViolations),
         "complexity" | "size" => Some(RustGateName::HealthFindings),
         "duplication" => Some(RustGateName::DuplicationFindings),
+        "security" => Some(RustGateName::SecurityFindings),
+        "flags" => Some(RustGateName::FlagFindings),
         "test-integrity" => Some(RustGateName::TestIntegrityFindings),
         "coverage-gaps" => Some(RustGateName::HealthCoverageGaps),
         _ => None,

@@ -31,6 +31,10 @@ pub enum RuleSurface {
     Health,
     /// `duplication`: clone rules.
     Duplication,
+    /// `security`: the categories of security candidates.
+    Security,
+    /// `flags`: the flag rules.
+    Flags,
 }
 
 /// Rule group expansions accepted by `--only-rules` and `--skip-rules`.
@@ -119,6 +123,8 @@ impl RuleSurface {
             Self::Architecture => "architecture",
             Self::Health => "health",
             Self::Duplication => "duplication",
+            Self::Security => "security",
+            Self::Flags => "flags",
         }
     }
 
@@ -129,6 +135,8 @@ impl RuleSurface {
             Self::Architecture => matches!(check, "boundaries"),
             Self::Health => matches!(check, "size" | "complexity" | "coverage-gaps"),
             Self::Duplication => matches!(check, "duplication"),
+            Self::Security => matches!(check, "security"),
+            Self::Flags => matches!(check, "flags"),
         }
     }
 
@@ -174,6 +182,8 @@ impl RuleSurface {
             Self::Architecture,
             Self::Health,
             Self::Duplication,
+            Self::Security,
+            Self::Flags,
         ]
         .into_iter()
         .find(|surface| surface.expand(&normalized).is_some())

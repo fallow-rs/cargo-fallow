@@ -332,6 +332,17 @@ pub fn gate_rows(gates: &BTreeMap<RustGateName, GateOutcome>) -> Log {
     }
 }
 
+/// [`gate_rows`] of the parse gate alone.
+pub fn parse_rows(gates: &BTreeMap<RustGateName, GateOutcome>) -> Log {
+    let parse = gates.get_key_value(&RustGateName::ParseError);
+    gate_rows(
+        &parse
+            .map(|(name, gate)| (*name, gate.clone()))
+            .into_iter()
+            .collect(),
+    )
+}
+
 /// The SARIF level of a gate that did not pass, or `None` when it passed or
 /// did not run. Only an enforced failure is an `error`, because only that
 /// failure gives exit code 1.

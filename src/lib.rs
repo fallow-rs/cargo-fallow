@@ -27,6 +27,7 @@ mod explain;
 mod files;
 mod finding;
 mod fix;
+mod flags;
 mod format;
 mod fsio;
 mod gates;
@@ -53,6 +54,7 @@ mod runner;
 mod schema;
 mod scope;
 mod section;
+mod security;
 mod source_set;
 mod structure;
 mod suppress;
@@ -174,6 +176,11 @@ fn run_command(args: Vec<OsString>) -> u8 {
             format,
         ),
         Parsed::Api(options) => exit_code(run_api(&options, &output), options.format),
+        Parsed::Security {
+            options,
+            candidates,
+        } => exit_code(run_security(&options, candidates, &output), options.format),
+        Parsed::Flags(options) => exit_code(run_flags(&options, &output), options.format),
         Parsed::Mutation(options) => run_mutation(&options, &output),
         Parsed::Audit(options) => exit_code(audit::run(&options, &output), options.format),
         other => run_utility(other),
@@ -218,6 +225,8 @@ fn run_utility(parsed: Parsed) -> u8 {
         | Parsed::Architecture { .. }
         | Parsed::Duplication { .. }
         | Parsed::Api(_)
+        | Parsed::Security { .. }
+        | Parsed::Flags(_)
         | Parsed::Mutation(_)
         | Parsed::Audit(_) => unreachable!("analysis commands are dispatched in run_cli"),
     }
@@ -257,6 +266,7 @@ fn refuse_badge(parsed: &Parsed) -> Option<u8> {
         | Parsed::Duplication { format, .. }
         | Parsed::Explain { format, .. } => *format,
         Parsed::Api(options) => options.format,
+        Parsed::Security { options, .. } | Parsed::Flags(options) => options.format,
         Parsed::Mutation(options) => options.format,
         Parsed::Audit(options) => options.format,
         Parsed::Fix(args) => args.format(),
@@ -345,6 +355,20 @@ fn run_duplication(
 
 fn run_api(options: &api::ApiOptions, output: &Output) -> Result<u8, CliError> {
     let (scope, checked) = api::run(options)?;
+    render::single::write(&part::Single::new(&scope, checked)?, options.format, output)
+}
+
+fn run_security(
+    options: &structure::standalone::Options,
+    candidates: bool,
+    output: &Output,
+) -> Result<u8, CliError> {
+    let (scope, checked) = security::run(options, candidates)?;
+    render::single::write(&part::Single::new(&scope, checked)?, options.format, output)
+}
+
+fn run_flags(options: &structure::standalone::Options, output: &Output) -> Result<u8, CliError> {
+    let (scope, checked) = flags::run(options)?;
     render::single::write(&part::Single::new(&scope, checked)?, options.format, output)
 }
 

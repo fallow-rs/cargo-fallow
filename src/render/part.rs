@@ -45,6 +45,8 @@ pub fn human_body(part: &Part) -> String {
         Body::CoverageGaps(report) => {
             with_stale(crate::coverage_gaps::human_body(report), &part.policy)
         }
+        Body::Security(report) => with_stale(crate::security::human_body(report), &part.policy),
+        Body::Flags(report) => with_stale(crate::flags::human_body(report), &part.policy),
     }
 }
 
@@ -111,7 +113,19 @@ pub fn log(part: &Part, levels: &Rules) -> Log {
         ),
         Body::TestIntegrity(_) => of_findings(&crate::test_integrity::sarif_rules(), part, levels),
         Body::CoverageGaps(_) => of_findings(&crate::coverage_gaps::sarif_rules(), part, levels),
+        Body::Security(_) => with_parse_rows(&crate::security::sarif_rules(), part, levels),
+        Body::Flags(_) => with_parse_rows(&crate::flags::sarif_rules(), part, levels),
     }
+}
+
+/// [`of_findings`] with a row for each file of the parse gate, for a check
+/// that has no parse part next to it.
+fn with_parse_rows(rules: &BTreeMap<String, String>, part: &Part, levels: &Rules) -> Log {
+    let mut log = of_findings(rules, part, levels);
+    let parse = sarif::parse_rows(&part.section.gates);
+    log.rules.extend(parse.rules);
+    log.rows.extend(parse.rows);
+    log
 }
 
 /// Builds a typed SARIF log from `part.section.findings` and `part.section.gates`.

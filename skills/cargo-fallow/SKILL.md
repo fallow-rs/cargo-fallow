@@ -117,6 +117,8 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 | Functions that do the same work in other words | `cargo fallow similar-code --format json --quiet` |
 | Duplicated code | `cargo fallow duplication --format json --quiet` |
 | Public API changes | `cargo fallow api --base main --format json --quiet` |
+| Security candidates to verify (`--candidates` adds the uncertain ones) | `cargo fallow security --format json --quiet` |
+| Feature flags with no effect | `cargo fallow flags --format json --quiet` |
 | File growth on a branch | `cargo fallow health --base main --format json --quiet` |
 | Explain a rule | `cargo fallow explain <rule> --format json` |
 | Preview the fixes | `cargo fallow fix --dry-run --format json --quiet` |

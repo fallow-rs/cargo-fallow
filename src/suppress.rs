@@ -397,14 +397,13 @@ impl Registry {
     }
 
     /// The check that owns a kind. A check name or a rule name wins over a
-    /// boundary rule with the same name.
+    /// boundary rule with the same name. The names of a check that runs only
+    /// on request do not: the comment can hide a finding of the boundary rule
+    /// in each run.
     fn owner(&self, kind: &str) -> Option<&'static str> {
-        check_name(kind)
-            .or_else(|| {
-                crate::registry::RULES
-                    .iter()
-                    .find(|rule| rule.suppress_kind && rule.id == kind)
-                    .map(|rule| rule.check)
+        built_in_owner(kind)
+            .filter(|check| {
+                !(matches!(*check, "security" | "flags") && self.boundary_rules.contains(kind))
             })
             .or_else(|| self.boundary_rules.contains(kind).then_some("boundaries"))
     }
@@ -435,6 +434,16 @@ impl Registry {
 /// `:`, so two pairs do not give the same key.
 fn version_key(check: &str, path: &str) -> String {
     format!("{check}:{path}")
+}
+
+/// The check with the name `kind`, or the check of the rule `kind`.
+fn built_in_owner(kind: &str) -> Option<&'static str> {
+    check_name(kind).or_else(|| {
+        crate::registry::RULES
+            .iter()
+            .find(|rule| rule.suppress_kind && rule.id == kind)
+            .map(|rule| rule.check)
+    })
 }
 
 /// The static name of a check, for the shared finding shape.

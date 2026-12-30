@@ -117,6 +117,15 @@ pub fn load(manifest_path: Option<&Path>, cargo_flags: &[String]) -> Result<Work
     metadata(manifest_path, false, cargo_flags).map(|metadata| model(&metadata))
 }
 
+/// The same as [`load`], with the raw metadata: it has the value of each
+/// feature and the features of each dependency entry.
+pub fn load_declared(
+    manifest_path: Option<&Path>,
+    cargo_flags: &[String],
+) -> Result<(Workspace, Metadata), CliError> {
+    metadata(manifest_path, false, cargo_flags).map(|metadata| (model(&metadata), metadata))
+}
+
 /// Reads the workspace and resolves the dependencies with all features on.
 /// Cargo can use the network. `cargo_flags` go to both `cargo metadata`
 /// calls, the `--no-deps` call and the resolve, for example `--offline`.

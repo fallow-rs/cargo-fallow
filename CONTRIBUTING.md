@@ -80,7 +80,7 @@ not check cycles inside one layer without an explicit order rule.
 | `L7` | `audit`, `check`, `fix`, `init`, `hooks`, `agent`, `doctor`, `rpc`, `watch`, `mcp`, `lsp` |
 | `L6` | `render` |
 | `L5` | `runner`, `part` |
-| `L4` | `deps`, `files`, `visibility`, `structure`, `api`, `hotspots`, `health`, `trace`, `test_integrity`, `coverage_gaps` |
+| `L4` | `deps`, `files`, `visibility`, `structure`, `api`, `hotspots`, `health`, `trace`, `test_integrity`, `coverage_gaps`, `security`, `flags` |
 | `L3` | `rules`, `suppress`, `baseline`, `gates`, `scope`, `policy`, `section`, `rule_texts` |
 | `L2` | `source_set`, `graph` |
 | `L1` | `parse`, `attrs`, `modules`, `macro_modules`, `workspace`, `diff` |

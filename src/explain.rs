@@ -85,6 +85,16 @@ mod tests {
                 .map(|rule| rule.as_str().to_owned()),
         );
         names.extend(
+            crate::security::Rule::ALL
+                .iter()
+                .map(|rule| rule.as_str().to_owned()),
+        );
+        names.extend(
+            crate::flags::Rule::ALL
+                .iter()
+                .map(|rule| rule.as_str().to_owned()),
+        );
+        names.extend(
             [
                 crate::files::RULE,
                 crate::report::RustGateName::ParseError.as_str(),
@@ -179,6 +189,31 @@ mod tests {
         deps + kind + size + boundary + test_integrity + coverage_gaps
     }
 
+    /// The same as [`exhaustive`], for the checks with their own command.
+    #[expect(
+        dead_code,
+        reason = "the match only checks that each variant is listed"
+    )]
+    const fn exhaustive_opt_in(
+        security: crate::security::Rule,
+        flags: crate::flags::Rule,
+    ) -> usize {
+        use crate::flags::Rule as F;
+        use crate::security::Rule as C;
+        let security = match security {
+            C::CommandInjection
+            | C::HardcodedSecret
+            | C::InsecureRandomness
+            | C::WeakCrypto
+            | C::CleartextTransport
+            | C::UnsafeFfi => C::ALL.len(),
+        };
+        let flags = match flags {
+            F::Undeclared | F::Unused | F::AlwaysOn | F::DeadGuard => F::ALL.len(),
+        };
+        security + flags
+    }
+
     #[test]
     fn the_level_of_each_deps_rule_agrees() {
         for rule in crate::deps::report::Rule::ALL {
@@ -194,11 +229,13 @@ mod tests {
 
     #[test]
     fn the_suppressible_checks_are_the_static_checks() {
-        let checks: Vec<&str> = crate::runner::CheckName::ALL
+        let mut checks: Vec<&str> = crate::runner::CheckName::ALL
             .iter()
             .filter(|check| **check != crate::runner::CheckName::Parse)
             .map(|check| check.as_str())
             .collect();
+        // These checks run only as their own command.
+        checks.extend([crate::security::CHECK, crate::flags::CHECK]);
         assert_eq!(SUPPRESSIBLE_CHECKS.as_slice(), checks.as_slice());
     }
 

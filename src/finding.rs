@@ -36,6 +36,8 @@ pub enum Category {
     Complexity,
     /// Copied code.
     Duplication,
+    /// Code that can let an attacker in.
+    Security,
 }
 
 impl Category {
@@ -46,6 +48,7 @@ impl Category {
             Self::Clarity => "Clarity",
             Self::Complexity => "Complexity",
             Self::Duplication => "Duplication",
+            Self::Security => "Security",
         }
     }
 }

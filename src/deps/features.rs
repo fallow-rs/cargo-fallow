@@ -845,12 +845,29 @@ impl<'a> EnabledFeatures<'a> {
 
 /// The one-based line of the key `name` in the `[features]` table.
 pub fn feature_line(manifest: &str, name: &str) -> Option<u32> {
-    let document = toml_edit::Document::parse(manifest).ok()?;
-    let table = document.get(FEATURES_TABLE)?.as_table_like()?;
-    let (key, _) = table.get_key_value(name)?;
-    let start = key.span()?.start;
-    let newlines = manifest.get(..start)?.matches('\n').count();
-    u32::try_from(newlines + 1).ok()
+    feature_lines(manifest).remove(name)
+}
+
+/// The one-based line of each key in the `[features]` table.
+pub fn feature_lines(manifest: &str) -> BTreeMap<String, u32> {
+    let Ok(document) = toml_edit::Document::parse(manifest) else {
+        return BTreeMap::new();
+    };
+    let Some(table) = document
+        .get(FEATURES_TABLE)
+        .and_then(toml_edit::Item::as_table_like)
+    else {
+        return BTreeMap::new();
+    };
+    let breaks: Vec<usize> = manifest.match_indices('\n').map(|(at, _)| at).collect();
+    table
+        .iter()
+        .filter_map(|(name, _)| {
+            let start = table.get_key_value(name)?.0.span()?.start;
+            let line = breaks.partition_point(|&at| at < start) + 1;
+            Some((name.to_owned(), u32::try_from(line).ok()?))
+        })
+        .collect()
 }
 
 #[cfg(test)]

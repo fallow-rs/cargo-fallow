@@ -59,3 +59,29 @@ is gone, the job fails, and `--write` keeps its entry and exits 1. With the
 same commit and toolchain, only a change of the tool can lose such a finding.
 If the loss is correct, remove the entry by hand and give the reason in the
 pull request.
+
+## Precision of the security categories
+
+`security-precision.json` records the verdicts of the `high` findings of
+`cargo fallow security` on public projects. The `Corpus` workflow does not read
+it. A unit test in `src/security/mod.rs` compares it with the categories that a
+run without `--candidates` reports.
+
+- `samples` gives the number of projects and the role of each sample. Nobody
+  tuned a rule on a `held_out` project. After a change of a rule on a sample,
+  its role is `tuning` and stays `tuning`.
+  `with_server_database_and_hash` is the number of projects that have a server,
+  a database and a hash dependency.
+- `rules` gives the verdicts of each category: `real`, `noise` and `unsure`. A
+  finding is `real` when a maintainer can act on it without a second look.
+  `earlier_run` gives the counts of the first run on the same sample, before a
+  correction of the rule.
+- `reviews` gives the number of independent reviews of the verdicts.
+- `projects` gives the commit and the verdicts of each project with a finding.
+  The `hardcoded-secret` row has no projects, because their code contains
+  credentials.
+
+A category is on by default only with at least 10 judged findings on a
+`held_out` sample, and with at least 90 percent of them real. After a change of
+a default category, measure it again on new projects, and record the sample also
+when it has no finding: `findings` in `samples` then has the count.

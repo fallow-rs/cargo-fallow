@@ -11,11 +11,13 @@ use crate::coverage_gaps;
 use crate::deps::report::DepsReport;
 use crate::error::CliError;
 use crate::files;
+use crate::flags;
 use crate::mutation;
 use crate::policy::{self, CheckPolicy, RunPolicy};
 use crate::report::RustGateName;
 use crate::scope::Scope;
 use crate::section::{Checked, Section, to_value, with_header};
+use crate::security;
 use crate::structure::boundaries;
 use crate::structure::complexity;
 use crate::structure::dupes;
@@ -51,6 +53,10 @@ pub enum Body {
     TestIntegrity(Report<test_integrity::Summary, test_integrity::Finding>),
     /// The report of `coverage-gaps`.
     CoverageGaps(Report<coverage_gaps::Summary, coverage_gaps::Finding>),
+    /// The report of `security`.
+    Security(Report<security::Summary, security::Finding>),
+    /// The report of `flags`.
+    Flags(Report<flags::Summary, flags::Finding>),
 }
 
 impl From<DepsReport> for Body {
@@ -119,6 +125,18 @@ impl From<Report<test_integrity::Summary, test_integrity::Finding>> for Body {
     }
 }
 
+impl From<Report<security::Summary, security::Finding>> for Body {
+    fn from(report: Report<security::Summary, security::Finding>) -> Self {
+        Self::Security(report)
+    }
+}
+
+impl From<Report<flags::Summary, flags::Finding>> for Body {
+    fn from(report: Report<flags::Summary, flags::Finding>) -> Self {
+        Self::Flags(report)
+    }
+}
+
 /// One check part with its shared section and per-check policy.
 #[derive(Debug, Clone)]
 pub struct Part {
@@ -156,6 +174,8 @@ impl Part {
             Body::Boundaries(report) => to_value(report)?,
             Body::TestIntegrity(report) => to_value(report)?,
             Body::CoverageGaps(report) => to_value(report)?,
+            Body::Security(report) => to_value(report)?,
+            Body::Flags(report) => to_value(report)?,
         };
         if !self.section.gates.is_empty() {
             insert(&mut value, "gate_outcomes", to_value(&self.section.gates)?);

@@ -44,6 +44,8 @@ pub enum RustGateName {
     /// `deps`: a finding with the `error` severity. The `error` findings of
     /// the other checks count for the gate of their check.
     ErrorSeverityFindings,
+    /// `flags`: a flag that is undeclared, unused, always on or dead.
+    FlagFindings,
     /// `size --base` or `size --staged`: a file over the line limit grew.
     FileGrowth,
     /// `health --coverage-gaps`: a coverage gap with the error severity.
@@ -52,6 +54,8 @@ pub enum RustGateName {
     HealthFindings,
     /// Fails when a target root file does not parse.
     ParseError,
+    /// `security`: a candidate for a security defect.
+    SecurityFindings,
     /// `--baseline`: the baseline has an entry with no finding in the run.
     StaleBaseline,
     /// Fails when a mutant survived the tests of a `mutants` run.
@@ -70,7 +74,7 @@ pub enum RustGateName {
 
 impl RustGateName {
     /// Every gate name, in wire order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::ApiRemovals,
         Self::AuditVerdict,
         Self::BoundaryViolations,
@@ -78,9 +82,11 @@ impl RustGateName {
         Self::DuplicationThreshold,
         Self::ErrorSeverityFindings,
         Self::FileGrowth,
+        Self::FlagFindings,
         Self::HealthCoverageGaps,
         Self::HealthFindings,
         Self::ParseError,
+        Self::SecurityFindings,
         Self::StaleBaseline,
         Self::SurvivingMutants,
         Self::TestIntegrityFindings,
@@ -99,10 +105,12 @@ impl RustGateName {
             Self::DuplicationFindings => "duplication-findings",
             Self::DuplicationThreshold => "duplication-threshold",
             Self::FileGrowth => "file-growth",
+            Self::FlagFindings => "flag-findings",
             Self::HealthCoverageGaps => "health-coverage-gaps",
             Self::HealthFindings => "health-findings",
             Self::ErrorSeverityFindings => "error-severity-findings",
             Self::ParseError => "parse-error",
+            Self::SecurityFindings => "security-findings",
             Self::StaleBaseline => "stale-baseline",
             Self::SurvivingMutants => "surviving-mutants",
             Self::TestIntegrityFindings => "test-integrity-findings",
@@ -127,11 +135,13 @@ impl RustGateName {
             }
             Self::ErrorSeverityFindings => "A `deps` finding has the error severity.",
             Self::FileGrowth => "A file over the line limit grew.",
+            Self::FlagFindings => "A flag is undeclared, unused, always on or dead.",
             Self::HealthCoverageGaps => {
                 "A file or a public function with no test has the error severity."
             }
             Self::HealthFindings => "A function is over a complexity limit.",
             Self::ParseError => "A target root file does not parse.",
+            Self::SecurityFindings => "The code can have a security defect.",
             Self::StaleBaseline => "The baseline has an entry with no finding in the run.",
             Self::SurvivingMutants => "A mutant survived: each test passed with the change.",
             Self::TestIntegrityFindings => {

@@ -29,7 +29,7 @@
 
 mod analyze;
 pub mod drift;
-mod features;
+pub mod features;
 mod hakari;
 pub mod manifest;
 pub mod report;

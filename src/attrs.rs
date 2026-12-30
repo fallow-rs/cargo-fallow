@@ -4,8 +4,8 @@
 //! syntax only. A `cfg` condition has a value only when the condition alone
 //! decides it, see [`cfg_constant`] and [`cfg_value_all_features`].
 
-use ra_ap_syntax::ast::{self, HasAttrs};
-use ra_ap_syntax::{AstNode, AstToken, SyntaxKind, SyntaxNode, TextSize};
+use ra_ap_syntax::ast::{self, HasAttrs, HasName};
+use ra_ap_syntax::{AstNode, AstToken, Direction, SyntaxKind, SyntaxNode, TextSize};
 
 /// The strongest class of the attributes on one node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -356,24 +356,7 @@ impl ModuleFile {
 /// later one adds no file. On an inline module, each value is a folder for
 /// the nested modules.
 pub fn module_files(module: &ast::Module) -> Vec<ModuleFile> {
-    let mut plain = None;
-    let mut conditional = Vec::new();
-    for meta in module.attrs().filter_map(|attr| attr.meta()) {
-        if plain.is_none() {
-            plain = path_value(&meta);
-        }
-        let mut found = Vec::new();
-        cfg_attr_paths(&meta, None, &mut found);
-        for (path, condition) in found {
-            match cfg_constant(&condition) {
-                Some(false) => {}
-                Some(true) => {
-                    plain.get_or_insert(path);
-                }
-                None => conditional.push((path, condition)),
-            }
-        }
-    }
+    let (plain, conditional) = module_paths(module, compact);
     let first_off = conditional
         .iter()
         .any(|(_, condition)| cfg_value_all_features(condition) != Some(false));
@@ -392,6 +375,33 @@ pub fn module_files(module: &ast::Module) -> Vec<ModuleFile> {
     files
 }
 
+/// The plain `path` value of a module, and each value of a `cfg_attr` with its
+/// condition, in the order of [`module_files`]. `text_of` writes a condition.
+pub fn module_paths(
+    module: &ast::Module,
+    text_of: fn(&SyntaxNode) -> String,
+) -> (Option<String>, Vec<(String, String)>) {
+    let mut plain = None;
+    let mut conditional = Vec::new();
+    for meta in module.attrs().filter_map(|attr| attr.meta()) {
+        if plain.is_none() {
+            plain = path_value(&meta);
+        }
+        let mut found = Vec::new();
+        cfg_attr_paths(&meta, None, text_of, &mut found);
+        for (path, condition) in found {
+            match cfg_constant(&condition) {
+                Some(false) => {}
+                Some(true) => {
+                    plain.get_or_insert(path);
+                }
+                None => conditional.push((path, condition)),
+            }
+        }
+    }
+    (plain, conditional)
+}
+
 /// True for a `mod name;` item whose file depends on a `cfg_attr` path, on the
 /// item or on an inline module around it.
 pub fn selects_file(node: &SyntaxNode) -> bool {
@@ -404,14 +414,19 @@ pub fn selects_file(node: &SyntaxNode) -> bool {
 
 /// Collects each `path` value of a `cfg_attr` meta with its condition, without
 /// whitespace. A nested `cfg_attr` joins its condition to `outer`.
-fn cfg_attr_paths(meta: &ast::Meta, outer: Option<&str>, into: &mut Vec<(String, String)>) {
+fn cfg_attr_paths(
+    meta: &ast::Meta,
+    outer: Option<&str>,
+    text_of: fn(&SyntaxNode) -> String,
+    into: &mut Vec<(String, String)>,
+) {
     let ast::Meta::CfgAttrMeta(cfg_attr) = meta else {
         return;
     };
     let Some(predicate) = cfg_attr.cfg_predicate() else {
         return;
     };
-    let condition = compact(predicate.syntax());
+    let condition = text_of(predicate.syntax());
     let condition = outer.map_or_else(
         || condition.clone(),
         |outer| format!("all({outer},{condition})"),
@@ -419,7 +434,7 @@ fn cfg_attr_paths(meta: &ast::Meta, outer: Option<&str>, into: &mut Vec<(String,
     for inner in cfg_attr.metas() {
         match path_value(&inner) {
             Some(path) => into.push((path, condition.clone())),
-            None => cfg_attr_paths(&inner, Some(&condition), into),
+            None => cfg_attr_paths(&inner, Some(&condition), text_of, into),
         }
     }
 }
@@ -429,6 +444,42 @@ pub fn plain_name(name: &ast::Name) -> String {
     let text = name.syntax().text().to_string();
     text.strip_prefix("r#")
         .map_or_else(|| text.clone(), str::to_owned)
+}
+
+/// The path of the innermost item, field or variant around a node in its file,
+/// for example `store::Store for Disk::open`.
+pub fn item_path(node: &SyntaxNode) -> String {
+    let mut parts: Vec<String> = node.ancestors().filter_map(|node| part(&node)).collect();
+    parts.reverse();
+    parts.join("::")
+}
+
+/// The part of a path that an item, a field or a variant gives. An import has
+/// its tree, and a field with no name has its position.
+fn part(node: &SyntaxNode) -> Option<String> {
+    if let Some(field) = ast::TupleField::cast(node.clone()) {
+        let before = field.syntax().siblings(Direction::Prev).skip(1);
+        let position = before.filter_map(ast::TupleField::cast).count();
+        return Some(position.to_string());
+    }
+    if let Some(field) = ast::RecordField::cast(node.clone()) {
+        return field.name().map(|name| plain_name(&name));
+    }
+    if let Some(variant) = ast::Variant::cast(node.clone()) {
+        return variant.name().map(|name| plain_name(&name));
+    }
+    match ast::Item::cast(node.clone())? {
+        ast::Item::Impl(item) => {
+            let types = [item.trait_(), item.self_ty()].into_iter().flatten();
+            let types: Vec<String> = types.map(|ty| ty.syntax().text().to_string()).collect();
+            Some(types.join(" for "))
+        }
+        ast::Item::Use(item) => Some(format!("use {}", compact(item.use_tree()?.syntax()))),
+        ast::Item::ExternCrate(item) => Some(format!("extern crate {}", item.name_ref()?.text())),
+        item => Some(plain_name(
+            &ast::AnyHasName::cast(item.syntax().clone())?.name()?,
+        )),
+    }
 }
 
 #[cfg(test)]

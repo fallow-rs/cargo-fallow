@@ -26,7 +26,7 @@ pub mod shared_list;
 mod symbols;
 pub mod test_code;
 pub mod tokens;
-mod use_tree;
+pub mod use_tree;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};

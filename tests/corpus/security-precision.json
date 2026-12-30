@@ -1,0 +1,397 @@
+{
+  "description": "The measured precision of each `cargo fallow security` category on public Rust projects. See tests/corpus/README.md.",
+  "samples": {
+    "first": {
+      "projects": 511,
+      "role": "tuning"
+    },
+    "second": {
+      "projects": 602,
+      "role": "tuning"
+    },
+    "final": {
+      "projects": 457,
+      "role": "held_out"
+    },
+    "fresh": {
+      "projects": 700,
+      "role": "held_out",
+      "findings": {
+        "weak-crypto": 0
+      },
+      "with_server_database_and_hash": 193
+    }
+  },
+  "rules": {
+    "command-injection": {
+      "sample": "first",
+      "findings": 3,
+      "real": 0,
+      "noise": 3,
+      "unsure": 0,
+      "reviews": 1,
+      "projects": [
+        {
+          "project": "agentverse-os/AgentVerse-OS",
+          "commit": "9cf7afae6797ba0024f9730846f993fae5367f8b",
+          "real": 0,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "jadenfix/Rusty",
+          "commit": "bfd0ee1162ad9fa622386f85e9025e14f17daf0b",
+          "real": 0,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "modc2/mod",
+          "commit": "a9771d63e964ca3a277d2c0e5baaef4264985bef",
+          "real": 0,
+          "noise": 1,
+          "unsure": 0
+        }
+      ]
+    },
+    "hardcoded-secret": {
+      "sample": "second",
+      "findings": 6,
+      "real": 2,
+      "noise": 4,
+      "unsure": 0,
+      "reviews": 1
+    },
+    "insecure-randomness": {
+      "sample": "final",
+      "findings": 10,
+      "real": 5,
+      "noise": 4,
+      "unsure": 1,
+      "reviews": 1,
+      "projects": [
+        {
+          "project": "IgaguriMK/ipassgen",
+          "commit": "b1bd92c31c264271f511d9389a77794ff1ab5ab6",
+          "real": 0,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "LGU-Web3-0/Project-Tachyon",
+          "commit": "156b5af1dc6e2c84c0818f38d81c42a4886510e1",
+          "real": 0,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "TymekBrunka/safeNotatki",
+          "commit": "a0039f4f67979658bcf293cdebec56ebdd342eb4",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "ancym0n/CerolingoBM",
+          "commit": "d120fba1a6a3c9ba711a5d7b23d72e1bb0067d48",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "jkgriebel93/diecast-hunter",
+          "commit": "af493287b4fc502397ebc763aba94f839991df4b",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "milewski/sensors-esp",
+          "commit": "c7c8106a8ccba86bf234891770914d5fe1718b85",
+          "real": 0,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "mkrueger/icy_tools",
+          "commit": "ed19563bbc8e571f05024d9b24c43a5905a8f771",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "rust-benchmark1/anki",
+          "commit": "a829557b3477dde14ef7e511f4e6e48497e8e528",
+          "real": 0,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "sockudo/sockudo-kv",
+          "commit": "1831de9fa458324c3f296cffe50366d29d2c826c",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "ziui1008/Zusic",
+          "commit": "a01f4e62bdd055e4a1a81bc7ddc1fd6f4d1ed7f7",
+          "real": 0,
+          "noise": 0,
+          "unsure": 1
+        }
+      ]
+    },
+    "weak-crypto": {
+      "sample": "final",
+      "findings": 12,
+      "real": 11,
+      "noise": 1,
+      "unsure": 0,
+      "reviews": 2,
+      "projects": [
+        {
+          "project": "FlintWave/welkin",
+          "commit": "21bf3341cb84893eec58077c32e81a34423dcb0b",
+          "real": 0,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "HelTecAutomation/snapemu",
+          "commit": "1da9f9fb2afd43f7c7c6b393810710235702df39",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "Officeyutong/Countdown-Bot3",
+          "commit": "6f3b8930c3176c5f743741338bafe25fa5fead98",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "TfiyuenLau/mini-vocabook-rs",
+          "commit": "86d8f08b23ed95cfbf5071bdadfc3a4ce9af4e46",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "blueteary/rust-crm-dev",
+          "commit": "c23178fe081e5db9211525ed4d1aca0e0199fe2d",
+          "real": 2,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "emirthab/rust-api-boilerplate",
+          "commit": "84fd6954f574adc964984c7577e0d0722b38b0f8",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "kardotinambunan12/rust-todo-list",
+          "commit": "d62ba9adcc33a3a17fab7bc31420aab8d8661447",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "rdenadai/BookBorrow",
+          "commit": "4c09ba60176ecab99c54c7a138e7c88c074b811e",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "ricardodarocha/rocket-v0.5-stable",
+          "commit": "3d9be7eeb1effa5299993c53db52f970c9e2d70d",
+          "real": 2,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "yehun/auth-sphere-rs",
+          "commit": "f0b028cef92610e284cd8f70c5cae8b1cc318ad4",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        }
+      ],
+      "earlier_run": {
+        "findings": 15,
+        "real": 14,
+        "noise": 1,
+        "unsure": 0
+      }
+    },
+    "cleartext-transport": {
+      "sample": "second",
+      "findings": 31,
+      "real": 23,
+      "noise": 8,
+      "unsure": 0,
+      "reviews": 1,
+      "projects": [
+        {
+          "project": "0smboy/rliamp",
+          "commit": "a8f83a4295b29ce4359ec156d310c9de84a9bafb",
+          "real": 2,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "Asthowen/Test",
+          "commit": "eca105fe1b9c59cf14b491b56e56ce8e98247a66",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "GleamSlime/SlimeWorks",
+          "commit": "ea4982ee4542ca6f8b06d3b46165cfbbe890a69d",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "MCOfficer/sgmm",
+          "commit": "905f04710659acb1ae2ff222a94cdcc0adcea679",
+          "real": 0,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "Techno3d/TransitArrivalBoard",
+          "commit": "e3acfa97c43d2cd42e09bacf81d2326c68544132",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "Violiate/bili_ticket_rush",
+          "commit": "4ccd8e5847dbbd3c06d97c6c762146c183c6c14b",
+          "real": 0,
+          "noise": 2,
+          "unsure": 0
+        },
+        {
+          "project": "WyntersN/RustPanel",
+          "commit": "9cb48c682aa8d463b260e3b7e91717cf648d396e",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "YushiOMOTE/rgy",
+          "commit": "49428759336f0f1fb38f5597a267c61b5bdded58",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "black-binary/hust-network-login",
+          "commit": "be3a2d5cf9bf3a7a1ce7ba323c51feb4ca333123",
+          "real": 0,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "ethui/ethui",
+          "commit": "806147487759cd63cd7e49a8f3f171c2839fed2f",
+          "real": 0,
+          "noise": 3,
+          "unsure": 0
+        },
+        {
+          "project": "kamui-fin/rfetch",
+          "commit": "4c79d42fa68f8bbf0eb46d0f585442c6daecc5ea",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "lingdu1234/axum_admin",
+          "commit": "55eb84e0d0494ddfa93190964d6f9a66de7c5503",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "lingdu1234/poem_admin",
+          "commit": "0f09ea714030b5c6beacf8d26a52ff466185b5df",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "mengyou658/poem_admin_openapi",
+          "commit": "6ec944ee432aec189263c384c5dac7efcb668d8e",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "planet0104/USB-Screen",
+          "commit": "b77317dd2884eb7c3065ab431c577f6d3c8aa311",
+          "real": 3,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "rust-rosetta/rust-rosetta",
+          "commit": "34542ed573c4e8d02fa8ca06732b75fbec1a9cb8",
+          "real": 4,
+          "noise": 1,
+          "unsure": 0
+        },
+        {
+          "project": "saskenuba/SteamHelper-rs",
+          "commit": "f77c946d43e994a2bae7108ab02f5a2f7ba6825c",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "sferik/x-cli",
+          "commit": "e2022e3d7c1d05c6ebd30dc523460f80ff44c411",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "sioworker/vpngate-cli",
+          "commit": "ab41a89463220a8137ee2df2085edf75fb1e9d69",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "stuxvii/rayball",
+          "commit": "a59ca89fd91acd6a424df9750add405bb21edd13",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        },
+        {
+          "project": "xuhuohuoha/rust-vue-admin",
+          "commit": "e154b67caf93a3c80479a05e228758607c98ba66",
+          "real": 1,
+          "noise": 0,
+          "unsure": 0
+        }
+      ]
+    },
+    "unsafe-ffi": {
+      "sample": null,
+      "findings": 0,
+      "real": 0,
+      "noise": 0,
+      "unsure": 0,
+      "reviews": 0
+    }
+  }
+}

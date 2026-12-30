@@ -264,14 +264,17 @@ fn diagnostic(finding: &Finding, text: &str, related: &[Value]) -> Value {
     value
 }
 
-/// The registry entry of a finding. A rule name from the configuration, for
-/// example of a boundary rule, belongs to the entry of its check.
+/// The registry entry of a finding. A boundary rule can have the name of a rule
+/// of an opt-in check, and then it belongs to the entry of its own check.
 fn rule(finding: &Finding) -> Option<&'static registry::Rule> {
-    registry::find(&finding.rule).or_else(|| {
-        registry::RULES
-            .iter()
-            .find(|rule| rule.check == finding.check)
-    })
+    let named = registry::find(&finding.rule);
+    named
+        .filter(|rule| rule.check == finding.check || !matches!(rule.check, "security" | "flags"))
+        .or_else(|| {
+            registry::RULES
+                .iter()
+                .find(|rule| rule.check == finding.check)
+        })
 }
 
 fn related(place: &Location, uri: &str) -> Value {

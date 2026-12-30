@@ -18,6 +18,8 @@ for each command.
 | [Coverage gaps](coverage-gaps.md) | `health --coverage-gaps`: files and public functions that no test runs |
 | [Similar code](similar-code.md) | `similar-code`: pairs of functions that do the same work in other words |
 | [API changes](api.md) | `api --base <REF>` |
+| [Security candidates](security.md) | `security`: opt-in candidates for security defects, with measured precision |
+| [Flags](flags.md) | `flags`: Cargo features and environment toggles that are undeclared, unused, always on or dead |
 | [Inspect and guard](lookup.md) | References, complexity, hotspots, findings and rules for proposed files |
 | [Trace](trace.md) | Shortest import paths and traces of symbols, dependencies and clone groups |
 | [Watch](watch.md) | `watch`: the combined analysis again after each change |

@@ -283,6 +283,8 @@ comments:
 | `size` | `size`, `grown-file` or `new-large-file` | A file comment in the file |
 | `complexity` | `complexity` or `complexity-crap` | Above the function |
 | `duplication` | `duplication`, `dupes` or `code-duplication` | Above the copy |
+| `security` | `security` or a rule, for example `weak-crypto` | Above the line of the candidate |
+| `flags` | `flags` or a rule, for example `unused-flag` | Above the guard, the read, or the feature in `Cargo.toml` |
 
 With `--staged`, the `size` comment must be in the staged version of the file.
 
@@ -292,13 +294,16 @@ has a `suppressed` field with the number of hidden findings.
 A comment is stale when its kind names a check that ran and the comment hides
 no finding. For each stale comment, the check reports a `stale-suppression`
 warning with a `remove-suppression` action. The JSON report lists the stale
-comments in `stale_suppressions`. A `stale-suppression` warning does not count
-for a gate.
+comments in `stale_suppressions`. A `stale-suppression` warning counts for a
+gate only with `--fail-on-findings` or `--ci`, or when
+`[workspace.metadata.fallow.rules]` sets `stale-suppression` to `error`.
 
 A run does not report a comment as stale in these cases:
 
 - The run has a flag that limits the findings. These are the same flags as
   for stale baseline entries.
+- A `security` run has no `--candidates` flag. It then leaves out candidates
+  that a comment can hide.
 - The comment names a rule that the run does not look for:
   - A `visibility` comment when `--only-rules`, `--skip-rules` or
     `[workspace.metadata.fallow.visibility].kinds` leaves out a kind.

@@ -6,15 +6,19 @@
 //! tree once and parses each file once through the bounded parse.
 
 pub mod boundaries;
+pub mod cfg;
 pub mod complexity;
 pub mod config;
 pub mod crap;
 pub mod dupes;
 pub mod git;
+pub mod imports;
 pub mod report;
 pub mod similar;
 pub mod size;
 pub mod source;
+pub mod standalone;
+pub mod visit;
 
 use clap::Args;
 

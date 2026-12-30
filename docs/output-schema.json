@@ -65,6 +65,12 @@
       "$ref": "#/$defs/document-api"
     },
     {
+      "$ref": "#/$defs/document-security"
+    },
+    {
+      "$ref": "#/$defs/document-flags"
+    },
+    {
       "$ref": "#/$defs/document-mutation"
     },
     {
@@ -873,9 +879,11 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "flag-findings",
               "health-coverage-gaps",
               "health-findings",
               "parse-error",
+              "security-findings",
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
@@ -1434,6 +1442,11 @@
           "type": "string",
           "const": "duplication",
           "description": "Copied code."
+        },
+        {
+          "type": "string",
+          "const": "security",
+          "description": "Code that can let an attacker in."
         }
       ],
       "description": "The CodeClimate category of a finding."
@@ -1639,9 +1652,11 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "flag-findings",
               "health-coverage-gaps",
               "health-findings",
               "parse-error",
+              "security-findings",
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
@@ -2779,9 +2794,11 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "flag-findings",
               "health-coverage-gaps",
               "health-findings",
               "parse-error",
+              "security-findings",
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
@@ -4066,6 +4083,171 @@
         "applied"
       ],
       "description": "One planned edit. The field order is the wire order."
+    },
+    "Flag": {
+      "type": "object",
+      "properties": {
+        "flag_name": {
+          "type": "string",
+          "description": "The name."
+        },
+        "kind": {
+          "$ref": "#/$defs/FlagKind",
+          "description": "The kind."
+        },
+        "package": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The package that declares the feature, or `null` for an environment\nvariable."
+        },
+        "path": {
+          "type": "string",
+          "description": "The file of the declaration, or of the first read."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based line number."
+        },
+        "uses": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of guards or reads in the source files."
+        }
+      },
+      "required": [
+        "flag_name",
+        "kind",
+        "package",
+        "path",
+        "line",
+        "uses"
+      ],
+      "description": "One flag of the workspace."
+    },
+    "FlagFinding": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "The rule."
+        },
+        "flag_name": {
+          "type": "string",
+          "description": "The name of the flag."
+        },
+        "kind": {
+          "$ref": "#/$defs/FlagKind",
+          "description": "The kind of the flag."
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity",
+          "description": "The severity of the rule."
+        },
+        "path": {
+          "type": "string",
+          "description": "The file, relative to the workspace root."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based line number."
+        },
+        "column": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based column number."
+        },
+        "message": {
+          "type": "string",
+          "description": "What is wrong."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StructureAction"
+          },
+          "description": "The next steps."
+        }
+      },
+      "required": [
+        "rule",
+        "flag_name",
+        "kind",
+        "severity",
+        "path",
+        "line",
+        "column",
+        "message",
+        "actions"
+      ],
+      "description": "One flag finding."
+    },
+    "FlagKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "cargo_feature",
+          "description": "A feature of a `[features]` table."
+        },
+        {
+          "type": "string",
+          "const": "environment_variable",
+          "description": "An environment variable that the code uses as a switch."
+        }
+      ],
+      "description": "The kind of a flag."
+    },
+    "FlagSummary": {
+      "type": "object",
+      "properties": {
+        "total_flags": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of flags."
+        },
+        "cargo_features": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of Cargo features."
+        },
+        "environment_variables": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of environment toggles."
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Flag"
+          },
+          "description": "The flags, sorted by name."
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Skipped"
+          },
+          "description": "The files that the check could not read. A run with such a file reports\nno unused feature."
+        }
+      },
+      "required": [
+        "total_flags",
+        "cargo_features",
+        "environment_variables",
+        "flags",
+        "skipped"
+      ],
+      "description": "The summary of a `flags` run."
     },
     "FunctionComplexity": {
       "type": "object",
@@ -6493,9 +6675,11 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "flag-findings",
               "health-coverage-gaps",
               "health-findings",
               "parse-error",
+              "security-findings",
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
@@ -7303,9 +7487,11 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "flag-findings",
               "health-coverage-gaps",
               "health-findings",
               "parse-error",
+              "security-findings",
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
@@ -7389,9 +7575,11 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "flag-findings",
               "health-coverage-gaps",
               "health-findings",
               "parse-error",
+              "security-findings",
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
@@ -7475,9 +7663,11 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "flag-findings",
               "health-coverage-gaps",
               "health-findings",
               "parse-error",
+              "security-findings",
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
@@ -7561,9 +7751,11 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "flag-findings",
               "health-coverage-gaps",
               "health-findings",
               "parse-error",
+              "security-findings",
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
@@ -7647,9 +7839,11 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "flag-findings",
               "health-coverage-gaps",
               "health-findings",
               "parse-error",
+              "security-findings",
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
@@ -7733,9 +7927,187 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "flag-findings",
               "health-coverage-gaps",
               "health-findings",
               "parse-error",
+              "security-findings",
+              "stale-baseline",
+              "surviving-mutants",
+              "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
+              "unused-files",
+              "visibility-findings"
+            ]
+          }
+        }
+      },
+      "required": [
+        "protocol_version",
+        "schema_version",
+        "version",
+        "kind",
+        "language",
+        "summary",
+        "total_issues",
+        "findings",
+        "gate_outcomes"
+      ],
+      "description": "The report of one structure check. The field order is the wire order."
+    },
+    "Report_of_FlagSummary": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the report shape."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "The name of the subcommand."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "summary": {
+          "$ref": "#/$defs/FlagSummary",
+          "description": "The counts and the settings of the run."
+        },
+        "total_issues": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of findings."
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FlagFinding"
+          },
+          "description": "The findings, in a fixed order."
+        },
+        "gate_outcomes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/GateOutcome"
+          },
+          "description": "The gate outcomes, keyed by gate name.",
+          "propertyNames": {
+            "enum": [
+              "api-removals",
+              "audit-verdict",
+              "boundary-violations",
+              "duplication-findings",
+              "duplication-threshold",
+              "error-severity-findings",
+              "file-growth",
+              "flag-findings",
+              "health-coverage-gaps",
+              "health-findings",
+              "parse-error",
+              "security-findings",
+              "stale-baseline",
+              "surviving-mutants",
+              "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
+              "unused-files",
+              "visibility-findings"
+            ]
+          }
+        }
+      },
+      "required": [
+        "protocol_version",
+        "schema_version",
+        "version",
+        "kind",
+        "language",
+        "summary",
+        "total_issues",
+        "findings",
+        "gate_outcomes"
+      ],
+      "description": "The report of one structure check. The field order is the wire order."
+    },
+    "Report_of_SecuritySummary": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the report shape."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "The name of the subcommand."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "summary": {
+          "$ref": "#/$defs/SecuritySummary",
+          "description": "The counts and the settings of the run."
+        },
+        "total_issues": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of findings."
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SecurityFinding"
+          },
+          "description": "The findings, in a fixed order."
+        },
+        "gate_outcomes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/GateOutcome"
+          },
+          "description": "The gate outcomes, keyed by gate name.",
+          "propertyNames": {
+            "enum": [
+              "api-removals",
+              "audit-verdict",
+              "boundary-violations",
+              "duplication-findings",
+              "duplication-threshold",
+              "error-severity-findings",
+              "file-growth",
+              "flag-findings",
+              "health-coverage-gaps",
+              "health-findings",
+              "parse-error",
+              "security-findings",
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
@@ -7819,9 +8191,11 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "flag-findings",
               "health-coverage-gaps",
               "health-findings",
               "parse-error",
+              "security-findings",
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
@@ -7905,9 +8279,11 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "flag-findings",
               "health-coverage-gaps",
               "health-findings",
               "parse-error",
+              "security-findings",
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
@@ -8571,6 +8947,178 @@
         "scope"
       ],
       "description": "The health part of a run with a scope."
+    },
+    "SecurityConfidence": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "high",
+          "description": "The code shows the weakness itself. A run without `--candidates` reports\nit when the category also has the precision for it."
+        },
+        {
+          "type": "string",
+          "const": "low",
+          "description": "The code has a pattern that is often harmless. Only a run with\n`--candidates` reports it."
+        }
+      ],
+      "description": "How strong the evidence of a candidate is."
+    },
+    "SecurityFinding": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "The category."
+        },
+        "cwe": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The number of the weakness in the CWE list."
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity",
+          "description": "The severity of the rule."
+        },
+        "confidence": {
+          "$ref": "#/$defs/SecurityConfidence",
+          "description": "How strong the evidence is."
+        },
+        "source_backed": {
+          "type": "boolean",
+          "description": "True when `trace` shows a way from an outside source to the sink."
+        },
+        "path": {
+          "type": "string",
+          "description": "The file, relative to the workspace root."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based line number."
+        },
+        "column": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based column number."
+        },
+        "message": {
+          "type": "string",
+          "description": "What is wrong. The text never holds a secret value."
+        },
+        "trace": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SecurityTraceStep"
+          },
+          "description": "The way from the outside source to the sink, or an empty list."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StructureAction"
+          },
+          "description": "The next steps."
+        }
+      },
+      "required": [
+        "rule",
+        "cwe",
+        "severity",
+        "confidence",
+        "source_backed",
+        "path",
+        "line",
+        "column",
+        "message",
+        "trace",
+        "actions"
+      ],
+      "description": "One security candidate."
+    },
+    "SecuritySummary": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of files that the check read."
+        },
+        "candidates": {
+          "type": "boolean",
+          "description": "True when the run has `--candidates`."
+        },
+        "by_rule": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "description": "The number of findings of each category."
+        },
+        "omitted_candidates": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of candidates that the report leaves out: the low-confidence\nones, and each one of a category that is not on by default.\n`--candidates` reports them."
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Skipped"
+          },
+          "description": "The files that the check could not read."
+        }
+      },
+      "required": [
+        "files",
+        "candidates",
+        "by_rule",
+        "omitted_candidates",
+        "skipped"
+      ],
+      "description": "The summary of a `security` run."
+    },
+    "SecurityTraceStep": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "description": "`source` or `sink`."
+        },
+        "path": {
+          "type": "string",
+          "description": "The file, relative to the workspace root."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based line number."
+        },
+        "column": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based column number."
+        },
+        "label": {
+          "type": "string",
+          "description": "What happens at the place."
+        }
+      },
+      "required": [
+        "role",
+        "path",
+        "line",
+        "column",
+        "label"
+      ],
+      "description": "One step from the source of the data to the place that uses it."
     },
     "SelectReport": {
       "type": "object",
@@ -10435,9 +10983,11 @@
               "duplication-threshold",
               "error-severity-findings",
               "file-growth",
+              "flag-findings",
               "health-coverage-gaps",
               "health-findings",
               "parse-error",
+              "security-findings",
               "stale-baseline",
               "surviving-mutants",
               "test-integrity-findings",
@@ -11341,6 +11891,70 @@
         }
       ]
     },
+    "document-flags": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Report_of_FlagSummary"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "flags"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            },
+            "suppressed": {
+              "description": "The number of findings that a suppression comment hid.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "stale_suppressions": {
+              "description": "The suppression comments of the check that hid no finding.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "kinds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "path",
+                  "line",
+                  "kinds"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
     "document-guard": {
       "allOf": [
         {
@@ -11499,7 +12113,9 @@
                 "architecture",
                 "duplication",
                 "api",
-                "mutation"
+                "mutation",
+                "security",
+                "flags"
               ]
             },
             "language": {
@@ -11532,9 +12148,11 @@
                   "duplication-threshold",
                   "error-severity-findings",
                   "file-growth",
+                  "flag-findings",
                   "health-coverage-gaps",
                   "health-findings",
                   "parse-error",
+                  "security-findings",
                   "stale-baseline",
                   "surviving-mutants",
                   "test-integrity-findings",
@@ -11674,6 +12292,70 @@
                 "docs": {
                   "type": "string"
                 }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-security": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/Report_of_SecuritySummary"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "security"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            },
+            "suppressed": {
+              "description": "The number of findings that a suppression comment hid.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "stale_suppressions": {
+              "description": "The suppression comments of the check that hid no finding.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "kinds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "path",
+                  "line",
+                  "kinds"
+                ]
               }
             }
           }

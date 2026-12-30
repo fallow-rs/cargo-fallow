@@ -63,6 +63,8 @@ compile the workspace first.
 | Does a change add a problem? | [A verdict on the introduced findings](docs/audit.md), and a review brief | `cargo fallow audit --base main` |
 | Which findings does my edit add or fix? | [The analysis again after each change](docs/watch.md), and [diagnostics with quick fixes in the editor](docs/editors.md) | `cargo fallow watch`, `cargo fallow lsp` |
 | Which public API does a change remove? | [Added, removed and changed items of each published library](docs/api.md) against a base ref | `cargo fallow api --base <REF>` |
+| Which code can be a security defect? | [Candidates to verify](docs/security.md): passwords with a weak hash, and with `--candidates` also secrets, ciphers, predictable randomness, HTTP requests and shell scripts (opt-in) | `cargo fallow security` |
+| Which feature flags have no effect? | [Cargo features and environment toggles](docs/flags.md) that are undeclared, unused, always on or dead (opt-in) | `cargo fallow flags` |
 | Do the tests detect a code change? | [Mutation testing](docs/mutation-testing.md) with test selection from a coverage map (opt-in, runs the tests) | `cargo fallow mutation` |
 | Which tests can a change affect? | [A map from each function to the tests that run it](docs/test-selection.md), and a nextest filter for the changes since the map (opt-in, runs the tests) | `cargo fallow tests select` |
 | Which tests have empty bodies, missing assertions, discarded results, or zero production reach? | [Graph-decidable test-integrity rules](docs/test-integrity.md) (opt-in preview) | `cargo fallow --preview` |
@@ -70,7 +72,7 @@ compile the workspace first.
 Bare `cargo fallow` runs all the static analyses (`dead-code`, `duplication`,
 `health` and `architecture`) and writes one combined report with a health
 score. It reads `cargo metadata` one time and parses each file one time for all
-the checks. To see what a rule means and how to fix a finding, run
+the checks. It never runs `security` or `flags`. To see what a rule means and how to fix a finding, run
 `cargo fallow explain <rule>`.
 
 ## Install

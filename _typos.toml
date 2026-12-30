@@ -12,3 +12,7 @@ extend-exclude = [
     # Finding ids in the expected output of the golden test.
     "tests/golden/",
 ]
+
+[default.extend-words]
+# Triple DES in the names of OpenSSL: des_ede3_cbc.
+ede = "ede"

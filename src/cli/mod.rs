@@ -9,6 +9,7 @@ mod mutation;
 mod reporting;
 pub mod session;
 mod similar_code;
+mod standalone;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -110,6 +111,15 @@ pub enum Parsed {
     },
     /// Run `api`.
     Api(Box<crate::api::ApiOptions>),
+    /// Run `security`.
+    Security {
+        /// The options of the command.
+        options: Box<crate::structure::standalone::Options>,
+        /// Report also the low-confidence candidates.
+        candidates: bool,
+    },
+    /// Run `flags`.
+    Flags(Box<crate::structure::standalone::Options>),
     /// Run `mutation`.
     Mutation(Box<crate::mutation::run::Options>),
     /// Run `audit`.
@@ -431,6 +441,12 @@ enum Command {
     /// Judge a change: a `pass`, `warn` or `fail` verdict on the findings that
     /// it introduces, and a review brief.
     Audit(audit::AuditArgs),
+    /// Find code that can be a security defect. Each finding is a candidate to
+    /// verify. No other command includes this check.
+    Security(crate::security::SecurityArgs),
+    /// List the Cargo features and the environment toggles, and find flags
+    /// that are undeclared, unused, always on or dead.
+    Flags(RuleFilterArgs),
     /// Explain a rule: its meaning, an example, and the fix.
     Explain(crate::explain::ExplainArgs),
     /// Apply `auto_fixable` edits for unused/misplaced dependencies and
@@ -809,6 +825,8 @@ fn build_parsed(cli: Cli, explicit_format: bool) -> Result<Parsed, CliError> {
         Some(Command::Mutation(args)) => build_mutation(*args, resolved),
         Some(Command::Api(args)) => api::build(args, resolved),
         Some(Command::Audit(args)) => audit::build(&args, resolved, explicit_format),
+        Some(Command::Security(args)) => Ok(standalone::security(args, resolved)),
+        Some(Command::Flags(args)) => Ok(standalone::flags(args, resolved)),
         Some(other) => build_utility(other, resolved, explicit_format),
     }
 }
@@ -899,7 +917,9 @@ fn build_utility(
         | Command::Health(_)
         | Command::Mutation(_)
         | Command::Api(_)
-        | Command::Audit(_) => unreachable!("analysis commands are dispatched in build_parsed"),
+        | Command::Audit(_)
+        | Command::Security(_)
+        | Command::Flags(_) => unreachable!("analysis commands are dispatched in build_parsed"),
     }
 }
 

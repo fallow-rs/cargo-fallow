@@ -109,6 +109,9 @@ See "Module layers" in `CONTRIBUTING.md` for the nine-layer import order and its
   trend of `check`. `src/trace/` holds the shared parts of `--trace`.
 - `src/coverage_gaps/` holds the `coverage-gaps` check of `health`: the code
   that no test runs, from LCOV data or from the module graph.
+- `src/security/` holds the opt-in `security` command and `src/flags/` the opt-in
+  `flags` command. No other command runs them. `src/structure/visit.rs` gives
+  them one value for each source file.
 - `src/test_integrity/` holds the preview `test-integrity` rules on the syntax
   trees and the workspace module graph.
 

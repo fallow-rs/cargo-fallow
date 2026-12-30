@@ -392,6 +392,12 @@ impl Scope {
         self.rule_selection.keeps(names)
     }
 
+    /// True when the run judges only the suppression comments, with
+    /// `--only-rules suppressions`.
+    pub fn judges_only_suppressions(&self) -> bool {
+        self.rule_selection.is_stale_suppression_only()
+    }
+
     /// True when a finding with `names` counts for its gate, respecting
     /// `[workspace.metadata.fallow.rules]` and `--fail-on-findings`.
     pub fn counts_for_gate(&self, names: &[&str], default: bool) -> bool {
@@ -402,6 +408,16 @@ impl Scope {
     /// True when `--fail-on-findings` or `--ci` is active.
     pub const fn fail_on_findings(&self) -> bool {
         self.fail_on_findings
+    }
+
+    /// True when `[workspace.metadata.fallow.rules]` turns off `rule`, or one
+    /// rule of the check with the name `rule`.
+    fn is_off(&self, check: &str, rule: &str) -> bool {
+        self.rules.is_off(&[rule])
+            || (rule == check
+                && crate::registry::RULES
+                    .iter()
+                    .any(|row| row.check == check && self.rules.is_off(&[row.id])))
     }
 
     /// True when the run looks for findings of `rule` in the check described by
@@ -419,6 +435,9 @@ impl Scope {
             return false;
         }
         match facts.kind {
+            // Each finding has a rule that can be off, and the check then
+            // leaves the finding out.
+            "security" | "flags" => !self.is_off(facts.kind, &rule),
             "visibility" => {
                 self.visibility_kinds.is_empty() || self.visibility_kinds.contains(&rule.as_str())
             }
@@ -521,6 +540,14 @@ impl Scope {
     pub fn keeps_entry(&self, entry: Entry) -> bool {
         // A rule that is off or filtered out gives no finding.
         if !self.rule_selection.keeps(&[&entry.rule]) || self.rules.is_off(&[&entry.rule]) {
+            // These checks give each finding to a run that judges only the
+            // suppressions, so the run can also judge the baseline.
+            if matches!(entry.check.as_str(), "security" | "flags")
+                && self.judges_only_suppressions()
+                && let Some(baseline) = &self.baseline
+            {
+                baseline.absorbs_entry(&entry);
+            }
             return false;
         }
         if self

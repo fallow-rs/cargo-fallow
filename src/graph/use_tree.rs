@@ -25,6 +25,7 @@ pub fn leaf_name_offset(leaf: &ast::UseTree) -> usize {
 /// One flat import: the path, the `::` flag, the binding and the leaf tree.
 pub type FlatUse = (Vec<String>, bool, Binding, ast::UseTree);
 
+/// Appends each import of `tree` below `prefix` to `out`.
 pub fn flatten_use(
     tree: &ast::UseTree,
     prefix: &[String],

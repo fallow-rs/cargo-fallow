@@ -87,7 +87,7 @@ pub struct ModuleDecl {
 /// keeps. Each `cfg_attr` path on an inline module multiplies the
 /// candidates, so deep nesting can otherwise make a very large number. Real
 /// code has a few candidates.
-const MAX_INLINE_FOLDERS: usize = 64;
+pub const MAX_INLINE_FOLDERS: usize = 64;
 
 impl ModuleDecl {
     /// The path of the module from the module of the declaring file.

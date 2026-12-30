@@ -18,6 +18,9 @@ pub(super) struct Live {
     /// The items that code outside `cfg(test)` names, also when only a test
     /// reaches that code.
     named: FxHashSet<ItemId>,
+    /// The items that a build without tests needs or can need in one of the crates that
+    /// hold the file of the item.
+    needed: FxHashSet<ItemId>,
 }
 
 impl Live {
@@ -30,6 +33,11 @@ impl Live {
     /// the code that names it.
     pub(super) fn test_only_named(&self, item: ItemId) -> bool {
         self.test_only(item) && self.named.contains(&item)
+    }
+
+    /// True when only tests reach the item, but a build without tests can need it.
+    pub(super) fn test_only_needed(&self, item: ItemId) -> bool {
+        self.test_only(item) && self.needed.contains(&item)
     }
 }
 
@@ -84,25 +92,36 @@ pub(super) fn live_items(
     let all_roots = [&walk.production_roots, &walk.other_roots, &walk.plain_roots];
     let mut any = reach(&walk.edges, all_roots.into_iter().flatten().copied(), true);
     production.extend(built_without_tests(graph, &walk, &any));
-    let headers = impl_header_items(graph, credits, sites, all);
-    production.extend(reach(&walk.edges, headers.into_iter(), false));
     // The group nodes are no items.
     production.retain(|&node| node < graph.items.len());
     any.retain(|&node| node < graph.items.len());
     let holders = needed_holders(graph, credits, &production);
     production.extend(holders.into_iter().filter(|holder| any.contains(holder)));
-    add_copies(graph, &mut production);
+    let direct = credits
+        .iter()
+        .filter(|credit| in_impl_header(graph, credit, &[credit.item]));
+    let grouped = sites
+        .iter()
+        .filter(|site| in_impl_header(graph, &site.credit, all.targets(site)));
+    let headers = direct
+        .map(|credit| credit.item)
+        .chain(grouped.map(|site| group_node(site.group)));
+    let mut needed = reach(&walk.edges, headers, false);
+    needed.retain(|&node| node < graph.items.len());
+    needed.extend(production.iter().copied());
+    add_copies(graph, &mut needed);
     add_copies(graph, &mut named);
     Live {
         production,
         any,
         named,
+        needed,
     }
 }
 
-/// Adds the copies of each item in the other crates that hold its file. One
-/// `#[cfg(test)]` applies to all of them.
-fn add_copies(graph: &Graph, items: &mut FxHashSet<ItemId>) {
+/// Adds the copies of each item in the other crates that hold its file. A change in the
+/// file applies to all of them.
+pub(super) fn add_copies(graph: &Graph, items: &mut FxHashSet<ItemId>) {
     // An `automod::dir!` call gives each of its modules the same place.
     let place = |item: ItemId| {
         let entry = &graph.items[item];
@@ -117,44 +136,25 @@ fn add_copies(graph: &Graph, items: &mut FxHashSet<ItemId>) {
     items.extend((0..graph.items.len()).filter(|&item| places.contains(&place(item))));
 }
 
-/// The items that the headers of the `impl` blocks outside `cfg(test)` name.
-fn impl_header_items(
-    graph: &Graph,
-    credits: &[&Credit],
-    sites: &[&Site],
-    all: &Credits,
-) -> Vec<ItemId> {
-    let direct = credits
-        .iter()
-        .map(|credit| (*credit, std::slice::from_ref(&credit.item)));
-    let grouped = sites.iter().map(|site| (&site.credit, all.targets(site)));
-    direct
-        .chain(grouped)
-        .filter(|(credit, _)| names_outside_tests(graph, credit))
-        .flat_map(|(credit, items)| items.iter().map(move |&item| (credit, item)))
-        .filter(|&(credit, item)| in_impl_header(graph, credit, item))
-        .map(|(_, item)| item)
-        .collect()
-}
-
-/// True when the header of an `impl` block names the item, but not as the self type.
-/// Production code can use the block and not name the item, and the check does not
-/// see that. An alias as the self type is such a name too: the block belongs to
-/// another type. A module, an enum and a trait have their own step for this case.
-fn in_impl_header(graph: &Graph, credit: &Credit, item: ItemId) -> bool {
+/// True when the header of an `impl` block outside `cfg(test)` names `items`, but not as
+/// the self type. Production code can use the block and not name the item, and the
+/// check does not see that. An alias as the self type is such a name too: the block
+/// belongs to another type.
+fn in_impl_header(graph: &Graph, credit: &Credit, items: &[ItemId]) -> bool {
     let (Some(owner), Source::Ref(index)) = (credit.owner, credit.source) else {
         return false;
     };
-    let kind = graph.items[item].kind;
     let block = &graph.items[owner];
-    let self_type = kind != ItemKind::TypeAlias
-        && block.impl_self.as_ref().is_some_and(|self_path| {
-            let path = graph.reference(index).path();
-            path.is_some_and(|path| path.names().eq(self_path))
-        });
-    block.kind == ItemKind::Impl
-        && !self_type
-        && !matches!(kind, ItemKind::Module | ItemKind::Enum | ItemKind::Trait)
+    if block.kind != ItemKind::Impl || !names_outside_tests(graph, credit) {
+        return false;
+    }
+    let path = graph.reference(index).path();
+    let self_type = block
+        .impl_self
+        .as_ref()
+        .is_some_and(|self_path| path.is_some_and(|path| path.names().eq(self_path)));
+    let alias = |&item: &ItemId| graph.items[item].kind == ItemKind::TypeAlias;
+    !self_type || items.iter().any(alias)
 }
 
 /// The items that an example, a documentation test or a test of another crate needs.

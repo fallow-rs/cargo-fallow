@@ -104,13 +104,17 @@ pub struct Finding {
     pub item: ItemId,
     /// True when the check sees only test code that reaches the item. The step is
     /// `#[cfg(test)]`, not a smaller keyword. A module, an enum or a trait keeps the
-    /// smaller keyword as its step, because other code can still need it. An
+    /// smaller keyword as its step, because other code can still need it. So does an item
+    /// that the header of an `impl` names or that another target with the file needs. An
     /// `unnecessary-restricted-visibility` finding on an item that exists only in test
     /// builds has `false`.
     pub test_only: bool,
     /// True for a `test_only` finding on an item that code outside `cfg(test)`
     /// names. That code needs the attribute too.
     pub named_outside_tests: bool,
+    /// True for a `test_only` finding on an item that a build without tests can need.
+    /// The smaller keyword is then the step, and `#[cfg(test)]` a second choice.
+    pub needed_outside_tests: bool,
 }
 
 /// The result of the check.
@@ -592,7 +596,8 @@ struct Surface {
     /// enums whose variants it re-exports.
     /// rustc rejects the `use` when the item becomes less visible.
     use_targets: FxHashSet<ItemId>,
-    /// The enums whose variants a `pub use` re-exports. The `use` needs a `pub` enum.
+    /// The enums whose variants a `pub use` re-exports, in one of the crates that hold
+    /// the file. The `use` needs a `pub` enum.
     public_variant_enums: FxHashSet<ItemId>,
     excluded: FxHashSet<usize>,
     /// The library crates whose exported items are an external API: the
@@ -632,6 +637,7 @@ impl Surface {
             }
             self.use_targets.extend(enums);
         }
+        live::add_copies(graph, &mut self.public_variant_enums);
     }
 
     fn new(graph: &Graph, resolver: &Resolver<'_>, options: &Options) -> Self {
@@ -1174,12 +1180,14 @@ fn judge(
     for item in 0..graph.items.len() {
         let test_only = facts.live.test_only(item);
         let named_outside_tests = facts.live.test_only_named(item);
+        let needed_outside_tests = facts.live.test_only_needed(item);
         findings.extend(
             public_kind(graph, surface, facts, required, item).map(|kind| Finding {
                 kind,
                 item,
                 test_only,
                 named_outside_tests,
+                needed_outside_tests,
             }),
         );
         if restricted_finding(graph, surface, facts.uses, item) {
@@ -1192,6 +1200,7 @@ fn judge(
                 item,
                 test_only: test_only && !in_test_build,
                 named_outside_tests: named_outside_tests && !in_test_build,
+                needed_outside_tests: needed_outside_tests && !in_test_build,
             });
         }
     }

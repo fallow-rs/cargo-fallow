@@ -202,10 +202,13 @@ fn an_enum_with_re_exported_variants_keeps_its_keyword() {
 /// rustc rejects a `pub use` of a variant when its enum is `pub(crate)`.
 #[test]
 fn an_enum_with_publicly_re_exported_variants_stays_pub() {
-    for (code, stays) in [
-        ("pub use self::E::A;", true),
-        ("mod q { pub use crate::p::E::A; }", true),
-        ("pub(crate) use self::E::A;", false),
+    let shared = "#[path = \"../src/p.rs\"]\nmod p;\npub use p::E::A;\nfn main() {}\n";
+    let call = "fn main() { tool::p::r(); }\n";
+    for (code, example, stays) in [
+        ("pub use self::E::A;", call, true),
+        ("mod q { pub use crate::p::E::A; }", call, true),
+        ("", shared, true),
+        ("pub(crate) use self::E::A;", call, false),
     ] {
         let part =
             format!("pub enum E {{ A, B }}\n{code}\npub fn r() {{ let _ = (E::A, E::B); }}\n");
@@ -213,10 +216,10 @@ fn an_enum_with_publicly_re_exported_variants_stays_pub() {
             ("app/src/main.rs", "fn main() {}\n"),
             ("tool/src/lib.rs", "pub mod p;\n"),
             ("tool/src/p.rs", &part),
-            ("tool/examples/e.rs", "fn main() { tool::p::r(); }\n"),
+            ("tool/examples/e.rs", example),
         ]);
         let narrowed = found.contains(&"p::E: pub(crate)".to_owned());
-        assert_eq!(narrowed, !stays, "{code}: {found:?}");
+        assert_eq!(narrowed, !stays, "{code} {example}: {found:?}");
     }
 }
 
@@ -241,11 +244,11 @@ fn an_item_in_the_header_of_an_impl_keeps_out_of_cfg_test() {
     assert_eq!(
         found,
         [
-            "a::S: private",
+            "a::S: '' or cfg(test)",
             "a::Own: cfg(test) on each",
             "a::Gated: cfg(test)",
-            "a::D: private",
-            "a::K: private",
+            "a::D: '' or cfg(test)",
+            "a::K: '' or cfg(test)",
         ]
     );
 }
@@ -258,12 +261,17 @@ fn an_item_in_a_shared_file_gets_a_step_that_is_correct_in_each_target() {
         (
             "tool/examples/e.rs",
             "fn main() { p::part(); }",
-            ["p::part: pub(crate)", "p::inner: private"],
+            [
+                "p::part: 'pub(crate)' or cfg(test)",
+                "p::inner: private",
+                "p::inner: '' or cfg(test)",
+            ]
+            .as_slice(),
         ),
         (
             "tool/tests/e.rs",
             "#[test]\nfn t() { p::part(); }",
-            ["p::part: cfg(test)", "p::inner: cfg(test) on each"],
+            ["p::part: cfg(test)", "p::inner: cfg(test) on each"].as_slice(),
         ),
     ] {
         let target = format!("#[path = \"../src/p.rs\"]\nmod p;\n{code}\n");

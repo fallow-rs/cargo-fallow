@@ -218,7 +218,8 @@ pub struct FindingRow {
     pub suggested: String,
     /// True when the check sees only test code that reaches the item. The step is
     /// `#[cfg(test)]`, not a smaller keyword. A module, an enum or a trait keeps the
-    /// smaller keyword as its step, because other code can still need it. An
+    /// smaller keyword as its step, because other code can still need it. So does an item
+    /// that the header of an `impl` names or that another target with the file needs. An
     /// `unnecessary-restricted-visibility` finding on an item that exists only in test
     /// builds has `false`.
     pub test_only: bool,
@@ -226,6 +227,10 @@ pub struct FindingRow {
     /// and the step tell it.
     #[serde(skip)]
     pub named_outside_tests: bool,
+    /// True when a build without tests can need a `test_only` item. The smaller keyword
+    /// is then the step.
+    #[serde(skip)]
+    pub needed_outside_tests: bool,
     /// The next steps.
     pub actions: Vec<Action>,
 }
@@ -404,7 +409,7 @@ impl VisibilityReport {
                 finding.item_kind,
                 printable(&finding.item),
                 change,
-                if holds_items(finding.item_kind) && finding.test_only {
+                if finding.needed_outside_tests {
                     " (maybe only tests need it)"
                 } else if finding.test_only {
                     " (only tests use it)"
@@ -551,10 +556,13 @@ fn removes(finding: &FindingRow) -> bool {
 
 /// True for a module, an enum or a trait. Code can need one of its items in a way that
 /// the check does not see, and `#[cfg(test)]` then breaks the build.
-fn holds_items(item_kind: &str) -> bool {
-    [ItemKind::Module, ItemKind::Enum, ItemKind::Trait]
-        .iter()
-        .any(|kind| kind.label() == item_kind)
+const fn holds_items(kind: ItemKind) -> bool {
+    matches!(kind, ItemKind::Module | ItemKind::Enum | ItemKind::Trait)
+}
+
+/// True when `#[cfg(test)]` on a `test_only` item can break a build without tests.
+const fn needed_outside_tests(finding: &Finding, kind: ItemKind) -> bool {
+    finding.test_only && (finding.needed_outside_tests || holds_items(kind))
 }
 
 /// The message of a finding.
@@ -571,7 +579,7 @@ pub fn message(finding: &FindingRow) -> String {
     } else {
         format!("`{}`", finding.suggested)
     };
-    let holder = finding.test_only && holds_items(finding.item_kind);
+    let holder = finding.needed_outside_tests;
     let choice = if holder {
         " If no code outside `cfg(test)` needs it, you can also put `#[cfg(test)]` on it."
     } else {
@@ -709,13 +717,15 @@ fn row(graph: &Graph, finding: &Finding) -> FindingRow {
         suggested: suggested.clone(),
         test_only: finding.test_only,
         named_outside_tests: finding.named_outside_tests,
+        needed_outside_tests: needed_outside_tests(finding, item.kind),
         actions: actions(finding, item, written, suggested, range),
     }
 }
 
 /// The steps of a finding on an item with a keyword. A `dead-public` item
 /// gets the removal as a second step. An item that only tests use gets a step that names
-/// `#[cfg(test)]`. For a module, an enum or a trait, it is only a second choice.
+/// `#[cfg(test)]`. When a build without tests can need the item, it is only a second
+/// choice.
 fn actions(
     finding: &Finding,
     item: &Item,
@@ -726,7 +736,7 @@ fn actions(
     let change = Action {
         kind: CHANGE_ACTION,
         auto_fixable: false,
-        description: if finding.test_only && holds_items(item.kind.label()) {
+        description: if needed_outside_tests(finding, item.kind) {
             holder_step(finding.kind)
         } else if finding.named_outside_tests {
             TEST_ONLY_NAMED_STEP
@@ -757,7 +767,7 @@ fn actions(
     ]
 }
 
-/// The step of a module, an enum or a trait that maybe only tests need.
+/// The step of an item that maybe only tests need.
 const fn holder_step(kind: FindingKind) -> &'static str {
     if matches!(kind, FindingKind::UnnecessaryRestricted) {
         "Remove the visibility keyword. If no code outside `cfg(test)` needs the item, you can \
@@ -806,6 +816,7 @@ fn variant_row(graph: &Graph, finding: &Finding) -> FindingRow {
         suggested: String::new(),
         test_only: finding.test_only,
         named_outside_tests: finding.named_outside_tests,
+        needed_outside_tests: needed_outside_tests(finding, item.kind),
         actions: vec![Action {
             kind: REMOVE_ACTION,
             auto_fixable: false,

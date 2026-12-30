@@ -18,7 +18,8 @@
 //!   each mutant its stable id.
 //! - [`equivalent`] finds the mutants that cannot change a result, with the types
 //!   of [`operand_types`].
-//! - [`schema`] writes one file with a runtime switch at each site.
+//! - [`schema`] writes one file with a runtime switch at each site, and
+//!   [`switch_form`] keeps the code around the switch the same.
 //! - [`files`] walks the module tree and copies a source tree.
 //! - [`removal`] compiles, removes the mutants that break the build, and repeats.
 //!   [`refusal`] finds the ones that do not compile in a rebuild.
@@ -61,6 +62,7 @@ mod schema_build;
 mod selection;
 mod sites;
 pub mod status;
+mod switch_form;
 mod target_cache;
 mod testrun;
 mod workdir;

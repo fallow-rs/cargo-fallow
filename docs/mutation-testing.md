@@ -407,10 +407,20 @@ A switch has one of these forms:
 
 - For an operator or a match guard, the switch is a `match` on the active mutant
   around the expression.
+- When a temporary value of an operand must live longer than an arm, for example a
+  `RefCell` borrow in a function argument, a second `match` around the switch
+  evaluates the operands first. The value then lives as long as in the source.
 - For a return value, the switch is the same `match`, as the whole body of the
   function.
 - For a deleted arm, the switch is a new guard on the arm. The guard is false when
   the mutant is active, so the value goes to the next arm.
+
+The compiler converts the value of each arm of a `match` to one type. That can select
+another implementation of an operator around the switch. So each arm of an arithmetic
+or unary operator holds a tuple, and the compiler does not convert a tuple. An
+operator with another result type then breaks the build, and the mutant goes to the
+rebuild tier. A compound assignment, for example `*x.lock() += 1`, is a rebuild when
+its temporary values must live longer than the assignment.
 
 A switch cannot remove a field of a struct expression. Also, an `impl Trait`
 return value can have no switch, because each arm has a different concrete type.
@@ -446,9 +456,8 @@ constant context when the code around it is a constant context.
 
 The score is `killed + timeout` over `killed + timeout + survived`.
 
-A switch can change the result of a test also when no mutant is active. The
-`match` of a switch can drop a temporary value earlier. Also, `column!()` on the
-line of a site returns another value. `baseline.regressions` and the human report
+A switch can change the result of a test also when no mutant is active. For
+example, `column!()` on the line of a site returns another value. `baseline.regressions` and the human report
 name such a test. The test does not run in the schema tier, so each mutant that it
 executes runs as a rebuild. A doctest has no line data. When the switch changes
 the result of a doctest, therefore, each schema mutant moves to the rebuild tier. This move
@@ -905,8 +914,3 @@ The `gaps` part of the report counts the code that a run does not test:
 - A test that closes each inherited file descriptor disables the schema switch. A
   system with no `/dev/fd` has the same effect. A mutant can then survive. To
   check such a result, run with `--no-schema`.
-- The switch is a `match`, and a `match` can change the code around an operator.
-  Rust converts the value of each arm to one type, and drops the temporary values
-  of an arm, such as a `RefCell` borrow, at the end of the arm. An overloaded
-  operator or a second borrow in the same expression can then give another
-  result than a rebuild. To check such a result, run with `--no-schema`.

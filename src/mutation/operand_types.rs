@@ -242,7 +242,7 @@ fn is_scope(node: &SyntaxNode) -> bool {
 
 /// True when the child of a list is a macro call. It can expand to an item or to a
 /// `let` of each name. A call inside another expression cannot.
-fn is_macro_call(child: &SyntaxNode) -> bool {
+pub fn is_macro_call(child: &SyntaxNode) -> bool {
     let is_call =
         |node: &SyntaxNode| matches!(node.kind(), SyntaxKind::MACRO_CALL | SyntaxKind::MACRO_EXPR);
     is_call(child)

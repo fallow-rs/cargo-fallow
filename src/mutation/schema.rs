@@ -10,12 +10,22 @@
 //! Only one mutant is active in a process. So a mutant arm holds the plain
 //! original operands, and only the default arm holds the switches of nested
 //! sites. The text then grows with the nesting depth, not exponentially.
+//!
+//! [`SwitchForm`](crate::mutation::switch_form::SwitchForm) adds two parts where a
+//! plain switch can change the code around it: a tuple in each arm, and a `match` on
+//! the operands around the switch:
+//!
+//! ```text
+//! ((match ((a), (b), ) { (l, r, ) => match crate::__fallow_schema::active() {
+//!     17_u64 => (l - r,), _ => (l + r,) } }).0)
+//! ```
 
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::ops::Range;
 
 use crate::mutation::sites::{Group, Mutant, Shape, Site};
+use crate::mutation::switch_form::Operands;
 
 /// A byte range of the generated text that belongs to one site.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -320,28 +330,69 @@ impl Writer<'_> {
         let start = self.out.text.len();
         // A function body must stay a block.
         let block = site.shape == Shape::Block;
-        if block {
-            self.out.text.push_str("{ ");
+        self.out.text.push_str(if block { "{ " } else { "" });
+        self.out
+            .text
+            .push_str(if site.form.exact_type { "((" } else { "(" });
+        if let Some(operands) = &site.form.operands {
+            self.operands(operands, &node.children);
         }
-        self.out.text.push_str("(match ");
+        self.out.text.push_str("match ");
         self.out.text.push_str(ACTIVE_CALL);
         self.out.text.push_str(" { ");
+        let end = site.form.arm_end();
         for mutant in site.mutants.iter().filter(|m| self.enabled.contains(&m.id)) {
             self.arm(node.site, mutant);
         }
         // An arm that starts with a block ends after that block, so `unsafe { x }
         // == 1` needs parentheses. Each arm gets them, so no rule can miss one.
         self.out.text.push_str("_ => (");
-        self.range(site.range.clone(), &node.children);
-        self.out.text.push_str(") })");
-        if block {
+        if let Some(operands) = &site.form.operands {
+            let operator = &self.original[operands.operator.clone()];
+            let text = operands.render(self.original, operator);
+            self.out.text.push_str(&text);
+        } else {
+            self.range(site.range.clone(), &node.children);
+        }
+        self.out.text.push_str(end);
+        self.out.text.push_str(" }");
+        if site.form.operands.is_some() {
             self.out.text.push_str(" }");
         }
+        self.out
+            .text
+            .push_str(if site.form.exact_type { ").0)" } else { ")" });
+        self.out.text.push_str(if block { " }" } else { "" });
         self.out.regions.push(Region {
             range: start..self.out.text.len(),
             site: node.site,
             mutant: None,
         });
+    }
+
+    /// Starts a `match` on the operands around the switch. The temporary values of the
+    /// operands then live as long as in the source.
+    fn operands(&mut self, operands: &Operands, children: &[Node]) {
+        let sites = self.sites;
+        self.out.text.push_str("match (");
+        for (operand, _) in operands.evaluated() {
+            if operands.by_reference {
+                self.out.text.push('&');
+            }
+            self.out.text.push('(');
+            let inside: Vec<&Node> = children
+                .iter()
+                .filter(|child| operand.range.contains(&sites[child.site].range.start))
+                .collect();
+            self.range_of_nodes(operand.range.clone(), &inside);
+            self.out.text.push_str("), ");
+        }
+        self.out.text.push_str(") { (");
+        for (_, name) in operands.evaluated() {
+            self.out.text.push_str(name);
+            self.out.text.push_str(", ");
+        }
+        self.out.text.push_str(") => ");
     }
 
     /// Writes a match arm with a guard that is false when one of its mutants is
@@ -421,9 +472,12 @@ impl Writer<'_> {
             Mode::Schema => self
                 .out
                 .text
-                .push_str(&mutated_text(self.original, site, mutant)),
+                .push_str(&site.form.operands.as_ref().map_or_else(
+                    || mutated_text(self.original, site, mutant),
+                    |operands| operands.render(self.original, mutant.operator_text()),
+                )),
         }
-        self.out.text.push(')');
+        self.out.text.push_str(site.form.arm_end());
         self.out.regions.push(Region {
             range: start..self.out.text.len(),
             site: index,
@@ -523,7 +577,9 @@ mod tests {
     fn an_arithmetic_operator_becomes_a_switch_of_its_expression() {
         let (text, _) = render_rewrites("fn f(a: u8) -> u8 { a + 1 }");
         assert!(
-            text.contains("_ => ({ (match ID { M2 => (a - 1), M3 => (a * 1), _ => (a + 1) }) })"),
+            text.contains(
+                "_ => ({ ((match ID { M2 => (a - 1,), M3 => (a * 1,), _ => (a + 1,) }).0) })"
+            ),
             "{text}"
         );
     }
@@ -554,8 +610,43 @@ mod tests {
     fn a_unary_operator_switch_holds_the_operand() {
         let (text, _) = render_rewrites("fn f(a: i8) -> i8 { -a }");
         assert!(
-            text.contains("(match ID { M3 => (a), _ => (-a) })"),
+            text.contains("((match ID { M3 => (a,), _ => (-a,) }).0)"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn a_switch_evaluates_operands_with_a_temporary_value_first() {
+        let (text, sites) = render_rewrites("fn f(a: A) { g(a.b() as u8 >> 1, -a.c()); }");
+        let ids: Vec<&str> = sites
+            .iter()
+            .flat_map(|site| site.mutants.iter().map(|m| m.operator))
+            .collect();
+        assert_eq!(
+            ids,
+            ["return-value", "arithmetic-operator", "unary-operator"]
+        );
+        assert!(
+            text.contains(
+                "g(((match ((a.b() as u8), ) { (__fallow_left, ) => match ID { \
+                 M1 => (__fallow_left << 1,), _ => (__fallow_left >> 1,) } }).0), \
+                 ((match ((a.c()), ) { (__fallow_right, ) => match ID { \
+                 M2 => (__fallow_right,), _ => (-__fallow_right,) } }).0));"
+            ),
+            "{text}"
+        );
+        let (out, sites) = render_all("fn f(a: A) { g(a.b() < (a.c() == a.d())); }");
+        assert!(
+            readable(&out.text, &sites)
+                .contains("g((match (&(a.b()), &(((match (&(a.c()), &(a.d()), ) "),
+            "{}",
+            out.text
+        );
+        assert!(
+            out.text
+                .contains("_ => (*__fallow_left < *__fallow_right) } })"),
+            "{}",
+            out.text
         );
     }
 

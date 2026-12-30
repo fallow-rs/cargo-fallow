@@ -20,6 +20,8 @@ use crate::graph::is_builtin_attribute;
 use crate::modules::ModuleDecl;
 use crate::mutation::equivalent::{self, Reason};
 use crate::mutation::id::{IdInput, mutant_id};
+use crate::mutation::operand_types::Types;
+use crate::mutation::switch_form::{self, SwitchForm};
 use crate::parse::{Edition, ParseOutcome, strip_byte_order_mark, with_parsed};
 
 /// The shape of a mutation site.
@@ -76,6 +78,16 @@ pub struct Mutant {
     pub equivalent: Option<Reason>,
 }
 
+impl Mutant {
+    /// The new operator of a mutant that replaces an operator. The text of a shift
+    /// can also hold the left operand in parentheses.
+    pub fn operator_text(&self) -> &str {
+        self.text.as_deref().map_or(self.replacement, |text| {
+            text.rsplit(' ').next().unwrap_or(text)
+        })
+    }
+}
+
 /// The replacement text of a negated condition.
 pub const NEGATE: &str = "!";
 
@@ -86,6 +98,8 @@ pub struct Site {
     pub range: Range<usize>,
     /// The shape of the site.
     pub shape: Shape,
+    /// The parts of the switch that keep the code around it the same.
+    pub form: SwitchForm,
     /// The mutants of the site.
     pub mutants: Vec<Mutant>,
     /// The items around the site, as [`item_of`] gives them.
@@ -146,6 +160,8 @@ pub fn find_sites(
     with_parsed(source, edition, |file, text| {
         let mut walk = Walk {
             offsets: &offsets,
+            types: Types::new(file.syntax()),
+            edition,
             found: FileSites::default(),
             pending: Vec::new(),
         };
@@ -234,6 +250,8 @@ struct Pending {
     range: Range<usize>,
     /// The shape with offsets in the original source.
     shape: Shape,
+    /// The form of the switch with offsets in the original source.
+    form: SwitchForm,
     replacements: &'static [&'static str],
     /// The proof for each replacement, or an empty list.
     equivalent: Vec<Option<Reason>>,
@@ -247,6 +265,8 @@ struct Pending {
 
 struct Walk<'a> {
     offsets: &'a OffsetMap,
+    types: Types,
+    edition: Edition,
     found: FileSites,
     pending: Vec<Pending>,
 }
@@ -312,6 +332,9 @@ impl Walk<'_> {
             self.found.skipped.let_chain += 1;
             return;
         }
+        let Some(form) = switch_form::binary(binary, &self.types, self.edition) else {
+            return;
+        };
         let original = |offset| self.offsets.original(usize::from(offset));
         self.pending.push(Pending {
             range: range_of(binary.syntax()),
@@ -320,6 +343,7 @@ impl Walk<'_> {
                 operator_start: original(token.text_range().start()),
                 rhs_start: original(rhs.syntax().text_range().start()),
             },
+            form: form.map_offsets(|offset| self.offsets.original(offset)),
             replacements,
             equivalent: replacements
                 .iter()
@@ -349,6 +373,7 @@ impl Walk<'_> {
         self.pending.push(Pending {
             range: range_of(condition.syntax()),
             shape: Shape::Condition,
+            form: SwitchForm::default(),
             replacements: &[NEGATE],
             equivalent: Vec::new(),
             group: None,
@@ -471,6 +496,7 @@ impl Walk<'_> {
                 range: self.offsets.original(site.range.start)
                     ..self.offsets.original(site.range.end),
                 shape: site.shape,
+                form: site.form.clone(),
                 mutants,
                 item: site.item.clone(),
                 under_cfg: site.under_cfg,

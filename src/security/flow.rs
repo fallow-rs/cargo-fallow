@@ -17,7 +17,8 @@ use crate::attrs::plain_name;
 use crate::security::commands::Shell;
 use crate::security::names::{Rank, is_password, rank};
 use crate::security::places::{
-    appends, borrowed, empty_places, has_index, macro_places, removes, unknown_use,
+    appends, borrowed, empty_places, has_index, is_lent, macro_places, place, removes, root,
+    unknown_use, whole_variable,
 };
 use crate::security::walk;
 use crate::structure::imports::Names;
@@ -108,11 +109,19 @@ impl Value {
     }
 
     /// The value of a text that is empty.
-    fn empty() -> Self {
+    fn empty(self) -> Self {
         Self {
             unset: true,
+            // The value can be a structure that has an `is_empty` method.
+            at_run_time: self.at_run_time,
+            taint: self.taint,
             ..Self::fixed()
         }
+    }
+
+    /// True for the result of [`Self::empty`].
+    fn is_empty(&self) -> bool {
+        self.unset && self.fixed
     }
 
     /// How much the value looks like the password of a person.
@@ -412,8 +421,11 @@ pub struct Flow<'a> {
 
 /// What a variable that holds a `&mut` refers to.
 struct Link {
-    /// The key of the place, or `None` after the variable gets another reference.
-    place: Option<String>,
+    /// The key of the place.
+    place: String,
+    /// True when the variable can hold another reference now. A write through it
+    /// then makes the place unknown.
+    has_moved: bool,
     /// The number of references from the variable to the first place.
     depth: usize,
 }
@@ -547,11 +559,11 @@ impl<'a> Flow<'a> {
             match change {
                 Change::Bound(name, key, hidden) => {
                     self.vars.remove(&key);
+                    ended.insert(key);
                     match hidden {
                         Some(hidden) => self.keys.insert(name, hidden),
                         None => self.keys.remove(&name),
                     };
-                    ended.insert(key);
                 }
                 // The first change has the value from before the scope.
                 Change::Updated(key, old) => {
@@ -560,6 +572,12 @@ impl<'a> Flow<'a> {
             }
         }
         // The fields of a variable end with it.
+        for key in &ended {
+            for field in self.written_fields(key) {
+                self.vars.remove(&field);
+                self.fields.remove(&field);
+            }
+        }
         changed.retain(|key, _| !ended.contains(root(key)));
         changed.into_iter().collect()
     }
@@ -592,7 +610,7 @@ impl<'a> Flow<'a> {
         for (name, old) in changed {
             let new = self.vars.get(&name).cloned().unwrap_or_default();
             // A condition that says that a text is empty writes nothing to it.
-            let is_same = matches!(exit, Exit::Branch | Exit::Never) && new == Value::empty();
+            let is_same = matches!(exit, Exit::Branch | Exit::Never) && new.is_empty();
             if is_same {
                 self.vars.insert(name, old);
                 continue;
@@ -671,10 +689,36 @@ impl<'a> Flow<'a> {
         if !is_reference {
             return;
         }
-        if let Some(expr) = unknown_use(path)
-            && let Some(key) = self.key(&expr)
-        {
-            self.lent.extend(self.behind(&key));
+        let Some(expr) = unknown_use(path) else {
+            return;
+        };
+        let Some(key) = self.key(&expr) else {
+            return;
+        };
+        if whole_variable(&expr).is_some() && is_lent(&expr) {
+            // The code that gets `&mut reference` can put another reference in it.
+            self.move_reference(&key);
+        }
+        self.lose_behind(&key);
+    }
+
+    /// Records that other code can write to the place behind a reference.
+    fn lose_behind(&mut self, key: &str) {
+        if let Some(target) = self.behind(key) {
+            let old = self.value_at(&target);
+            self.change(target, old, true, Value::overwritten);
+        }
+    }
+
+    /// Records that the variable with a key can hold another reference.
+    fn move_reference(&mut self, key: &str) {
+        if let Some(link) = self.link(key) {
+            let link = Link {
+                place: link.place.clone(),
+                has_moved: true,
+                depth: link.depth,
+            };
+            self.links.insert(key.to_owned(), link);
         }
     }
 
@@ -689,7 +733,7 @@ impl<'a> Flow<'a> {
         for place in macro_places(call) {
             if self.is_reference(root(&place)) {
                 let key = self.key_of(&place);
-                self.lent.extend(self.behind(&key));
+                self.lose_behind(&key);
             }
         }
     }
@@ -803,31 +847,22 @@ impl<'a> Flow<'a> {
             return;
         };
         let before = self.link(root(&key)).map_or(0, |link| link.depth);
-        if is_sure && before < MAX_LINKS && !has_index(&reference.place) {
-            let link = Link {
-                place: Some(key),
-                depth: before + 1,
-            };
-            self.links.insert(self.key_of(&reference.name), link);
-        } else {
-            self.lent.push(key);
+        // `&mut reference` can give the reference another place.
+        let is_plain = !has_index(&reference.place)
+            && (before == 0 || whole_variable(&reference.place).is_none());
+        // A name in upper case makes no variable here.
+        let name = self.key_of_name(&reference.name).map(str::to_owned);
+        match name.filter(|_| is_sure && is_plain && before < MAX_LINKS) {
+            Some(name) => {
+                let link = Link {
+                    place: key,
+                    has_moved: false,
+                    depth: before + 1,
+                };
+                self.links.insert(name, link);
+            }
+            None => self.lent.push(key),
         }
-    }
-
-    /// Reads `name = value` for a variable that holds a `&mut`. The code after
-    /// it can write to the old place only when a condition skips the assignment.
-    fn move_reference(&mut self, name: &str) {
-        if !self.is_reference(name) {
-            return;
-        }
-        let key = self.key_of(name);
-        self.lent.extend(self.behind(&key));
-        self.take_lent();
-        let link = Link {
-            place: None,
-            depth: 0,
-        };
-        self.links.insert(key, link);
     }
 
     /// The names and the fields that a pattern makes from the written fields
@@ -836,6 +871,9 @@ impl<'a> Flow<'a> {
         if let Some(name) = whole_name(pat) {
             let scopes = std::iter::successors(Some(self), |flow| flow.outer);
             for field in scopes.flat_map(|flow| flow.written_fields(from)) {
+                if !self.can_work(field.len()) {
+                    return;
+                }
                 let value = self.stored(&field).cloned();
                 let copy = format!("{name}{}", &field[from.len()..]);
                 into.extend(value.map(|value| (copy, value)));
@@ -912,9 +950,7 @@ impl<'a> Flow<'a> {
 
     /// The place behind the variable with a key, when it holds a `&mut`.
     fn link(&self, key: &str) -> Option<&Link> {
-        std::iter::successors(Some(self), |flow| flow.outer)
-            .find_map(|flow| flow.links.get(key))
-            .filter(|link| link.place.is_some())
+        std::iter::successors(Some(self), |flow| flow.outer).find_map(|flow| flow.links.get(key))
     }
 
     /// True for the name of a variable that holds a `&mut` to a known place.
@@ -926,7 +962,7 @@ impl<'a> Flow<'a> {
     /// The key of the place that `key` reaches through one reference.
     fn behind(&self, key: &str) -> Option<String> {
         let name = root(key);
-        let target = self.link(name)?.place.as_ref()?;
+        let target = &self.link(name)?.place;
         Some(format!("{target}{}", &key[name.len()..]))
     }
 
@@ -958,6 +994,15 @@ impl<'a> Flow<'a> {
         self.change(key, old, !has_index(expr), change);
     }
 
+    /// Gives a variable a new value. When it holds a reference, the place behind
+    /// the old reference keeps its value.
+    fn assign_name(&mut self, name: &str, new: Value) {
+        let key = self.key_of(name);
+        self.move_reference(&key);
+        let old = self.stored(&key).cloned().unwrap_or_default();
+        self.write(key, old, new);
+    }
+
     /// Changes the value with a key, and the value of each place behind it. When
     /// `is_whole` is false, the code writes one element, and the value of the
     /// place says nothing about the other elements.
@@ -965,12 +1010,13 @@ impl<'a> Flow<'a> {
         &mut self,
         mut key: String,
         mut old: Value,
-        is_whole: bool,
+        mut is_whole: bool,
         change: impl Fn(Value) -> Value,
     ) {
         let mut new = change(old.clone());
         loop {
             let next = self.behind(&key);
+            is_whole &= !self.link(root(&key)).is_some_and(|link| link.has_moved);
             self.write(key, old, new);
             let Some(target) = next.filter(|_| self.can_work(EVAL_WORK)) else {
                 return;
@@ -1004,14 +1050,24 @@ impl<'a> Flow<'a> {
     /// password, and the code after the condition can fill it.
     pub fn assume(&mut self, condition: &ast::Expr) {
         for place in empty_places(condition) {
-            // A constant has its value in no variable.
-            let is_known = self
-                .key(&place)
-                .is_some_and(|key| key.contains('.') || self.stored(&key).is_some());
-            if is_known {
-                self.update(&place, |_| Value::empty());
+            let Some(key) = self.key(&place) else {
+                continue;
+            };
+            // A constant has its value in no variable, and a value with fields is
+            // no text.
+            let is_known = key.contains('.') || self.stored(&key).is_some();
+            if is_known && !self.has_fields(&key) {
+                self.update(&place, Value::empty);
             }
         }
+    }
+
+    /// True when the code writes a field of the value with a key, or of a place
+    /// behind it.
+    fn has_fields(&self, key: &str) -> bool {
+        let keys = std::iter::successors(Some(key.to_owned()), |key| self.behind(key));
+        keys.take(MAX_LINKS + 1)
+            .any(|key| !self.written_fields(&key).is_empty())
     }
 
     /// The value of an expression.
@@ -1637,38 +1693,6 @@ pub fn variable(expr: &ast::Expr) -> Option<String> {
     }
 }
 
-/// The variable in `name` or `(name)`, and not in `*name`.
-fn whole_variable(expr: &ast::Expr) -> Option<String> {
-    match expr {
-        ast::Expr::ParenExpr(inner) => whole_variable(&inner.expr()?),
-        ast::Expr::PathExpr(_) => variable(expr),
-        _ => None,
-    }
-}
-
-/// The variable or the field that `expr` names, for example `user.password`.
-/// A reference and the value behind it are one place.
-pub fn place(expr: &ast::Expr) -> Option<String> {
-    match expr {
-        ast::Expr::FieldExpr(field) => {
-            let base = place(&field.expr()?)?;
-            Some(format!("{base}.{}", plain(&field.name_ref()?)))
-        }
-        ast::Expr::RefExpr(inner) => place(&inner.expr()?),
-        ast::Expr::ParenExpr(inner) => place(&inner.expr()?),
-        ast::Expr::IndexExpr(inner) => place(&inner.base()?),
-        ast::Expr::PrefixExpr(inner) if inner.op_kind() == Some(ast::UnaryOp::Deref) => {
-            place(&inner.expr()?)
-        }
-        _ => variable(expr),
-    }
-}
-
-/// The variable of a place or a key such as `user.password`.
-pub fn root(place: &str) -> &str {
-    place.split_once('.').map_or(place, |(root, _)| root)
-}
-
 /// The text of a name with no `r#`.
 pub fn plain(name: &ast::NameRef) -> String {
     name.text().trim_start_matches("r#").to_owned()
@@ -1860,7 +1884,8 @@ pub fn assign(flow: &mut Flow<'_>, bin: &ast::BinExpr) {
     if op.is_none()
         && let Some(name) = whole_variable(&left)
     {
-        flow.move_reference(&name);
+        flow.assign_name(&name, new);
+        return;
     }
     flow.update(&left, |old| match op {
         None if whole => new.clone(),

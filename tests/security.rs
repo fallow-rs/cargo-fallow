@@ -1190,6 +1190,31 @@ fn a_type_alias_of_a_broken_cipher_needs_no_string_in_the_file() {
 /// with the number of its default findings.
 const PASSWORD_BODIES: &[(&str, usize)] = &[
     (
+        "let p = &mut form.password; let _ = (std::mem::replace(p, \"guest\".into()), md5::compute(form.password));",
+        0,
+    ),
+    (
+        "let mut other = String::new(); let mut p = &mut form.password; if on { p = &mut other; p.clear(); return; } *p = \"guest\".into(); md5::compute(form.password);",
+        0,
+    ),
+    (
+        "let mut x = \"guest\".to_owned(); let mut p = &mut x; let q = &mut p; *q = &mut form.password; md5::compute(x);",
+        0,
+    ),
+    (
+        "let mut P = String::new(); let P = &mut P; P.clear(); md5::compute(form.password);",
+        1,
+    ),
+    (
+        "let input = password.map(|mut s| { { let p = &mut s; let _ = p.is_ascii(); } s }); md5::compute(input);",
+        1,
+    ),
+    ("if form.is_empty() { md5::compute(form.password); }", 1),
+    (
+        "if form.password.is_empty() && form.attempts == 0 { form.password.push_str(\"guest\"); md5::compute(form.password); }",
+        0,
+    ),
+    (
         "let mut x = \"guest\".to_owned(); if on && x.is_empty() { log(); } else { x = form.password; } md5::compute(x);",
         0,
     ),

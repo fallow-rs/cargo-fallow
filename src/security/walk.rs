@@ -49,11 +49,12 @@ pub fn is_skipped(node: &SyntaxNode) -> bool {
 /// Reads a call of `mem::take`, `mem::replace` or `mem::swap`.
 pub fn replace(flow: &mut Flow<'_>, call: &ast::CallExpr) {
     let replaced = flow.replaced(call);
-    for place in &replaced {
-        flow.lend(place);
+    if replaced.is_empty() {
+        return;
     }
-    if !replaced.is_empty() {
-        flow.record(&ast::Expr::CallExpr(call.clone()));
+    flow.record(&ast::Expr::CallExpr(call.clone()));
+    for place in &replaced {
+        flow.update(place, Value::overwritten);
     }
 }
 

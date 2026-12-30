@@ -6,53 +6,61 @@ use ra_ap_syntax::{AstNode, NodeOrToken, SyntaxKind, SyntaxNode};
 use rustc_hash::FxHashSet;
 
 use crate::attrs::plain_name;
-use crate::security::flow::{is_macro, pattern_names, place, plain, root, variable};
+use crate::security::flow::{is_macro, pattern_names, plain, variable};
 
 /// Methods that only read their receiver, or that keep its content.
-const READS: [&str; 42] = [
-    "as_bytes",
-    "as_deref",
-    "as_encoded_bytes",
-    "as_ref",
-    "as_slice",
-    "as_str",
+const READS: [&str; 38] = [
     "bytes",
     "capacity",
+    "char_indices",
     "chars",
     "clone",
     "cloned",
+    "cmp",
     "contains",
     "count",
     "ends_with",
     "eq",
     "eq_ignore_ascii_case",
     "expose_secret",
+    "find",
     "first",
     "get",
-    "is_empty",
-    "is_err",
-    "is_none",
-    "is_ok",
-    "is_some",
     "iter",
     "last",
     "len",
     "lines",
+    "matches",
+    "ne",
     "parse",
+    "repeat",
     "reserve",
     "reserve_exact",
+    "rfind",
+    "rsplit",
+    "rsplit_once",
+    "rsplitn",
+    "shrink_to",
     "shrink_to_fit",
     "split",
+    "split_ascii_whitespace",
+    "split_once",
     "split_whitespace",
+    "splitn",
     "starts_with",
-    "to_lowercase",
-    "to_owned",
-    "to_string",
-    "to_string_lossy",
-    "to_uppercase",
-    "to_vec",
-    "trim",
 ];
+/// The first parts of the names of methods that only read, for example
+/// `is_ascii` and `trim_end`.
+const READ_STARTS: [&str; 6] = ["as_", "has_", "is_", "strip_", "to_", "trim"];
+
+/// True for a method that only reads its receiver, or that keeps its content.
+fn reads(call: &ast::MethodCallExpr) -> bool {
+    call.name_ref().is_some_and(|name| {
+        let name = name.text();
+        let has_start = READ_STARTS.iter().any(|start| name.starts_with(start));
+        READS.contains(&name) || (has_start && !name.ends_with("mut"))
+    })
+}
 
 /// The largest place that starts with the reference `path`, for example
 /// `me.password` for the `me` in `me.password.reset()`, when the code around it
@@ -83,10 +91,7 @@ pub fn unknown_use(path: &ast::PathExpr) -> Option<ast::Expr> {
 /// flow applies.
 fn is_known_use(expr: &ast::Expr, outer: &ast::Expr) -> bool {
     match outer {
-        ast::Expr::MethodCallExpr(call) => {
-            let name = call.name_ref().map_or_default(|name| plain(&name));
-            READS.contains(&name.as_str()) || appends(call) || removes(call)
-        }
+        ast::Expr::MethodCallExpr(call) => reads(call) || appends(call) || removes(call),
         ast::Expr::BinExpr(bin) => {
             // `other = reference` gives the reference another name.
             let assigns = matches!(
@@ -95,6 +100,13 @@ fn is_known_use(expr: &ast::Expr, outer: &ast::Expr) -> bool {
             );
             !assigns || bin.lhs().as_ref() == Some(expr)
         }
+        // `let other = &mut reference.field` makes another reference that the flow
+        // follows.
+        ast::Expr::RefExpr(reference) if reference.mut_token().is_some() => {
+            let statement = reference.syntax().parent().and_then(ast::LetStmt::cast);
+            let is_whole = matches!(expr, ast::Expr::PathExpr(_) | ast::Expr::ParenExpr(_));
+            !is_whole && statement.is_some_and(|statement| borrowed(&statement).is_some())
+        }
         ast::Expr::RefExpr(_)
         | ast::Expr::PrefixExpr(_)
         | ast::Expr::IndexExpr(_)
@@ -102,6 +114,12 @@ fn is_known_use(expr: &ast::Expr, outer: &ast::Expr) -> bool {
         | ast::Expr::WhileExpr(_) => true,
         _ => false,
     }
+}
+
+/// True for the place in `&mut place`.
+pub fn is_lent(expr: &ast::Expr) -> bool {
+    let reference = expr.syntax().parent().and_then(ast::RefExpr::cast);
+    reference.is_some_and(|reference| reference.mut_token().is_some())
 }
 
 /// True for an input of a macro such as `println!`, which the scan makes a call.
@@ -200,14 +218,19 @@ fn changed_names(part: &SyntaxNode) -> Vec<String> {
     names
 }
 
-/// True for a variable that is only the receiver of a method that reads.
+/// True for a variable or a field of it in a part that only reads it.
 fn is_read(path: &ast::PathExpr) -> bool {
-    let place = path.syntax().ancestors().find(|node| {
-        !ast::PathExpr::can_cast(node.kind()) && !ast::FieldExpr::can_cast(node.kind())
-    });
-    let call = place.and_then(ast::MethodCallExpr::cast);
-    call.and_then(|call| call.name_ref())
-        .is_some_and(|name| READS.contains(&name.text()))
+    let mut outer = path.syntax().ancestors().skip(1);
+    let outer = outer.find(|node| !ast::FieldExpr::can_cast(node.kind()));
+    match outer.and_then(ast::Expr::cast) {
+        Some(ast::Expr::MethodCallExpr(call)) => reads(&call),
+        Some(ast::Expr::BinExpr(bin)) => {
+            !matches!(bin.op_kind(), Some(ast::BinaryOp::Assignment { .. }) | None)
+        }
+        Some(ast::Expr::PrefixExpr(prefix)) => prefix.op_kind() == Some(ast::UnaryOp::Not),
+        Some(ast::Expr::RefExpr(reference)) => reference.mut_token().is_none(),
+        _ => false,
+    }
 }
 
 /// True for one element of a value, for example `fields[1]`.
@@ -263,4 +286,36 @@ pub fn borrowed(statement: &ast::LetStmt) -> Option<Borrow> {
         name: plain_name(&ident.name()?),
         place: reference.expr()?,
     })
+}
+
+/// The variable in `name` or `(name)`, and not in `*name`.
+pub fn whole_variable(expr: &ast::Expr) -> Option<String> {
+    match expr {
+        ast::Expr::ParenExpr(inner) => whole_variable(&inner.expr()?),
+        ast::Expr::PathExpr(_) => variable(expr),
+        _ => None,
+    }
+}
+
+/// The variable or the field that `expr` names, for example `user.password`.
+/// A reference and the value behind it are one place.
+pub fn place(expr: &ast::Expr) -> Option<String> {
+    match expr {
+        ast::Expr::FieldExpr(field) => {
+            let base = place(&field.expr()?)?;
+            Some(format!("{base}.{}", plain(&field.name_ref()?)))
+        }
+        ast::Expr::RefExpr(inner) => place(&inner.expr()?),
+        ast::Expr::ParenExpr(inner) => place(&inner.expr()?),
+        ast::Expr::IndexExpr(inner) => place(&inner.base()?),
+        ast::Expr::PrefixExpr(inner) if inner.op_kind() == Some(ast::UnaryOp::Deref) => {
+            place(&inner.expr()?)
+        }
+        _ => variable(expr),
+    }
+}
+
+/// The variable of a place or a key such as `user.password`.
+pub fn root(place: &str) -> &str {
+    place.split_once('.').map_or(place, |(root, _)| root)
 }

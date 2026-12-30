@@ -412,6 +412,8 @@ struct Target {
     package: String,
     /// The folder of a path dependency, from the workspace root.
     path: Option<String>,
+    /// The repository or the registry, when the declaration names one.
+    source: Option<String>,
     /// True when the key is not the package name.
     alias: bool,
     /// True for `workspace = true`.
@@ -445,6 +447,9 @@ impl Target {
         Some(Self {
             package: package.to_owned(),
             path: field("path").map(|path| resolve(folder_of(file), path)),
+            source: field("git")
+                .or_else(|| field("registry"))
+                .map(str::to_owned),
             alias: package != key,
             inherited: inherited == Some(true),
         })
@@ -455,7 +460,9 @@ impl Target {
     fn same(&self, other: &Self) -> bool {
         match (&self.path, &other.path) {
             (Some(one), Some(two)) => one == two,
-            _ => self.package == other.package,
+            (None, None) => (&self.package, &self.source) == (&other.package, &other.source),
+            // A package of a registry can have the name of a local package.
+            _ => false,
         }
     }
 }
@@ -530,6 +537,15 @@ impl<'a> Sources<'a> {
         self.text(&place.path).lines().nth(index)
     }
 
+    /// The path of a folder in this version with each link resolved.
+    fn real_folder(&self, folder: &str) -> Option<String> {
+        let root = crate::fsio::canonical(self.root).ok()?;
+        let real = crate::fsio::canonical(&self.root.join(folder)).ok()?;
+        let parts = real.strip_prefix(root).ok()?.iter();
+        let parts: Option<Vec<&str>> = parts.map(std::ffi::OsStr::to_str).collect();
+        Some(parts?.join("/"))
+    }
+
     /// The declaration of the dependency of a finding, with the base path.
     fn target(&mut self, finding: &Finding, renames: &BTreeMap<String, String>) -> Option<Target> {
         let [file, _, table, platform, key, ..] = finding.identity.as_slice() else {
@@ -543,10 +559,13 @@ impl<'a> Sources<'a> {
             let root = "Cargo.toml";
             target = Target::read(self.text(root), root, "workspace.dependencies", "", key)?;
         }
-        if let Some(path) = &mut target.path
-            && let Some(old) = renames.get(&manifest_in(path))
-        {
-            folder_of(old).clone_into(path);
+        if let Some(path) = &mut target.path {
+            if let Some(real) = self.real_folder(path) {
+                *path = real;
+            }
+            if let Some(old) = renames.get(&manifest_in(path)) {
+                folder_of(old).clone_into(path);
+            }
         }
         Some(target)
     }

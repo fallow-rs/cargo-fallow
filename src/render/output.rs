@@ -44,12 +44,6 @@ impl Output {
             .into_iter()
             .flatten()
         {
-            if is_cargo_file(path) {
-                return Err(invalid(format!(
-                    "{} is a manifest or a lock file of Cargo",
-                    path.display()
-                )));
-            }
             let full = file_key(path)?;
             if paths.contains(&full) || inputs.iter().any(|p| file_key(p).is_ok_and(|p| p == full))
             {
@@ -57,6 +51,12 @@ impl Output {
             }
             if path.symlink_metadata().is_ok_and(|m| !m.is_file()) {
                 return Err(invalid(format!("{} is not a regular file", path.display())));
+            }
+            if is_cargo_file(path) {
+                return Err(invalid(format!(
+                    "{} is a manifest or a lock file of Cargo",
+                    path.display()
+                )));
             }
             paths.push(full);
         }
@@ -106,15 +106,29 @@ impl Output {
     }
 }
 
+/// The largest file that the check for a manifest reads.
+const CARGO_FILE_CAP: u64 = 16 * 1024 * 1024;
+
 /// True for a manifest or a lock file, also with another name: `Cargo.toml` can
-/// be a link to it. No report has these tables.
+/// be a link to it. No report has these tables. `project` and `root` are the old
+/// names of `package`.
 fn is_cargo_file(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| name == "Cargo.toml" || name == "Cargo.lock")
-        || std::fs::read_to_string(path)
-            .ok()
-            .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
-            .is_some_and(|file| file.contains_key("package") || file.contains_key("workspace"))
+    let named = path
+        .file_name()
+        .is_some_and(|name| name == "Cargo.toml" || name == "Cargo.lock");
+    named
+        || path
+            .metadata()
+            .is_ok_and(|file| file.len() <= CARGO_FILE_CAP)
+            && std::fs::read_to_string(path)
+                .ok()
+                .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
+                .is_some_and(|file| {
+                    ["package", "workspace", "project", "root"]
+                        .iter()
+                        .filter_map(|name| file.get(name))
+                        .any(|item| item.is_table_like() || item.is_array_of_tables())
+                })
 }
 
 pub(super) fn compact(value: &Value) -> Result<String, CliError> {

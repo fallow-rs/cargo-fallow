@@ -11,6 +11,278 @@ it.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-30
+
+### Breaking
+
+- Bare `cargo fallow` now runs the combined analysis (`dead-code`, `duplication`, `health`, and `architecture`) and emits JSON with `"kind": "combined"`. The old `check` subcommand returns an error with a replacement hint.
+- Replace `deps`, `files`, and `visibility` with `cargo fallow dead-code` and `--only-rules` or `--skip-rules`.
+- Replace `boundaries` with `cargo fallow architecture`, `dupes` with `cargo fallow duplication`, `size` and `complexity` with `cargo fallow health`, and `mutants` with `cargo fallow mutation`.
+- Replace `hooks`, `agent`, and `ci-template` top-level commands with `cargo fallow setup hooks`, `cargo fallow setup agent`, and `cargo fallow setup ci-template`.
+- Rename `--only` and `--skip` to `--only-analyses` and `--skip-analyses` on combined runs.
+- Rename duplication modes to `exact`, `structural`, and `loose`. Legacy v3 mode names (`strict`, `mild`, `weak`, `semantic`) return an error with replacement hints.
+- Enforce error-severity findings by default on every output format. Use `--report-only` to report findings without failing the exit code, `--fail-on-findings` to promote warnings to failures, and `--ci` for `--format sarif --fail-on-findings --quiet`.
+- Move `[workspace.metadata.fallow.dupes]` to `[workspace.metadata.fallow.duplication]`, and move `[workspace.metadata.fallow.size]` and `[workspace.metadata.fallow.complexity]` under `[workspace.metadata.fallow.health]`.
+
+### Added
+
+- Add `--only-rules` and `--skip-rules` for rule-level selection across `dead-code`, `architecture`, `health`, and `duplication` runs.
+- Add `--base <REF>` as an alias for `--changed-since <REF>`, and add `--no-baseline` to ignore configured baseline files.
+- Add `--report-only`, `--fail-on-findings`, `--no-findings-gate`, and `--ci` gate flags, aligned with `fallow` v4.1.0.
+- Add short flags `-f` (`--format`), `-q` (`--quiet`), and `-v` (`--version`).
+
+- `cargo fallow inspect` shows references, complexity, hotspots and active findings for a file or symbol.
+- `cargo fallow guard` lists the architecture rules for existing and proposed files.
+- `cargo fallow trace` traces a symbol, dependency or clone group. Use `--path` to find a shortest import path.
+
+- Save JSON and SARIF files in one run with `--json-file` and `--sarif-file`.
+  Use `-o` for the primary output and `--lean` or `--pretty` for JSON.
+- Use `cargo fallow report --from` to render a saved report or prepare a GitHub or GitLab review.
+  Add `--mutation-report` to include mutation results in comments and summaries.
+- Use `cargo fallow viz` to explore imports and hotspots in an offline HTML map.
+
+- Each GitHub release has a CycloneDX SBOM for each target,
+  `cargo-fallow-<version>-<target>.cdx.json`, with a build provenance
+  attestation.
+
+- Each mutant in the JSON report of `cargo fallow mutation` has an `item` field. It names the inline modules, traits, impl blocks and functions around the mutant in its file, for example `impl Clock for Fake/fn now`. The reports of `--list` also have it, so a script can select the ids of one function.
+
+- `cargo fallow mutation` has two more gates. `--fail-on-timeout` fails the run when a mutant times out, and `--fail-on-no-coverage` fails it when no test executes a mutant. `--allow-no-coverage <ID>` accepts one such mutant.
+
+- `cargo fallow watch` runs the combined analysis again after each change. It
+  skips the files that git ignores and the `ignore` patterns of
+  `[workspace.metadata.fallow.watch]`. Use `--no-clear` to keep the earlier
+  output.
+- `cargo fallow lsp` shows the findings as diagnostics in an editor and offers
+  quick fixes. The editor guide has the setup for VS Code, Neovim, Zed and
+  JetBrains IDEs.
+- `cargo fallow mcp` serves `analyze`, `inspect`, `guard`, `trace` and
+  `explain` as tools of the Model Context Protocol.
+
+- `health --coverage-gaps` reports the source files (`untested-file`) and the
+  public library functions (`untested-export`) that no test runs. With
+  `--coverage`, the LCOV data decides. Without it, the module graph decides, and
+  the check compiles nothing. The gate is `health-coverage-gaps`.
+- `mutation --list` also has the name `--plan`. With `--skipped`, the list has
+  each mutant that a run leaves out because it cannot change a result. The JSON
+  report gives its id, operator, reason, location and change in `skipped`, and
+  the count of each reason in `summary.skipped_by_reason`.
+- `mutation --typecheck` compiles mutants alone with `cargo check`. A survivor
+  that does not compile gets the status `compile_error` and leaves the score.
+  `--typecheck=all` checks each mutant before its tests.
+- `similar-code` finds pairs of functions that do the same work with other names
+  or another structure. The search is local and has no gate.
+
+- `cargo fallow audit` gives a `pass`, `warn` or `fail` verdict on a change. It
+  compares the working tree with the merge base of `--base <REF>` and marks each
+  finding with `introduced`. Only introduced findings fail the run, and an item
+  that the change makes unused counts also in a file that the diff does not
+  show. `--gate all` counts each finding in the changed files.
+- `cargo fallow audit --brief` prints a review brief with the size, the review
+  order, the affected files, the API and dependency changes, and the decisions.
+  `--decisions` prints only the decisions.
+- `cargo fallow audit` has the comment and review formats. Its review has a
+  comment only on a line that the change adds.
+
+### Changed
+
+- Each JSON report now has `protocol_version`, `schema_version` and
+  `type_aware`, the same header as a report of fallow 4. This includes the
+  error document and the reports of `init`, `explain`, `doctor`, `hooks`,
+  `agent` and `tests`. `type_aware.enabled` is `true` only when
+  `visibility --precise` used rust-analyzer. A reader that refuses an unknown
+  member must accept the new members.
+- `cargo fallow mutants --from-report` adds the header members that the saved
+  report of an older version does not have.
+- `docs/output-schema.json` now has the `Severity`, `Action` and `TextEdit`
+  definitions of `fallow-report-protocol` 4.1. The definition `Severity`
+  replaces `DepsSeverity`. The new definition `ReportHeader` has the header.
+
+- Align the GitHub Action (`action.yml`) and GitLab CI template (`ci/gitlab-ci.yml`) inputs, commands, and gate flags with the `fallow` v4.1.0 CLI contract.
+- Default `cargo fallow hotspots --since` to `12m` to match `fallow` v4.1.0.
+
+- `cargo fallow mutation` now makes two mutants for most arithmetic and bitwise
+  operators. For example, it replaces `a * b` with `a / b` and `a + b`.
+  Existing mutants keep their ids. A new survivor can fail the run by default.
+
+### Fixed
+
+- `cargo fallow deps` and `fix` keep workspace dependencies that a member uses through a dotted key in a target table.
+- `cargo fallow check --hotspots` rejects invalid calendar dates in `--since`.
+- The CLI separates the first two colons when a multiline message starts with a GitHub Actions command.
+- The GitHub Action removes the temporary download folder after a release install, even if the install fails.
+- The GitLab template reuses a cached binary only when its version matches the full version that you specify.
+
+- `doctor` recognizes the snapshot path after `--trend-from` when it checks commands.
+
+- `cargo fallow` now restores a changed `Cargo.lock` by rename when possible.
+  After a rename, other hard links still refer to the file that Cargo wrote.
+- `cargo fallow tests map --out` now writes through a symbolic link and
+  keeps the permissions of an existing file.
+
+- `cargo fallow visibility` counts each field as used when a struct update
+  names the struct through a type alias.
+
+- `cargo fallow check --preview` no longer reports `test-no-assertions` or `test-no-production-reach` for a test that can use code which the module graph does not have. Examples are generated code, an `include!` file and a file that does not parse. The new member `summary.held` of the `test-integrity` section counts these findings.
+
+- `cargo fallow mutants` keeps valid mutants in the schema when repeated
+  bisections need more builds than the limit for full rounds.
+
+- `cargo fallow api` no longer reports the items of a file that it cannot read or parse as `removed` or `added`. The command now skips the item findings of a library when it cannot read a source file of that library, or of a workspace library that it uses. The new member `summary.skipped_packages` names each skipped library and gives the reason. The `crate-added`, `crate-removed` and `feature-removed` findings stay.
+
+- `cargo fallow api` no longer skips a library when a macro declares a module
+  file that does not parse, and only a library that the command does not read
+  has that macro.
+
+- `cargo fallow api` skips a library when it cannot access a module folder.
+  It no longer reports the public items in that folder as removed.
+  The module graph records an `unread-file` gap so other checks can hold affected findings.
+- `cargo fallow files` skips a package when it cannot read a Rust file that `include!` names.
+
+- The graph checks the package ID or the dependency path or version
+  requirement before it links a dependency to a workspace member.
+  This prevents false results in `api`, `boundaries`, `visibility`, `deps`,
+  `check`, `tests` and `mutants` when packages share a name.
+
+- `cargo fallow api` no longer reports an item moved to a literal `include!` file as removed.
+- `cargo fallow api` holds removals for an unresolvable `include!` call only when that call is new or changed.
+- `cargo fallow api` resolves re-exports through `use` aliases declared in literal `include!` files.
+
+- The CLI now reports that a Unix socket is not a regular file when you use it as an input.
+- Checks and `doctor` now distinguish a missing baseline from a directory, pipe or socket in the workspace configuration.
+
+- `cargo fallow size --staged` and `cargo fallow check --staged` now read the index of the commit in a pre-commit hook. Before, the growth gate missed the changes of `git commit -a` and `git commit <path>`.
+
+- `cargo fallow size --staged` and `cargo fallow check --staged` now report the growth of each staged file when you add `--changed-since`. Before, the growth gate passed when the working file was equal to the ref.
+
+- `cargo fallow size --base` and `cargo fallow check --base` now report the growth of each file that `HEAD` changed since the fork point of the `--changed-since` ref. Before, the growth gate passed when the working file was equal to the ref.
+- `cargo fallow size --staged` and `cargo fallow check --staged` now read the `fallow-ignore-file size` comment from the index, not from the working file. Before, the growth gate gave an incorrect result when the two versions had different comments.
+
+- `cargo fallow mutants` groups the operands of a mutant in the same way in the
+  schema build and in a rebuild. In `a && b && c`, a rebuild of the inner `&&`
+  mutant ran `a || (b && c)`, and the schema build ran `(a || b) && c`. The `&`
+  to `|` mutant had the same difference next to `&`, `^` or `|`. Now both builds
+  run `(a || b) && c`. The id of each mutant stays the same.
+
+- `cargo fallow mutants` reports the line and column of a logical or comparison operator even when a comment precedes it.
+
+- On Windows, `cargo fallow mutation` now reads the coverage data of the tests. Before, no line had data, so each mutant ran each test, and a mutant on a line that no test executes did not get `no_coverage`.
+- On Windows, `cargo fallow mutation` now stops the whole process tree of a run that is over the time limit. Before, a child process of a test could continue.
+- On Windows, `killed_by` and the other doctest names in the `cargo fallow mutation` report now have `/` separators.
+- On Windows, `cargo fallow health --staged` and `cargo fallow --staged` now ignore the index of another repository in `GIT_INDEX_FILE`. Before, the growth gate could read that index and pass.
+- On Windows, the agent gate now checks a workspace below the git top level when the session starts at the top level.
+
+- `cargo fallow mutation` stops this search early when the schema does not compile
+  with any mutant. The search no longer blames valid mutants for that error.
+
+- `cargo fallow mutation` reports `never_compiled` without any removals when
+  the crate defines its own `__fallow_schema` module.
+- `cargo fallow mutation` keeps a valid mutant when another switch in the
+  same function causes a compiler error in its code.
+  The `schema.round_log` field lists the extra builds as `bisection`.
+
+- A `cfg` rule of `cargo fallow architecture` now reports a path through a
+  module or a re-export that each build compiles, for example `crate::m::f`
+  when only `f` has a `cfg`. A run can fail on a new finding. Use
+  `--report-only` to report the findings without failing.
+- A `cfg` rule no longer reports a path to a name that an `extern` block, an
+  import that is not `pub` or a re-exported glob of an outside crate can give
+  in the build. It also gives credit for code in a module file that a
+  `cfg_attr` selects.
+
+- The GitHub Action installs the release binary on Windows runners. Before, the
+  checksum check and the unpack step failed there.
+
+- `cargo fallow` no longer runs without end on modules that import each other
+  through a glob re-export, as in `pub use child::*` in a module and `use
+  super::Name` in its children. Helix has such modules. Its analysis now takes
+  about one second.
+
+- The error of a failed `cargo metadata` run names the cause. The first line of
+  progress or a warning no longer replaces it, as in `cargo metadata failed:
+  info: syncing channel updates`.
+
+- `cargo fallow dead-code` no longer reports a dependency as unused when an exported macro of the workspace names it and the caller uses the macro under a new name, for example through `pub use __make as make`.
+- `cargo fallow dead-code` now treats a build script as production code. Before, an item that only a build script reached was `test_only`.
+- `cargo fallow dead-code` now tells when code outside `cfg(test)` names an item that only tests reach. Before, the step was `#[cfg(test)]` on the item alone, which broke that code.
+- The visibility rules now find the paths in the types, bounds and expressions of attribute strings, for example `#[schemars(with = "Vec<config::Listed>")]`.
+- The visibility rules now count `write!` and `writeln!` as a use of an own `write_fmt` method.
+- The error of a failed `cargo metadata` run is also right with `CARGO_TERM_COLOR=always`.
+
+- `cargo fallow dead-code` no longer reports the entries of the workspace-hack package of `cargo hakari`, or the entries of the other members that name this package. They exist only to give each build the same features. When these names are in an `ignored` list, the `redundant-ignore` rule now reports them.
+
+- `cargo fallow dead-code` no longer calls a module or an enum `test_only` when production code outside it imports one of its items and names the item in a path. `#[cfg(test)]` on it removed that item too.
+- The visibility rules now find the paths in an attribute string when `where` has a space before it or a tab after it, and `dyn` types in edition 2015.
+
+- `cargo fallow dead-code` no longer reports a `[workspace.dependencies]` entry as unused when a member entry inherits it and `cargo fallow fix` leaves that member entry for a person. Without the workspace entry, Cargo could not load the member.
+
+- An analysis no longer undoes a `cargo update` that runs at the same moment,
+  when Cargo can resolve with `--locked`. A resolve without `--locked` can still
+  undo the update.
+
+- `cargo fallow dead-code` now counts the uses in the files that a proc macro of the workspace declares from a folder listing, for example `declare_group_from_fs!` in Biome. Before, a dependency or an item that only these files use could be reported.
+
+### Performance
+
+- `cargo fallow mutants` probes the mutation sites before it builds the schema.
+  Cargo can reuse the compiled schema for the baseline tests.
+
+- `cargo fallow mutants` skips a second probe after a removal when the
+  compiler already found every mutant that the schema keeps.
+
+- The commands that read the module graph, for example `check`, `visibility`
+  and `deps`, use less memory. Items, imports and references can share their
+  lists of `cfg` conditions and inline modules.
+
+- `cargo fallow mutants` converts coverage profiles while other tests run.
+  A bounded queue limits the number of profile folders on disk.
+
+- The commands that read the module graph, for example `check`, `visibility`
+  and `deps`, use less memory. The graph takes the cached facts of most
+  source files and does not copy them.
+- The assembly of the module graph looks up a module one time for a sequence of
+  items, imports or references in the same module.
+- `check` parses each file one time when it runs `test-integrity`,
+  `visibility` and a boundary rule on the module graph in a workspace with
+  consumers. Before, it parsed each file two times.
+
+- `cargo fallow tests map` skips coverage instrumentation for dependencies
+  outside the workspace root. The command keeps the previous build folder
+  and uses a separate folder for new builds.
+
+- `cargo fallow mutants` saves the complete package coverage map after a run with `--file` or `--in-diff`. Later runs and `--inspect` can reuse it.
+- `cargo fallow mutants --no-doctests` skips doctests in the clean and schema baselines, also with `--test-workspace`.
+- `cargo fallow mutants` retries only nextest when a mutant survives and all doctests pass.
+
+- `cargo fallow api` now parses only the selected libraries and the
+  libraries that they depend on.
+- `cargo fallow api` parses each file one time for the module graph and the
+  item headers. Before, it parsed a file with a public item two times.
+- `cargo fallow api` writes the files of the merge base on parallel threads
+  while `git archive` runs. It no longer keeps the full archive in memory.
+
+- `cargo fallow visibility --precise` stops the search when a reference requires the current visibility.
+  For restricted items, it skips files that belong only to the home module.
+
+- `cargo fallow check`, `cargo fallow visibility` and `cargo fallow deps` use
+  less memory on a large workspace. The module graph now stores each name of a
+  reference one time.
+
+- `cargo fallow mutation` can need fewer builds when mutants break the schema
+  build in more than one target. One build now collects the errors of all
+  independent unit test and integration test targets.
+- When a compiler error points to no mutant, `cargo fallow mutation` usually
+  needs fewer builds to find the cause. It searches in all functions with an
+  error at the same time, and it tries mutants that are next to a broken mutant
+  first. The total limit of builds for one schema is now 80. It was 64.
+
+### Security
+
+- The CLI checks the type and size of baselines, snapshots, coverage files, test maps and saved mutation reports before it reads them.
+- Checks and `init` refuse a configured baseline that links outside the workspace. Use `--baseline` to select an external file.
+- The mutation cache and test maps use unique temporary files. The cache refuses a symbolic link at its lock file.
+- The gate refuses linked folders below the workspace root for absolute report paths.
+
 ## [0.8.0] - 2026-12-26
 
 ### Added

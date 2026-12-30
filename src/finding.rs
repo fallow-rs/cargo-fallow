@@ -183,7 +183,7 @@ pub struct Owner {
     /// The item path from the module of its file.
     pub path_in_file: String,
     /// The number of the item among the items of the package with the same crate name,
-    /// path and kind.
+    /// file, path and kind.
     pub twin: usize,
 }
 

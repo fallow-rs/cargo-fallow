@@ -193,7 +193,7 @@ no findings, so these formats show no mutant.
 A finding `id` and a CodeClimate `fingerprint` have the same value. The value
 is 16 hex digits of an FNV-1a hash of the check, the rule and the identity of
 the finding. The identity uses names, for example the dependency key, or the
-package, the crate and the item path. Where a file can have more findings of one kind, it
+package, the crate, the file and the item path. Where a file can have more findings of one kind, it
 also uses the code of the finding, for example the function around a call and
 the text of the call. It never uses a line number.
 
@@ -205,7 +205,7 @@ the text of the call. It never uses a line number.
   function, the first one has the plain id. Each later one also has its number
   among the equal findings in the id. A new equal call then adds one id and does
   not change the others.
-- Two items with one path and opposite `cfg` conditions also have a number in the
+- Two items of a file with one path and opposite `cfg` conditions also have a number in the
   id of a visibility finding. The number counts the items and not the findings. A
   new item after the first one does not change its id.
 

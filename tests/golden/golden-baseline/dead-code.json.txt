@@ -65,7 +65,7 @@
   "total_issues": 2,
   "findings": [
     {
-      "id": "fe464e9b6d90d01e",
+      "id": "d7a2ae2ab3eac98b",
       "check": "visibility",
       "rule": "dead-public",
       "severity": "error",

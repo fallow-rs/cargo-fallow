@@ -1,7 +1,8 @@
 ### Breaking
 
-- The ids of the visibility findings changed: they now have the package and the
-  number of the item. Save the baseline again with `--save-baseline <PATH>`.
+- The ids of the visibility findings changed: they now have the package, the
+  file and the number of the item. A baseline entry does not follow an item to
+  another file. Save the baseline again with `--save-baseline <PATH>`.
 
 ### Fixed
 

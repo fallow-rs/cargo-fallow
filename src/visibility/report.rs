@@ -500,7 +500,7 @@ impl VisibilityReport {
     }
 
     /// The findings in the shared shape. The id uses the crate, the item path,
-    /// the item kind, the package and the number of the item, not the line.
+    /// the item kind, the package, the file and the number of the item, not the line.
     pub fn shared_findings(&self) -> Vec<crate::finding::Finding> {
         use crate::finding::{Action as Step, Category, Draft, Finding, Impact, Location};
         self.findings
@@ -527,7 +527,7 @@ impl VisibilityReport {
                         category,
                         impact: Impact::Minor,
                     })
-                    .with_anchor(&[&owner.package, &owner.twin.to_string()])
+                    .with_anchor(&[&owner.package, &finding.file, &owner.twin.to_string()])
                     .with_owner(owner.clone())
                 };
                 let copies = finding.copies.iter();
@@ -730,7 +730,8 @@ pub(super) fn baseline_entry(
         &row.item,
         row.item_kind,
     ]);
-    let id = crate::finding::fingerprint(&[&id, &row.package, &row.owner.twin.to_string()]);
+    let id =
+        crate::finding::fingerprint(&[&id, &row.package, &row.file, &row.owner.twin.to_string()]);
     crate::baseline::Entry::new(KIND, row.kind, &id)
 }
 

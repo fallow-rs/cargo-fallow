@@ -9,7 +9,6 @@ use std::collections::hash_map::Entry;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{Finding, FindingKind};
-use crate::graph::extract::ItemKind;
 use crate::graph::{Graph, ItemId};
 
 /// What the findings on the copies of one item have in common: the file, the
@@ -28,10 +27,14 @@ pub(super) fn key<'a>(graph: &'a Graph, finding: &Finding) -> Key<'a> {
     )
 }
 
-/// The number of each item among the items with the same package, crate name, path
-/// and kind, for example two functions with opposite `cfg` conditions. The number
+/// The number of each item among the items with the same package, crate name, file,
+/// path and kind, for example two functions with opposite `cfg` conditions. The number
 /// is part of the finding id. It counts the items of the graph and not the findings,
 /// so a suppression comment or a baseline does not change it.
+///
+/// The graph has the files in the order of their names, so a new file can come before
+/// an old one. An item of a trait `impl` has no visibility and gets no finding, so it
+/// does not change the number of another item.
 pub(super) struct Twins(FxHashMap<ItemId, usize>);
 
 impl Twins {
@@ -41,18 +44,18 @@ impl Twins {
             let item = &graph.items[id];
             let krate = &graph.crates[item.krate];
             let names = (krate.package.as_str(), krate.name.as_str());
-            (names, item.kind, item.name.as_str())
+            let of_trait = item.parent.is_some_and(|id| graph.items[id].impl_trait);
+            let place = (graph.item_file(item), of_trait);
+            (names, place, item.kind, item.name.as_str())
         };
         // The path needs an allocation, so only an item with the name of a finding gets one.
         let wanted: FxHashSet<_> = findings.map(|finding| names(finding.item)).collect();
-        let mut counts: FxHashMap<((&str, &str), ItemKind, String), usize> = FxHashMap::default();
+        let mut counts: FxHashMap<_, usize> = FxHashMap::default();
         let mut numbers = FxHashMap::default();
         for id in 0..graph.items.len() {
             let key = names(id);
             if wanted.contains(&key) {
-                let count = counts
-                    .entry((key.0, key.1, graph.item_path(id)))
-                    .or_default();
+                let count = counts.entry((key, graph.item_path(id))).or_default();
                 numbers.insert(id, *count);
                 *count += 1;
             }

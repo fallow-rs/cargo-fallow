@@ -176,7 +176,7 @@
       "impact": "minor"
     },
     {
-      "id": "7803df2179085e94",
+      "id": "0ed42a6ab18c71ab",
       "check": "visibility",
       "rule": "dead-public",
       "severity": "error",
@@ -203,7 +203,7 @@
       "impact": "minor"
     },
     {
-      "id": "43aab16cd52d5570",
+      "id": "a921caf73f2c6d4b",
       "check": "visibility",
       "rule": "dead-public",
       "severity": "error",
@@ -230,7 +230,7 @@
       "impact": "minor"
     },
     {
-      "id": "051303ef2eda3f11",
+      "id": "e40702fac9eeafd4",
       "check": "visibility",
       "rule": "dead-public",
       "severity": "error",
@@ -257,7 +257,7 @@
       "impact": "minor"
     },
     {
-      "id": "20dd4e253314eba3",
+      "id": "01a4b65e1985902e",
       "check": "visibility",
       "rule": "dead-public",
       "severity": "error",
@@ -284,7 +284,7 @@
       "impact": "minor"
     },
     {
-      "id": "e1b36d01cfd8ec8e",
+      "id": "ab44c03b9a7574bb",
       "check": "visibility",
       "rule": "dead-public",
       "severity": "error",

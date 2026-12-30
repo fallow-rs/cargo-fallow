@@ -35,7 +35,7 @@ pub(super) fn text(report: &AuditReport, diff: &Diff, format: Format) -> Result<
                 exit_code: report.exit_code,
                 note: Some(verdict_line(report)),
                 gates: &report.gate_outcomes,
-                rows: &log(report).rows,
+                rows: &summary_rows(report),
             },
             github::path_prefix(),
         ),
@@ -180,6 +180,19 @@ fn log(report: &AuditReport) -> sarif::Log {
     let gates = sarif::gate_rows(&report.gate_outcomes);
     log.notes.extend(gates.notes);
     log
+}
+
+/// The rows of the job summary. The table has no level column and a limit, so
+/// each inherited finding has a mark and comes after the findings that count.
+fn summary_rows(report: &AuditReport) -> Vec<sarif::Row> {
+    let mut rows = log(report).rows;
+    for (row, found) in rows.iter_mut().zip(&report.findings) {
+        if found.inherited() {
+            row.message.push_str(" (inherited)");
+        }
+    }
+    rows.sort_by_key(|row| github::rank(row.level));
+    rows
 }
 
 fn sarif_log(report: &AuditReport) -> Value {

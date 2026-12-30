@@ -13,6 +13,8 @@ use crate::structure::git::parse_name_status;
 pub(super) struct Diff {
     /// The changed files, also the removed ones and the old path of a rename.
     pub files: BTreeSet<String>,
+    /// The changed files, with only the new path of a rename.
+    pub listed: BTreeSet<String>,
     /// The base path of each renamed file, by its new path.
     pub renames: BTreeMap<String, String>,
     /// The ranges of added lines of each file, in line order.
@@ -64,6 +66,12 @@ impl Diff {
         diff.files = listed
             .iter()
             .flat_map(|(path, old)| [path, old])
+            .chain(&skipped)
+            .cloned()
+            .collect();
+        diff.listed = listed
+            .iter()
+            .map(|(path, _)| path)
             .chain(&skipped)
             .cloned()
             .collect();

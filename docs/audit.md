@@ -128,11 +128,12 @@ on the same commits and the same working tree give the same text. An untracked
 file is part of the change, so write the brief outside the repository or to a path
 that git ignores.
 
-- `triage`: the number of files, hunks and net lines, with a risk class. The
+- `triage`: the number of files, with a renamed file as one file, hunks and net lines, with a risk class. The
   class is `high` from 20 files or 500 net lines, and `medium` from 5 files or
   100 net lines.
 - `partition`: the changed files by folder, and an order for the review. A
-  folder comes after the folders that it imports from.
+  folder comes after the folders that it imports from. In a cycle of folders,
+  the first name comes first.
 - `impact_closure`: the files outside the diff that import a changed file,
   directly or through other files. `coordination_gap` lists the direct uses
   with their lines.
@@ -142,7 +143,7 @@ that git ignores.
 
 `--decisions` prints only the decisions. A decision is a new external package,
 a change of the API of a published library, a new dependency between members, or
-a new boundary violation. The first decision has the largest `consequence`: the
+a new boundary violation. A new dev-dependency is no decision. The first decision has the largest `consequence`: the
 number of affected files outside the diff, times a weight for how hard the
 decision is to undo. `--max-decisions <N>` sets the limit, from 3 to 5. The
 default is 4. `truncated` counts the decisions over the limit.
@@ -164,6 +165,7 @@ An inherited finding stays visible, but does not look like a new one:
 | `codeclimate` | The severity `info` |
 | `compact` | `[inherited]` at the end of the line |
 | `github-annotations` | A notice |
+| `github-summary` | `(inherited)` at the end of the message, after the findings that count |
 
 The [comment and review formats](output.md#comments-and-reviews) name
 the base commit:

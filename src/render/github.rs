@@ -82,7 +82,7 @@ pub fn annotations(rows: &[Row], prefix: &str) -> String {
 }
 
 /// The order of a SARIF level: errors first.
-fn rank(level: &str) -> u8 {
+pub fn rank(level: &str) -> u8 {
     match level {
         "error" => 0,
         "warning" => 1,

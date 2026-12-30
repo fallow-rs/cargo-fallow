@@ -203,6 +203,8 @@ fn a_renamed_file_keeps_its_inherited_findings() {
         assert_eq!(code, Some(0));
         git(root, &["add", "-A"]);
     }
+    let (brief, _) = json(root, &["--base", "main", "--brief"]);
+    assert_eq!(brief["triage"]["files"], 1, "{brief:#}");
 }
 
 /// The line and the mark of each violation of the rule `no-print`, after a
@@ -814,7 +816,16 @@ fn each_format_marks_the_inherited_finding() {
     assert!(markdown.contains("### introduced (1)"), "{markdown}");
     assert!(run("compact").contains("[inherited]"));
     assert!(run("github-annotations").contains("::notice "));
-    assert!(run("github-summary").contains("exit code 1"));
+    // The table has a limit, so the introduced finding comes first.
+    let summary = run("github-summary");
+    assert!(summary.contains("exit code 1"), "{summary}");
+    let rows: Vec<&str> = summary
+        .lines()
+        .filter(|line| line.contains("dead"))
+        .collect();
+    assert_eq!(rows.len(), 2, "{summary}");
+    assert!(!rows[0].contains("(inherited)"), "{summary}");
+    assert!(rows[1].contains("(inherited)"), "{summary}");
     for format in ["pr-comment-github", "pr-comment-gitlab"] {
         let comment = run(format);
         assert!(comment.starts_with("<!-- fallow-id: "), "{comment}");

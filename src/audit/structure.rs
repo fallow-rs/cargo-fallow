@@ -59,7 +59,7 @@ pub(super) fn facts(
     let members = before.as_ref().map_or(&[][..], |before| &before.members);
     signals.extend(packages(head, members, &uses, &mut deltas));
     signals.extend(public_api(head, before.as_ref(), &uses, &mut deltas)?);
-    let files = &head.changed.files;
+    let files = &head.diff.listed;
     Ok(Facts {
         triage: DiffTriage::new(files.len(), head.diff.hunks, head.diff.net_lines),
         partition: partition(files, &uses.imports),
@@ -176,8 +176,27 @@ fn folder(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
+/// The number of folders that each folder waits for, directly or through other
+/// folders, with itself. The number is equal in a cycle, and larger for a folder
+/// that waits for the cycle from outside.
+fn reach<'a>(waits: &BTreeMap<&'a str, BTreeSet<&'a str>>) -> BTreeMap<&'a str, usize> {
+    let count = |from: &'a str| {
+        let mut seen = BTreeSet::from([from]);
+        let mut open = vec![from];
+        while let Some(unit) = open.pop() {
+            for next in waits.get(unit).into_iter().flatten().copied() {
+                if seen.insert(next) {
+                    open.push(next);
+                }
+            }
+        }
+        seen.len()
+    };
+    waits.keys().map(|&unit| (unit, count(unit))).collect()
+}
+
 /// The changed files by folder. A folder comes after each folder that it
-/// imports from.
+/// imports from. In a cycle, the first name comes first.
 fn partition(
     files: &BTreeSet<String>,
     imports: &BTreeMap<String, BTreeMap<String, u32>>,
@@ -200,11 +219,13 @@ fn partition(
             (unit, needs)
         })
         .collect();
+    let reach = reach(&waits);
     let mut order = Vec::new();
+    // Each folder that a folder waits for from outside its cycle has a smaller
+    // reach, so a cycle ends before a folder that waits for it.
     while let Some(next) = waits
         .iter()
-        .find(|(_, needs)| needs.is_empty())
-        .or_else(|| waits.iter().next())
+        .min_by_key(|(unit, needs)| (reach.get(*unit), !needs.is_empty()))
         .map(|(unit, _)| *unit)
     {
         waits.remove(next);
@@ -273,14 +294,14 @@ fn packages(
     uses: &Uses<'_>,
     deltas: &mut ReviewDeltas,
 ) -> Vec<Signal> {
-    let known: BTreeSet<&str> = before.iter().flat_map(linked).collect();
+    let known: BTreeSet<(&str, bool)> = before.iter().flat_map(linked).collect();
     let mut signals = Vec::new();
     for member in &head.workspace.members {
         let old = before.iter().find(|old| old.name == member.name);
         if old.is_none() {
             deltas.workspace_package_added.push(member.name.clone());
         }
-        let had: BTreeSet<&str> = old.into_iter().flat_map(linked).collect();
+        let had: BTreeSet<(&str, bool)> = old.into_iter().flat_map(linked).collect();
         for link in new_links(member, &had) {
             let key = format!("{}::{}", member.manifest_path, link.package);
             let list = if link.workspace {
@@ -289,7 +310,7 @@ fn packages(
                 &mut deltas.dependency_added
             };
             list.push(key.clone());
-            let decides = link.workspace || !known.contains(link.package.as_str());
+            let decides = link.workspace || !known.contains(&identity(link));
             if decides && link.kind != LinkKind::Dev {
                 signals.push(dependency(head, member, link, &key, uses));
             }
@@ -299,20 +320,26 @@ fn packages(
 }
 
 /// The packages that a member depends on.
-fn linked(member: &Member) -> impl Iterator<Item = &str> {
-    member.links.iter().map(|link| link.package.as_str())
+fn linked(member: &Member) -> impl Iterator<Item = (&str, bool)> {
+    member.links.iter().map(identity)
+}
+
+/// The name of the package, and if it is a member. An external package can have
+/// the name of a member.
+fn identity(link: &Link) -> (&str, bool) {
+    (&link.package, link.workspace)
 }
 
 /// One link for each package that the member did not depend on. A normal or a
 /// build link comes before a dev link of the same package.
-fn new_links<'a>(member: &'a Member, had: &BTreeSet<&str>) -> Vec<&'a Link> {
+fn new_links<'a>(member: &'a Member, had: &BTreeSet<(&str, bool)>) -> Vec<&'a Link> {
     let mut links: Vec<&Link> = member
         .links
         .iter()
-        .filter(|link| !had.contains(link.package.as_str()))
+        .filter(|link| !had.contains(&identity(link)))
         .collect();
-    links.sort_by_key(|link| (&link.package, link.kind == LinkKind::Dev));
-    links.dedup_by_key(|link| &link.package);
+    links.sort_by_key(|link| (identity(link), link.kind == LinkKind::Dev));
+    links.dedup_by_key(|link| identity(link));
     links
 }
 
@@ -463,6 +490,17 @@ mod tests {
             ("c/x.rs", "a/other.rs"),
         ]);
         assert_eq!(partition(&files, &edges).order, ["c", "a", "b", "d"]);
+    }
+
+    #[test]
+    fn a_folder_outside_a_cycle_comes_after_the_cycle() {
+        let files = paths(&["a/x.rs", "b/x.rs", "c/x.rs"]);
+        let edges = imports(&[
+            ("a/x.rs", "b/x.rs"),
+            ("b/x.rs", "c/x.rs"),
+            ("c/x.rs", "b/x.rs"),
+        ]);
+        assert_eq!(partition(&files, &edges).order, ["b", "c", "a"]);
     }
 
     #[test]

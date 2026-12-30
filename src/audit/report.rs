@@ -273,7 +273,7 @@ impl AuditReport {
             base_description: head.base.description.clone(),
             base_sha: head.changed.base.clone(),
             head_sha: head_sha(head)?,
-            changed_files_count: head.changed.files.len(),
+            changed_files_count: head.diff.listed.len(),
             analyses: options.analyses.iter().map(|kind| name(*kind)).collect(),
             total_issues: findings.len(),
             summary,

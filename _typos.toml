@@ -6,6 +6,9 @@ extend-exclude = [
     "tests/fixtures/",
     # Finding ids and paths of other projects.
     "tests/corpus/verdicts.json",
+    # Finding ids, commit hashes and names of other projects.
+    "benchmarks/rule-precision.json",
+    "benchmarks/rule-precision-summary.md",
     # Finding ids in the expected output of the golden test.
     "tests/golden/",
 ]

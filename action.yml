@@ -48,7 +48,7 @@ inputs:
     required: false
     default: ''
   base:
-    description: 'The git ref to compare with (alias of --changed-since). On combined and health, scopes findings to changed files and activates file-growth checks; on api, compares published library APIs; on mutation, runs mutants in the diff (--in-diff); on audit, gives the start of the change, and empty means `auto`. `auto` takes the base commit of the pull request, or on a push the commit before the push. The checkout needs the history of that ref (fetch-depth: 0).'
+    description: 'The git ref to compare with (alias of --changed-since). On combined and health, scopes findings to changed files and activates file-growth checks; on api, compares published library APIs; on mutation, runs mutants in the diff (--in-diff); on audit, gives the start of the change, and empty means `auto`. For an audit of a push to another branch, `auto` is the default branch. `auto` takes the base commit of the pull request, or on a push the commit before the push. The checkout needs the history of that ref (fetch-depth: 0).'
     required: false
     default: ''
   changed-since:
@@ -216,6 +216,7 @@ runs:
         INPUT_TIMEOUT: ${{ inputs.mutation-timeout }}
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         PUSH_BEFORE_SHA: ${{ github.event.before }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       run: bash "${GITHUB_ACTION_PATH}/action/scripts/analyze.sh"
 
     - name: Write the job summary

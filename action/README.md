@@ -79,6 +79,8 @@ This example fails a pull request only for the findings that it introduces. See
         with:
           persist-credentials: false
           fetch-depth: 0
+          # The lines of the annotations are then lines of the pull request.
+          ref: ${{ github.event.pull_request.head.sha }}
       # toolchain as above
       - uses: fallow-rs/cargo-fallow@<sha>
         with:
@@ -153,7 +155,10 @@ because the base commit takes the place of a baseline.
   growth gate, and `mutation` runs each mutant.
 - On another event, for example `workflow_dispatch`, `schedule` or
   `merge_group`, there is no commit to use, so the run also compares with no base.
-- In the last two cases, `audit` [finds a base itself](../docs/audit.md#the-base-ref),
+- For `audit`, a push to another branch than the default branch compares with the
+  default branch. The commit before the push already has the findings of earlier
+  pushes, so a second push would pass with them.
+- With no commit to use, `audit` [finds a base itself](../docs/audit.md#the-base-ref),
   for example `origin/main`. On the default branch, that audit has no change to judge.
 
 A shallow checkout can miss the commit. In that case, the action fetches only that
@@ -183,6 +188,14 @@ annotations and the SARIF log work as for the other commands:
 
 - The verdict `fail` fails the job. `gates-failed`, `gates-warned` or
   `gates-passed` has `audit-verdict`.
+- On a pull request, `actions/checkout` gives the merge commit by default, but GitHub
+  shows an annotation at the same line number in the head commit of the pull request.
+  When the base branch changed the same file, the annotation can be on a wrong line.
+  To prevent this for each command, set
+  `ref: ${{ github.event.pull_request.head.sha }}` on the checkout step.
+- Use the `pull_request` event. The default checkout of `pull_request_target` does not
+  have the change, so the step fails. Do not check out the head of the pull request
+  in a `pull_request_target` job, because that job has a write token and secrets.
 - An inherited finding stays visible. It has the mark `(inherited)` in the
   summary, and its annotation is a notice. The `issues` output counts it too.
 - The SARIF log has only the findings of the change. An upload on the default
@@ -199,15 +212,21 @@ post these files, so the default needs no write permission. Each file takes one
 more run of the command. For a sticky comment with the job summary,
 use [`comment: true`](#pull-request-comment).
 
-This example posts the review. It leaves out each comment that the pull request
-already has:
+This example posts the review. It leaves out each comment that the workflow posted
+before. The lines of a review must be lines of the head commit, so the checkout step
+needs that commit, and `commit_id` names it:
 
 ```yaml
     permissions:
       contents: read
       pull-requests: write
     steps:
-      # checkout with fetch-depth: 0 and toolchain as above
+      - uses: actions/checkout@<sha>
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      # toolchain as above
       - uses: fallow-rs/cargo-fallow@<sha>
         id: audit
         with:
@@ -218,20 +237,24 @@ already has:
         env:
           GH_TOKEN: ${{ github.token }}
           PULL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           REVIEW: ${{ steps.audit.outputs.review }}
         run: |
-          posted="$(gh api --paginate "$PULL/comments" --jq '.[].body')"
-          printf '%s' "$posted" > "$RUNNER_TEMP/posted.txt"
-          jq --rawfile posted "$RUNNER_TEMP/posted.txt" \
-            '{event, body, comments: [.comments[] | .fingerprint as $id
+          warn() { echo "::warning::The step cannot $1 the review. It needs 'pull-requests: write'."; exit 0; }
+          gh api --paginate "$PULL/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]") | .body' > "$RUNNER_TEMP/posted.txt" \
+            || warn "read the comments for"
+          jq --rawfile posted "$RUNNER_TEMP/posted.txt" --arg head "$HEAD_SHA" \
+            '{commit_id: $head, event, body, comments: [.comments[] | .fingerprint as $id
               | select($posted | contains($id) | not) | {path, line, side, body}]}' \
             "$REVIEW" > "$RUNNER_TEMP/review.json"
           if jq -e '.comments != []' "$RUNNER_TEMP/review.json" > /dev/null; then
-            gh api -X POST "$PULL/reviews" --input "$RUNNER_TEMP/review.json" > /dev/null
+            gh api -X POST "$PULL/reviews" --input "$RUNNER_TEMP/review.json" > /dev/null || warn post
           fi
 ```
 
 A pull request from a fork has a read-only token, so the step does not run for it. The
+token of a Dependabot pull request is also read-only, so the step then writes a warning. The
 audit itself needs no token, and still gives its verdict. To post the comment file instead,
 find an earlier comment from the marker in its first line,
 `<!-- fallow-id: cargo-fallow-audit -->`.
@@ -358,7 +381,7 @@ The action checks the signature first, and then the checksum:
 
 The action first runs the command with `--format json`. The action uses the exit
 code of that run to pass or fail the job. For a static command, the action runs the command
-again for the SARIF log by default. When `format` is `human`, it runs the command a third
+again for the SARIF log by default. The first run of `audit` writes the SARIF log too. When `format` is `human`, it runs the command a third
 time for the human report. An `audit` on a pull request has two more runs, for the comment
 and the review. `mutation` runs the tests of each mutant, so the action
 runs `mutation` only one time. The SARIF log of `mutation` comes from

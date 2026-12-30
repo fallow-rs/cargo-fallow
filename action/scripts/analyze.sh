@@ -10,7 +10,7 @@ set -euo pipefail
 #
 # Static commands run again for a requested SARIF log and human report.
 # `mutation` runs the tests of each mutant, so it runs once: the SARIF log comes
-# from action/jq/mutants-sarif.jq.
+# from action/jq/mutants-sarif.jq. The JSON run of `audit` also writes its SARIF log.
 #
 # On a pull request, `audit` also writes a comment and a review to files. The
 # action does not post them.
@@ -24,7 +24,7 @@ set -euo pipefail
 #   INPUT_AUTO_CHANGED_SINCE, INPUT_BASELINE, INPUT_SAVE_BASELINE,
 #   INPUT_SARIF_OUTPUT, INPUT_ANNOTATIONS, INPUT_UPLOAD_SARIF,
 #   PR_BASE_SHA, PUSH_BEFORE_SHA, FALLOW_AUDIT_BASE (audit reads it),
-#   GITHUB_WORKSPACE, GITHUB_OUTPUT, RUNNER_TEMP,
+#   DEFAULT_BRANCH, GITHUB_REF, GITHUB_EVENT_NAME, GITHUB_SHA, GITHUB_WORKSPACE, GITHUB_OUTPUT, RUNNER_TEMP,
 #   CARGO_FALLOW_BIN
 
 : "${INPUT_COMMAND:=}" "${INPUT_WORKING_DIRECTORY:=.}" "${INPUT_MANIFEST_PATH:=}" "${INPUT_FORMAT:=human}"
@@ -35,7 +35,7 @@ set -euo pipefail
 : "${INPUT_SARIF_OUTPUT:=always}" "${INPUT_ANNOTATIONS:=true}" "${INPUT_UPLOAD_SARIF:=false}"
 : "${INPUT_ARTIFACTS_DIR:=}" "${INPUT_PACKAGE:=}" "${INPUT_MAX_MUTANTS:=}"
 : "${INPUT_TIME_BUDGET:=}" "${INPUT_JOBS:=}" "${INPUT_TIMEOUT:=}" "${PR_BASE_SHA:=}" "${PUSH_BEFORE_SHA:=}"
-: "${FALLOW_AUDIT_BASE:=}"
+: "${FALLOW_AUDIT_BASE:=}" "${DEFAULT_BRANCH:=}" "${GITHUB_REF:=}" "${GITHUB_EVENT_NAME:=}" "${GITHUB_SHA:=}"
 : "${GITHUB_WORKSPACE:=$PWD}" "${GITHUB_OUTPUT:=/dev/stdout}"
 : "${RUNNER_TEMP:=${TMPDIR:-/tmp}}" "${CARGO_FALLOW_BIN:=cargo-fallow}"
 
@@ -141,6 +141,9 @@ if [ "$COMMAND" = "audit" ]; then
       --brief | --decisions)
         fail "The 'args' input cannot hold ${arg}: its output has no verdict for the gate. Run cargo fallow audit ${arg} in a step of its own."
         ;;
+      --sarif-file | --sarif-file=*)
+        fail "The 'args' input cannot hold ${arg}: the action sets it for an audit. Use the sarif output."
+        ;;
     esac
   done
   if [ -n "${INPUT_BASELINE}${INPUT_SAVE_BASELINE}" ]; then
@@ -229,6 +232,17 @@ auto_base() {
   fi
   if [ -z "$sha" ]; then
     echo "::notice::base: auto found no pull request base and no push. ${NO_BASE_END}" >&2
+    return 0
+  fi
+  # The commit before a push to a pull request branch already has the findings of
+  # the earlier pushes, so an audit against it can pass with those findings.
+  if [ "$DISPLAY_COMMAND" = "audit" ] && [ -z "$PR_BASE_SHA" ] \
+    && [ "$GITHUB_REF" != "refs/heads/${DEFAULT_BRANCH}" ]; then
+    if [ -n "$DEFAULT_BRANCH" ]; then
+      printf 'origin/%s' "$DEFAULT_BRANCH"
+    else
+      echo "::notice::base: auto found no default branch in the event. ${NO_BASE_END}" >&2
+    fi
     return 0
   fi
   if [ "$sha" = "$ZERO_SHA" ]; then
@@ -339,16 +353,29 @@ if [ "$DISPLAY_COMMAND" = "audit" ] && ! "$CARGO_FALLOW_BIN" audit --help > /dev
   found="$("$CARGO_FALLOW_BIN" --version 2> /dev/null || true)"
   fail "The installed ${found:-cargo-fallow} has no audit command. Set the version input to a release after 0.8.0, or use install: source."
 fi
+# On pull_request_target, the default checkout has no commit of the pull request.
+if [ "$DISPLAY_COMMAND" = "audit" ] && [ "$GITHUB_EVENT_NAME" = "pull_request_target" ]; then
+  head_sha="$(git -C "$(dirname "${INPUT_MANIFEST_PATH:-./Cargo.toml}")" rev-parse HEAD 2> /dev/null || true)"
+  if [ -n "$head_sha" ] && { [ "$head_sha" = "$GITHUB_SHA" ] || [ "$head_sha" = "$PR_BASE_SHA" ]; }; then
+    fail "The checkout of a pull_request_target run does not have the change of the pull request, so an audit has nothing to judge. Run command: audit on the pull_request event."
+  fi
+fi
 
 if [ "${#ARGS[@]}" -gt 0 ]; then
   echo "Running: cargo fallow ${ARGS[*]} --format json"
 else
   echo "Running: cargo fallow --format json"
 fi
+JSON_ARGS=()
+if [ "$DISPLAY_COMMAND" = "audit" ]; then
+  # The folder can have the log of an earlier run.
+  rm -f "$SARIF"
+  JSON_ARGS=(--sarif-file "$(native_path "$SARIF")")
+fi
 # stdout goes to the report file and stderr goes through `tee`, so the log
 # shows the progress lines while the run is busy.
 set +e
-"$CARGO_FALLOW_BIN" ${ARGS[@]+"${ARGS[@]}"} --format json 2>&1 > "$RESULTS" | tee "$STDERR_LOG" >&2
+"$CARGO_FALLOW_BIN" ${ARGS[@]+"${ARGS[@]}"} --format json ${JSON_ARGS[@]+"${JSON_ARGS[@]}"} 2>&1 > "$RESULTS" | tee "$STDERR_LOG" >&2
 EXIT_CODE="${PIPESTATUS[0]}"
 set -e
 
@@ -366,6 +393,17 @@ if jq -e '.error == true' "$RESULTS" > /dev/null; then
   fi
   if [ "$DISPLAY_COMMAND" = "audit" ] && is_shallow "$(dirname "${INPUT_MANIFEST_PATH:-./Cargo.toml}")"; then
     echo "::error::The checkout is shallow, and an audit needs the history up to the base commit. Set fetch-depth: 0 in actions/checkout."
+  fi
+fi
+
+# A report with no verdict, or a failed gate with exit code 0, must not pass the
+# job. A gate that is not enforced can fail with exit code 0.
+if [ "$DISPLAY_COMMAND" = "audit" ] && ! jq -e '.error == true' "$RESULTS" > /dev/null; then
+  jq -e '.kind == "audit" and (.verdict | IN("pass", "warn", "fail"))' "$RESULTS" > /dev/null \
+    || fail "cargo fallow audit exited with ${EXIT_CODE}, but its report has no audit verdict. ${RESULTS} holds the report."
+  if [ "$EXIT_CODE" -eq 0 ] \
+    && jq -e '.verdict == "fail" and .gate_outcomes["audit-verdict"].enforced != false' "$RESULTS" > /dev/null; then
+    fail "cargo fallow audit exited with 0, but its verdict is fail. ${RESULTS} holds the report."
   fi
 fi
 
@@ -389,6 +427,12 @@ elif [ "$INPUT_SARIF_OUTPUT" = "when-needed" ] && [ "$DISPLAY_COMMAND" = "combin
 elif [ "$DISPLAY_COMMAND" = "mutation" ]; then
   jq -f "${ACTION_JQ_DIR}/mutants-sarif.jq" "$RESULTS" > "$SARIF"
   WROTE_SARIF=true
+elif [ "$DISPLAY_COMMAND" = "audit" ]; then
+  if [ -f "$SARIF" ] && jq -e '.runs' "$SARIF" > /dev/null 2>&1; then
+    WROTE_SARIF=true
+  else
+    echo "::warning::The audit wrote no SARIF log, so the action has none for annotations and upload."
+  fi
 else
   set +e
   "$CARGO_FALLOW_BIN" ${ARGS[@]+"${ARGS[@]}"} --format sarif --quiet > "$SARIF" 2>> "$STDERR_LOG"

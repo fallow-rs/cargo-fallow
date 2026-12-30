@@ -49,34 +49,23 @@ impl BaseRef {
                 flag: BASE_VARIABLE,
             });
         }
-        let line = |args: &[&str]| {
-            let output = git(root, args).ok()?;
-            let text = String::from_utf8_lossy(&output).trim().to_owned();
-            (!text.is_empty()).then_some(text)
-        };
-        let known = |name: &str| line(&["rev-parse", "--verify", "--quiet", name]).is_some();
-        let upstream = line(&[
-            "rev-parse",
-            "--abbrev-ref",
-            "--symbolic-full-name",
-            concat!("@", "{upstream}"),
-        ]);
-        let branch = line(&["branch", "--show-current"]);
+        let git = Git(root);
+        let (upstream, own) = git.upstream();
+        let on_default = matches!(
+            git.line(&["symbolic-ref", "--quiet", "HEAD"]).as_deref(),
+            Some("refs/heads/main" | "refs/heads/master")
+        );
         let remote = upstream
             .clone()
-            .filter(|name| !tracks_itself(name, branch.as_deref()))
+            .filter(|_| !own)
             .or_else(|| {
-                line(&[
-                    "symbolic-ref",
-                    "--quiet",
-                    "--short",
-                    "refs/remotes/origin/HEAD",
-                ])
+                let head = ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"];
+                git.short(&git.line(&head)?)
             })
-            .filter(|name| known(name))
-            .or_else(|| find(&["origin/main", "origin/master"], known))
+            .or_else(|| git.short("refs/remotes/origin/main"))
+            .or_else(|| git.short("refs/remotes/origin/master"))
             // The default branch of a remote with another name.
-            .or_else(|| upstream.filter(|_| matches!(branch.as_deref(), Some("main" | "master"))));
+            .or_else(|| upstream.filter(|_| on_default));
         if let Some(reference) = remote {
             return Ok(Self {
                 description: Some(format!("merge-base with {reference}")),
@@ -84,11 +73,14 @@ impl BaseRef {
                 flag: "--base",
             });
         }
-        let has_origin = line(&["config", "--get", "remote.origin.url"]).is_some();
+        let has_origin = git
+            .line(&["config", "--get", "remote.origin.url"])
+            .is_some();
         let local = if has_origin {
             None
         } else {
-            find(&["main", "master"], known)
+            git.short("refs/heads/main")
+                .or_else(|| git.short("refs/heads/master"))
         };
         local
             .map(|reference| Self {
@@ -108,18 +100,45 @@ impl BaseRef {
     }
 }
 
-/// True when the upstream is the pushed copy of the current branch. The merge
-/// base with that copy leaves out each pushed commit of the change.
-fn tracks_itself(upstream: &str, branch: Option<&str>) -> bool {
-    let name = upstream.split_once('/').map_or(upstream, |(_, name)| name);
-    branch == Some(name)
-}
+/// The refs of a repository.
+struct Git<'a>(&'a Path);
 
-fn find(names: &[&str], known: impl Fn(&str) -> bool) -> Option<String> {
-    names
-        .iter()
-        .find(|name| known(name))
-        .map(|name| (*name).to_owned())
+impl Git<'_> {
+    /// The output of a git command, or nothing when it fails or prints nothing.
+    fn line(&self, args: &[&str]) -> Option<String> {
+        let output = git(self.0, args).ok()?;
+        let text = String::from_utf8_lossy(&output).trim().to_owned();
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// The shortest name that git reads as the ref `full`, when it exists. A
+    /// local branch can have the name `origin/main`, and then the name of the
+    /// remote branch is `remotes/origin/main`.
+    fn short(&self, full: &str) -> Option<String> {
+        let names = self.line(&["for-each-ref", "--format=%(refname) %(refname:short)", full])?;
+        names
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .find(|(name, _)| *name == full)
+            .map(|(_, short)| short.to_owned())
+    }
+
+    /// The upstream of the current branch, and true when it is the pushed copy
+    /// of that branch. The merge base with that copy leaves out each pushed
+    /// commit of the change.
+    fn upstream(&self) -> (Option<String>, bool) {
+        let read = || {
+            let branch = self.line(&["symbolic-ref", "--quiet", "HEAD"])?;
+            let format = "--format=%(upstream) %(upstream:remotename) %(upstream:remoteref)";
+            let line = self.line(&["for-each-ref", format, &branch])?;
+            let mut parts = line.split(' ');
+            let short = self.short(parts.next()?)?;
+            // The remote `.` is this repository.
+            let own = parts.next() != Some(".") && parts.next() == Some(&branch);
+            Some((Some(short), own))
+        };
+        read().unwrap_or_default()
+    }
 }
 
 /// A temporary folder.
@@ -520,16 +539,4 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
         }
     }
     paired
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_pushed_copy_of_a_branch_is_not_its_base() {
-        assert!(tracks_itself("origin/feat/a", Some("feat/a")));
-        assert!(!tracks_itself("origin/main", Some("feat/a")));
-        assert!(!tracks_itself("origin/main", None));
-    }
 }

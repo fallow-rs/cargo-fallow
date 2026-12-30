@@ -362,7 +362,14 @@ fn dependency(head: &Head<'_>, member: &Member, link: &Link, key: &str, uses: &U
     let (consumers, blast) = uses.affected(|file| owner(&dirs, file) == member.manifest_path);
     Signal {
         category,
-        key: format!("dependency:{key}"),
+        key: format!(
+            "{}:{key}",
+            if link.workspace {
+                "member"
+            } else {
+                "dependency"
+            }
+        ),
         question,
         tradeoff: format!(
             "`{name}` now builds with `{package}`. The number of files outside the diff that use `{name}` directly is {consumers}."
@@ -376,7 +383,9 @@ fn dependency(head: &Head<'_>, member: &Member, link: &Link, key: &str, uses: &U
     }
 }
 
-/// The line of the dependency in its table of the manifest, or 1.
+/// The line of the dependency in its table of the manifest, or 1. Cargo can
+/// write a platform in another way than the manifest, for example with no
+/// trailing comma. Then the line is the one entry with that key for a platform.
 fn manifest_line(head: &Head<'_>, manifest: &str, link: &Link) -> u32 {
     let path = head.workspace.root.as_std_path().join(manifest);
     let text = std::fs::read_to_string(path).unwrap_or_default();
@@ -387,14 +396,17 @@ fn manifest_line(head: &Head<'_>, manifest: &str, link: &Link) -> u32 {
     };
     let key = link.rename.as_ref().unwrap_or(&link.package);
     let platform = link.platform.as_deref().map(normalize_platform);
-    entries(&text)
-        .into_iter()
-        .find(|entry| {
-            entry.section == section
-                && entry.key == *key
-                && entry.platform.as_deref().map(normalize_platform) == platform
-        })
-        .map_or(1, |entry| entry.line)
+    let mut found = entries(&text);
+    found.retain(|entry| entry.section == section && entry.key == *key);
+    let exact = found
+        .iter()
+        .find(|entry| entry.platform.as_deref().map(normalize_platform) == platform)
+        .map(|entry| entry.line);
+    found.retain(|entry| entry.platform.is_some() && platform.is_some());
+    exact.unwrap_or(match found.as_slice() {
+        [entry] => entry.line,
+        _ => 1,
+    })
 }
 
 /// The changes of the public API, with one decision for each library.

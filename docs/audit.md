@@ -73,7 +73,8 @@ is also true with `--report-only`: a run with no base has no verdict. In a CI
 checkout, get the history first, for example with `fetch-depth: 0`.
 
 The run also exits 2 when the checks cannot run on the base commit, for example
-because its `Cargo.toml` is not valid. `--gate all` does not read that commit.
+because its `Cargo.toml` is not valid. A run with no finding, and `--gate all`,
+do not check that commit.
 A base commit with no workspace gives no error, and each finding is then
 introduced.
 
@@ -143,7 +144,9 @@ that git ignores.
 
 `--decisions` prints only the decisions. A decision is a new external package,
 a change of the API of a published library, a new dependency between members, or
-a new boundary violation. A new dev-dependency is no decision. The first decision has the largest `consequence`: the
+a new boundary violation. A new dev-dependency is no decision. The brief does not resolve
+the dependencies: a registry package with the name of a member and a version that
+fits counts as that member. The first decision has the largest `consequence`: the
 number of affected files outside the diff, times a weight for how hard the
 decision is to undo. `--max-decisions <N>` sets the limit, from 3 to 5. The
 default is 4. `truncated` counts the decisions over the limit.

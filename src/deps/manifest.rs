@@ -149,11 +149,10 @@ fn split_dotted(key: &str) -> Vec<String> {
     parts
 }
 
-/// The platform text without spaces and trailing commas, so that two spellings
-/// of one `cfg` compare equal. `cargo metadata` leaves out a trailing comma.
+/// The platform text without spaces, so that two spellings of one `cfg`
+/// compare equal.
 pub fn normalize_platform(platform: &str) -> String {
-    let text: String = platform.chars().filter(|ch| !ch.is_whitespace()).collect();
-    text.replace(",)", ")")
+    platform.chars().filter(|ch| !ch.is_whitespace()).collect()
 }
 
 /// The one-based line of the first quoted `name` after the header line of
@@ -348,7 +347,7 @@ mod tests {
     fn platform_spelling_does_not_matter() {
         assert_eq!(
             normalize_platform("cfg(any(unix, windows))"),
-            normalize_platform("cfg(any(unix,windows,))")
+            normalize_platform("cfg(any(unix,windows))")
         );
     }
 }

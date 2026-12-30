@@ -10,8 +10,3 @@
   `--decisions` prints only the decisions.
 - `cargo fallow audit` has the comment and review formats. Its review has a
   comment only on a line that the change adds.
-
-### Fixed
-
-- `cargo fallow fix` and the `deps` check find a dependency in a table whose
-  `cfg` has a trailing comma, for example `cfg(any(unix, windows,))`.

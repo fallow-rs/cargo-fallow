@@ -601,7 +601,35 @@ fn the_base_comes_from_the_variable_then_the_remote_then_the_local_branch() {
     git(root, &["update-ref", "refs/remotes/origin/main", "main"]);
     let (report, _) = json(root, &[]);
     assert_eq!(report["base_description"], "merge-base with origin/main");
-    // The pushed copy of a branch is not its base, also for the name `main`.
+    // A local branch with the name of the remote branch does not hide it.
+    git(root, &["branch", "origin/main"]);
+    let (report, code) = json(root, &[]);
+    assert_eq!(report["base_ref"], "remotes/origin/main");
+    assert_eq!(code, Some(1), "{report:#}");
+    git(root, &["branch", "-q", "-D", "origin/main"]);
+    // A local upstream is not a pushed copy.
+    git(root, &["branch", "release/feature", "main"]);
+    git(
+        root,
+        &["branch", "-q", "--set-upstream-to", "release/feature"],
+    );
+    let (report, _) = json(root, &[]);
+    assert_eq!(report["base_ref"], "release/feature");
+    git(root, &["branch", "-q", "--unset-upstream"]);
+    // The pushed copy of a branch is not its base, also when the name of the
+    // remote has a slash.
+    git(root, &["remote", "add", "team/fork", "."]);
+    git(
+        root,
+        &["update-ref", "refs/remotes/team/fork/feature", "HEAD"],
+    );
+    git(
+        root,
+        &["branch", "-q", "--set-upstream-to", "team/fork/feature"],
+    );
+    let (report, _) = json(root, &[]);
+    assert_eq!(report["base_ref"], "origin/main");
+    // The same is true for the name `main`.
     git(root, &["update-ref", "refs/remotes/origin/trunk", "main"]);
     git(root, &["update-ref", "refs/remotes/origin/main", "feature"]);
     let head = "refs/remotes/origin/HEAD";

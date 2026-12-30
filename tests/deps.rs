@@ -533,7 +533,7 @@ fn a_crate_that_an_exported_macro_names_is_used_by_the_caller() {
 #[test]
 fn the_workspace_hack_of_hakari_is_in_use() {
     let app = format!("[dependencies]\n{}{}", path_dep("beta"), path_dep("gamma"));
-    let hack = "[dependencies]\nalpha = { path = \"../alpha\" }\n\
+    let hack = "[lib]\nname = \"hack\"\n[dependencies]\nalpha = { path = \"../alpha\" }\n\
                 [build-dependencies]\ndelta = { path = \"../delta\" }\n";
     let row = |row: &str| format!("unused-{row}");
     let gamma = row("dependency app dependencies gamma");

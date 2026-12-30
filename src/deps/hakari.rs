@@ -9,8 +9,9 @@ use std::fs;
 
 use cargo_metadata::Metadata;
 
+use super::analyze::code_name;
 use super::usage::{Context, PackageUsage};
-use crate::graph::crate_name;
+use crate::workspace::resolved_packages;
 
 /// The places of the hakari configuration. The second one is from old versions.
 const CONFIG_FILES: [&str; 2] = [".config/hakari.toml", ".guppy/hakari.toml"];
@@ -25,9 +26,11 @@ pub(super) fn add_names(metadata: &Metadata, usage: &mut BTreeMap<String, Packag
         let used = usage.entry(package.name.to_string()).or_default();
         used.unifies_features = package.name.as_str() == hack;
         for dependency in &package.dependencies {
-            if dependency.name == hack {
-                let key = dependency.rename.as_deref().unwrap_or(&hack);
-                let contexts = used.names.entry(crate_name(key)).or_default();
+            if dependency.name == hack
+                && let Some(resolved) = resolved_packages(metadata, package, dependency)
+            {
+                let name = code_name(dependency, &resolved);
+                let contexts = used.names.entry(name).or_default();
                 contexts.extend([Context::Lib, Context::Build]);
             }
         }

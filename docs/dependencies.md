@@ -153,7 +153,8 @@ command counts the dependency as used, or does not report it:
   also counts as a reference to the workspace entry.
 - The entries of the workspace-hack package of `cargo hakari` are in use, and so
   is each entry of a member that names this package. The command reads the name
-  of the package from `hakari-package` in `.config/hakari.toml`.
+  of the package from `hakari-package` in `.config/hakari.toml` or
+  `.guppy/hakari.toml`.
 
 Some crates are in `Cargo.toml` only to turn on a feature of another
 dependency. Such a crate looks unused. Add its name to an ignore list:

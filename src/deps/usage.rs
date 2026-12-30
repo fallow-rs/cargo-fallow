@@ -502,6 +502,26 @@ fn macro_names(graph: &Graph) -> BTreeMap<&str, BTreeSet<(&str, CrateId)>> {
             calls.insert((owner.name.as_str(), last));
         }
     }
+    add_renames(graph, &mut names, &mut calls);
+    calls.retain(|(_, called)| names.contains_key(called));
+    loop {
+        let before = names.clone();
+        for &(name, called) in &calls {
+            names.entry(name).or_default().extend(&before[called]);
+        }
+        if names == before {
+            return names;
+        }
+    }
+}
+
+/// Adds each new name of a macro in `names`, also through a chain of renames. The
+/// new name is one more macro that calls the original.
+fn add_renames<'a>(
+    graph: &'a Graph,
+    names: &mut BTreeMap<&'a str, BTreeSet<(&'a str, CrateId)>>,
+    calls: &mut BTreeSet<(&'a str, &'a str)>,
+) {
     let renames: BTreeSet<(&str, &str)> = graph.imports.iter().filter_map(renamed).collect();
     let mut found = true;
     while found {
@@ -511,16 +531,6 @@ fn macro_names(graph: &Graph) -> BTreeMap<&str, BTreeSet<(&str, CrateId)>> {
                 names.entry(name).or_default();
                 found = true;
             }
-        }
-    }
-    calls.retain(|(_, called)| names.contains_key(called));
-    loop {
-        let before = names.clone();
-        for &(name, called) in &calls {
-            names.entry(name).or_default().extend(&before[called]);
-        }
-        if names == before {
-            return names;
         }
     }
 }

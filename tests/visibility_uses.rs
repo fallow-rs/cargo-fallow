@@ -103,9 +103,9 @@ fn an_item_that_other_code_names_does_not_get_the_test_only_step() {
         found,
         [
             "part::inner: private",
+            "util: cfg(test)",
             "util::outer: cfg(test)",
             "util::inner: pub(crate)",
-            "util: cfg(test)",
         ]
     );
 }

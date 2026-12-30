@@ -322,7 +322,9 @@ A `change-visibility` action of a finding has `auto_fixable: true`, and
   `test_only: true`, because a smaller keyword makes the compiler report dead
   code. Put `#[cfg(test)]` on an item that only tests use. When code outside
   `cfg(test)` names the item, that code needs the attribute too, and the message
-  tells it;
+  tells it. The step of a module, an enum or a trait is the smaller keyword, because
+  code outside `cfg(test)` can need one of its items in a way that the check does not
+  see. The step names `#[cfg(test)]` only as a second choice;
 - the action of a name in a `pub use` with a `{...}` group, because the keyword
   applies to each name of the group. For an `unnecessary-public` finding with
   `test_only: false`, move the name to its own `pub(crate) use`;

@@ -53,6 +53,9 @@ fn steps(files: &[(&str, &str)]) -> Vec<String> {
             let text = action["description"].as_str().expect("a description");
             assert!(row["test_only"] != true || action["auto_fixable"] == false);
             let step = match action["to"].as_str() {
+                Some(to) if text.contains("you can also put") => {
+                    return format!("{item}: '{to}' or cfg(test)");
+                }
                 _ if text.contains("and on that code") => "cfg(test) on each",
                 _ if row["test_only"] == true => "cfg(test)",
                 Some("") => "private",
@@ -149,8 +152,75 @@ fn a_holder_of_a_production_item_is_not_test_only() {
             "a::outer: private",
             "a::block: private",
             "a::Choice: private",
-            "a::helper: cfg(test) on each",
+            "a::helper: '' or cfg(test)",
         ]
+    );
+}
+
+/// Production code can need a module, an enum or a trait in a way that the check does
+/// not see. So `#[cfg(test)]` is never the only step.
+#[test]
+fn a_module_an_enum_and_a_trait_get_the_smaller_keyword() {
+    let test = "#[cfg(test)]\nmod t { #[test] fn t() { super::u::f(); let _ = super::E::A; super::T::m(&1u8); } }\n";
+    let code = format!(
+        "use self::u::f;\nuse self::E::A;\npub(super) mod u {{ pub(super) fn f() {{}} }}\n\
+         #[derive(Debug)]\npub(super) enum E {{ A }}\n\
+         pub(super) trait T {{ fn s() {{}} fn m(&self) {{}} }}\nimpl T for u8 {{}}\n\
+         macro_rules! m {{ () => {{ f() }} }}\n\
+         pub fn g() {{ m!(); println!(\"{{:?}}\", A); <u8>::s(); }}\n{test}"
+    );
+    let found = steps(&[
+        ("app/src/main.rs", "mod a;\nfn main() { a::g(); }\n"),
+        ("app/src/a.rs", &code),
+    ]);
+    assert_eq!(
+        found,
+        [
+            "a::u: '' or cfg(test)",
+            "a::E: '' or cfg(test)",
+            "a::T: '' or cfg(test)",
+        ]
+    );
+}
+
+/// rustc rejects a `pub(crate) use` of a variant when its enum is private.
+#[test]
+fn an_enum_with_re_exported_variants_keeps_its_keyword() {
+    for path in ["{A, B}", "A", "*"] {
+        let code = format!(
+            "mod a {{ pub(crate) enum E {{ A, B }} pub(crate) use self::E::{path}; }}\n\
+             fn main() {{ let _ = a::A; }}\n"
+        );
+        let found = steps(&[("app/src/main.rs", &code)]);
+        assert!(
+            found.iter().all(|row| !row.starts_with("a::E:")),
+            "{found:?}"
+        );
+    }
+}
+
+/// Cargo builds a library without `cfg(test)` for an example and for a test of another
+/// crate, and it builds the modules of an example without it too.
+#[test]
+fn an_item_that_an_example_or_another_crate_needs_keeps_out_of_cfg_test() {
+    let found = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        ("tool/src/lib.rs", "pub mod p;\n"),
+        (
+            "tool/src/p.rs",
+            "pub fn part() { inner(); }\npub(crate) fn inner() {}\npub(crate) fn unit() {}\n\
+             #[cfg(test)]\nmod t { #[test] fn t() { super::unit(); } }\n",
+        ),
+        ("tool/tests/it.rs", "#[test]\nfn t() { tool::p::part(); }\n"),
+        ("tool/examples/e/main.rs", "mod a;\nfn main() { a::g(); }\n"),
+        (
+            "tool/examples/e/a.rs",
+            "pub fn g() { f(); }\npub(super) fn f() {}\n",
+        ),
+    ]);
+    assert_eq!(
+        found,
+        ["a::f: private", "p::inner: private", "p::unit: cfg(test)"]
     );
 }
 

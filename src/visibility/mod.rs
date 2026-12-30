@@ -102,9 +102,11 @@ pub struct Finding {
     pub kind: FindingKind,
     /// The item.
     pub item: ItemId,
-    /// True when only test code reaches the item, and the step is
-    /// `#[cfg(test)]`, not a smaller keyword. An `unnecessary-restricted-visibility`
-    /// finding on an item that exists only in test builds has `false`.
+    /// True when the check sees only test code that reaches the item. The step is
+    /// `#[cfg(test)]`, not a smaller keyword. A module, an enum or a trait keeps the
+    /// smaller keyword as its step, because other code can still need it. An
+    /// `unnecessary-restricted-visibility` finding on an item that exists only in test
+    /// builds has `false`.
     pub test_only: bool,
     /// True for a `test_only` finding on an item that code outside `cfg(test)`
     /// names. That code needs the attribute too.
@@ -586,7 +588,8 @@ struct Surface {
     glob_exported: FxHashSet<ItemId>,
     reexport_targets: FxHashMap<ItemId, Vec<ItemId>>,
     modules_with_reexports: FxHashSet<ModuleId>,
-    /// The items that a named `use` with a written visibility re-exports.
+    /// The items that a `use` with a written visibility re-exports by name, and the
+    /// enums whose variants it re-exports.
     /// rustc rejects the `use` when the item becomes less visible.
     use_targets: FxHashSet<ItemId>,
     excluded: FxHashSet<usize>,
@@ -604,6 +607,26 @@ struct Surface {
     /// True for each item that an `allow(dead_code)` covers, also through an
     /// enclosing item or module.
     dead_allowed: Vec<bool>,
+}
+
+/// The items of [`Surface::use_targets`].
+fn use_targets(graph: &Graph, resolver: &Resolver<'_>) -> FxHashSet<ItemId> {
+    let mut targets = FxHashSet::default();
+    for (index, import) in graph.imports.iter().enumerate() {
+        if import.vis == Vis::Private {
+            continue;
+        }
+        if import.binding == Binding::Glob {
+            targets.extend(resolver.glob_sources(index).1);
+            continue;
+        }
+        for item in resolver.import_items(index).0 {
+            let entry = &graph.items[item];
+            targets.extend(entry.parent.filter(|_| entry.kind == ItemKind::Variant));
+            targets.insert(item);
+        }
+    }
+    targets
 }
 
 impl Surface {
@@ -676,11 +699,7 @@ impl Surface {
                 break;
             }
         }
-        for (index, import) in graph.imports.iter().enumerate() {
-            if import.vis != Vis::Private && import.binding != Binding::Glob {
-                surface.use_targets.extend(resolver.import_items(index).0);
-            }
-        }
+        surface.use_targets = use_targets(graph, resolver);
         surface.exported = (0..graph.items.len())
             .map(|item| surface.compute_exported(graph, item))
             .collect();

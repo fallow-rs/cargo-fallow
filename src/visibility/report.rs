@@ -7,8 +7,8 @@ use fallow_report_protocol::{GateFile, GateOutcome, GateStatus, TypeAwareStatus}
 use serde::Serialize;
 
 use crate::console::printable;
-use crate::graph::Graph;
 use crate::graph::extract::{ItemKind, Vis};
+use crate::graph::{Graph, Item};
 use crate::report::RustGateName;
 use crate::section::{Checked, Facts, Section};
 use crate::visibility::precise::PreciseSummary;
@@ -216,9 +216,11 @@ pub struct FindingRow {
     pub visibility: String,
     /// The smaller visibility. An empty text means private.
     pub suggested: String,
-    /// True when only test code reaches the item, and the step is
-    /// `#[cfg(test)]`, not a smaller keyword. An `unnecessary-restricted-visibility`
-    /// finding on an item that exists only in test builds has `false`.
+    /// True when the check sees only test code that reaches the item. The step is
+    /// `#[cfg(test)]`, not a smaller keyword. A module, an enum or a trait keeps the
+    /// smaller keyword as its step, because other code can still need it. An
+    /// `unnecessary-restricted-visibility` finding on an item that exists only in test
+    /// builds has `false`.
     pub test_only: bool,
     /// True when code outside `cfg(test)` names a `test_only` item. The message
     /// and the step tell it.
@@ -402,7 +404,9 @@ impl VisibilityReport {
                 finding.item_kind,
                 printable(&finding.item),
                 change,
-                if finding.test_only {
+                if holds_items(finding.item_kind) && finding.test_only {
+                    " (maybe only tests need it)"
+                } else if finding.test_only {
                     " (only tests use it)"
                 } else {
                     ""
@@ -545,6 +549,14 @@ fn removes(finding: &FindingRow) -> bool {
     finding.item_kind == ItemKind::Variant.label()
 }
 
+/// True for a module, an enum or a trait. Code can need one of its items in a way that
+/// the check does not see, and `#[cfg(test)]` then breaks the build.
+fn holds_items(item_kind: &str) -> bool {
+    [ItemKind::Module, ItemKind::Enum, ItemKind::Trait]
+        .iter()
+        .any(|kind| kind.label() == item_kind)
+}
+
 /// The message of a finding.
 pub fn message(finding: &FindingRow) -> String {
     if removes(finding) {
@@ -559,27 +571,33 @@ pub fn message(finding: &FindingRow) -> String {
     } else {
         format!("`{}`", finding.suggested)
     };
+    let holder = finding.test_only && holds_items(finding.item_kind);
+    let choice = if holder {
+        " If no code outside `cfg(test)` needs it, you can also put `#[cfg(test)]` on it."
+    } else {
+        ""
+    };
     match finding.kind {
         "dead-public" => format!(
             "No code reaches the {} `{}`. Remove it when no code needs it.",
             finding.item_kind, finding.item
         ),
-        _ if finding.named_outside_tests => format!(
+        _ if finding.named_outside_tests && !holder => format!(
             "Only test code reaches the {} `{}`, but code outside `cfg(test)` names it. Put \
              `#[cfg(test)]` on that code too, or make the {0} {to}.",
             finding.item_kind, finding.item
         ),
-        _ if finding.test_only => format!(
+        _ if finding.test_only && !holder => format!(
             "Only test code uses the {} `{}`. Put `#[cfg(test)]` on it, or move it into the \
              test module.",
             finding.item_kind, finding.item
         ),
         "unnecessary-public" => format!(
-            "Only its own crate uses the {} `{}`. Make it {to}.",
+            "Only its own crate uses the {} `{}`. Make it {to}.{choice}",
             finding.item_kind, finding.item
         ),
         _ => format!(
-            "Only its own module uses the {} `{}`. Make it {to}.",
+            "Only its own module uses the {} `{}`. Make it {to}.{choice}",
             finding.item_kind, finding.item
         ),
     }
@@ -691,16 +709,16 @@ fn row(graph: &Graph, finding: &Finding) -> FindingRow {
         suggested: suggested.clone(),
         test_only: finding.test_only,
         named_outside_tests: finding.named_outside_tests,
-        actions: actions(finding, item.in_use_group, written, suggested, range),
+        actions: actions(finding, item, written, suggested, range),
     }
 }
 
 /// The steps of a finding on an item with a keyword. A `dead-public` item
 /// gets the removal as a second step. An item that only tests use gets a step that names
-/// `#[cfg(test)]`.
+/// `#[cfg(test)]`. For a module, an enum or a trait, it is only a second choice.
 fn actions(
     finding: &Finding,
-    in_use_group: bool,
+    item: &Item,
     written: String,
     suggested: String,
     range: Option<Range>,
@@ -708,11 +726,13 @@ fn actions(
     let change = Action {
         kind: CHANGE_ACTION,
         auto_fixable: false,
-        description: if finding.named_outside_tests {
+        description: if finding.test_only && holds_items(item.kind.label()) {
+            holder_step(finding.kind)
+        } else if finding.named_outside_tests {
             TEST_ONLY_NAMED_STEP
         } else if finding.test_only {
             TEST_ONLY_STEP
-        } else if in_use_group && finding.kind == FindingKind::UnnecessaryPublic {
+        } else if item.in_use_group && finding.kind == FindingKind::UnnecessaryPublic {
             USE_GROUP_STEP
         } else {
             description(finding.kind)
@@ -735,6 +755,19 @@ fn actions(
             range: None,
         },
     ]
+}
+
+/// The step of a module, an enum or a trait that maybe only tests need.
+const fn holder_step(kind: FindingKind) -> &'static str {
+    if matches!(kind, FindingKind::UnnecessaryRestricted) {
+        "Remove the visibility keyword. If no code outside `cfg(test)` needs the item, you can \
+         also put `#[cfg(test)]` on it. With the smaller keyword alone, the compiler can report \
+         dead code."
+    } else {
+        "Make the item `pub(crate)`. If no code outside `cfg(test)` needs the item, you can also \
+         put `#[cfg(test)]` on it. With the smaller keyword alone, the compiler can report dead \
+         code."
+    }
 }
 
 /// The step of a finding on an item that only tests use.

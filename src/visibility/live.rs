@@ -66,16 +66,24 @@ pub(super) fn live_items(
     for item in 0..graph.items.len() {
         match item_root(graph, surface, item) {
             Some(Root::Production) => walk.production_roots.push(item),
-            Some(Root::Other) => walk.other_roots.push(item),
+            Some(Root::Other) => {
+                let example = graph.crates[graph.items[item].krate].kind == CrateKind::Example;
+                let roots = if example {
+                    &mut walk.plain_roots
+                } else {
+                    &mut walk.other_roots
+                };
+                roots.push(item);
+            }
             None => {}
         }
     }
     // An external user can call each item of an external API.
     walk.production_roots.extend(surface.api_surface(graph));
     let mut production = reach(&walk.edges, walk.production_roots.iter().copied(), false);
-    let mut all_roots = walk.production_roots;
-    all_roots.extend(walk.other_roots);
-    let mut any = reach(&walk.edges, all_roots.into_iter(), true);
+    let all_roots = [&walk.production_roots, &walk.other_roots, &walk.plain_roots];
+    let mut any = reach(&walk.edges, all_roots.into_iter().flatten().copied(), true);
+    production.extend(built_without_tests(graph, &walk, &any));
     // The group nodes are no items.
     production.retain(|&node| node < graph.items.len());
     any.retain(|&node| node < graph.items.len());
@@ -86,6 +94,33 @@ pub(super) fn live_items(
         any,
         named,
     }
+}
+
+/// The items that an example, a documentation test or a test of another crate needs.
+/// Cargo builds them without `cfg(test)`.
+fn built_without_tests(
+    graph: &Graph,
+    walk: &LiveWalk,
+    any: &FxHashSet<ItemId>,
+) -> FxHashSet<ItemId> {
+    let items = &graph.items;
+    let mut roots = walk.plain_roots.clone();
+    for (&owner, nexts) in &walk.edges {
+        if owner >= items.len() || !any.contains(&owner) {
+            continue;
+        }
+        for next in nexts {
+            let group = walk.edges.get(&next.0).filter(|_| next.0 >= items.len());
+            let targets = group.map_or_else(|| std::slice::from_ref(next), Vec::as_slice);
+            roots.extend(
+                targets
+                    .iter()
+                    .map(|&(target, _)| target)
+                    .filter(|&target| items[target].krate != items[owner].krate),
+            );
+        }
+    }
+    reach(&walk.edges, roots.into_iter(), false)
 }
 
 /// The modules and enums that hold an item which production code outside them uses.
@@ -169,6 +204,8 @@ struct LiveWalk {
     edges: FxHashMap<ItemId, Vec<(ItemId, bool)>>,
     production_roots: Vec<ItemId>,
     other_roots: Vec<ItemId>,
+    /// The roots in examples and documentation tests, which have no `cfg(test)`.
+    plain_roots: Vec<ItemId>,
 }
 
 impl LiveWalk {
@@ -181,7 +218,7 @@ impl LiveWalk {
         match (credit.owner, credit.origin) {
             // A doc link is no use in code, so it makes nothing live.
             (_, Origin::DocLink) => {}
-            (_, Origin::Doc) => self.other_roots.push(node),
+            (_, Origin::Doc) => self.plain_roots.push(node),
             (Some(owner), _) => self
                 .edges
                 .entry(owner)

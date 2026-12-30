@@ -125,7 +125,8 @@ const judge = (options) => {
     checkOut(dir, ledger.corpus[name]);
     const { rules } = readJson(join(options.samples, `${name}.json`));
     const findings = Object.values(rules).flatMap((part) => part.sampled);
-    const results = judgeProject(dir, findings, (line) => console.log(`${name}: ${line}`));
+    const log = (line) => console.log(`${name}: ${line}`);
+    const results = judgeProject(dir, findings, ledger.corpus[name].build, log);
     writeJson(join(options.out, `${name}.json`), { project: name, results });
     clean(dir);
   }

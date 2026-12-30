@@ -26,6 +26,14 @@ result is bad. A project must have a `Cargo.lock` in the repository and compile
 without changes on a stable Rust version. Replace a project that does not,
 because a result must be repeatable.
 
+Some projects need more than `cargo check`. The optional member `build` of a
+project in the ledger tells the compile step what to do:
+
+- `create`: empty files to make first. This is for files that the code embeds
+  and that another build tool of the project makes.
+- `exclude`: packages that compile for another target only, such as a plugin for
+  WebAssembly. Read the findings about these packages without the compiler.
+
 ## Verdicts
 
 The ledger holds a verdict and a reason for each sampled finding. All counts come

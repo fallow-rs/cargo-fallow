@@ -115,6 +115,25 @@ const isDate = (value) =>
 const isReference = (value) =>
   /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/\d+$/u.test(value ?? "");
 
+const isTextList = (value) =>
+  Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === "string");
+
+/** A path inside the project: relative, without a step to a parent folder. */
+const isInside = (path) => !path.startsWith("/") && !path.split("/").includes("..");
+
+/** The errors of the `build` member of a project, which is optional. */
+const buildErrors = (build = {}) => {
+  const errors = [];
+  for (const [name, value] of Object.entries(build)) {
+    if (name !== "create" && name !== "exclude") errors.push(`\`build.${name}\` is unknown`);
+    else if (!isTextList(value)) errors.push(`\`build.${name}\` must be a list of texts`);
+    else if (name === "create" && !value.every(isInside)) {
+      errors.push("each path of `build.create` must stay inside the project");
+    }
+  }
+  return errors;
+};
+
 const corpusErrors = (corpus) => {
   const errors = [];
   const repositories = new Set();
@@ -123,6 +142,7 @@ const corpusErrors = (corpus) => {
     if (!/^[\w.-]+\/[\w.-]+$/u.test(project.repo ?? "")) problem("`repo` must be owner/name");
     if (!/^[0-9a-f]{40}$/u.test(project.commit ?? "")) problem("`commit` must be a full hash");
     if (!ROLES.has(project.role)) problem("`role` must be held_out or tuning");
+    buildErrors(project.build).forEach(problem);
     const repository = (project.repo ?? "").toLowerCase();
     if (repositories.has(repository)) problem("the repository is in the corpus twice");
     repositories.add(repository);

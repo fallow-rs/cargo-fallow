@@ -240,6 +240,25 @@
       "repo": "zellij-org/zellij",
       "commit": "f9f665b2fd9246c91a6071ac755ba2aca4de28fe",
       "role": "held_out",
+      "build": {
+        "create": [
+          "target/wasm32-wasip1/debug/bars.wasm",
+          "target/wasm32-wasip1/debug/strider.wasm",
+          "target/wasm32-wasip1/debug/session-manager.wasm",
+          "target/wasm32-wasip1/debug/configuration.wasm",
+          "target/wasm32-wasip1/debug/plugin-manager.wasm",
+          "target/wasm32-wasip1/debug/about.wasm",
+          "target/wasm32-wasip1/debug/share.wasm",
+          "target/wasm32-wasip1/debug/multiple-select.wasm",
+          "target/wasm32-wasip1/debug/layout-manager.wasm",
+          "target/wasm32-wasip1/debug/prompt.wasm",
+          "target/wasm32-wasip1/debug/context-menu.wasm",
+          "target/wasm32-wasip1/debug/devtools.wasm"
+        ],
+        "exclude": [
+          "fixture-plugin-for-tests"
+        ]
+      },
       "tuned_by": []
     }
   },

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { applyFinding } from "./rule-precision/edits.mjs";
-import { readBuild, splitByBuild } from "./rule-precision/judge.mjs";
+import { buildsFor, readBuild, splitByBuild } from "./rule-precision/judge.mjs";
 import {
   clopperPearson,
   floorErrors,
@@ -178,6 +178,23 @@ test("the change of a visibility finding edits one keyword", () => {
     edit("pub use a::{B, C};\n", "unnecessary-public", "Make it `pub(crate)`.", 1, 13),
     null,
   );
+});
+
+test("a project can name files to make and packages to leave out", () => {
+  const ledger = ledgerOf(["a", 30, 30, 0]);
+  const errorsOf = (build) => {
+    ledger.corpus.a.build = build;
+    return ledgerErrors(ledger).map((error) => error.replace("corpus a: ", ""));
+  };
+  const valid = { create: ["target/a.wasm"], exclude: ["plugin"] };
+  assert.deepEqual(errorsOf(valid), []);
+  assert.deepEqual(errorsOf({ create: ["../a"] }), [
+    "each path of `build.create` must stay inside the project",
+  ]);
+  assert.deepEqual(errorsOf({ exclude: "plugin" }), ["`build.exclude` must be a list of texts"]);
+  assert.deepEqual(errorsOf({ run: ["make"] }), ["`build.run` is unknown"]);
+  assert.ok(buildsFor(valid).every((build) => build.args.join(" ").endsWith("--exclude plugin")));
+  assert.ok(buildsFor().every((build) => !build.args.includes("--exclude")));
 });
 
 test("the judge finds each change that does not compile", () => {

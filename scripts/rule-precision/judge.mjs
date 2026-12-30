@@ -11,8 +11,8 @@
  * verdict counts.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { applyFinding } from "./edits.mjs";
 
 const MAX_BUFFER = 1 << 30;
@@ -79,6 +79,28 @@ export const readBuild = (stdout, stderr, status) => {
   return { ok: false, error, dead, signatures };
 };
 
+/**
+ * The builds for a project. `exclude` names the packages that compile for another
+ * target only, for example a plugin for WebAssembly.
+ */
+export const buildsFor = (settings = {}) =>
+  BUILDS.map((build) => ({
+    ...build,
+    args: [...build.args, ...(settings.exclude ?? []).flatMap((name) => ["--exclude", name])],
+  }));
+
+/**
+ * Makes the empty files that the code of a project embeds and that its own build
+ * tool makes. `cargo check` needs the files, not their content.
+ */
+const createFiles = (dir, files = []) => {
+  for (const file of files) {
+    const path = join(dir, file);
+    mkdirSync(dirname(path), { recursive: true });
+    if (!existsSync(path)) writeFileSync(path, "");
+  }
+};
+
 const check = (dir, build) => {
   const run = cargo(dir, [
     "check",
@@ -91,8 +113,8 @@ const check = (dir, build) => {
 };
 
 /** The builds that pass on the unchanged project. */
-const usableBuilds = (dir, log) =>
-  BUILDS.filter((build) => {
+const usableBuilds = (dir, settings, log) =>
+  buildsFor(settings).filter((build) => {
     const result = check(dir, build);
     log(`${build.name}: ${result.ok ? "passes" : `not used, ${result.error}`}`);
     return result.ok;
@@ -183,13 +205,17 @@ const mentions = (dir, finding) => {
   return (run.stdout ?? "").split("\n").filter((line) => line !== "" && !line.startsWith(own));
 };
 
-/** Judges the findings of one project. Returns one result for each finding. */
-export const judgeProject = (dir, findings, log) => {
+/**
+ * Judges the findings of one project. `settings` is the `build` member of the
+ * project in the ledger. Returns one result for each finding.
+ */
+export const judgeProject = (dir, findings, settings, log) => {
   // A project without this target still has the other builds.
   spawnSync("rustup", ["target", "add", WINDOWS], { cwd: dir, stdio: "ignore" });
   const fetch = cargo(dir, ["fetch", "--locked"]);
   if (fetch.status !== 0) throw new Error(`cargo fetch failed:\n${fetch.stderr}`);
-  const builds = usableBuilds(dir, log);
+  createFiles(dir, settings?.create);
+  const builds = usableBuilds(dir, settings, log);
   if (!builds.some((build) => build.name !== "windows")) {
     throw new Error("no build of the unchanged project passes");
   }

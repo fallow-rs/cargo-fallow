@@ -44,11 +44,11 @@ impl Output {
             .into_iter()
             .flatten()
         {
-            if path
-                .file_name()
-                .is_some_and(|name| name == "Cargo.toml" || name == "Cargo.lock")
-            {
-                return Err(invalid(format!("{} is a file of Cargo", path.display())));
+            if is_cargo_file(path) {
+                return Err(invalid(format!(
+                    "{} is a manifest or a lock file of Cargo",
+                    path.display()
+                )));
             }
             let full = file_key(path)?;
             if paths.contains(&full) || inputs.iter().any(|p| file_key(p).is_ok_and(|p| p == full))
@@ -104,6 +104,17 @@ impl Output {
             None => console::write_report(text.trim_end()).map_err(|err| CliError::output(&err)),
         }
     }
+}
+
+/// True for a manifest or a lock file, also with another name: `Cargo.toml` can
+/// be a link to it. No report has these tables.
+fn is_cargo_file(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name == "Cargo.toml" || name == "Cargo.lock")
+        || std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
+            .is_some_and(|file| file.contains_key("package") || file.contains_key("workspace"))
 }
 
 pub(super) fn compact(value: &Value) -> Result<String, CliError> {

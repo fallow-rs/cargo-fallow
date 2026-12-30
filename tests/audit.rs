@@ -327,6 +327,43 @@ fn an_item_that_moves_to_a_file_of_its_module_stays_inherited() {
 }
 
 #[test]
+fn a_new_module_inside_a_renamed_file_does_not_inherit() {
+    let dir = repo();
+    let root = dir.path();
+    let live = "pub fn used() {}\n// The rename needs some equal text to be found.\n";
+    git(root, &["checkout", "-q", "main"]);
+    write(root, "engine/src/lib.rs", "pub mod old;\n");
+    let text = format!("{live}pub fn dead() {{}}\n");
+    write(root, "engine/src/old.rs", &text);
+    write(
+        root,
+        "app/src/main.rs",
+        "fn main() {\n    engine::old::used();\n}\n",
+    );
+    commit(root);
+    git(root, &["checkout", "-q", "-B", "feature"]);
+    fs::remove_file(root.join("engine/src/old.rs")).expect("remove the old file");
+    write(root, "engine/src/lib.rs", "pub mod run;\n");
+    write(
+        root,
+        "app/src/main.rs",
+        "fn main() {\n    engine::run::used();\n}\n",
+    );
+    write(root, "engine/src/run.rs", &text);
+    let (report, code) = json(root, &["--base", "main"]);
+    assert_eq!(marks(&report, "dead-public")[0].1, false, "{report:#}");
+    assert_eq!(code, Some(0));
+
+    // The inner module has the name of the file.
+    let text = format!("{live}pub mod run {{\npub fn dead() {{}}\n}}\n");
+    write(root, "engine/src/run.rs", &text);
+    let (report, code) = json(root, &["--base", "main"]);
+    let found = marks(&report, "dead-public");
+    assert!(found.iter().all(|found| found.1 == true), "{report:#}");
+    assert_eq!(code, Some(1));
+}
+
+#[test]
 fn a_renamed_package_keeps_only_the_items_with_the_same_module() {
     let dir = repo();
     let root = dir.path();

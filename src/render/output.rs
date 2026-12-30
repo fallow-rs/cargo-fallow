@@ -44,6 +44,12 @@ impl Output {
             .into_iter()
             .flatten()
         {
+            if path
+                .file_name()
+                .is_some_and(|name| name == "Cargo.toml" || name == "Cargo.lock")
+            {
+                return Err(invalid(format!("{} is a file of Cargo", path.display())));
+            }
             let full = file_key(path)?;
             if paths.contains(&full) || inputs.iter().any(|p| file_key(p).is_ok_and(|p| p == full))
             {

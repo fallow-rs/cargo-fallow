@@ -317,10 +317,17 @@ impl Traits<'_> {
         self.finding.check == other.finding.check && self.finding.rule == other.finding.rule
     }
 
+    fn package(&self) -> Option<&str> {
+        self.finding
+            .owner
+            .as_ref()
+            .map(|owner| owner.package.as_str())
+    }
+
     fn same_package(&self, new: &Self) -> bool {
-        let package = &self.finding.package;
-        *package == new.finding.package
-            || (new.old_package.is_some() && *package == new.old_package)
+        let package = self.package();
+        package == new.package()
+            || (new.old_package.is_some() && package == new.old_package.as_deref())
     }
 
     fn same_source(&self, other: &Self) -> bool {
@@ -339,7 +346,7 @@ impl Traits<'_> {
     /// item. The name of the crate follows the package, or the item is in the
     /// same file.
     fn same_renamed_item(&self, new: &Self) -> bool {
-        let (Some(old_name), Some(new_name)) = (&new.old_package, &new.finding.package) else {
+        let (Some(old_name), Some(new_name)) = (&new.old_package, new.package()) else {
             return false;
         };
         let (Some(one), Some(two)) = (self.item(), new.item()) else {
@@ -351,41 +358,17 @@ impl Traits<'_> {
 
     /// True when only the new path of the file changes the module of an item.
     fn same_moved_item(&self, new: &Self) -> bool {
-        let (Some((_, one, kind)), Some((_, two, new_kind))) = (self.item(), new.item()) else {
+        let (Some(one), Some(two)) = (&self.finding.owner, &new.finding.owner) else {
             return false;
-        };
-        let same_name = match (
-            in_file(one, self.path),
-            in_file(two, &new.finding.location.path),
-        ) {
-            (Some(one), Some(two)) => one == two,
-            // A `path` attribute gives the module another name than its file.
-            _ => one.rsplit("::").next() == two.rsplit("::").next(),
         };
         new.moved
             && self.same_package(new)
             && self.path == new.path
             && self.same_rule(new)
-            && kind == new_kind
-            && same_name
+            && self.identity.last() == new.identity.last()
+            && one.path_in_file == two.path_in_file
             && self.same_source(new)
     }
-}
-
-/// The path of an item from the module of its file. `None` when the item path
-/// does not have the name of the file.
-fn in_file<'a>(item: &'a str, path: &str) -> Option<&'a str> {
-    let path = Path::new(path);
-    let stem = match path.file_stem()?.to_str()? {
-        "lib" | "main" => return Some(item),
-        "mod" => path.parent()?.file_name()?.to_str()?,
-        stem => stem,
-    };
-    let module = format!("{stem}::");
-    let (at, _) = item
-        .rmatch_indices(&module)
-        .find(|&(at, _)| at == 0 || item[..at].ends_with("::"))?;
-    Some(&item[at + module.len()..])
 }
 
 /// The index of the identity part that an edit above the finding changes: a
@@ -494,16 +477,15 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
         .iter()
         .map(|finding| {
             let mut traits = sources.traits(finding, &head.diff.renames);
-            let package = finding.package.as_ref();
-            traits.old_package = package.and_then(|name| renamed.get(name).cloned());
+            let old = |name: &str| renamed.get(name).cloned();
+            traits.old_package = traits.package().and_then(old);
             if finding.check == "deps" {
-                // The package of the manifest, and the dependency.
-                for part in [1, 4] {
-                    if let Some(name) = traits.identity.get_mut(part)
-                        && let Some(old) = renamed.get(name)
-                    {
-                        name.clone_from(old);
-                    }
+                // The package of the manifest. A dependency keeps its key,
+                // because the key can name another package.
+                if let Some(name) = traits.identity.get_mut(1)
+                    && let Some(old) = old(name)
+                {
+                    *name = old;
                 }
             }
             traits

@@ -113,9 +113,9 @@ impl Diff {
     }
 }
 
-/// True for a UTF-8 file with no null byte. Another file has no Rust code.
+/// True for a UTF-8 file. Another file has no Rust code.
 fn is_text(path: &Path) -> bool {
-    std::fs::read_to_string(path).is_ok_and(|text| !text.contains('\0'))
+    std::fs::read_to_string(path).is_ok()
 }
 
 /// True when `git diff --numstat -z` has no line numbers for a file.

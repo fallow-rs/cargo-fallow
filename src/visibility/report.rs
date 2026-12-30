@@ -199,6 +199,9 @@ pub struct FindingRow {
     pub krate: String,
     /// The item path from the crate root.
     pub item: String,
+    /// The item path from the module of its file. It is not part of the report.
+    #[serde(skip)]
+    pub path_in_file: String,
     /// The item kind.
     pub item_kind: &'static str,
     /// The file, relative to the workspace root.
@@ -473,7 +476,7 @@ impl VisibilityReport {
                     category,
                     impact: Impact::Minor,
                 })
-                .with_package(&finding.package)
+                .with_owner(&finding.package, &finding.path_in_file)
                 .with_actions(
                     finding
                         .actions
@@ -669,6 +672,7 @@ fn row(graph: &Graph, finding: &Finding) -> FindingRow {
         package: krate.package.clone(),
         krate: krate.name.clone(),
         item: graph.item_path(finding.item),
+        path_in_file: graph.path_in_file(finding.item),
         item_kind: item.kind.label(),
         file: graph.item_file(item).to_owned(),
         line: item.line,
@@ -741,6 +745,7 @@ fn variant_row(graph: &Graph, finding: &Finding) -> FindingRow {
         package: krate.package.clone(),
         krate: krate.name.clone(),
         item: graph.item_path(finding.item),
+        path_in_file: graph.path_in_file(finding.item),
         item_kind: item.kind.label(),
         file: graph.item_file(item).to_owned(),
         line: item.line,

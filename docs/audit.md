@@ -32,11 +32,11 @@ are more findings than before, one with an unchanged source line is inherited
 first. These cases have their own rules:
 
 - **Renamed file**: the match uses the old path. A visibility finding also
-  stays inherited when only the module of its item gets the name of the new file
-  and its source line stays the same.
+  stays inherited when the module of the file gets another name, but not when
+  a module inside the file does. Its source line must stay the same.
   The result is the same before and after `git add`.
-- **Renamed package**: an item with the same module path and a dependency
-  finding stay inherited.
+- **Renamed package**: an item with the same module path stays inherited,
+  and so does a dependency finding of the package.
 - **Parse error**: a file with another reason than before is introduced.
 - **Clone group**: a group matches after an edit of its copies, the same as
   with [`--baseline`](adoption.md). A group with one more copy is introduced.
@@ -185,7 +185,7 @@ cargo fallow audit --format review-github --quiet > review.json
 The [file options](output.md#save-and-reuse-a-report) `--output-file`,
 `--json-file`, `--sarif-file` and `--pretty` also work here. The run exits 2 with
 `--lean`, with `--sarif-file` next to `--brief` or `--decisions`, and when an
-output file is a manifest, `Cargo.lock` or the configured baseline.
+output file is the configured baseline.
 `report --from` does not read an `audit` report.
 
 ## Differences from fallow for JavaScript

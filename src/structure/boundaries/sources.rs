@@ -21,10 +21,12 @@ use std::thread;
 
 use ra_ap_syntax::{AstNode, WalkEvent};
 
-use super::{Finding, Kind, Lexed, invalid, lex, line_col, package_of, source_finding};
+use super::{Finding, Kind, Lexed, Spot, invalid, lex, line_col, package_of, source_finding};
 use crate::attrs::{AttrClass, attributes_of};
+use crate::call::{self, Place};
 use crate::console::warn;
 use crate::error::CliError;
+use crate::finding::Call;
 use crate::parse::{Edition, with_parsed};
 use crate::structure::config::{AllowedFile, Matching, SourceRule, SourceScope};
 use crate::structure::report::Action;
@@ -162,7 +164,10 @@ fn judge(
             collect_matches(code, tokens, pattern.as_str(), wanted, &mut places);
         } else if let Some(at) = first_match(code, tokens, pattern, wanted) {
             let (line, col) = line_col(&code.text, at);
-            found.push(source_finding(workspace, rule, path, pattern, line, col));
+            found.push(Finding {
+                spot: Spot::File,
+                ..source_finding(workspace, rule, path, pattern, line, col)
+            });
         }
     }
     let Some(max) = max else {
@@ -263,6 +268,7 @@ fn entry_finding(
     Finding {
         rule: rule.rule.clone(),
         kind: Kind::AllowEntry,
+        spot: Spot::File,
         from: package_of(workspace, path),
         to: rule.owner.clone().unwrap_or_default(),
         path: path.to_owned(),
@@ -459,6 +465,20 @@ fn read_production(root: &Path, path: &str) -> Result<Code, ReadError> {
         }
     }
     parsed.map_err(ReadError::Parse)
+}
+
+/// The call at each of the places, by file.
+pub fn read_calls(
+    workspace: &Workspace,
+    places: BTreeMap<&str, BTreeSet<Place>>,
+) -> BTreeMap<String, BTreeMap<Place, Call>> {
+    let files: Vec<_> = places.into_iter().collect();
+    let found = parallel_map(&files, |(path, places)| {
+        let text = fs::read(workspace.root.as_std_path().join(path)).unwrap_or_default();
+        call::calls(&String::from_utf8_lossy(&text), places)
+    });
+    let paths = files.iter().map(|(path, _)| (*path).to_owned());
+    paths.zip(found).collect()
 }
 
 /// Maps each item on parallel threads and keeps the order of `items`.

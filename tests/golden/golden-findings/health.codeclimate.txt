@@ -23,7 +23,7 @@
       "Complexity"
     ],
     "severity": "minor",
-    "fingerprint": "86c93bef8fad876d",
+    "fingerprint": "416b4bcfc60dba43",
     "location": {
       "path": "crates/core/src/lib.rs",
       "lines": {

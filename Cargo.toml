@@ -69,11 +69,11 @@ allow = [
 [[workspace.metadata.fallow.boundaries.modules]]
 rule = "layer-l1"
 package = "cargo-fallow"
-from = ["crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff"]
+from = ["crate::parse", "crate::attrs", "crate::call", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff"]
 deny = ["crate"]
 allow = [
     "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format", "crate::console",
-    "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
+    "crate::parse", "crate::attrs", "crate::call", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
 ]
 
 [[workspace.metadata.fallow.boundaries.modules]]
@@ -83,7 +83,7 @@ from = ["crate::source_set", "crate::graph"]
 deny = ["crate"]
 allow = [
     "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format", "crate::console",
-    "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
+    "crate::parse", "crate::attrs", "crate::call", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
     "crate::source_set", "crate::graph",
 ]
 
@@ -94,7 +94,7 @@ from = ["crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "c
 deny = ["crate"]
 allow = [
     "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format", "crate::console",
-    "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
+    "crate::parse", "crate::attrs", "crate::call", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
     "crate::source_set", "crate::graph",
     "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section", "crate::rule_texts",
 ]
@@ -106,7 +106,7 @@ from = ["crate::deps", "crate::files", "crate::visibility", "crate::structure", 
 deny = ["crate"]
 allow = [
     "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format", "crate::console",
-    "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
+    "crate::parse", "crate::attrs", "crate::call", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
     "crate::source_set", "crate::graph",
     "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section", "crate::rule_texts",
     "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace", "crate::test_integrity", "crate::coverage_gaps", "crate::security", "crate::flags",
@@ -126,7 +126,7 @@ from = ["crate::runner", "crate::part"]
 deny = ["crate"]
 allow = [
     "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format", "crate::console",
-    "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
+    "crate::parse", "crate::attrs", "crate::call", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
     "crate::source_set", "crate::graph",
     "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section", "crate::rule_texts",
     "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace", "crate::test_integrity", "crate::coverage_gaps", "crate::security", "crate::flags",
@@ -141,7 +141,7 @@ from = ["crate::render"]
 deny = ["crate"]
 allow = [
     "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format", "crate::console",
-    "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
+    "crate::parse", "crate::attrs", "crate::call", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
     "crate::source_set", "crate::graph",
     "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section", "crate::rule_texts",
     "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace", "crate::test_integrity", "crate::coverage_gaps", "crate::security", "crate::flags",
@@ -157,7 +157,7 @@ from = ["crate::audit", "crate::check", "crate::fix", "crate::init", "crate::hoo
 deny = ["crate"]
 allow = [
     "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format", "crate::console",
-    "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
+    "crate::parse", "crate::attrs", "crate::call", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
     "crate::source_set", "crate::graph",
     "crate::rules", "crate::suppress", "crate::baseline", "crate::gates", "crate::scope", "crate::policy", "crate::section", "crate::rule_texts",
     "crate::deps", "crate::files", "crate::visibility", "crate::structure", "crate::api", "crate::hotspots", "crate::health", "crate::trace", "crate::test_integrity", "crate::coverage_gaps", "crate::security", "crate::flags",
@@ -174,7 +174,7 @@ from = ["crate::mutation", "crate::affected"]
 deny = ["crate"]
 allow = [
     "crate::error", "crate::finding", "crate::report", "crate::registry", "crate::fsio", "crate::work", "crate::format", "crate::console",
-    "crate::parse", "crate::attrs", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
+    "crate::parse", "crate::attrs", "crate::call", "crate::modules", "crate::macro_modules", "crate::workspace", "crate::diff",
     "crate::source_set", "crate::graph",
     "crate::mutation", "crate::affected",
     "crate::structure::complexity",

@@ -5,7 +5,9 @@
 //! decides it, see [`cfg_constant`] and [`cfg_value_all_features`].
 
 use ra_ap_syntax::ast::{self, HasAttrs, HasName};
-use ra_ap_syntax::{AstNode, AstToken, Direction, SyntaxKind, SyntaxNode, TextSize};
+use ra_ap_syntax::{
+    AstNode, AstToken, Direction, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, TextSize,
+};
 
 /// The strongest class of the attributes on one node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -300,6 +302,43 @@ fn path_value(meta: &ast::Meta) -> Option<String> {
     string.value().ok().map(std::borrow::Cow::into_owned)
 }
 
+/// The tokens of a node in the one form that the ids of findings use: no
+/// whitespace, no comments and no trailing commas.
+pub fn token_text(node: &SyntaxNode) -> String {
+    let tokens = node
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token);
+    join_tokens(&tokens.collect::<Vec<_>>(), SyntaxToken::text)
+}
+
+/// The form of [`token_text`] for a list of tokens. `text` gives the text of a
+/// token.
+pub fn join_tokens(tokens: &[SyntaxToken], text: impl Fn(&SyntaxToken) -> &str) -> String {
+    let mut joined = String::new();
+    let mut tokens = tokens
+        .iter()
+        .filter(|token| !token.kind().is_trivia())
+        .peekable();
+    while let Some(token) = tokens.next() {
+        let next = tokens.peek().map(|next| next.kind());
+        let is_trailing = token.kind() == SyntaxKind::COMMA
+            && matches!(
+                next,
+                Some(
+                    SyntaxKind::R_PAREN
+                        | SyntaxKind::R_BRACK
+                        | SyntaxKind::R_CURLY
+                        | SyntaxKind::R_ANGLE
+                )
+            );
+        if !is_trailing {
+            joined.push_str(text(token));
+            joined.push(' ');
+        }
+    }
+    joined
+}
+
 /// The text of a node without whitespace.
 fn compact(node: &SyntaxNode) -> String {
     node.text()
@@ -447,11 +486,35 @@ pub fn plain_name(name: &ast::Name) -> String {
 }
 
 /// The path of the innermost item, field or variant around a node in its file,
-/// for example `store::Store for Disk::open`.
+/// for example `store::Store for Disk::open`. It has each `cfg` condition on the
+/// way, for example `cfg(unix)::open`, because two items can have one name in two
+/// builds. A new format of the code does not change the path.
 pub fn item_path(node: &SyntaxNode) -> String {
-    let mut parts: Vec<String> = node.ancestors().filter_map(|node| part(&node)).collect();
+    let mut parts: Vec<String> = node
+        .ancestors()
+        .flat_map(|node| part(&node).into_iter().chain(conditions(&node)))
+        .collect();
     parts.reverse();
     parts.join("::")
+}
+
+/// The `cfg` conditions of a node, also those that a `cfg_attr` can add.
+fn conditions(node: &SyntaxNode) -> impl Iterator<Item = String> + use<> {
+    let attrs = ast::AnyHasAttrs::cast(node.clone()).map(|owner| owner.attrs());
+    let metas = attrs.into_iter().flatten().filter_map(|attr| attr.meta());
+    metas.filter_map(|meta| condition(&meta))
+}
+
+fn condition(meta: &ast::Meta) -> Option<String> {
+    match meta {
+        ast::Meta::CfgMeta(cfg) => Some(token_text(cfg.syntax())),
+        ast::Meta::CfgAttrMeta(list) => {
+            let when = token_text(list.cfg_predicate()?.syntax());
+            let inner: Vec<String> = list.metas().filter_map(|meta| condition(&meta)).collect();
+            (!inner.is_empty()).then(|| format!("cfg_attr({when}, {})", inner.join(", ")))
+        }
+        _ => None,
+    }
 }
 
 /// The part of a path that an item, a field or a variant gives. An import has
@@ -471,10 +534,10 @@ fn part(node: &SyntaxNode) -> Option<String> {
     match ast::Item::cast(node.clone())? {
         ast::Item::Impl(item) => {
             let types = [item.trait_(), item.self_ty()].into_iter().flatten();
-            let types: Vec<String> = types.map(|ty| ty.syntax().text().to_string()).collect();
+            let types: Vec<String> = types.map(|ty| token_text(ty.syntax())).collect();
             Some(types.join(" for "))
         }
-        ast::Item::Use(item) => Some(format!("use {}", compact(item.use_tree()?.syntax()))),
+        ast::Item::Use(item) => Some(format!("use {}", token_text(item.use_tree()?.syntax()))),
         ast::Item::ExternCrate(item) => Some(format!("extern crate {}", item.name_ref()?.text())),
         item => Some(plain_name(
             &ast::AnyHasName::cast(item.syntax().clone())?.name()?,

@@ -23,6 +23,8 @@ pub struct DiscardedResult {
     pub column: u32,
     /// Short name of the discarded call or expression, for messages and ids.
     pub target: String,
+    /// The discarded expression, as [`crate::call::key`] gives it.
+    pub text: String,
 }
 
 /// Extracted facts for one function or method with a body.
@@ -32,6 +34,8 @@ pub struct FnFact {
     pub name: String,
     /// Inline module path plus function name (for example `tests::works`).
     pub qual_path: String,
+    /// The items around the function, with their `cfg` conditions.
+    pub item: String,
     /// One-based line of the function name (matches [`crate::graph::Item::line`]).
     pub line: u32,
     /// One-based column of the function name.
@@ -211,6 +215,7 @@ fn analyze_fn(
     Some(FnFact {
         name,
         qual_path,
+        item: crate::attrs::item_path(func.syntax()),
         line,
         column,
         is_test,
@@ -525,6 +530,7 @@ fn inspect_let_discard(stmt: &ast::LetStmt, lines: &LineIndex<'_>, out: &mut Vec
             line,
             column,
             target,
+            text: crate::call::key(init.syntax()),
         });
     }
 }
@@ -549,6 +555,7 @@ fn inspect_assign_discard(
             line,
             column,
             target,
+            text: crate::call::key(rhs.syntax()),
         });
     }
 }

@@ -16,9 +16,10 @@ mod reach;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use serde::Serialize;
 
+use crate::call::Place;
 use crate::console::{Progress, printable};
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::count_gate;
@@ -28,6 +29,7 @@ use crate::modules::matches_prefix;
 use crate::report::RustGateName as Gate;
 use crate::scope::Scope;
 use crate::section::{Checked, Facts, Section};
+use crate::structure::boundaries::sources::read_calls;
 use crate::structure::crap::Lcov;
 use crate::structure::report::{Action, Report, plural, shared_actions};
 use crate::workspace::Workspace;
@@ -149,6 +151,9 @@ pub struct Inputs<'a> {
     pub progress: Progress,
 }
 
+/// The item at the place of each finding, by file.
+type Items = BTreeMap<String, BTreeMap<Place, shared::Call>>;
+
 /// The answer for one file or one function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Run {
@@ -225,7 +230,6 @@ pub fn section(inputs: &Inputs<'_>) -> Checked<Report<Summary, Finding>> {
             }
         }
     }
-    findings.retain(|finding| is_visible(inputs.scope, finding));
     let decided = files.len() - undecided_files;
     let summary = Summary {
         source: if inputs.lcov.is_some() {
@@ -405,17 +409,17 @@ fn checked(
     findings: Vec<Finding>,
     inputs: &Inputs<'_>,
 ) -> Checked<Report<Summary, Finding>> {
+    let items = items(inputs.workspace, &findings);
     // Two `impl` blocks of one type can have a function with the same path.
-    let mut seen: FxHashMap<(&str, &str), usize> = FxHashMap::default();
-    let mut findings_shared: Vec<shared::Finding> = findings
-        .iter()
+    let mut ids = shared::Ids::default();
+    let (findings, mut findings_shared): (Vec<Finding>, Vec<shared::Finding>) = findings
+        .into_iter()
         .map(|finding| {
-            let export = finding.export.as_deref().unwrap_or_default();
-            let copies = seen.entry((&finding.path, export)).or_default();
-            *copies += 1;
-            shared_finding(finding, *copies)
+            let shared = ids.unique(shared_finding(&finding, &items));
+            (finding, shared)
         })
-        .collect();
+        .filter(|(finding, _)| is_visible(inputs.scope, finding))
+        .unzip();
     let mut report = Report::new(CHECK, summary, findings);
     report.retain_baseline(inputs.scope, &mut findings_shared);
     let count = |rule: Rule| {
@@ -453,7 +457,27 @@ fn checked(
     }
 }
 
-fn shared_finding(finding: &Finding, copy: usize) -> shared::Finding {
+/// The place of the function of a finding.
+fn place_of(finding: &Finding) -> Option<Place> {
+    Some(Place {
+        line: finding.line?,
+        column: finding.column?,
+        name: None,
+    })
+}
+
+/// The call data of each function, for its `impl` and its `cfg` conditions.
+fn items(workspace: &Workspace, findings: &[Finding]) -> Items {
+    let mut places: BTreeMap<&str, BTreeSet<Place>> = BTreeMap::new();
+    for finding in findings {
+        if let Some(place) = place_of(finding) {
+            places.entry(&finding.path).or_default().insert(place);
+        }
+    }
+    read_calls(workspace, places)
+}
+
+fn shared_finding(finding: &Finding, items: &Items) -> shared::Finding {
     let location = Location {
         path: finding.path.clone(),
         line: finding.line,
@@ -461,17 +485,19 @@ fn shared_finding(finding: &Finding, copy: usize) -> shared::Finding {
         end_line: None,
     };
     let export = finding.export.as_deref().unwrap_or_default();
-    let copy = copy.to_string();
+    let item = items.get(&finding.path).zip(place_of(finding));
+    let item = item.and_then(|(items, place)| items.get(&place));
     shared::Finding::new(Draft {
         check: CHECK,
         rule: finding.rule,
         severity: Severity::Warn,
         message: finding.message.clone(),
         location,
-        identity: &[&finding.path, export, &copy],
+        identity: &[&finding.path, export],
         category: Category::BugRisk,
         impact: Impact::Minor,
     })
+    .with_anchor(&[item.map_or("", |item| &item.function)])
     .with_actions(shared_actions(&finding.actions))
 }
 

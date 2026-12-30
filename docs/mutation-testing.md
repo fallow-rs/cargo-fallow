@@ -349,17 +349,17 @@ macro call before the code can declare the variable again.
 
 | Tier | Operators | How it runs |
 | --- | --- | --- |
-| `schema` | In a run of both tiers, each operator outside a constant context. Else, only the type-safe operators. | All mutants go into one build. At run time, a switch selects one mutant in each test process, so a mutant needs no compile of its own. If a mutant breaks the build, the removal loop removes it, and that mutant goes to the rebuild tier. With `--tier schema`, it gets `compile_error`. |
-| `rebuild` | A mutant in a constant context of an operator that is not type-safe, a deleted arm with a `let` guard, a deleted struct field, a return value of an `impl Trait` type, and each mutant that the removal loop removed | Each mutant gets its own rebuild of one scratch copy that the command uses again for each mutant. The rebuild compiles only the test binaries of the selected tests. If the schema build shows that a mutant does not compile, there is no rebuild. |
+| `schema` | In a run of both tiers, each operator outside a constant context, except the operators of the `rebuild` row. Else, only the type-safe operators. | All mutants go into one build. At run time, a switch selects one mutant in each test process, so a mutant needs no compile of its own. If a mutant breaks the build, the removal loop removes it, and that mutant goes to the rebuild tier. With `--tier schema`, it gets `compile_error`. |
+| `rebuild` | A mutant in a constant context of an operator that is not type-safe, a deleted arm with a `let` guard, a deleted struct field, a return value of an `impl Trait` type, an arithmetic or unary operator that a switch cannot keep the same (see below), and each mutant that the removal loop removed | Each mutant gets its own rebuild of one scratch copy that the command uses again for each mutant. The rebuild compiles only the test binaries of the selected tests. If the schema build shows that a mutant does not compile, there is no rebuild. |
 
 `relational-operator`, `logical-operator` and `negate-condition` are type-safe by
 construction. `arithmetic-operator`, `unary-operator`, `return-value`,
 `deleted-match-arm` and `match-guard` are not type-safe. For example, the type of
 `a + b` can have no `Sub` implementation. In a run of both tiers, these mutants
-also go into the schema build. If one of them breaks the build, the removal loop
-finds it (from the compiler error, or by bisection) and moves it to the rebuild
-tier. In the rebuild tier, a mutant that does not compile gets the status
-`compile_error`.
+also go into the schema build, except the operators of the `rebuild` row. If one of
+them breaks the build, the removal loop finds it (from the compiler error, or by
+bisection) and moves it to the rebuild tier. In the rebuild tier, a mutant that does
+not compile gets the status `compile_error`.
 
 Many removed mutants are `return-value` mutants with `Default::default()` for a
 type that has no `Default`. A rebuild gives the same error. So cargo-fallow does not
@@ -407,10 +407,30 @@ A switch has one of these forms:
 
 - For an operator or a match guard, the switch is a `match` on the active mutant
   around the expression.
+- When a temporary value in a comparison must live longer than an arm, for example a
+  `RefCell` borrow in a function argument, a second `match` around the switch borrows
+  the operands first. The value then lives as long as in the source. Rust does not
+  permit this borrow in two cases: a field of a packed struct, and a left operand that
+  the right operand changes, as in `self.pos == self.next()`. A run of both tiers
+  rebuilds such a comparison. With `--tier schema`, it gets `compile_error`.
 - For a return value, the switch is the same `match`, as the whole body of the
   function.
 - For a deleted arm, the switch is a new guard on the arm. The guard is false when
   the mutant is active, so the value goes to the next arm.
+
+The compiler converts the value of each arm of a `match` to one type. That can select
+another implementation of an operator around the switch. So each arm of an arithmetic
+or unary operator holds a tuple, and the compiler does not convert a tuple. An
+operator with another result type then breaks the build, and the mutant goes to the
+rebuild tier.
+
+In a run of both tiers, these mutants are rebuilds, because a switch would change
+the code around them:
+
+- An arithmetic operator, a unary operator or a compound assignment with a temporary
+  value that must live longer than an arm, for example `f(x.len() + 1)`.
+- A deleted unary operator when the code around it can use the operand in its place,
+  for example `(-x).abs()` or `let _ = !x`.
 
 A switch cannot remove a field of a struct expression. Also, an `impl Trait`
 return value can have no switch, because each arm has a different concrete type.
@@ -446,9 +466,9 @@ constant context when the code around it is a constant context.
 
 The score is `killed + timeout` over `killed + timeout + survived`.
 
-A switch can change the result of a test also when no mutant is active. The
-`match` of a switch can drop a temporary value earlier. Also, `column!()` on the
-line of a site returns another value. `baseline.regressions` and the human report
+A switch can change the result of a test also when no mutant is active. For
+example, `column!()` on the line of a site returns another value.
+`baseline.regressions` and the human report
 name such a test. The test does not run in the schema tier, so each mutant that it
 executes runs as a rebuild. A doctest has no line data. When the switch changes
 the result of a doctest, therefore, each schema mutant moves to the rebuild tier. This move
@@ -905,8 +925,9 @@ The `gaps` part of the report counts the code that a run does not test:
 - A test that closes each inherited file descriptor disables the schema switch. A
   system with no `/dev/fd` has the same effect. A mutant can then survive. To
   check such a result, run with `--no-schema`.
-- The switch is a `match`, and a `match` can change the code around an operator.
-  Rust converts the value of each arm to one type, and drops the temporary values
-  of an arm, such as a `RefCell` borrow, at the end of the arm. An overloaded
-  operator or a second borrow in the same expression can then give another
-  result than a rebuild. To check such a result, run with `--no-schema`.
+- The compiler finds one type for each variable, and all schema mutants are in one
+  build. When only the type of an operator gives the type of a variable, for example
+  `let x = Some(1)`, each mutant uses the type of the original code. A rebuild can
+  select another type when an overloaded operator accepts more than one. Also, a glob
+  import or a macro call can bring a constant or a unit struct with a lowercase name.
+  The syntax does not show it, and a switch can drop its value too early. To check such a result, run with `--no-schema`.

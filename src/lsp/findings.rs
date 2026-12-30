@@ -170,9 +170,7 @@ impl Edit {
     }
 }
 
-/// The id and the place of a finding. Two items under different `cfg`
-/// conditions can share an id, and so can an item of the library and one of
-/// the binary.
+/// The id and the place of a finding.
 type Key = (String, String, Option<u32>, Option<u32>);
 
 fn key(finding: &Finding) -> Key {

@@ -499,13 +499,14 @@ mod tests {
             ("a - b / c", "/", "a / (b / c)"),
             ("a-*b", "/", "a / *b"),
         ] {
-            let source = format!("fn f() {{ let _ = {expr}; }}");
+            let source = format!("fn f(a: A, b: B, c: C) {{ let _ = {expr}; }}");
             let files = [file_of(&source)];
             for plans in [
                 schema_mutants(&files),
                 rebuild_mutants(&files, &rewrites_of(&files)),
             ] {
-                let expected = grouping(&format!("fn f() {{ let _ = {expected}; }}"));
+                let expected =
+                    grouping(&format!("fn f(a: A, b: B, c: C) {{ let _ = {expected}; }}"));
                 assert!(
                     plans.iter().any(|plan| {
                         plan.row.replacement == replacement
@@ -517,11 +518,11 @@ mod tests {
         }
     }
 
-    /// In `a?` with ` & b` on the next line, a test can execute `a?` and no operator.
+    /// In `a[0]` with ` & b` on the next line, a test can execute `a[0]` and no operator.
     /// The parentheses of a rebuild must not make such a test select the mutant.
     #[test]
     fn the_parentheses_of_a_rebuild_do_not_add_lines_to_the_mutant() {
-        let source = "fn f() {\n    a?\n        & b\n        & c;\n}\n";
+        let source = "fn f(a: A) {\n    a[0]\n        & b\n        & c;\n}\n";
         let files = [file_of(source)];
         let mut planned = schema_mutants(&files);
         planned.extend(rebuild_mutants(&files, &rewrites_of(&files)));

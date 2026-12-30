@@ -40,8 +40,7 @@ the command. See [Rule severity](adoption.md#rule-severity).
 
 The rule ids are kebab-case in each output format. The snake_case form of
 hawk, for example `dead_public`, names the same rule in the rules table, in
-`kinds`, in a suppression comment and in `cargo fallow explain`. The finding
-ids did not change, so a saved baseline still matches.
+`kinds`, in a suppression comment and in `cargo fallow explain`.
 
 ```bash
 cargo fallow dead-code --only-rules visibility

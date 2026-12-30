@@ -65,7 +65,7 @@
   "total_issues": 2,
   "findings": [
     {
-      "id": "faa1828b939013b7",
+      "id": "d7a2ae2ab3eac98b",
       "check": "visibility",
       "rule": "dead-public",
       "severity": "error",
@@ -92,7 +92,7 @@
       "impact": "minor"
     },
     {
-      "id": "bb808c20d986882d",
+      "id": "5fc23bcda27d39b0",
       "check": "visibility",
       "rule": "stale-suppression",
       "severity": "warn",

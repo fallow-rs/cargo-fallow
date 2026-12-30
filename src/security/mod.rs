@@ -438,33 +438,24 @@ impl Collected {
                 && a.candidate.rule == b.candidate.rule
                 && a.candidate.subject == b.candidate.subject
         });
-        let mut seen: BTreeMap<((Rule, bool), &str, &str), usize> = BTreeMap::new();
+        let mut ids = shared::Ids::default();
         for group in groups {
             let sure = group.iter().find(|hit| self.is_high(path, hit));
             let Some(hit) = sure.or_else(|| group.first()) else {
                 continue;
             };
             let rule = hit.candidate.rule;
-            // A call that reads no password must not take the number, and with
-            // it the id, of a call that does.
-            let key = (
-                (rule, sure.is_some()),
-                hit.item.as_str(),
-                hit.candidate.subject.as_str(),
-            );
-            let count = seen.entry(key).or_default();
-            let number = *count;
-            *count += 1;
             let shown = standalone::severity(scope, CHECK, rule.as_str(), (path, hit.place.0));
-            let Some(severity) = shown else {
+            let finding = finding_of(path, hit, sure.is_some(), shown.unwrap_or(Severity::Warn));
+            let shared = ids.unique(shared_finding(&finding, hit));
+            if shown.is_none() {
                 continue;
-            };
+            }
             if !(candidates || (sure.is_some() && rule.on_by_default())) {
                 self.omitted += usize::from(scope.keeps_rule(&[rule.as_str()]));
                 continue;
             }
-            let finding = finding_of(path, hit, sure.is_some(), severity);
-            self.shared.push(shared_finding(&finding, hit, number));
+            self.shared.push(shared);
             self.findings.push(finding);
         }
     }
@@ -510,8 +501,7 @@ fn finding_of(path: &str, hit: &Hit, high: bool, severity: Severity) -> Finding 
     }
 }
 
-fn shared_finding(finding: &Finding, hit: &Hit, number: usize) -> shared::Finding {
-    let number = number.to_string();
+fn shared_finding(finding: &Finding, hit: &Hit) -> shared::Finding {
     shared::Finding::new(Draft {
         check: CHECK,
         rule: finding.rule,
@@ -526,7 +516,6 @@ fn shared_finding(finding: &Finding, hit: &Hit, number: usize) -> shared::Findin
                 Confidence::High => "high",
                 Confidence::Low => "low",
             },
-            &number,
         ],
         category: Category::Security,
         impact: match finding.confidence {
@@ -534,6 +523,7 @@ fn shared_finding(finding: &Finding, hit: &Hit, number: usize) -> shared::Findin
             Confidence::Low => Impact::Major,
         },
     })
+    .with_anchor(&[&hit.call])
     .with_related(
         finding
             .trace

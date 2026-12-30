@@ -981,7 +981,68 @@ fn order_kept() {
 }
 "#;
 
-/// The switch moves the end of a temporary, so the test fails in the schema build.
+/// The switch keeps the end of a temporary value and the type of each result, so a
+/// schema run gives the same results as a rebuild.
+#[test]
+fn a_switch_does_not_change_the_code_around_an_operator() {
+    let lib = format!("{DROP_ORDER}{AROUND_AN_OPERATOR}");
+    let run = run(&[("src/lib.rs", lib.as_str())], &[]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(
+        run.report["baseline"]["regressions"],
+        Value::Array(Vec::new())
+    );
+    let status = |item: &str, column: u64, replacement: &str| {
+        run.mutants()
+            .iter()
+            .find(|m| m["item"] == item && m["column"] == column && m["replacement"] == replacement)
+            .map(|m| (m["tier"].clone(), m["status"].clone()))
+    };
+    let expected = |tier: &str, status: &str| Some((tier.into(), status.into()));
+    // The drop of the operand comes after the next element of the tuple.
+    assert_eq!(status("fn order", 25, "!="), expected("schema", "killed"));
+    // Another result type selects another `&` for the outer operator.
+    assert_eq!(status("fn types", 7, "|"), expected("rebuild", "killed"));
+    // The borrow lives until the outer `&` has read its right operand.
+    assert_eq!(
+        status("fn borrow", 18, "|"),
+        expected("rebuild", "survived")
+    );
+}
+
+const AROUND_AN_OPERATOR: &str = r"
+use std::ops::{BitAnd, BitOr};
+pub struct A;
+pub struct B;
+pub struct C;
+static X: [u8; 1] = [0];
+impl BitAnd<B> for A { type Output = &'static [u8]; fn bitand(self, _: B) -> &'static [u8] { &X } }
+impl BitOr<B> for A { type Output = &'static [u8; 1]; fn bitor(self, _: B) -> &'static [u8; 1] { &X } }
+impl BitAnd<C> for &'static [u8] { type Output = u8; fn bitand(self, _: C) -> u8 { 1 } }
+impl BitAnd<C> for &'static [u8; 1] { type Output = u8; fn bitand(self, _: C) -> u8 { 2 } }
+pub fn types(a: A, b: B, c: C) -> u8 {
+    a & b & c
+}
+pub fn borrow(x: &RefCell<bool>) -> bool {
+    (*x.borrow() & false) & x.try_borrow_mut().is_ok()
+}
+#[test]
+fn types_kept() { assert_eq!(types(A, B, C), 1); }
+#[test]
+fn borrow_kept() { assert!(!borrow(&RefCell::new(true))); }
+";
+
+const COLUMN: &str = r"
+pub fn order(x: u8) -> (bool, u32) {
+    let r = (x == 1, column!()); r
+}
+#[test]
+fn order_kept() {
+    assert_eq!(order(1), (true, 22));
+}
+";
+
+/// The switch moves `column!()`, so the test fails in the schema build.
 /// The mutant then needs a rebuild, and the report says so.
 #[test]
 fn a_test_that_the_schema_breaks_still_judges_its_mutants() {
@@ -989,7 +1050,7 @@ fn a_test_that_the_schema_breaks_still_judges_its_mutants() {
         &["--tier", "schema"][..],
         &["--tier", "schema", "--no-selection"][..],
     ] {
-        let run = run(&[("src/lib.rs", DROP_ORDER)], flags);
+        let run = run(&[("src/lib.rs", COLUMN)], flags);
         assert_eq!(run.code, Some(0), "{}", run.stderr);
         run.assert_all("killed");
         assert_eq!(run.mutants()[0]["tier"], "rebuild");
@@ -1007,7 +1068,7 @@ fn a_test_that_the_schema_breaks_still_judges_its_mutants() {
 #[test]
 fn an_excluded_mutant_keeps_the_test_that_the_schema_breaks_in_doubt() {
     let lib = format!(
-        "{DROP_ORDER}pub fn other() -> bool {{ true }}\n#[test]\nfn other_kept() {{ assert!(other()); }}\n"
+        "{COLUMN}pub fn other() -> bool {{ true }}\n#[test]\nfn other_kept() {{ assert!(other()); }}\n"
     );
     let files = [("src/lib.rs", lib.as_str())];
     let listed = run(&files, &["--list"]);

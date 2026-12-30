@@ -179,7 +179,7 @@
     "successful": true,
     "findings": [
       {
-        "id": "b17e9118122d6e6c",
+        "id": "94da3e336b55db51",
         "check": "duplication",
         "rule": "code-duplication",
         "severity": "warn",
@@ -214,7 +214,7 @@
         "impact": "minor"
       },
       {
-        "id": "f97614e6feed94f6",
+        "id": "0e1aa7b9ff6c5209",
         "check": "duplication",
         "rule": "code-duplication",
         "severity": "warn",
@@ -249,7 +249,7 @@
         "impact": "minor"
       },
       {
-        "id": "0e4f7a389185254a",
+        "id": "fd1d2323a1bf988d",
         "check": "duplication",
         "rule": "code-duplication",
         "severity": "warn",
@@ -284,7 +284,7 @@
         "impact": "minor"
       },
       {
-        "id": "83a55f0595d72e30",
+        "id": "f2928d0a20954c4d",
         "check": "duplication",
         "rule": "code-duplication",
         "severity": "warn",

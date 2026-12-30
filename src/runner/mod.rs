@@ -389,7 +389,7 @@ impl Boundaries {
                         ))
                     });
                 let enforced = run.enforces(RustGateName::BoundaryViolations);
-                boundaries::finish(&settings, text, graph, enforced, &run.scope)
+                boundaries::finish(&run.workspace, &settings, text, graph, enforced, &run.scope)
                     .map(|checked| (checked, walked_files))
             }
             Self::Done(section, files) => Ok((*section, files)),
@@ -757,9 +757,8 @@ fn source_needs(
     });
     let needs_walk = needs_source_walk(workspace, spec, boundary_table.as_ref());
     let source_need = if needs_walk {
-        let measures = source.size.is_some()
-            || source.complexity.is_some()
-            || (source.dupes.is_some() && scope.uses_baseline());
+        let measures =
+            source.size.is_some() || source.complexity.is_some() || source.dupes.is_some();
         Some(Needs {
             functions: measures,
             tokens: source
@@ -1565,10 +1564,9 @@ fn source_checks(run: &ResolvedRun<'_>) -> Result<SourcePart, CliError> {
         progress,
         ..
     } = run;
-    // A `dupes` baseline entry names the functions of each copy.
-    let measures = settings.size.is_some()
-        || settings.complexity.is_some()
-        || (settings.dupes.is_some() && scope.uses_baseline());
+    // The id and the baseline entry of a clone name the functions of each copy.
+    let measures =
+        settings.size.is_some() || settings.complexity.is_some() || settings.dupes.is_some();
     let phase = progress.phase("Reading the source files");
     let loaded = source::load_from(
         workspace,

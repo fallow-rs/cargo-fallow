@@ -7,7 +7,7 @@
       "Bug Risk"
     ],
     "severity": "minor",
-    "fingerprint": "faa1828b939013b7",
+    "fingerprint": "d7a2ae2ab3eac98b",
     "location": {
       "path": "crates/process/src/lib.rs",
       "lines": {
@@ -24,7 +24,7 @@
       "Clarity"
     ],
     "severity": "minor",
-    "fingerprint": "bb808c20d986882d",
+    "fingerprint": "5fc23bcda27d39b0",
     "location": {
       "path": "crates/app/src/engine.rs",
       "lines": {

@@ -389,6 +389,7 @@ fn two_instances_starting_on_one_line_keep_distinct_finding_ids() {
                 end_line: 10,
                 start_col: 1,
                 end_col: 20,
+                functions: Vec::new(),
             },
             Instance {
                 file: "src/lib.rs".to_owned(),
@@ -396,6 +397,7 @@ fn two_instances_starting_on_one_line_keep_distinct_finding_ids() {
                 end_line: 15,
                 start_col: 22,
                 end_col: 2,
+                functions: Vec::new(),
             },
         ],
         token_count: 30,

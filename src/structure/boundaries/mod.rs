@@ -18,6 +18,7 @@
 //!   [`items`].
 
 mod cfg;
+mod ids;
 mod items;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,7 +35,6 @@ use serde::Serialize;
 
 use crate::console::{Progress, printable, warn};
 use crate::error::{CliError, ErrorCode};
-use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::graph::Graph;
 use crate::graph::resolve::Resolver;
 use crate::macro_modules;
@@ -52,7 +52,7 @@ use crate::modules::matches_prefix;
 use crate::structure::config::{
     self, CrateRule, DependencyKind, ModuleRule, SourceRule, SourceScope,
 };
-use crate::structure::report::{Action, Report, plural, shared_actions};
+use crate::structure::report::{Action, Report, plural};
 use crate::structure::source::{self, LineIndex, is_space_or_comment};
 use crate::workspace::{self, LinkKind, Member, Workspace};
 
@@ -160,6 +160,20 @@ pub struct Finding {
     pub message: String,
     /// The next steps.
     pub actions: Vec<Action>,
+    /// What the place of the finding is.
+    #[serde(skip)]
+    pub spot: Spot,
+}
+
+/// What the place of a finding is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    /// An example: the file has one finding for the denied package or pattern.
+    File,
+    /// The exact place of one use.
+    Column,
+    /// The line of one use. The column is always 1.
+    Line,
 }
 
 /// The summary of a boundaries run.
@@ -231,7 +245,7 @@ pub fn section<'g>(
         || Ok(GraphRules::default()),
         |module_graph| graph_rules(workspace, &settings, module_graph, progress),
     );
-    finish(&settings, text, graph, enforced, scope).map(|checked| (checked, total_files))
+    finish(workspace, &settings, text, graph, enforced, scope).map(|checked| (checked, total_files))
 }
 
 /// The settings of the boundary rules.
@@ -348,6 +362,7 @@ pub fn graph_rules(
 /// section. An error of the graph rules comes after the errors of the text
 /// rules.
 pub fn finish(
+    workspace: &Workspace,
     settings: &config::Boundaries,
     text: TextPart,
     graph: Result<GraphRules, CliError>,
@@ -379,7 +394,7 @@ pub fn finish(
         source_files,
     };
     let mut report = Report::new("architecture", summary, findings);
-    let mut findings = shared_findings(&report);
+    let mut findings = ids::shared_findings(workspace, &report);
     let rules = scope.rules();
     // A rule name, a kind or `boundaries` can turn a boundary finding off, and
     // `--only-rules` / `--skip-rules` can narrow the reported rules.
@@ -497,54 +512,6 @@ fn count_walked_files(
 /// name of its table, its kind, and `boundaries` for each boundary rule.
 fn level_names(finding: &Finding) -> [&str; 3] {
     [&finding.rule, finding.kind.as_str(), "boundaries"]
-}
-
-/// The findings in the shared shape. The id uses the rule, the file, the
-/// denied target and the place among the same violations in the file, not the
-/// line.
-fn shared_findings(report: &Report<Summary, Finding>) -> Vec<shared::Finding> {
-    let keys: Vec<(_, u32)> = report
-        .findings
-        .iter()
-        .map(|finding| {
-            // The kind keeps the count of an `allow-entry` finding apart, so
-            // it does not move the index of a source finding of its file.
-            let key = (
-                finding.rule.as_str(),
-                finding.kind,
-                finding.path.as_str(),
-                finding.to.as_str(),
-                finding.pattern.as_deref().unwrap_or_default(),
-            );
-            (key, finding.line)
-        })
-        .collect();
-    report
-        .findings
-        .iter()
-        .zip(shared::occurrences(&keys))
-        .map(|(finding, index)| {
-            let index = index.to_string();
-            let pattern = finding.pattern.as_deref().unwrap_or_default();
-            let entry = Kind::AllowEntry.as_str();
-            let identity: Vec<&str> = if finding.kind == Kind::AllowEntry {
-                vec![&finding.path, &finding.to, pattern, &index, entry]
-            } else {
-                vec![&finding.path, &finding.to, pattern, &index]
-            };
-            shared::Finding::new(Draft {
-                check: "boundaries",
-                rule: &finding.rule,
-                severity: Severity::Error,
-                message: finding.message.clone(),
-                location: Location::at(finding.path.clone(), finding.line, finding.col),
-                identity: &identity,
-                category: Category::BugRisk,
-                impact: Impact::Major,
-            })
-            .with_actions(shared_actions(&finding.actions))
-        })
-        .collect()
 }
 
 /// The names of packages and groups.
@@ -705,6 +672,7 @@ fn crate_rule(
             Finding {
                 rule: rule.rule.clone(),
                 kind: Kind::CrateDependency,
+                spot: Spot::File,
                 from: from.to_owned(),
                 to: to.to_owned(),
                 path: manifest,
@@ -851,6 +819,7 @@ fn source_finding(
     Finding {
         rule: rule.rule.clone(),
         kind: Kind::SourcePattern,
+        spot: Spot::Column,
         from: package_of(workspace, path),
         to: owner,
         path: path.to_owned(),
@@ -1347,6 +1316,7 @@ fn module_finding(rule: &ModuleRule, path: &str, item: &UsedPath, denied: &[Stri
     Finding {
         rule: rule.rule.clone(),
         kind: Kind::ModulePath,
+        spot: Spot::Column,
         from: module,
         to,
         path: path.to_owned(),

@@ -19,7 +19,7 @@ pub struct Guard {
     pub around: Vec<Condition>,
     /// The line and the column.
     pub place: (u32, u32),
-    /// The function or the other item with the guard, or an empty text.
+    /// The function or the other item with the guard, and the condition.
     pub item: String,
     /// True for a `cfg` inside a `cfg_attr` that can be off: the check judges only whether a
     /// build can meet it. A `cfg_attr` that never applies always keeps its item.
@@ -37,7 +37,7 @@ pub struct Guard {
 pub struct EnvRead {
     /// The name of the variable.
     pub name: String,
-    /// The function or the other item with the read, or an empty text.
+    /// The function or the other item with the read, and what reads the variable.
     pub item: String,
     /// The conditions of the code around it, in the same file.
     pub around: Vec<Condition>,
@@ -118,10 +118,10 @@ fn attribute(attr: &ast::Attr, index: &LineIndex<'_>, found: &mut FileFlags) {
         }
         let is_error = owner.kind() != SyntaxKind::SOURCE_FILE && has_compile_error(&owner);
         found.guards.push(Guard {
+            item: guard_item(attr.syntax(), &own),
             own,
             around: conditions_around(attr.syntax(), Some(attr)),
             place: index.position(attr.syntax().text_range().start()),
-            item: item_path(attr.syntax()),
             is_applied,
             names_only: !judged || is_error,
             by_macro: None,
@@ -142,6 +142,12 @@ fn attribute(attr: &ast::Attr, index: &LineIndex<'_>, found: &mut FileFlags) {
             }
         }
     }
+}
+
+/// The items around a guard and its condition. The other text of an attribute
+/// is not about the flag, and it can hold a secret.
+fn guard_item(guard: &SyntaxNode, own: &Condition) -> String {
+    format!("{}::{own}", item_path(guard))
 }
 
 /// True when the code of a node calls `compile_error!`.
@@ -186,10 +192,10 @@ fn macro_call(call: &ast::MacroCall, names: &Names, index: &LineIndex<'_>, found
             let own = Condition::parse(inner);
             if !own.features().is_empty() {
                 found.guards.push(Guard {
+                    item: guard_item(call.syntax(), &own),
                     own,
                     around: conditions_around(call.syntax(), None),
                     place,
-                    item: item_path(call.syntax()),
                     is_applied: false,
                     names_only: false,
                     by_macro,
@@ -208,10 +214,10 @@ fn macro_call(call: &ast::MacroCall, names: &Names, index: &LineIndex<'_>, found
                     let own = Condition::parse(inner);
                     if !own.features().is_empty() {
                         found.guards.push(Guard {
+                            item: guard_item(tree.syntax(), &own),
                             own,
                             around: Vec::new(),
                             place: index.position(tree.syntax().text_range().start()),
-                            item: item_path(call.syntax()),
                             is_applied: false,
                             names_only: true,
                             by_macro,
@@ -227,7 +233,8 @@ fn macro_call(call: &ast::MacroCall, names: &Names, index: &LineIndex<'_>, found
                     .parent()
                     .filter(|parent| ast::MacroExpr::can_cast(parent.kind()))
                     .unwrap_or_else(|| call.syntax().clone());
-                let read = env_read(name, &source, &node, place, by_macro);
+                let read = env_read(name, &source, &node, place, "option_env");
+                let read = EnvRead { by_macro, ..read };
                 found.reads.push(read);
             }
         }
@@ -269,7 +276,7 @@ fn env_call(call: &ast::CallExpr, names: &Names, index: &LineIndex<'_>, found: &
     if let Some(name) = name {
         let place = index.position(call.syntax().text_range().start());
         let source = literal.token();
-        let read = env_read(name, source.text(), call.syntax(), place, None);
+        let read = env_read(name, source.text(), call.syntax(), place, &full);
         found.reads.push(read);
     }
 }
@@ -279,16 +286,16 @@ fn env_read(
     source: &str,
     node: &SyntaxNode,
     place: (u32, u32),
-    by_macro: Option<&'static str>,
+    reader: &str,
 ) -> EnvRead {
     EnvRead {
         around: conditions_around(node, None),
         place,
-        item: item_path(node),
+        item: format!("{}::{reader}", item_path(node)),
         is_switch: is_switch(node),
         is_discarded: is_discarded(node),
         is_plain: source.contains(&name),
-        by_macro,
+        by_macro: None,
         name,
     }
 }

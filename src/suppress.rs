@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use ra_ap_parser::LexedStr;
 use ra_ap_syntax::SyntaxKind;
 
+use crate::call::{self, Place};
 use crate::parse::Edition;
 
 /// The text that each marker starts with.
@@ -253,6 +254,9 @@ pub struct Stale {
     pub line: u32,
     /// The kinds of the marker that belong to the check.
     pub kinds: Vec<String>,
+    /// The code under the marker, for the id of the finding. A marker of the
+    /// whole file has none.
+    pub code: String,
 }
 
 impl Registry {
@@ -341,15 +345,40 @@ impl Registry {
             let mut state = self.lock();
             for marker in &markers.markers {
                 self.warn_unknown(&mut state, path, marker);
-                if let Some(entry) = self.stale_marker(&state, check, path, marker) {
-                    stale.push(entry);
-                }
+                stale.extend(self.stale_marker(&state, check, path, marker));
             }
             drop(state);
         }
         stale.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
         stale.dedup();
+        for of_file in stale.chunk_by_mut(|a, b| a.path == b.path) {
+            self.read_code(of_file);
+        }
         stale
+    }
+
+    /// Reads [`Stale::code`] for the markers of one file.
+    fn read_code(&self, stale: &mut [Stale]) {
+        let Some(path) = stale.first().map(|entry| entry.path.clone()) else {
+            return;
+        };
+        let markers = self.markers(&path);
+        let covered = |entry: &Stale| {
+            let marker = markers.markers.iter().find(|m| m.line == entry.line)?;
+            marker.covers
+        };
+        let place = |line| Place {
+            line,
+            column: 1,
+            name: None,
+        };
+        let text = fs::read_to_string(self.root.join(&path)).unwrap_or_default();
+        let places = stale.iter().filter_map(covered).map(place).collect();
+        let calls = call::calls(&text, &places);
+        for entry in stale {
+            let call = covered(entry).and_then(|line| calls.get(&place(line)));
+            entry.code = call.map_or_default(|call| format!("{}\n{}", call.function, call.key));
+        }
     }
 
     /// Warns once for each kind of the marker that no check or rule owns.
@@ -393,6 +422,7 @@ impl Registry {
             path: path.to_owned(),
             line: marker.line,
             kinds: mine,
+            code: String::new(),
         })
     }
 

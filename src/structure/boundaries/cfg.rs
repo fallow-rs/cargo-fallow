@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{Finding, Kind, invalid, package_of};
+use super::{Finding, Kind, Spot, invalid, package_of};
 use crate::attrs::split_list;
 use crate::error::CliError;
 use crate::graph::extract::{Binding, ItemKind, Origin, UNKNOWN_CFG, Vis};
@@ -746,6 +746,7 @@ fn finding(workspace: &Workspace, rule: &CfgRule, site: &Site, builds: &[&str]) 
     Finding {
         rule: rule.rule.clone(),
         kind: Kind::CfgPath,
+        spot: Spot::Line,
         from: package_of(workspace, &site.path),
         to: site.target.clone(),
         path: site.path.clone(),

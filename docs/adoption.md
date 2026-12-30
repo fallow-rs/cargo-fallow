@@ -154,7 +154,9 @@ cargo fallow --no-baseline
   `[workspace.metadata.fallow]`.
 - The entries match by id or by fingerprint, not by line number. Thus an edit
   above a finding does not make its entry stale. One exception is an edited
-  clone outside each function, which matches by its lines.
+  clone outside each function, which matches by its lines. An edit of the call
+  that a finding reports, or a new name for its function or file, makes the
+  entry stale. The finding then counts as new.
 - The JSON report has a `baseline` field with `path`, `matched` and `stale`.
   `matched` is the number of entries that match a finding. `stale` lists the entries
   of the checks that ran that match no finding in the run. The human output
@@ -173,6 +175,9 @@ cargo fallow --no-baseline
   - Entries of a check that did not run.
   - `visibility` entries of a kind excluded by `--only-rules`, `--skip-rules`
     or `[workspace.metadata.fallow.visibility].kinds`.
+  - `boundaries` entries in a run with `--only-rules` or `--skip-rules`, or when
+    `[workspace.metadata.fallow.rules]` turns off the rule, `boundaries` or a
+    kind of boundary rule.
   - `size` entries in a run without `--changed-since` (`--base`) or `--staged`.
   - `complexity-crap` entries in a run without `--coverage`.
 - You cannot use `--save-baseline` with `--changed-since` or with

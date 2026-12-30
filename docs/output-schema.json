@@ -1163,7 +1163,7 @@
           "items": {
             "type": "string"
           },
-          "description": "The sorted names of the functions that share a line with the copy."
+          "description": "The sorted names of the functions that share code with the copy."
         },
         "tokens": {
           "type": [

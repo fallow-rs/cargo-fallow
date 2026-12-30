@@ -137,31 +137,39 @@ pub fn paths_in_attribute_strings(node: &SyntaxNode, edition: Edition) -> Vec<To
 fn is_code(text: &str, edition: Edition) -> bool {
     // Most strings of attributes are names or sentences, and need no parser.
     text.contains(['<', ':', '('])
-        && !is_sentence(text, edition)
+        && may_name_items(text)
         && [
             format!("type T = {text};"),
-            format!(
-                "fn f() where {} {{}}",
-                text.strip_prefix("where ").unwrap_or(text)
-            ),
+            format!("fn f() where {} {{}}", where_bounds(text)),
             format!("const C: () = {text};"),
         ]
         .iter()
         .any(|code| with_parsed(code, edition, |_, _| ()).is_ok())
 }
 
-/// True for a text with two names in a row, which only the tokens of a macro call
-/// can have in code.
-fn is_sentence(text: &str, edition: Edition) -> bool {
-    let lexed = LexedStr::new(edition, text);
+/// The bounds of a `where` clause, without the keyword when the text has it.
+fn where_bounds(text: &str) -> &str {
+    text.trim_start()
+        .strip_prefix("where")
+        .filter(|bounds| bounds.starts_with(char::is_whitespace))
+        .unwrap_or(text)
+}
+
+/// True for a text that has a name and is no sentence. A sentence has two names in
+/// a row, which only the tokens of a macro call can have in code. `dyn` is a name to
+/// the lexer of edition 2015, but `Box<dyn a::B>` is a type there too, so the words
+/// of edition 2018 count.
+fn may_name_items(text: &str) -> bool {
+    let lexed = LexedStr::new(Edition::Edition2018, text);
     let kinds: Vec<SyntaxKind> = (0..lexed.len())
         .map(|index| lexed.kind(index))
         .filter(|kind| !kind.is_trivia())
         .collect();
-    !text.contains('!')
+    let sentence = !text.contains('!')
         && kinds
             .windows(2)
-            .any(|pair| pair == [SyntaxKind::IDENT, SyntaxKind::IDENT])
+            .any(|pair| pair == [SyntaxKind::IDENT, SyntaxKind::IDENT]);
+    kinds.contains(&SyntaxKind::IDENT) && !sentence
 }
 
 /// The paths and names in a code block of documentation.

@@ -334,14 +334,8 @@ impl Writer<'_> {
         let (open, close) = match &site.form {
             SwitchForm::Plain => ("(", " })"),
             SwitchForm::Tuple => ("((", " }).0)"),
-            SwitchForm::Operands {
-                left,
-                copies_left,
-                right,
-                ..
-            } => {
-                let operands = [(left, *copies_left), (right, false)];
-                self.operands(site.range.start, operands, &node.children);
+            SwitchForm::Operands { left, right, .. } => {
+                self.operands(&site.range, left, right, &node.children);
                 ("", " } })")
             }
         };
@@ -373,27 +367,28 @@ impl Writer<'_> {
 
     /// Starts a `match` on the operands around the switch. Their temporary values then
     /// live as long as in the source. The code below the switch keeps its lines.
-    fn operands(&mut self, start: usize, operands: [(&Range<usize>, bool); 2], children: &[Node]) {
+    fn operands(
+        &mut self,
+        site: &Range<usize>,
+        left: &Range<usize>,
+        right: &Range<usize>,
+        children: &[Node],
+    ) {
         let (sites, original) = (self.sites, self.original);
         self.out.text.push_str("(match (");
-        let mut end = start;
-        for (operand, copies) in operands {
-            let lines = original[end..operand.start].matches('\n').count();
-            end = operand.end;
+        for (operand, before) in [
+            (left, site.start..left.start),
+            (right, left.end..right.start),
+        ] {
+            let lines = original[before].matches('\n').count();
             self.out.text.push_str(&"\n".repeat(lines));
-            // A block gives a copy, so the borrow does not keep the variable.
-            let (open, close) = if copies {
-                ("&({ ", " }), ")
-            } else {
-                ("&(", "), ")
-            };
-            self.out.text.push_str(open);
+            self.out.text.push_str("&(");
             let inside: Vec<&Node> = children
                 .iter()
                 .filter(|child| operand.contains(&sites[child.site].range.start))
                 .collect();
             self.range_of_nodes(operand.clone(), &inside);
-            self.out.text.push_str(close);
+            self.out.text.push_str("), ");
         }
         // A write to a `String` cannot fail.
         let _ = write!(self.out.text, ") {{ ({LEFT}, {RIGHT}) => ");
@@ -649,21 +644,6 @@ mod tests {
              M1 => (*__fallow_left >= *__fallow_right), \
              _ => (*__fallow_left < *__fallow_right) } })); }\n"
         );
-    }
-
-    #[test]
-    fn a_switch_copies_a_left_variable_only_when_the_right_operand_changes_it() {
-        for (comparison, operands) in [
-            ("x == h(&mut x)", "(match (&({ x }), &(h(&mut x)), ) {"),
-            ("x == h(&x)", "(match (&(x), &(h(&x)), ) {"),
-            (
-                "*x.b() as u32 == h(&mut x)",
-                "(match (&(*x.b() as u32), &(h(&mut x)), ) {",
-            ),
-        ] {
-            let (out, _) = render_all(&format!("fn f(mut x: A) {{ g({comparison}); }}"));
-            assert!(out.text.contains(operands), "{}", out.text);
-        }
     }
 
     #[test]

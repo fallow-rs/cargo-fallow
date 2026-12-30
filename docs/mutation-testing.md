@@ -356,10 +356,10 @@ macro call before the code can declare the variable again.
 construction. `arithmetic-operator`, `unary-operator`, `return-value`,
 `deleted-match-arm` and `match-guard` are not type-safe. For example, the type of
 `a + b` can have no `Sub` implementation. In a run of both tiers, these mutants
-also go into the schema build, except the operators of the `rebuild` row. If one of them breaks the build, the removal loop
-finds it (from the compiler error, or by bisection) and moves it to the rebuild
-tier. In the rebuild tier, a mutant that does not compile gets the status
-`compile_error`.
+also go into the schema build, except the operators of the `rebuild` row. If one of
+them breaks the build, the removal loop finds it (from the compiler error, or by
+bisection) and moves it to the rebuild tier. In the rebuild tier, a mutant that does
+not compile gets the status `compile_error`.
 
 Many removed mutants are `return-value` mutants with `Default::default()` for a
 type that has no `Default`. A rebuild gives the same error. So cargo-fallow does not
@@ -412,9 +412,7 @@ A switch has one of these forms:
   the operands first. The value then lives as long as in the source. Rust does not
   permit this borrow in two cases: a field of a packed struct, and a left operand that
   the right operand changes, as in `self.pos == self.next()`. A run of both tiers
-  rebuilds such a comparison. With `--tier schema`, it gets `compile_error`. A variable
-  that the right operand borrows, as in `x == take(&mut x)`, has no such limit, because
-  the switch copies it.
+  rebuilds such a comparison. With `--tier schema`, it gets `compile_error`.
 - For a return value, the switch is the same `match`, as the whole body of the
   function.
 - For a deleted arm, the switch is a new guard on the arm. The guard is false when

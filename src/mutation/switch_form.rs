@@ -36,9 +36,6 @@ pub enum SwitchForm {
     Operands {
         /// The range of the left operand.
         left: Range<usize>,
-        /// True when the right operand changes the variable on the left. The switch then
-        /// copies the variable, because a borrow does not permit the change.
-        copies_left: bool,
         /// The range of the operator.
         operator: Range<usize>,
         /// The range of the right operand.
@@ -53,12 +50,10 @@ impl SwitchForm {
         match self {
             Self::Operands {
                 left,
-                copies_left,
                 operator,
                 right,
             } => Self::Operands {
                 left: map(left),
-                copies_left,
                 operator: map(operator),
                 right: map(right),
             },
@@ -93,7 +88,6 @@ pub fn binary(expr: &ast::BinExpr, types: &Types, edition: Edition) -> Option<Sw
     let operator = expr.op_token()?.text_range();
     Some(SwitchForm::Operands {
         left: range_of(left.syntax()),
-        copies_left: is_changed_by(left, &right, types),
         operator: usize::from(operator.start())..usize::from(operator.end()),
         right: range_of(right.syntax()),
     })
@@ -159,27 +153,6 @@ fn is_new_value(expr: &ast::Expr, types: &Types) -> bool {
         }
         _ => false,
     }
-}
-
-/// True when `left` is a variable that `right` borrows with `&mut`. An overloaded
-/// comparison does not permit that borrow, so the variable has a primitive type and a
-/// copy has the same result.
-fn is_changed_by(left: ast::Expr, right: &ast::Expr, types: &Types) -> bool {
-    let Some(ast::Expr::PathExpr(variable)) = without_parentheses(left) else {
-        return false;
-    };
-    let name = variable.syntax().text();
-    let is_borrow = |node: SyntaxNode| {
-        ast::RefExpr::cast(node)
-            .filter(|borrow| borrow.mut_token().is_some())
-            .and_then(|borrow| without_parentheses(borrow.expr()?))
-            .is_some_and(|expr| expr.syntax().text() == name)
-    };
-    // A pattern in `right` can give the name to another variable.
-    let binds = |node: SyntaxNode| ast::Pat::can_cast(node.kind());
-    types.is_variable(&variable)
-        && right.syntax().descendants().any(is_borrow)
-        && !right.syntax().descendants().any(binds)
 }
 
 fn without_parentheses(mut expr: ast::Expr) -> Option<ast::Expr> {

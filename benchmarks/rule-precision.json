@@ -144,8 +144,13 @@
     "nextest": {
       "repo": "nextest-rs/nextest",
       "commit": "2c82cc5b37b681461af90d3a47d144d8873a3f35",
-      "role": "held_out",
-      "tuned_by": []
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/458",
+          "date": "2026-12-30"
+        }
+      ]
     },
     "nushell": {
       "repo": "nushell/nushell",

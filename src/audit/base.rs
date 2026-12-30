@@ -7,7 +7,6 @@ use std::path::Path;
 use super::{Head, PARSE};
 use crate::baseline::{Entry, File, Loaded};
 use crate::check::{self, report::CheckReport};
-use crate::deps::manifest::normalize_platform;
 use crate::diff::git;
 use crate::error::{CliError, ErrorCode};
 use crate::finding::{Finding, Location, fingerprint, id_rule};
@@ -299,8 +298,6 @@ struct Traits<'a> {
     /// The name that the package of the item had in the
     /// base commit, when the change gives the package another name.
     old_package: Option<String>,
-    /// The declaration of the dependency.
-    target: Option<Target>,
     /// The trimmed source line, and its text from the column on.
     line: Option<(String, String)>,
 }
@@ -311,10 +308,7 @@ impl Traits<'_> {
     fn same(&self, other: &Self) -> bool {
         let (one, two) = (self.finding, other.finding);
         self.same_rule(other)
-            && (self.identity == other.identity
-                || self.same_renamed_item(other)
-                || self.same_renamed_dependency(other))
-            && self.same_target(other)
+            && (self.identity == other.identity || self.same_renamed_item(other))
             && self.same_package(other)
             && (one.check != PARSE || one.message == two.message)
     }
@@ -332,36 +326,6 @@ impl Traits<'_> {
 
     fn same_package(&self, new: &Self) -> bool {
         self.package() == new.old_package.as_deref().or_else(|| new.package())
-    }
-
-    /// True when both dependencies name the same package.
-    fn same_target(&self, other: &Self) -> bool {
-        match (&self.target, &other.target) {
-            (Some(one), Some(two)) => one.same(two),
-            _ => true,
-        }
-    }
-
-    /// True when only the new name of a package changes the identity of a
-    /// dependency: the package of the manifest, or the key of a path dependency.
-    fn same_renamed_dependency(&self, new: &Self) -> bool {
-        let (
-            [file, package, table, platform, key, rest @ ..],
-            [new_file, new_package, new_rest @ ..],
-        ) = (self.identity.as_slice(), new.identity.as_slice())
-        else {
-            return false;
-        };
-        let [new_table, new_platform, new_key, new_rest @ ..] = new_rest else {
-            return false;
-        };
-        let same_key = key == new_key
-            || matches!((&self.target, &new.target), (Some(one), Some(two))
-                if one.path.is_some() && !one.alias && !two.alias);
-        self.finding.check == "deps"
-            && (file, table, platform, rest) == (new_file, new_table, new_platform, new_rest)
-            && package.is_empty() == new_package.is_empty()
-            && same_key
     }
 
     fn same_source(&self, other: &Self) -> bool {
@@ -406,99 +370,6 @@ impl Traits<'_> {
     }
 }
 
-/// What a dependency declaration names.
-struct Target {
-    /// The package name.
-    package: String,
-    /// The folder of a path dependency, from the workspace root.
-    path: Option<String>,
-    /// The repository or the registry, when the declaration names one.
-    source: Option<String>,
-    /// True when the key is not the package name.
-    alias: bool,
-    /// True for `workspace = true`.
-    inherited: bool,
-}
-
-impl Target {
-    /// Reads the declaration of `key` in a table of a manifest.
-    fn read(text: &str, file: &str, table: &str, platform: &str, key: &str) -> Option<Self> {
-        let manifest: toml_edit::DocumentMut = text.parse().ok()?;
-        let mut scope = manifest.as_item();
-        if !platform.is_empty() {
-            let platform = normalize_platform(platform);
-            let platforms = scope.get("target")?.as_table_like()?;
-            let mut platforms = platforms.iter();
-            scope = platforms
-                .find(|(name, _)| normalize_platform(name) == platform)?
-                .1;
-        }
-        let entry = match table.strip_prefix("workspace.") {
-            Some(table) => scope.get("workspace")?.get(table),
-            // Cargo also reads the old spelling `dev_dependencies`.
-            None => scope
-                .get(table)
-                .or_else(|| scope.get(table.replace('-', "_").as_str())),
-        }?
-        .get(key)?;
-        let field = |name: &str| entry.get(name).and_then(toml_edit::Item::as_str);
-        let package = field("package").unwrap_or(key);
-        let inherited = entry.get("workspace").and_then(toml_edit::Item::as_bool);
-        Some(Self {
-            package: package.to_owned(),
-            path: field("path").map(|path| resolve(folder_of(file), path)),
-            source: field("git")
-                .or_else(|| field("registry"))
-                .map(str::to_owned),
-            alias: package != key,
-            inherited: inherited == Some(true),
-        })
-    }
-
-    /// A path names a package better than its name: the name can change, and
-    /// two packages can share it.
-    fn same(&self, other: &Self) -> bool {
-        match (&self.path, &other.path) {
-            (Some(one), Some(two)) => one == two,
-            (None, None) => (&self.package, &self.source) == (&other.package, &other.source),
-            // A package of a registry can have the name of a local package.
-            _ => false,
-        }
-    }
-}
-
-/// The folder of a path with `/` separators.
-fn folder_of(path: &str) -> &str {
-    path.rsplit_once('/').map_or("", |(folder, _)| folder)
-}
-
-/// The path of the manifest in a folder.
-fn manifest_in(folder: &str) -> String {
-    if folder.is_empty() {
-        "Cargo.toml".to_owned()
-    } else {
-        format!("{folder}/Cargo.toml")
-    }
-}
-
-/// The path from `folder`, without `.` and inner `..` parts.
-fn resolve(folder: &str, path: &str) -> String {
-    let absolute = path.starts_with('/');
-    let start = if absolute { "" } else { folder };
-    // The empty first part keeps the `/` of an absolute path.
-    let mut parts: Vec<&str> = if absolute { vec![""] } else { Vec::new() };
-    for part in start.split('/').chain(path.split('/')) {
-        match part {
-            "" | "." => {}
-            ".." if parts.last().is_some_and(|last| *last != "..") => {
-                parts.pop();
-            }
-            part => parts.push(part),
-        }
-    }
-    parts.join("/")
-}
-
 /// The index of the identity part that an edit above the finding changes: a
 /// line, or the place among the findings with the same other parts.
 fn position(finding: &Finding) -> Option<usize> {
@@ -537,39 +408,6 @@ impl<'a> Sources<'a> {
         self.text(&place.path).lines().nth(index)
     }
 
-    /// The path of a folder in this version with each link resolved.
-    fn real_folder(&self, folder: &str) -> Option<String> {
-        let root = crate::fsio::canonical(self.root).ok()?;
-        let real = crate::fsio::canonical(&self.root.join(folder)).ok()?;
-        let parts = real.strip_prefix(root).ok()?.iter();
-        let parts: Option<Vec<&str>> = parts.map(std::ffi::OsStr::to_str).collect();
-        Some(parts?.join("/"))
-    }
-
-    /// The declaration of the dependency of a finding, with the base path.
-    fn target(&mut self, finding: &Finding, renames: &BTreeMap<String, String>) -> Option<Target> {
-        let [file, _, table, platform, key, ..] = finding.identity.as_slice() else {
-            return None;
-        };
-        if finding.check != "deps" {
-            return None;
-        }
-        let mut target = Target::read(self.text(file), file, table, platform, key)?;
-        if target.inherited {
-            let root = "Cargo.toml";
-            target = Target::read(self.text(root), root, "workspace.dependencies", "", key)?;
-        }
-        if let Some(path) = &mut target.path {
-            if let Some(real) = self.real_folder(path) {
-                *path = real;
-            }
-            if let Some(old) = renames.get(&manifest_in(path)) {
-                folder_of(old).clone_into(path);
-            }
-        }
-        Some(target)
-    }
-
     fn traits<'f>(
         &mut self,
         finding: &'f Finding,
@@ -578,6 +416,13 @@ impl<'a> Sources<'a> {
         let mut identity = finding.identity.clone();
         if let Some(index) = position(finding).filter(|index| *index < identity.len()) {
             identity.remove(index);
+        }
+        // The manifest names the package of a dependency. An empty part stays
+        // for the workspace table.
+        if finding.check == "deps"
+            && let Some(package) = identity.get_mut(1).filter(|name| !name.is_empty())
+        {
+            "package".clone_into(package);
         }
         for place in places(finding) {
             if let Some(old) = renames.get(&place.path) {
@@ -602,7 +447,6 @@ impl<'a> Sources<'a> {
             path: old.unwrap_or(&place.path),
             moved: old.is_some(),
             old_package: None,
-            target: self.target(finding, renames),
             line: line.filter(|(line, _)| !line.is_empty()),
         }
     }

@@ -394,7 +394,7 @@ fn a_renamed_package_keeps_only_the_items_with_the_same_module() {
 }
 
 #[test]
-fn an_unused_dependency_is_inherited_only_with_the_same_target() {
+fn an_unused_dependency_is_inherited_with_the_same_key() {
     let unused = |line: &str| {
         manifest(
             "app",
@@ -407,9 +407,9 @@ fn an_unused_dependency_is_inherited_only_with_the_same_target() {
     );
     // The package `old` gets the name `tool`.
     for (before, after, introduced) in [
-        ("old = { path = \"../old\" }", plain, false),
+        ("old = { path = \"../old\" }", plain, true),
         (alias, alias, false),
-        (alias, plain, true),
+        (alias, plain, false),
     ] {
         let dir = repo();
         let root = dir.path();
@@ -806,6 +806,7 @@ fn each_format_marks_the_inherited_finding() {
         &["--lean", "--format", "json"][..],
         &["--brief", "--sarif-file", "b"],
         &["--json-file", "Cargo.toml"],
+        &["--json-file", "engine/src/lib.rs"],
     ] {
         let output = audit(root, &[&["--base", "main"], wrong].concat());
         assert_eq!(output.status.code(), Some(2), "{output:?}");

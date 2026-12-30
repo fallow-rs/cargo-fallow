@@ -93,8 +93,8 @@ does not accept `--lean`, and its `--brief` and `--decisions` do not accept
 | `--pretty` | Indent JSON. Full reports already have indentation. |
 | `--lean` | With `--format json`, write compact JSON with `profile: "lean"`. Add `--pretty` for indentation. |
 
-Use separate file names in existing folders. A manifest or a lock file of
-Cargo gives exit code 2, also with another name. Relative file names start at
+Use separate file names in existing folders. A path to a `Cargo.toml`,
+a `Cargo.lock` or an `.rs` file gives exit code 2. Relative file names start at
 the current directory. Each analysis writes the files even if a gate fails.
 The progress lines stay on stderr. Trace and inspection modes and
 `mutation --from-report` do not accept these options.

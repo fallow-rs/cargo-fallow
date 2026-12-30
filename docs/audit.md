@@ -36,9 +36,10 @@ first. These cases have their own rules:
   a module inside the file does. Its source line must stay the same.
   The result is the same before and after `git add`.
 - **Renamed package**: an item with the same module path stays inherited, and so
-  does a finding of a dependency with the same path.
-- **Dependency**: a key that names another package than before, or another source
-  of the package, gives a new finding.
+  does each dependency finding of the package.
+- **Dependency**: the table and the key in `Cargo.toml` name the entry, the same
+  as in a [baseline](adoption.md). An unused entry stays inherited when it gets
+  another version, path or source. An entry with a new key is introduced.
 - **Parse error**: a file with another reason than before is introduced.
 - **Clone group**: a group matches after an edit of its copies, the same as
   with [`--baseline`](adoption.md). A group with one more copy is introduced.
@@ -187,7 +188,8 @@ cargo fallow audit --format review-github --quiet > review.json
 The [file options](output.md#save-and-reuse-a-report) `--output-file`,
 `--json-file`, `--sarif-file` and `--pretty` also work here. The run exits 2 with
 `--lean`, with `--sarif-file` next to `--brief` or `--decisions`, and when an
-output file is an input of the run, for example the configured baseline.
+output file is a manifest of the workspace, `Cargo.lock` or the configured
+baseline.
 `report --from` does not read an `audit` report.
 
 ## Differences from fallow for JavaScript

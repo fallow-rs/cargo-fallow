@@ -99,7 +99,7 @@ The verdict is the `audit-verdict` gate in `gate_outcomes`.
 | `--ci` | The same as `--format sarif --fail-on-findings --quiet`. |
 | `--fail-on-parse-error` | A changed target root file that does not parse gives the verdict `fail`, unless the base commit has the same error. |
 | `--no-findings-gate` | The verdict does not change the exit code. `--fail-on-parse-error` still does. |
-| `--report-only` | The run exits 0 with each verdict. |
+| `--report-only` | The run exits 0 with each verdict. The verdict stays the same. |
 
 The `duplication-threshold` gate judges the whole workspace, so an audit does
 not have it.

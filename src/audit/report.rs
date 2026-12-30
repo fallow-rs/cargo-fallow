@@ -7,7 +7,7 @@ use fallow_report_protocol::{GateOutcome, GateStatus};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{Gate, Head, PARSE, View};
+use super::{Gate, Head, Options, PARSE, View};
 use crate::baseline;
 use crate::diff::git;
 use crate::error::CliError;
@@ -194,20 +194,21 @@ fn count(kept: &[Kept], kind: AnalysisKind, keep: impl Fn(&AuditFinding) -> bool
         .count()
 }
 
-/// The verdict of the findings. `promotes` is true with `--fail-on-findings`.
-fn verdict(findings: &[AuditFinding], parse: &GateOutcome, promotes: bool) -> Verdict {
+/// The verdict of the findings. It does not depend on the exit code, which
+/// `--report-only` changes.
+fn verdict(findings: &[AuditFinding], parse: &GateOutcome, options: &Options) -> Verdict {
     let of_findings = findings
         .iter()
         .filter(|found| !found.inherited() && found.finding.check != PARSE)
         .map(|found| match found.finding.severity {
             Severity::Error => Verdict::Fail,
-            _ if promotes => Verdict::Fail,
+            _ if options.fail_on_findings => Verdict::Fail,
             _ => Verdict::Warn,
         })
         .max()
         .unwrap_or(Verdict::Pass);
     let of_parse = match parse.status {
-        GateStatus::Fail if parse.enforced => Verdict::Fail,
+        GateStatus::Fail if options.fail_on_parse_error => Verdict::Fail,
         GateStatus::Fail => Verdict::Warn,
         _ => Verdict::Pass,
     };
@@ -251,7 +252,7 @@ impl AuditReport {
                 .entry(found.finding.rule.clone())
                 .or_default() += 1;
         }
-        let verdict = verdict(&findings, &parse, options.gate_policy.promotes_warnings());
+        let verdict = verdict(&findings, &parse, options);
         let meta = options
             .explain
             .then(|| {

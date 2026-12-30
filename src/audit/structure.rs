@@ -10,6 +10,8 @@ use super::brief::{
 use super::report::AuditReport;
 use super::{Head, base};
 use crate::api::{self, ApiOptions, Change};
+use crate::deps::manifest::{Section, entries, normalize_platform};
+use crate::diff::{member_dirs, owner};
 use crate::error::CliError;
 use crate::format::Format;
 use crate::graph;
@@ -328,9 +330,9 @@ fn dependency(head: &Head<'_>, member: &Member, link: &Link, key: &str, uses: &U
             format!("Does the workspace need the new package `{package}`?"),
         )
     };
-    let dir = member.manifest_path.trim_end_matches("Cargo.toml");
-    let (consumers, blast) = uses.affected(|file| file.starts_with(dir));
-    let declared = link.rename.as_deref().unwrap_or(package);
+    // The folder of a root package also holds the other members.
+    let dirs = member_dirs(&head.workspace);
+    let (consumers, blast) = uses.affected(|file| owner(&dirs, file) == member.manifest_path);
     Signal {
         category,
         key: format!("dependency:{key}"),
@@ -340,30 +342,32 @@ fn dependency(head: &Head<'_>, member: &Member, link: &Link, key: &str, uses: &U
         ),
         anchor: (
             member.manifest_path.clone(),
-            manifest_line(head, &member.manifest_path, declared),
+            manifest_line(head, &member.manifest_path, link),
         ),
         blast: blast.len(),
         consumers,
     }
 }
 
-/// The line of a manifest that declares the dependency `name`, or 1.
-fn manifest_line(head: &Head<'_>, manifest: &str, name: &str) -> u32 {
+/// The line of the dependency in its table of the manifest, or 1.
+fn manifest_line(head: &Head<'_>, manifest: &str, link: &Link) -> u32 {
     let path = head.workspace.root.as_std_path().join(manifest);
     let text = std::fs::read_to_string(path).unwrap_or_default();
-    let declares = |line: &str| {
-        let line = line.trim_start();
-        let key = line.strip_prefix('[').map_or(line, |table| {
-            table.split_once("dependencies.").map_or("", |(_, key)| key)
-        });
-        key.trim_start_matches('"')
-            .strip_prefix(name)
-            .is_some_and(|rest| rest.starts_with([' ', '=', '.', '"', ']']))
+    let section = match link.kind {
+        LinkKind::Normal => Section::Normal,
+        LinkKind::Dev => Section::Dev,
+        LinkKind::Build => Section::Build,
     };
-    text.lines()
-        .zip(1..)
-        .find(|(line, _)| declares(line))
-        .map_or(1, |(_, number)| number)
+    let key = link.rename.as_ref().unwrap_or(&link.package);
+    let platform = link.platform.as_deref().map(normalize_platform);
+    entries(&text)
+        .into_iter()
+        .find(|entry| {
+            entry.section == section
+                && entry.key == *key
+                && entry.platform.as_deref().map(normalize_platform) == platform
+        })
+        .map_or(1, |entry| entry.line)
 }
 
 /// The changes of the public API, with one decision for each library.

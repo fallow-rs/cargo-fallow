@@ -149,6 +149,7 @@ pub(super) fn build(
         explain: scope.explain,
         gate: args.gate,
         gate_policy,
+        fail_on_findings: global.fail_on_findings || global.ci,
         fail_on_parse_error: global.fail_on_parse_error,
         analyses,
         production,

@@ -420,6 +420,7 @@ impl<'a> Sources<'a> {
         // The manifest names the package of a dependency. An empty part stays
         // for the workspace table.
         if finding.check == "deps"
+            && finding.rule != STALE_RULE
             && let Some(package) = identity.get_mut(1).filter(|name| !name.is_empty())
         {
             "package".clone_into(package);

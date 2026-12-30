@@ -108,8 +108,9 @@ impl Output {
 
 /// True for the name of a file that Cargo or the Rust compiler reads.
 fn is_source(path: &Path) -> bool {
-    let named = |name: &str| path.file_name().is_some_and(|file| file == name);
-    named("Cargo.toml") || named("Cargo.lock") || path.extension().is_some_and(|ext| ext == "rs")
+    path.file_name().is_some_and(|name| {
+        name == "Cargo.toml" || name == "Cargo.lock" || name.as_encoded_bytes().ends_with(b".rs")
+    })
 }
 
 pub(super) fn compact(value: &Value) -> Result<String, CliError> {

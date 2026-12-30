@@ -550,6 +550,11 @@ fn a_changed_file_that_does_not_parse_warns() {
     assert_eq!(report["verdict"], "warn");
     let (report, code) = json(root, &[&only[..], &["--fail-on-parse-error"]].concat());
     assert_eq!(code, Some(1), "{report:#}");
+    // An advisory run keeps the verdict of the strict flag.
+    let advisory = ["--fail-on-parse-error", "--report-only"];
+    let (report, code) = json(root, &[&only[..], &advisory].concat());
+    assert_eq!(report["verdict"], "fail", "{report:#}");
+    assert_eq!(code, Some(0));
     // The base commit already has the broken file.
     commit(root);
     let (report, code) = json(root, &["--base", "HEAD", "--fail-on-parse-error"]);
@@ -719,6 +724,51 @@ fn the_brief_is_informational_and_the_same_on_each_run() {
     assert_eq!(decision["category"], "coupling-boundary", "{surface:#}");
     assert_eq!(decision["anchor_file"], "engine/Cargo.toml");
     assert_eq!(surface["signal_count"], 1);
+}
+
+#[test]
+fn a_decision_of_a_root_package_counts_the_members_that_use_it() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let root = dir.path();
+    let workspace = "[workspace]\nmembers = [\"cli\", \"helper\"]\n\
+                     [workspace.dependencies]\nhelper = { path = \"helper\" }\n";
+    write(
+        root,
+        "Cargo.toml",
+        &format!("{}{workspace}", manifest("base", "")),
+    );
+    write(root, "src/lib.rs", "pub fn value() -> u32 {\n    1\n}\n");
+    let dependency = "[dependencies]\nbase = { path = \"..\" }\n";
+    write(root, "cli/Cargo.toml", &manifest("cli", dependency));
+    write(
+        root,
+        "cli/src/main.rs",
+        "fn main() {\n    let _ = base::value();\n}\n",
+    );
+    write(root, "helper/Cargo.toml", &manifest("helper", ""));
+    write(
+        root,
+        "helper/src/lib.rs",
+        "pub fn number() -> u32 {\n    2\n}\n",
+    );
+    git(root, &["init", "-q"]);
+    commit(root);
+    git(root, &["checkout", "-q", "-b", "feature"]);
+    let text = format!(
+        "{}{workspace}[dependencies]\nhelper.workspace = true\n",
+        manifest("base", "")
+    );
+    write(root, "Cargo.toml", &text);
+    write(
+        root,
+        "src/lib.rs",
+        "pub fn value() -> u32 {\n    helper::number()\n}\n",
+    );
+    let (surface, _) = json(root, &["--base", "main", "--decisions"]);
+    let decision = &surface["decisions"][0];
+    assert_eq!(decision["internal_consumer_count"], 1, "{surface:#}");
+    // Not the line of the workspace table.
+    assert_eq!(decision["anchor_line"], text.lines().count());
 }
 
 #[test]

@@ -100,7 +100,9 @@ pub struct Options {
     pub gate: Gate,
     /// Gate enforcement policy.
     pub gate_policy: GatePolicy,
-    /// True when the `parse-error` gate is enforced.
+    /// True when a finding with the `warn` severity fails the verdict.
+    pub fail_on_findings: bool,
+    /// True when a file that does not parse fails the verdict.
     pub fail_on_parse_error: bool,
     /// The analyses to run.
     pub analyses: Vec<AnalysisKind>,

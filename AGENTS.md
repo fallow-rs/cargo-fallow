@@ -62,7 +62,8 @@ See "Module layers" in `CONTRIBUTING.md` for the nine-layer import order and its
 - `src/attrs.rs` reads attributes and names from the syntax tree.
 - `src/graph/` holds the workspace module graph: crates, modules, items,
   imports and references, build-script name scans and the name resolution in
-  `resolve/`.
+  `resolve/`. `folder_macros.rs` finds the files that a proc macro declares from
+  a folder. The graph reads them only for their references.
 - `src/deps/` holds the `deps` command: the unused dependency rules on top of
   the module graph and `cargo metadata` with the resolve.
 - `src/visibility/` holds the `visibility` command. `precise/` holds

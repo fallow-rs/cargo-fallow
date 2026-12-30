@@ -28,6 +28,13 @@ can thus add that file, when the file exists. For `mod $name;`, each name in the
 tokens of the call can be the name of the module. A module in a function, such
 as `#[path = "imp.rs"] mod imp;`, adds its file too.
 
+A proc macro of the workspace can list a folder and write `mod #name;` for each
+file. The command then reads each file below the module folder of a call, only
+for its uses. No rule reports a finding in these files. The command finds such a
+macro by its crate, which names `read_dir` and quotes `mod #name`. It compares
+only the last name of the macro. Thus a use in a file that no build compiles can
+hide an unused dependency.
+
 A `path` value can be a raw string, and the command resolves its escapes like
 rustc. A `path` on an inline module sets the folder of the modules in it, so
 `#[path = "imp"] mod outer { mod inner; }` loads `imp/inner.rs`. rustc on

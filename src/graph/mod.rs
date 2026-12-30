@@ -16,6 +16,7 @@ pub mod doc_links;
 pub mod expansion;
 pub mod extern_names;
 pub mod extract;
+mod folder_macros;
 pub mod gaps;
 pub mod includes;
 mod item_attrs;
@@ -41,6 +42,7 @@ use crate::graph::extract::{
     Binding, CodeInclude, DocInclude, DocPath, FileFacts, ItemFlags, ItemKind, Origin, RawItem,
     RawRef, RefKind, UNKNOWN_CFG, Vis, doc_refs_of_markdown,
 };
+use crate::graph::folder_macros::FolderMacros;
 use crate::graph::gaps::{Gap, GapKind, add_include_gaps};
 use crate::graph::refs::{Place, Ref, plain};
 use crate::graph::shared_list::{ListPool, SharedList};
@@ -331,6 +333,13 @@ pub struct Graph {
     pub including_crates: BTreeSet<CrateId>,
 }
 
+fn find_folder_macros(targets: &[(&Member, &Target)], parsed: &[CrateFiles]) -> FolderMacros {
+    FolderMacros::find(targets.iter().zip(parsed).map(|((_, target), files)| {
+        let proc_macro = CrateKind::of(target) == CrateKind::ProcMacro;
+        (target.src_path.as_str(), proc_macro, files)
+    }))
+}
+
 /// The parsed files of one crate.
 struct CrateFiles {
     files: Vec<ParsedFile>,
@@ -455,6 +464,12 @@ fn build_inner(
     let mut parsed = parse_all(root, &targets, files);
     let defined = collect_defined(&parsed);
     let dir_cache = DirCache::default();
+    // `api` compares only the items, and the files of a folder macro have none.
+    let folder_macros = if libraries_of.is_some() {
+        FolderMacros::default()
+    } else {
+        find_folder_macros(&targets, &parsed)
+    };
     let contexts: Vec<CrateContext<'_>> = targets
         .iter()
         .enumerate()
@@ -469,6 +484,7 @@ fn build_inner(
             defined: &defined,
             files,
             dir_cache: &dir_cache,
+            folder_macros: &folder_macros,
         })
         .collect();
     for (context, crate_files) in contexts.iter().zip(&mut parsed) {
@@ -828,6 +844,7 @@ struct CrateContext<'a> {
     defined: &'a DefinedModules,
     files: &'a Files<'a>,
     dir_cache: &'a DirCache,
+    folder_macros: &'a FolderMacros,
 }
 
 fn add_files(graph: &mut Graph, context: &CrateContext<'_>, files: CrateFiles) {
@@ -1346,6 +1363,9 @@ struct CodeFile {
     /// True for a module-level literal `include!` file whose items and imports
     /// join the enclosing module of the call.
     include_items: bool,
+    /// True for a file in the folder of a folder macro. The folder sets the
+    /// number of these files, so they are not part of the budget.
+    listed: bool,
 }
 
 /// The file of a literal `include!` call in `file`.
@@ -1357,6 +1377,7 @@ fn include_file(file: &str, include: CodeInclude, include_items: bool) -> CodeFi
         is_mod_rs: true,
         required: true,
         include_items,
+        listed: false,
     }
 }
 
@@ -1388,6 +1409,7 @@ fn module_file(
         is_mod_rs,
         required: false,
         include_items: false,
+        listed: false,
     }))
 }
 
@@ -1435,6 +1457,13 @@ fn declared_files(
             }
             Some(file)
         })
+        .chain(
+            context
+                .folder_macros
+                .files(context.root, path, is_mod_rs, facts)
+                .into_iter()
+                .map(Ok),
+        )
         .collect()
 }
 
@@ -1572,7 +1601,8 @@ fn included_code(
             }
             continue;
         };
-        let (facts, generated) = match read_code(context, &path, chain.len(), &mut reading.budget) {
+        let budget = (!file.listed).then_some(&mut reading.budget);
+        let (facts, generated) = match read_code(context, &path, chain.len(), budget) {
             Ok(loaded) => loaded,
             Err(_) if file.required => {
                 extra.refs.push(site);
@@ -1609,24 +1639,23 @@ fn included_code(
 
 /// The facts and generated flag of an extra file, or the reason that the graph
 /// does not have them. `depth` is the number of files on the chain to this
-/// file.
+/// file. A file with no `budget` does not count.
 fn read_code(
     context: &CrateContext<'_>,
     path: &str,
     depth: usize,
-    budget: &mut u32,
+    budget: Option<&mut u32>,
 ) -> Result<(FileFacts, bool), String> {
     if depth > MAX_INCLUDE_DEPTH {
         return Err(format!(
             "more than {MAX_INCLUDE_DEPTH} files include each other"
         ));
     }
-    if *budget == 0 {
-        return Err(format!(
-            "one file includes more than {MAX_INCLUDED_FILES} files"
-        ));
+    if let Some(budget) = budget {
+        *budget = budget
+            .checked_sub(1)
+            .ok_or_else(|| format!("one file includes more than {MAX_INCLUDED_FILES} files"))?;
     }
-    *budget -= 1;
     (context.files)(path, context.edition)
         .map(|file| (Arc::unwrap_or_clone(file.facts), file.generated))
         .map_err(format_failure)

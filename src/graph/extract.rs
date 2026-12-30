@@ -305,6 +305,18 @@ pub enum Origin {
     DocLink,
 }
 
+/// True when the tokens have `mod #name`, a module with the name of a variable.
+fn writes_named_module(tree: &SyntaxNode) -> bool {
+    let mut last = SyntaxKind::WHITESPACE;
+    tree.descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .map(|token| token.kind())
+        .filter(|kind| !kind.is_trivia())
+        .any(|kind| {
+            std::mem::replace(&mut last, kind) == SyntaxKind::MOD_KW && kind == SyntaxKind::POUND
+        })
+}
+
 /// True when a macro call is in the place of an item: in a file, a module,
 /// an `impl` block, a trait or an `extern` block.
 fn is_item_position(call: &SyntaxNode) -> bool {
@@ -404,6 +416,8 @@ pub struct FileFacts {
     /// The names that `extern` blocks declare, each with the inline modules
     /// around it. They are no items of the graph.
     pub extern_names: Vec<(SharedList, ExternName)>,
+    /// True when the tokens of an output macro have `mod #name`.
+    pub quotes_module: bool,
 }
 
 /// The path of a documentation file in an `include_str!` call.
@@ -1512,6 +1526,7 @@ impl<'a> Walker<'a> {
             } else {
                 Origin::Macro
             };
+            self.facts.quotes_module |= quoted && writes_named_module(tree.syntax());
             self.token_refs(tree.syntax(), origin, quoted);
         }
     }

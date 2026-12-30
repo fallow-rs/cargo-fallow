@@ -6,9 +6,10 @@
 
 use std::collections::hash_map::Entry;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{Finding, FindingKind};
+use crate::graph::extract::ItemKind;
 use crate::graph::{Graph, ItemId};
 
 /// What the findings on the copies of one item have in common: the file, the
@@ -25,6 +26,44 @@ pub(super) fn key<'a>(graph: &'a Graph, finding: &Finding) -> Key<'a> {
         &item.name,
         finding.kind,
     )
+}
+
+/// The number of each item among the items with the same package, crate name, path
+/// and kind, for example two functions with opposite `cfg` conditions. The number
+/// is part of the finding id. It counts the items of the graph and not the findings,
+/// so a suppression comment or a baseline does not change it.
+pub(super) struct Twins(FxHashMap<ItemId, usize>);
+
+impl Twins {
+    /// The numbers of the items of `findings` and of the items with the same names.
+    pub(super) fn new<'a>(graph: &Graph, findings: impl Iterator<Item = &'a Finding>) -> Self {
+        let names = |id: ItemId| {
+            let item = &graph.items[id];
+            let krate = &graph.crates[item.krate];
+            let names = (krate.package.as_str(), krate.name.as_str());
+            (names, item.kind, item.name.as_str())
+        };
+        // The path needs an allocation, so only an item with the name of a finding gets one.
+        let wanted: FxHashSet<_> = findings.map(|finding| names(finding.item)).collect();
+        let mut counts: FxHashMap<((&str, &str), ItemKind, String), usize> = FxHashMap::default();
+        let mut numbers = FxHashMap::default();
+        for id in 0..graph.items.len() {
+            let key = names(id);
+            if wanted.contains(&key) {
+                let count = counts
+                    .entry((key.0, key.1, graph.item_path(id)))
+                    .or_default();
+                numbers.insert(id, *count);
+                *count += 1;
+            }
+        }
+        Self(numbers)
+    }
+
+    /// The number of an item of a finding.
+    pub(super) fn number(&self, item: ItemId) -> usize {
+        self.0[&item]
+    }
 }
 
 /// The findings of one kind on the copies of one item.

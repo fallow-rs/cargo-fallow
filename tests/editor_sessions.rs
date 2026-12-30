@@ -533,8 +533,8 @@ const LIBRARY: &str =
     "pub fn go() { step(); } const _S: &str = \"first\npub(crate)\";\npub(crate)\nfn step() {}\n";
 const BINARY: &str = "fn main() { step(); }\npub(crate)\n// A helper\nfn step() {}\n";
 
-/// Two items with one finding id, and an item after a string with two lines.
-const SHARED_ID: &str = "pub fn greet() {\n    step();\n    last();\n}\n#[cfg(unix)]\npub(crate) fn step() {}\n#[cfg(not(unix))]\npub(crate) fn step() {}\nconst _C: &str = \"one\ntwo\"; pub(crate) fn last() {}\n";
+/// Two items with one path, and an item after a string with two lines.
+const SHARED_PATH: &str = "pub fn greet() {\n    step();\n    last();\n}\n#[cfg(unix)]\npub(crate) fn step() {}\n#[cfg(not(unix))]\npub(crate) fn step() {}\nconst _C: &str = \"one\ntwo\"; pub(crate) fn last() {}\n";
 
 #[test]
 fn lsp_publishes_the_findings_and_clears_them_after_a_save() {
@@ -672,25 +672,25 @@ fn lsp_reads_the_cargo_configuration_of_its_folder() {
 fn lsp_actions_change_only_the_place_of_their_diagnostic() {
     let dir = workspace();
     let root = dir.path();
-    write(root, "src/util.rs", SHARED_ID);
+    write(root, "src/util.rs", SHARED_PATH);
     let mut session = lsp();
     session.start_lsp(root);
     let file = uri(&root.join("src/util.rs"));
     session.notify(
         "textDocument/didOpen",
-        &json!({ "textDocument": { "uri": file, "languageId": "rust", "version": 1, "text": SHARED_ID } }),
+        &json!({ "textDocument": { "uri": file, "languageId": "rust", "version": 1, "text": SHARED_PATH } }),
     );
     let found = session.diagnostics("src/util.rs", |list| !list.is_empty());
     let [first, second, last] = found.as_slice() else {
         panic!("expected three diagnostics: {found:?}");
     };
-    assert_eq!(first["data"]["id"], second["data"]["id"]);
+    assert_ne!(first["data"]["id"], second["data"]["id"]);
     for (id, diagnostic, line) in [(2, first, 5), (3, second, 7)] {
         let actions = session.actions(id, &file, diagnostic);
-        let fixed = apply(&actions[0], &file, SHARED_ID);
+        let fixed = apply(&actions[0], &file, SHARED_PATH);
         let changed: Vec<usize> = fixed
             .lines()
-            .zip(SHARED_ID.lines())
+            .zip(SHARED_PATH.lines())
             .enumerate()
             .filter(|(_, (new, old))| new != old)
             .map(|(index, _)| index)
@@ -735,7 +735,7 @@ fn lsp_actions_do_not_mix_the_library_and_the_binary() {
         let start = &actions[0]["edit"]["changes"][&file][0]["range"]["start"];
         assert_eq!(start["line"], line, "{actions:?}");
     }
-    assert_eq!(ids[0], ids[1]);
+    assert_ne!(ids[0], ids[1]);
     assert_eq!(session.finish().0, Some(1));
 }
 

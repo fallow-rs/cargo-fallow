@@ -4,8 +4,8 @@
   `security`, `flags`, coverage gap and test integrity findings changed. A saved
   baseline does not match these findings, so its old entries are stale and the
   findings count as new. Save the baseline again with `--save-baseline <PATH>`.
-  Clone group entries still match. The ids of dependency, file, visibility and
-  size findings did not change. A review or pull request comment on an old
+  Clone group entries still match. The ids of dependency, file and size
+  findings did not change. A review or pull request comment on an old
   finding can appear one more time, because its fingerprint changed.
 
 ### Fixed

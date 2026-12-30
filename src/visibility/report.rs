@@ -13,7 +13,7 @@ use crate::graph::{Graph, Item, ItemId};
 use crate::report::RustGateName;
 use crate::section::{Checked, Facts, Section};
 use crate::visibility::precise::PreciseSummary;
-use crate::visibility::shared::{self, Group};
+use crate::visibility::shared::{self, Group, Twins};
 use crate::visibility::{Analysis, Finding, FindingKind};
 
 /// Applies the run scope and the configured kinds to a fast analysis.
@@ -248,21 +248,22 @@ pub struct ItemCopy {
 }
 
 impl ItemCopy {
-    fn new(graph: &Graph, item: ItemId) -> Self {
+    fn new(graph: &Graph, twins: &Twins, item: ItemId) -> Self {
         Self {
             krate: graph.crates[graph.items[item].krate].name.clone(),
             item: graph.item_path(item),
-            owner: owner(graph, item),
+            owner: owner(graph, twins, item),
         }
     }
 }
 
-fn owner(graph: &Graph, item: ItemId) -> Owner {
+fn owner(graph: &Graph, twins: &Twins, item: ItemId) -> Owner {
     let entry = &graph.items[item];
     Owner {
         package: graph.crates[entry.krate].package.clone(),
         module: entry.module,
         path_in_file: graph.path_in_file(item),
+        twin: twins.number(item),
     }
 }
 
@@ -329,17 +330,19 @@ impl VisibilityReport {
             precise,
             enforced,
         } = inputs;
+        let all = analysis.findings.iter().chain(&analysis.undecided);
+        let twins = Twins::new(graph, all);
         let rows = |groups: Vec<Group>, decided: bool| -> Vec<FindingRow> {
             let mut rows: Vec<FindingRow> = groups
                 .into_iter()
                 .map(|Group { finding, copies }| {
-                    let mut row = row(graph, &finding);
+                    let mut row = row(graph, &twins, &finding);
                     for action in &mut row.actions {
                         action.auto_fixable = decided && fixable(graph, &finding, action);
                     }
                     row.copies = copies
                         .into_iter()
-                        .map(|item| ItemCopy::new(graph, item))
+                        .map(|item| ItemCopy::new(graph, &twins, item))
                         .collect();
                     row
                 })
@@ -496,8 +499,8 @@ impl VisibilityReport {
         text
     }
 
-    /// The findings in the shared shape. The id uses the crate, the item path
-    /// and the item kind, not the line.
+    /// The findings in the shared shape. The id uses the crate, the item path,
+    /// the item kind, the package and the number of the item, not the line.
     pub fn shared_findings(&self) -> Vec<crate::finding::Finding> {
         use crate::finding::{Action as Step, Category, Draft, Finding, Impact, Location};
         self.findings
@@ -524,6 +527,7 @@ impl VisibilityReport {
                         category,
                         impact: Impact::Minor,
                     })
+                    .with_anchor(&[&owner.package, &owner.twin.to_string()])
                     .with_owner(owner.clone())
                 };
                 let copies = finding.copies.iter();
@@ -713,8 +717,12 @@ const fn description(kind: FindingKind) -> &'static str {
 
 /// The baseline entry of a finding: the same id as its finding in the shared
 /// shape.
-pub fn baseline_entry(graph: &Graph, finding: &Finding) -> crate::baseline::Entry {
-    let row = row(graph, finding);
+pub(super) fn baseline_entry(
+    graph: &Graph,
+    twins: &Twins,
+    finding: &Finding,
+) -> crate::baseline::Entry {
+    let row = row(graph, twins, finding);
     let id = crate::finding::fingerprint(&[
         KIND,
         crate::finding::id_rule(row.kind),
@@ -722,10 +730,11 @@ pub fn baseline_entry(graph: &Graph, finding: &Finding) -> crate::baseline::Entr
         &row.item,
         row.item_kind,
     ]);
+    let id = crate::finding::fingerprint(&[&id, &row.package, &row.owner.twin.to_string()]);
     crate::baseline::Entry::new(KIND, row.kind, &id)
 }
 
-fn row(graph: &Graph, finding: &Finding) -> FindingRow {
+fn row(graph: &Graph, twins: &Twins, finding: &Finding) -> FindingRow {
     let item = &graph.items[finding.item];
     let krate = &graph.crates[item.krate];
     let written = written(&item.vis, item.kind);
@@ -734,7 +743,7 @@ fn row(graph: &Graph, finding: &Finding) -> FindingRow {
         FindingKind::UnnecessaryRestricted => String::new(),
     };
     if item.kind == ItemKind::Variant {
-        return variant_row(graph, finding);
+        return variant_row(graph, twins, finding);
     }
     let range = item.vis_span.map(|span| Range {
         line: span.line,
@@ -747,7 +756,7 @@ fn row(graph: &Graph, finding: &Finding) -> FindingRow {
         package: krate.package.clone(),
         krate: krate.name.clone(),
         item: graph.item_path(finding.item),
-        owner: owner(graph, finding.item),
+        owner: owner(graph, twins, finding.item),
         item_kind: item.kind.label(),
         file: graph.item_file(item).to_owned(),
         line: item.line,
@@ -837,7 +846,7 @@ const USE_GROUP_STEP: &str = "Move the name out of the `{...}` group into its ow
 
 /// A variant has no visibility keyword of its own, so its one step is to
 /// remove it.
-fn variant_row(graph: &Graph, finding: &Finding) -> FindingRow {
+fn variant_row(graph: &Graph, twins: &Twins, finding: &Finding) -> FindingRow {
     let item = &graph.items[finding.item];
     let krate = &graph.crates[item.krate];
     FindingRow {
@@ -845,7 +854,7 @@ fn variant_row(graph: &Graph, finding: &Finding) -> FindingRow {
         package: krate.package.clone(),
         krate: krate.name.clone(),
         item: graph.item_path(finding.item),
-        owner: owner(graph, finding.item),
+        owner: owner(graph, twins, finding.item),
         item_kind: item.kind.label(),
         file: graph.item_file(item).to_owned(),
         line: item.line,

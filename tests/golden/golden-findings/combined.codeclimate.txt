@@ -71,7 +71,7 @@
       "Bug Risk"
     ],
     "severity": "minor",
-    "fingerprint": "66b3425eedffedea",
+    "fingerprint": "7803df2179085e94",
     "location": {
       "path": "crates/app/src/lib.rs",
       "lines": {
@@ -88,7 +88,7 @@
       "Bug Risk"
     ],
     "severity": "minor",
-    "fingerprint": "3421ce2da3156908",
+    "fingerprint": "43aab16cd52d5570",
     "location": {
       "path": "crates/core/src/lib.rs",
       "lines": {
@@ -105,7 +105,7 @@
       "Bug Risk"
     ],
     "severity": "minor",
-    "fingerprint": "68badde6f4cd1cef",
+    "fingerprint": "051303ef2eda3f11",
     "location": {
       "path": "crates/core/src/lib.rs",
       "lines": {
@@ -122,7 +122,7 @@
       "Bug Risk"
     ],
     "severity": "minor",
-    "fingerprint": "071cb6e4a9d4f9c4",
+    "fingerprint": "20dd4e253314eba3",
     "location": {
       "path": "crates/core/src/lib.rs",
       "lines": {
@@ -139,7 +139,7 @@
       "Bug Risk"
     ],
     "severity": "minor",
-    "fingerprint": "de48ac716e8f4f70",
+    "fingerprint": "e1b36d01cfd8ec8e",
     "location": {
       "path": "crates/process/src/lib.rs",
       "lines": {

@@ -228,7 +228,12 @@ impl Clones {
             .iter()
             .map(|finding| match self.index(finding) {
                 Some(index) => groups[index],
-                None => saved.absorbs_entry(&Entry::of(finding)),
+                // Each copy asks, so each saved id counts as matched.
+                None => {
+                    let copies = finding.in_each_crate();
+                    let held = copies.filter(|copy| saved.absorbs_entry(&Entry::of(copy)));
+                    held.count() > 0
+                }
             })
             .collect()
     }
@@ -566,6 +571,12 @@ fn renamed_packages(head: &Head<'_>, root: &Path) -> BTreeMap<String, String> {
 /// For each finding of `now`, true when it has a base finding. One base finding
 /// pairs with one finding. The surest signs pair first, so a new violation next
 /// to an old one does not take its place.
+///
+/// The copies of a finding in a shared file pair one by one. One pair is sufficient
+/// for the finding, because the crate of its id can be new. When each crate gets its
+/// own file, the copies of one base finding pair with two findings. When one file
+/// replaces two files, two base findings pair with one finding. But two findings in
+/// one module are two items, so they never pair with the same finding.
 fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Vec<bool> {
     type Test = fn(&Traits<'_>, &Traits<'_>) -> bool;
     const TESTS: [Test; 6] = [
@@ -581,9 +592,9 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
     let mut sources = Sources::new(head.workspace.root.as_std_path());
     sources.read_calls(now.iter());
     let renamed = renamed_packages(head, root);
-    let now: Vec<Traits<'_>> = now
-        .iter()
-        .map(|finding| {
+    let (old_findings, new_findings) = (base, now);
+    let now: Vec<(usize, Traits<'_>)> = copies(new_findings)
+        .map(|(index, finding)| {
             let mut traits = sources.traits(finding, &head.diff.renames);
             let old = |name: &str| renamed.get(name).cloned();
             traits.old_package = traits.package().and_then(old);
@@ -591,18 +602,18 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
             traits.added = place
                 .line
                 .is_some_and(|line| head.diff.first_added(&place.path, line, line).is_some());
-            traits
+            (index, traits)
         })
         .collect();
-    let paths: BTreeSet<&str> = now.iter().map(|new| new.path).collect();
-    let ids: BTreeSet<&str> = now.iter().map(|new| new.finding.id.as_str()).collect();
-    let items: BTreeSet<&str> = now.iter().filter_map(Traits::item).map(|i| i.1).collect();
+    let all = || now.iter().map(|(_, new)| new);
+    let paths: BTreeSet<&str> = all().map(|new| new.path).collect();
+    let ids: BTreeSet<&str> = all().map(|new| new.finding.id.as_str()).collect();
+    let items: BTreeSet<&str> = all().filter_map(Traits::item).map(|i| i.1).collect();
     let mut sources = Sources::new(root);
-    let base: Vec<&Finding> = base
-        .iter()
-        .filter(|finding| !is_clone(finding))
+    let base: Vec<(usize, &Finding)> = copies(old_findings)
+        .filter(|(_, finding)| !is_clone(finding))
         // An item can move to another file and keep its name.
-        .filter(|finding| {
+        .filter(|(_, finding)| {
             paths.contains(finding.location.path.as_str())
                 || ids.contains(finding.id.as_str())
                 || finding
@@ -611,22 +622,49 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
                     .is_some_and(|item| items.contains(item.as_str()))
         })
         .collect();
-    sources.read_calls(base.iter().copied());
-    let mut open: Vec<Traits<'_>> = base
+    sources.read_calls(base.iter().map(|(_, finding)| *finding));
+    let mut open: Vec<(usize, Traits<'_>)> = base
         .into_iter()
-        .map(|finding| sources.traits(finding, &unchanged))
+        .map(|(index, finding)| (index, sources.traits(finding, &unchanged)))
         .collect();
-    let mut paired = vec![false; now.len()];
+    // For each base finding the findings that it pairs with, and the other way round.
+    let mut news: Vec<Vec<usize>> = vec![Vec::new(); old_findings.len()];
+    let mut olds: Vec<Vec<usize>> = vec![Vec::new(); new_findings.len()];
+    let fits = |findings: &[Finding], pairs: &[usize], one: usize| {
+        let mut others = pairs.iter().filter(|&&other| other != one);
+        others.all(|&other| !findings[other].shares_a_module(&findings[one]))
+    };
+    let mut used = vec![false; now.len()];
     for test in TESTS {
-        open.retain(|old| {
-            let left = now.iter().zip(&mut paired);
+        open.retain(|(from, old)| {
+            let left = now.iter().zip(&mut used);
             // A new line can have the text of an old one, and a new call can
             // stand on the line of an old one.
             let best = left
-                .filter(|(new, paired)| !**paired && test(old, new))
-                .min_by_key(|(new, _)| (new.added, Reverse(old.likeness(new))));
-            best.map(|(_, paired)| *paired = true).is_none()
+                .filter(|((to, new), used)| {
+                    !**used
+                        && test(old, new)
+                        && fits(new_findings, &news[*from], *to)
+                        && fits(old_findings, &olds[*to], *from)
+                })
+                .min_by_key(|((_, new), _)| {
+                    let elsewhere = old.path != new.path;
+                    (new.added, Reverse(old.likeness(new)), elsewhere)
+                });
+            let Some(((to, _), used)) = best else {
+                return true;
+            };
+            *used = true;
+            news[*from].push(*to);
+            olds[*to].push(*from);
+            false
         });
     }
-    paired
+    olds.iter().map(|olds| !olds.is_empty()).collect()
+}
+
+/// Each finding in each crate that holds its file, with the index of the finding.
+fn copies(findings: &[Finding]) -> impl Iterator<Item = (usize, &Finding)> {
+    let findings = findings.iter().enumerate();
+    findings.flat_map(|(index, finding)| finding.in_each_crate().map(move |copy| (index, copy)))
 }

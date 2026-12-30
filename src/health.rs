@@ -102,7 +102,8 @@ pub struct Metrics {
     /// The `pub` items in the module graph.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub public_items: Option<usize>,
-    /// The `dead_public` findings.
+    /// The `pub` items with a `dead_public` finding. As in `public_items`, an item
+    /// counts one time for each target that holds its file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dead_public: Option<usize>,
     /// The dependency entries in the `Cargo.toml` of the members.

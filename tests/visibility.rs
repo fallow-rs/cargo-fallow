@@ -82,6 +82,10 @@ fn vis_section(report: &Value) -> &Value {
 
 /// The findings of the run, as `kind item` strings, and the undecided list.
 fn findings(dir: &TempDir, extra: &[&str]) -> (BTreeSet<String>, BTreeSet<String>) {
+    findings_from_report(&report(dir, extra))
+}
+
+fn report(dir: &TempDir, extra: &[&str]) -> Value {
     let output = Command::cargo_bin("cargo-fallow")
         .expect("find the binary")
         .args([
@@ -104,8 +108,7 @@ fn findings(dir: &TempDir, extra: &[&str]) -> (BTreeSet<String>, BTreeSet<String
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let report: Value = serde_json::from_slice(&output.stdout).expect("the output is JSON");
-    findings_from_report(&report)
+    serde_json::from_slice(&output.stdout).expect("the output is JSON")
 }
 
 fn findings_from_report(report: &Value) -> (BTreeSet<String>, BTreeSet<String>) {
@@ -1143,6 +1146,80 @@ fn a_file_in_two_crates_gets_a_finding_only_when_both_crates_allow_it() {
         found.contains("unnecessary-restricted-visibility data::local"),
         "{found:?}"
     );
+}
+
+/// The file has one keyword, so the report has one finding. A saved baseline can
+/// have the id of only one of the targets, and it hides the finding
+/// (fallow-rs/cargo-fallow#476).
+#[test]
+fn a_file_in_two_crates_gets_one_finding_that_each_saved_id_hides() {
+    let test = "mod common;\n#[test]\nfn t() { common::outer(); }\n";
+    let dir = workspace(&[
+        ("app/tests/a.rs", test),
+        ("app/tests/b.rs", test),
+        (
+            "app/tests/common/mod.rs",
+            "pub(crate) fn inner() {}\npub(crate) fn outer() { inner() }\n",
+        ),
+    ]);
+    let saved = dir.path().join("saved.json");
+    let run = |args: &[&str]| -> Value {
+        let output = Command::cargo_bin("cargo-fallow")
+            .expect("find the binary")
+            .args(["dead-code", "--only-rules", "visibility", "--report-only"])
+            .args(["--format", "json", "--quiet"])
+            .args(args)
+            .arg(&saved)
+            .current_dir(dir.path())
+            .output()
+            .expect("run the binary");
+        serde_json::from_slice(&output.stdout).expect("the output is JSON")
+    };
+    let report = run(&["--save-baseline"]);
+    assert_eq!(report["total_issues"], 1, "{report:#}");
+    let text = fs::read_to_string(&saved).expect("read the baseline");
+    let baseline: Value = serde_json::from_str(&text).expect("the baseline is JSON");
+    let entries = baseline["findings"].as_array().expect("entries");
+    assert_eq!(entries.len(), 2, "{baseline:#}");
+    for entry in entries {
+        let mut one = baseline.clone();
+        one["findings"] = Value::Array(vec![entry.clone()]);
+        fs::write(&saved, one.to_string()).expect("write the baseline");
+        let report = run(&["--baseline"]);
+        assert_eq!(report["total_issues"], 0, "{entry}: {report:#}");
+    }
+}
+
+/// Only tests of the library use `only`, but normal code of the example uses it. So
+/// `#[cfg(test)]` is not a correct step for the item.
+#[test]
+fn a_shared_item_gets_the_step_that_is_correct_in_each_crate() {
+    let dir = workspace(&[
+        (
+            "mid/src/lib.rs",
+            "mod shared;\npub fn go() { shared::live() }\n\
+             #[cfg(test)]\nmod t { #[test] fn u() { crate::shared::deep() } }\n",
+        ),
+        (
+            "mid/src/shared.rs",
+            "pub(crate) fn live() {}\npub(crate) fn deep() { only() }\npub(crate) fn only() {}\n",
+        ),
+        (
+            "mid/examples/e.rs",
+            "#[path = \"../src/shared.rs\"]\nmod shared;\n\
+             fn main() { shared::live(); shared::deep() }\n",
+        ),
+    ]);
+    let report = report(&dir, &[]);
+    let rows: Vec<&Value> = vis_section(&report)["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|row| row["item"] == "shared::only")
+        .collect();
+    assert_eq!(rows.len(), 1, "{report:#}");
+    assert_eq!(rows[0]["test_only"], false, "{report:#}");
+    assert_eq!(rows[0]["actions"][0]["auto_fixable"], true, "{report:#}");
 }
 
 /// The same holds for a `#[macro_export]` macro, also in a binary.

@@ -270,6 +270,37 @@ fn a_finding_that_head_already_has_does_not_block() {
     assert!(!dir.path().join(".fallow").exists());
 }
 
+/// The base commit has the finding with the id of the old target, and the change
+/// adds a target that gives the finding another id.
+#[test]
+fn a_finding_that_head_already_has_in_a_shared_file_does_not_block() {
+    const TEST: &str = "mod common;\n#[test]\nfn t() { common::outer(); }\n";
+    const COMMON: &str = "pub(crate) fn inner() {}\npub(crate) fn outer() { inner() }\n";
+    let dir = repo();
+    install(dir.path());
+    write(dir.path(), "app/tests/b.rs", TEST);
+    write(dir.path(), "app/tests/common/mod.rs", COMMON);
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "add a test"]);
+    write(dir.path(), "app/tests/a.rs", TEST);
+    let edited = COMMON.replace("{}", "{ }");
+    write(dir.path(), "app/tests/common/mod.rs", &edited);
+    let (code, stderr) = gate(dir.path(), "git add -A && git commit -m 'one more'");
+    assert_eq!(code, 0, "{stderr}");
+    let twin = COMMON.replace("inner", "other").replace("outer", "last");
+    write(
+        dir.path(),
+        "app/tests/common/mod.rs",
+        &format!("{edited}{twin}"),
+    );
+    let user = TEST.replace("common::outer()", "common::outer(); common::last()");
+    write(dir.path(), "app/tests/a.rs", &user);
+    write(dir.path(), "app/tests/b.rs", &user);
+    let (code, stderr) = gate(dir.path(), "git add -A && git commit -m 'one more'");
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("1 finding(s)"), "{stderr}");
+}
+
 #[test]
 fn a_cache_write_failure_leaves_no_temporary_export() {
     let dir = repo();

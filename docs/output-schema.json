@@ -6380,7 +6380,7 @@
           ],
           "format": "uint",
           "minimum": 0,
-          "description": "The `dead_public` findings."
+          "description": "The `pub` items with a `dead_public` finding. As in `public_items`, an item\ncounts one time for each target that holds its file."
         },
         "declared_dependencies": {
           "type": [

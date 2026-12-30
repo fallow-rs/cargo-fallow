@@ -1021,6 +1021,36 @@ fn a_finding_id_stays_when_a_line_above_changes() {
     assert_ne!(twice[0], twice[1]);
 }
 
+/// `public_items` counts an item for each crate that holds it, so `dead_public` does
+/// the same. The report has one finding for the item.
+#[test]
+fn the_score_counts_a_dead_item_in_a_shared_file_for_each_crate() {
+    let manifest = |name: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n"
+        )
+    };
+    let (p, q) = (manifest("p"), manifest("q"));
+    let lib = b"#[path = \"../../shared.rs\"]\npub mod shared;\n";
+    let fixture = Fixture::package(&[
+        (
+            "Cargo.toml",
+            b"[workspace]\nmembers = [\"p\", \"q\"]\nresolver = \"3\"\n",
+        ),
+        ("p/Cargo.toml", p.as_bytes()),
+        ("q/Cargo.toml", q.as_bytes()),
+        ("p/src/lib.rs", lib),
+        ("q/src/lib.rs", lib),
+        ("shared.rs", b"pub fn dead() {}\n"),
+    ]);
+    let args = ["--format", "json", "--quiet", "--offline", "--report-only"];
+    let report = check(&fixture, &args).json();
+    // The two `mod` lines, and one finding for `dead`.
+    assert_eq!(report["total_issues"], 3, "{report:#}");
+    assert_eq!(report["health"]["metrics"]["public_items"], 4);
+    assert_eq!(report["health"]["metrics"]["dead_public"], 4);
+}
+
 #[test]
 fn an_unused_workspace_dependency_does_not_count_against_member_dependencies() {
     let manifest = "[package]\nname = \"single\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[workspace.dependencies]\nnothing-uses-this = \"1\"\n";

@@ -259,73 +259,111 @@ export const floorErrors = (ledger, rules) =>
 
 const referenceKey = (entry) => `${entry.ref} ${entry.date}`;
 
-/** The changes that would hide a result in one project of a row. */
-const resultErrors = (old, now, later) => {
-  if (!now) return ["the result is gone"];
-  const errors = [];
-  const verdicts = new Map(now.verdicts.map((entry) => [entry.id, entry]));
-  const sameSample =
-    old.findings === now.findings && old.verdicts.every((entry) => verdicts.has(entry.id));
-  if (!sameSample && !later) {
-    errors.push("another sample needs a later `reviewed_on`");
+const sampleText = (version, { findings, verdicts }) =>
+  JSON.stringify([version, findings, verdicts.map(({ id, place }) => [id, place])]);
+
+/** The change that a verdict needs a record for, or null. */
+const verdictError = (old, now) => {
+  if (now.verdict !== old.verdict) {
+    if (now.was !== old.verdict) return `the verdict was \`${old.verdict}\`, so it needs \`was\``;
+    if (now.reason === old.reason) return "a corrected verdict needs a new `reason`";
+    return null;
   }
-  for (const { id, verdict } of old.verdicts) {
-    const entry = verdicts.get(id);
-    if (entry && entry.verdict !== verdict && entry.was !== verdict) {
-      errors.push(`${id}: the verdict was \`${verdict}\`, so it needs \`was\``);
+  if (now.was !== old.was) return "`was` must stay the same";
+  return now.class === old.class || now.reason !== old.reason
+    ? null
+    : "another class needs a new `reason`";
+};
+
+/** The results of a row of `before` that are gone or changed without a record. */
+const rowErrors = (old, after) => {
+  const now = after.rows.find((row) => row.rule === old.rule);
+  if (!now) return [`${old.rule}: the row is gone`];
+  const errors = [];
+  if (now.reviewed_on < old.reviewed_on) errors.push(`${old.rule}: \`reviewed_on\` went back`);
+  for (const entry of old.projects) {
+    const problem = (text) => errors.push(`${old.rule} ${entry.project}: ${text}`);
+    const found = now.projects.find((other) => other.project === entry.project);
+    if (!found) {
+      problem("the result is gone");
+      continue;
+    }
+    if (
+      now.reviewed_on === old.reviewed_on &&
+      sampleText(now.version, found) !== sampleText(old.version, entry)
+    ) {
+      problem("another sample needs a later `reviewed_on`");
+    }
+    const verdicts = new Map(found.verdicts.map((verdict) => [verdict.id, verdict]));
+    for (const verdict of entry.verdicts.filter(({ id }) => verdicts.has(id))) {
+      const error = verdictError(verdict, verdicts.get(verdict.id));
+      if (error) problem(`${verdict.id}: ${error}`);
     }
   }
   return errors;
 };
 
-/** The results of a row of `before` that `after` does not have any more. */
-const rowErrors = (old, after, removed) => {
-  const now = after.rows.find((row) => row.rule === old.rule);
-  if (!now) return [`${old.rule}: the row is gone`];
-  return old.projects
-    .filter((entry) => !removed.has(entry.project))
-    .flatMap((entry) => {
-      const found = now.projects.find((other) => other.project === entry.project);
-      return resultErrors(entry, found, now.reviewed_on > old.reviewed_on).map(
-        (error) => `${old.rule} ${entry.project}: ${error}`,
-      );
-    });
+const sameRepo = (a, b) => a.repo.toLowerCase() === b.repo.toLowerCase();
+
+/** A project can leave the corpus only with a record, and only when it has no result. */
+const leaveErrors = (name, old, before, after) => {
+  if (before.rows.some((row) => row.projects.some((entry) => entry.project === name))) {
+    return [`corpus ${name}: a project with a result must stay in the corpus`];
+  }
+  return (after.removed ?? []).some((entry) => sameRepo(entry, old))
+    ? []
+    : [`corpus ${name}: a project that leaves needs an entry in \`removed\``];
+};
+
+const projectChanges = (name, old, now) => {
+  const errors = [];
+  if (now.commit !== old.commit) errors.push("the pinned commit must stay the same");
+  if (old.role === "tuning" && now.role !== "tuning") {
+    errors.push("a tuning project must stay a tuning project");
+  }
+  const kept = new Set(now.tuned_by.map(referenceKey));
+  for (const entry of old.tuned_by.filter((item) => !kept.has(referenceKey(item)))) {
+    errors.push(`the \`tuned_by\` entry ${entry.ref} is gone`);
+  }
+  return errors.map((error) => `corpus ${name}: ${error}`);
 };
 
 /**
- * The changes that would hide a result: a tuning project that becomes held out
- * or leaves the corpus, a lost `tuned_by` entry, a held-out project that goes
- * without an entry in `removed`, another commit, or a lost or changed result.
+ * The changes that would hide a result: a project or a result that is gone, a
+ * tuning project that becomes held out, another commit, a lost record, or a
+ * changed result without a record. A script cannot see if a new result is true.
  */
 export const transitionErrors = (before, after) => {
   const errors = [];
-  const gone = new Set((after.removed ?? []).map((entry) => entry.repo.toLowerCase()));
-  const removed = new Set();
   for (const [name, old] of Object.entries(before.corpus)) {
-    const now = Object.values(after.corpus).find(
-      (entry) => entry.repo.toLowerCase() === old.repo.toLowerCase(),
-    );
-    if (old.role === "held_out" && !now && gone.has(old.repo.toLowerCase())) {
-      removed.add(name);
-      continue;
-    }
-    if (now && now.commit !== old.commit) {
-      errors.push(`corpus ${name}: the pinned commit must stay the same`);
-    }
-    if (old.role === "held_out") {
-      if (!now) errors.push(`corpus ${name}: a project that leaves needs an entry in \`removed\``);
-      continue;
-    }
-    if (now?.role !== "tuning") {
-      errors.push(`corpus ${name}: a tuning project must stay a tuning project`);
-      continue;
-    }
-    const kept = new Set(now.tuned_by.map(referenceKey));
-    for (const entry of old.tuned_by.filter((item) => !kept.has(referenceKey(item)))) {
-      errors.push(`corpus ${name}: the \`tuned_by\` entry ${entry.ref} is gone`);
+    const now = Object.values(after.corpus).find((entry) => sameRepo(entry, old));
+    errors.push(...(now ? projectChanges(name, old, now) : leaveErrors(name, old, before, after)));
+  }
+  for (const old of before.removed ?? []) {
+    if (!(after.removed ?? []).some((entry) => sameRepo(entry, old))) {
+      errors.push(`removed ${old.repo}: the entry is gone`);
     }
   }
-  return [...errors, ...before.rows.flatMap((row) => rowErrors(row, after, removed))];
+  return [...errors, ...before.rows.flatMap((row) => rowErrors(row, after))];
+};
+
+/** The rows with a review date after `today`, which would block each later change. */
+export const futureErrors = ({ rows }, today) =>
+  rows
+    .filter((row) => row.reviewed_on > today)
+    .map((row) => `${row.rule}: \`reviewed_on\` is in the future`);
+
+/** The results of tuning projects in `old` that the new `row` does not measure. */
+export const keepTuning = (row, old, corpus) => {
+  const names = new Set(row.projects.map((entry) => entry.project));
+  const kept = (old?.projects ?? []).filter(
+    ({ project }) => corpus[project]?.role === "tuning" && !names.has(project),
+  );
+  const order = Object.keys(corpus);
+  const projects = [...row.projects, ...kept].toSorted(
+    (a, b) => order.indexOf(a.project) - order.indexOf(b.project),
+  );
+  return { ...row, projects };
 };
 
 /** Makes a project a tuning project. There is no way back. */

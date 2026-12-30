@@ -22,7 +22,11 @@ const entryRange = (lines, at) => {
     let start = at;
     let end = at + 1;
     while (start > 0 && dottedName(lines[start - 1]) === name) start -= 1;
-    while (dottedName(lines[end]) === name) end += 1;
+    let open = openBrackets(lines[at]);
+    while (end < lines.length && (open > 0 || dottedName(lines[end]) === name)) {
+      open += openBrackets(lines[end]);
+      end += 1;
+    }
     return [start, end];
   }
   if (/^\s*\[/u.test(lines[at])) {

@@ -13,6 +13,8 @@ import { clean, judgeProject } from "./rule-precision/judge.mjs";
 import {
   buildRow,
   floorErrors,
+  futureErrors,
+  keepTuning,
   ledgerErrors,
   missingErrors,
   renderSummary,
@@ -142,7 +144,11 @@ const record = (options) => {
   const order = Object.keys(ledger.corpus);
   samples.sort((a, b) => order.indexOf(a.project) - order.indexOf(b.project));
   const { reviewed_on: reviewedOn, verdicts } = readJson(options.verdicts);
-  const rows = MEASURED_RULES.map((rule) => buildRow(rule, samples, verdicts, reviewedOn));
+  // The workflow samples held-out projects only, so the results of tuning projects stay.
+  const rows = MEASURED_RULES.map((rule) => {
+    const old = ledger.rows.find((row) => row.rule === rule.rule);
+    return keepTuning(buildRow(rule, samples, verdicts, reviewedOn), old, ledger.corpus);
+  });
   return save({ ...ledger, rows }, missingErrors);
 };
 
@@ -169,12 +175,16 @@ const ledgerAt = (ref) => {
   return show.status === 0 ? JSON.parse(show.stdout) : null;
 };
 
+/** The date of tomorrow in UTC, because a reviewer can be ahead of UTC. */
+const tomorrow = () => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+
 const check = (options) => {
   const ledger = readJson(LEDGER);
   const errors = [
     ...coverageErrors(defaultErrorRules(readFileSync("src/registry.rs", "utf8"))),
     ...ledgerErrors(ledger),
     ...missingErrors(ledger),
+    ...futureErrors(ledger, tomorrow()),
   ];
   // The floors need a ledger with a valid shape.
   if (errors.length === 0) errors.push(...floorErrors(ledger, MEASURED_RULES));

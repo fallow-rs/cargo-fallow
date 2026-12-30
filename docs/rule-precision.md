@@ -74,7 +74,10 @@ change a verdict or the limit.
 With `--base`, the check also fails when a result of the base branch is gone or
 changed without a record: a project or a row that is not there, another pinned
 commit, another sample without a later `reviewed_on`, or another verdict without
-`was`. It cannot see if a verdict is true. A reviewer must sample the verdicts.
+`was` and a new reason. A project with a result cannot leave the corpus.
+
+A script cannot see if a new result is true. The reviewer of a new measurement
+must run `sample` again and compare the ids, and must judge some of the findings.
 
 ## Results that changed a rule
 
@@ -84,6 +87,7 @@ release that had the defect.
 
 | Project | Result before the change | Change |
 | --- | --- | --- |
+| atuin, jj, lychee and five more | 14 wrong `unused-dependency` findings in atuin, 5 wrong `unnecessary-restricted-visibility` findings in lychee and 3 wrong `dead-public` findings in jj. `unused-dependency` was below the floor | [#456](https://github.com/fallow-rs/cargo-fallow/pull/456) |
 | nextest | 277 wrong findings about the package of `cargo hakari`: 208 `unused-dependency`, 63 `unused-build-dependency` and 6 in other members | [#458](https://github.com/fallow-rs/cargo-fallow/pull/458) |
 | gleam, nushell | each sampled `unused-workspace-dependency` finding was wrong. In the first run, this rule also failed the compile step in atuin, jj and typst | [#463](https://github.com/fallow-rs/cargo-fallow/pull/463) |
 | biome | about half of the 84 `unused-dependency` findings were wrong, because a procedural macro declares the files that use the crates | [#469](https://github.com/fallow-rs/cargo-fallow/pull/469) |

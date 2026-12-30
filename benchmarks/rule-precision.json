@@ -3420,7 +3420,7 @@
               "id": "ad052f2ccee067c7",
               "place": "alacritty_terminal/src/tty/windows/mod.rs:50",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             }
           ]
         },
@@ -3433,31 +3433,31 @@
               "id": "f9520c8a04058d0d",
               "place": "clap_mangen/src/lib.rs:296",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "819d3d7faa127a90",
               "place": "clap_builder/src/builder/arg.rs:2221",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "1907ba5545484b71",
               "place": "clap_builder/src/parser/matches/arg_matches.rs:1066",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "e7147cdf0e7b5f70",
               "place": "clap_builder/src/builder/arg.rs:1219",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "d61faa93b34bf00b",
               "place": "clap_mangen/src/lib.rs:308",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "f7e214ab505bde47",
@@ -3469,79 +3469,79 @@
               "id": "caf21194d8889c41",
               "place": "clap_builder/src/builder/arg.rs:2010",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "d94762efc060a749",
               "place": "clap_mangen/src/lib.rs:228",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "3e70ab1a247b9ad9",
               "place": "clap_mangen/src/lib.rs:240",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "477dc46c2cfff202",
               "place": "clap_builder/src/builder/value_parser.rs:2174",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "dd94ad7bbabc159e",
               "place": "clap_builder/src/builder/arg.rs:3130",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "6238a6b6d8e4fa87",
               "place": "clap_mangen/src/lib.rs:321",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "f3312bd9eb596f68",
               "place": "clap_mangen/src/lib.rs:204",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "374b9363745481d1",
               "place": "clap_complete/src/env/mod.rs:174",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "f9abeeb95b3baf95",
               "place": "clap_mangen/src/lib.rs:182",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "3f10c29a89aaac1b",
               "place": "clap_mangen/src/lib.rs:283",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "af4d4be08fab6983",
               "place": "clap_builder/src/builder/arg.rs:1646",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "adcb5aaca3a27a15",
               "place": "clap_builder/src/builder/arg.rs:3274",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "ba4bcc79f60fa292",
               "place": "clap_lex/src/lib.rs:257",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "72d900f6a8bb6789",
@@ -3553,7 +3553,7 @@
               "id": "e9cc4a27da38f619",
               "place": "clap_mangen/src/lib.rs:216",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             }
           ]
         },
@@ -3572,13 +3572,13 @@
               "id": "29b7a2f282817f90",
               "place": "src/uu/tail/src/text.rs:12",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features and default features), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features and default features), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "ca8f35027f8a2073",
               "place": "src/uu/chcon/src/chcon.rs:35",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features and default features), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features and default features), rustc calls it dead, and a search finds no live use"
             }
           ]
         },
@@ -3591,163 +3591,163 @@
               "id": "a6c973c01e1374d2",
               "place": "compiler-core/src/type_/printer.rs:532",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "5734507021bfb207",
               "place": "compiler-core/src/type_.rs:1049",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "13f6cb0f983e7a4d",
               "place": "compiler-core/src/type_.rs:144",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "10e2aee228ff74d1",
               "place": "compiler-core/src/type_/pretty.rs:32",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "b761501f05dda638",
               "place": "compiler-core/src/hex.rs:186",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "43f59eb22f660468",
               "place": "pretty-arena/src/lib.rs:1062",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "f6ea3da3faedabf1",
               "place": "compiler-core/src/ast.rs:3184",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "f745238b6d242cb7",
               "place": "compiler-core/src/docs.rs:538",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "ded7eb603f631356",
               "place": "compiler-core/src/build.rs:82",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "4bc63a255284f8c5",
               "place": "compiler-core/src/ast.rs:568",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "0da835ee8c3eb1c6",
               "place": "compiler-core/src/ast.rs:3177",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "e5eb67bbc4d98632",
               "place": "compiler-core/src/type_.rs:521",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "b6d3296711a8ac20",
               "place": "compiler-core/src/type_.rs:875",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "3d67e54dd352a031",
               "place": "compiler-core/src/ast/untyped.rs:328",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "2870052b7a77152d",
               "place": "compiler-core/src/ast/typed.rs:1012",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "e8af5ec05b087b41",
               "place": "src-span/src/lib.rs:151",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "c478f43003c1dd7a",
               "place": "compiler-core/src/type_.rs:1393",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "8a2c3dc67d052b48",
               "place": "compiler-core/src/build.rs:269",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "a41dbb19ad03474f",
               "place": "compiler-core/src/build.rs:991",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "8805fa3ce5b6dcdd",
               "place": "compiler-cli/src/fs.rs:702",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "8269c22629db8d6c",
               "place": "compiler-core/src/ast.rs:2165",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "35fcb136f3fca348",
               "place": "compiler-core/src/requirement.rs:147",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "092173fcf9e64009",
               "place": "compiler-core/src/ast.rs:4629",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "fc53215e2dc1db00",
               "place": "compiler-core/src/ast.rs:3951",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "02bbb7091de22c0f",
               "place": "compiler-core/src/type_/environment.rs:414",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "f42627ff2ea11353",
               "place": "erlang-term-format/src/lib.rs:100",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "0dbc7a9f4de27962",
               "place": "compiler-core/src/type_.rs:137",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             }
           ]
         },
@@ -3772,61 +3772,61 @@
               "id": "d8f9a572e2fc0889",
               "place": "crates/milli/src/documents/builder.rs:84",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "7340ebe9794a7b96",
               "place": "crates/index-scheduler/src/scheduler/community_edition.rs:42",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "b48ecf845084b57c",
               "place": "crates/meilisearch-types/src/settings.rs:766",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "e6086d176c3aa15c",
               "place": "crates/milli/src/proximity.rs:17",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "33aa6813c3cffd0b",
               "place": "crates/milli/src/lib.rs:125",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "0408412f9121b603",
               "place": "crates/milli/src/database_stats.rs:65",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "2cbb1b2c75f048de",
               "place": "crates/milli/src/database_stats.rs:45",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "a1f5ceeee1983f17",
               "place": "crates/milli/src/vector/embedder/rest.rs:75",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "eaa788898cc304fc",
               "place": "crates/milli/src/search/new/query_graph.rs:234",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "91d8d8129ce9e345",
               "place": "crates/milli/src/vector/embedder/hf.rs:479",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "f990087ecf54a027",
@@ -3838,49 +3838,49 @@
               "id": "cf13029afadb88b0",
               "place": "crates/milli/src/fields_ids_map/metadata.rs:546",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "8c105bd5bf9d938b",
               "place": "crates/milli/src/vector/embedder/mod.rs:301",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "e28d691c22d26dde",
               "place": "crates/milli/src/lib.rs:124",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "a55fa8df1e0dbb51",
               "place": "crates/milli/src/vector/embedder/ollama.rs:132",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "6de767ddfcbfd3a1",
               "place": "crates/milli/src/vector/embedder/rest.rs:316",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "cfc99165356f6d96",
               "place": "crates/milli/src/vector/embedder/composite.rs:227",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "d9c4370c18e516fb",
               "place": "crates/tracing-trace/src/layer.rs:46",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "7dd62ddd92a9fc5d",
               "place": "crates/milli/src/index.rs:1324",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "aa01596f73321618",
@@ -3892,25 +3892,25 @@
               "id": "e9c26bef6fe09c56",
               "place": "external-crates/reqwest-eventsource/src/retry.rs:104",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "231aaaafa732735d",
               "place": "crates/milli/src/fields_ids_map/metadata.rs:229",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "a1d4fab6eb1bcb41",
               "place": "crates/milli/src/vector/parsed_vectors.rs:485",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "bfe654060f9c4cf1",
               "place": "crates/milli/src/index.rs:107",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "1e0ebdaa497cf4e6",
@@ -3922,25 +3922,25 @@
               "id": "186d3eb81b42b67d",
               "place": "crates/milli/src/vector/store.rs:73",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "3dc9035012d49d9f",
               "place": "crates/milli/src/proximity.rs:27",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "3f66865b4a7a71ad",
               "place": "crates/milli/src/search/new/query_graph.rs:213",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "0244cb26d66ee86c",
               "place": "crates/milli/src/lib.rs:123",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             }
           ]
         },
@@ -3953,19 +3953,19 @@
               "id": "29f6ba39a8411d28",
               "place": "crates/nu-json/src/builder.rs:36",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "6a73f16d4c8dcbab",
               "place": "crates/nu-experimental/src/lib.rs:155",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "c1e4c68546d884ef",
               "place": "crates/nu-plugin-protocol/src/evaluated_call.rs:88",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "60b8ac407681659d",
@@ -3977,31 +3977,31 @@
               "id": "dd86629181c552f1",
               "place": "crates/nu-color-config/src/text_style.rs:212",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "fbcf250241861ed5",
               "place": "crates/nu-json/src/builder.rs:94",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "7ca6b58cf322ebda",
               "place": "crates/nu-json/src/value.rs:109",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "b20eca378ad150e9",
               "place": "crates/nu-utils/src/filesystem.rs:53",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "only `get_current_username` calls the function, on macOS and similar systems, and nothing calls that one"
             },
             {
               "id": "ff52d7d5b47cddea",
               "place": "crates/nu-engine/src/column.rs:23",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "594c7e945b7a958a",
@@ -4013,13 +4013,13 @@
               "id": "51c81b4e95fd15cd",
               "place": "crates/nu_plugin_query/src/query.rs:12",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "8451427bb2504a73",
               "place": "crates/nu-path/src/path.rs:1502",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "49e54c8c72ba1b85",
@@ -4031,19 +4031,19 @@
               "id": "d60365a40d107ea7",
               "place": "crates/nu-json/src/value.rs:208",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "48efd8e6b286ee1d",
               "place": "crates/nu-path/src/path.rs:884",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "754eb3d577415876",
               "place": "crates/nu-path/src/path.rs:1526",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "65f82a236bfe4ae6",
@@ -4055,7 +4055,7 @@
               "id": "5d047dc560f002fa",
               "place": "crates/nu-plugin-test-support/src/plugin_test.rs:61",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "cbb232c6bb49f723",
@@ -4085,7 +4085,7 @@
               "id": "4b584799d86d543c",
               "place": "crates/nu-json/src/value.rs:259",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "836646a21b74d651",
@@ -4097,19 +4097,19 @@
               "id": "d271e1100777b42d",
               "place": "crates/nu-glob/src/lib.rs:402",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "efec9625eda0d6a1",
               "place": "crates/nu-json/src/value.rs:218",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "bf7c5c76c715cc9b",
               "place": "crates/nu-json/src/value.rs:194",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "c3901fadf5231f0c",
@@ -4127,7 +4127,7 @@
               "id": "de1639363f3a5b81",
               "place": "crates/nu_plugin_polars/src/dataframe/values/mod.rs:202",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             }
           ]
         },
@@ -4140,25 +4140,25 @@
               "id": "778a711ef2b719ba",
               "place": "crates/hir-def/src/hir.rs:514",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "6a8cc278bfcc594e",
               "place": "crates/hir-expand/src/lib.rs:1369",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "8daa7433910deca9",
               "place": "crates/syntax/src/ast/generated/nodes.rs:2088",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "9a0fafa793e04e47",
               "place": "crates/syntax/src/ast/generated/nodes.rs:1778",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "407d581549ab19b4",
@@ -4170,13 +4170,13 @@
               "id": "f8b88afaa6fa0a99",
               "place": "lib/la-arena/src/map.rs:99",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "cdd8f6aa1faf6c05",
               "place": "crates/hir-ty/src/next_solver/infer/mod.rs:486",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "b0e9312742364f57",
@@ -4188,13 +4188,13 @@
               "id": "9eed05387f072a59",
               "place": "crates/hir-ty/src/next_solver/infer/mod.rs:1317",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "f845c1a5ad47e1c9",
               "place": "lib/smol_str/src/lib.rs:121",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "3aed38be20fa82fa",
@@ -4206,25 +4206,25 @@
               "id": "bf643dfe7f5e33e0",
               "place": "crates/syntax/src/ast/generated/nodes.rs:454",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "2782020f90eead41",
               "place": "crates/hir-def/src/builtin_type.rs:175",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "c11f0a01d4fb1aef",
               "place": "crates/hir/src/lib.rs:466",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "808537b3d0429fb2",
               "place": "crates/hir/src/lib.rs:1910",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "9ffa61f5b1d7dd17",
@@ -4236,13 +4236,13 @@
               "id": "1bf3a045961cae69",
               "place": "lib/lsp-server/src/req_queue.rs:39",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "ca673808c15d8ce5",
               "place": "crates/syntax/src/ast/generated/nodes.rs:205",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "87371b9190d7e9f4",
@@ -4254,67 +4254,67 @@
               "id": "8cf0f1a4c2e27e7f",
               "place": "crates/hir-def/src/expr_store/body.rs:167",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "0ca5e87f2319b212",
               "place": "crates/hir-expand/src/proc_macro.rs:261",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "637df526e538f308",
               "place": "lib/la-arena/src/map.rs:241",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "e00f4780f29ff4f9",
               "place": "crates/hir-ty/src/next_solver/infer/mod.rs:656",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "9c00f7f6a6f5cacc",
               "place": "crates/rust-analyzer/src/config.rs:2406",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "de1be2c1b9bea12e",
               "place": "crates/syntax/src/ast/generated/nodes.rs:171",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "53aa648fa5fad1d6",
               "place": "crates/hir-ty/src/next_solver/infer/region_constraints/mod.rs:325",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "cd34c92a67b8b72d",
               "place": "crates/hir-expand/src/files.rs:376",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "17da2a066ef971fc",
               "place": "crates/hir-ty/src/next_solver/predicate.rs:481",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "461f5cb46abd35f5",
               "place": "crates/syntax/src/ast/generated/nodes.rs:1681",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "21e034157250dd50",
               "place": "crates/hir-def/src/item_tree.rs:639",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (default features and windows), rustc calls it dead, and a search finds no live use"
             }
           ]
         },
@@ -4327,13 +4327,13 @@
               "id": "078d35f5b712a3bd",
               "place": "src/config.rs:563",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "e5495f6691c9d403",
               "place": "src/config.rs:753",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "991d67e7b6faae4b",
@@ -4345,13 +4345,13 @@
               "id": "3c0b0d8d70edbda5",
               "place": "src/config.rs:39",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "05b44aaea76fa2e8",
               "place": "src/config.rs:283",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             }
           ]
         },
@@ -4364,19 +4364,19 @@
               "id": "0beb04fd47568db3",
               "place": "crates/cli/src/test.rs:1244",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "821d61cb4df4c1d8",
               "place": "crates/cli/src/parse.rs:225",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "786ac9e8bcc605cb",
               "place": "crates/loader/src/loader.rs:1003",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "dc33f284c2051a4f",
@@ -4395,7 +4395,7 @@
               "id": "6fad21f83a52bafe",
               "place": "crates/cli/src/init.rs:949",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             }
           ]
         },
@@ -4408,7 +4408,7 @@
               "id": "a5610f8c14c4dce4",
               "place": "crates/uv-dispatch/src/lib.rs:271",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "38a81163d4697f3a",
@@ -4439,31 +4439,31 @@
               "id": "3eae98b35f57de21",
               "place": "zellij-integration-tests/src/nested.rs:417",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "f6ddcacc900d16d4",
               "place": "zellij-tile/src/ui_components/text.rs:553",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "0bf759a00c714bd7",
               "place": "zellij-server/src/panes/tiled_panes/mod.rs:559",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "3f91574d20291ca1",
               "place": "zellij-tile/src/ui_components/text.rs:491",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "170eaaeb2be09317",
               "place": "zellij-tile/src/ui_components/text.rs:580",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "c039d04d88ef933f",
@@ -4475,109 +4475,109 @@
               "id": "552f8b305aae36ef",
               "place": "zellij-tile/src/ui_components/text_input.rs:239",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "0689a1f954d26b7a",
               "place": "zellij-tile/src/ui_components/confirm_dialog.rs:90",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "d8bcfe4036030e90",
               "place": "zellij-tile/src/ui_components/text_input.rs:479",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "9fd5e2b95d1bbe88",
               "place": "zellij-server/src/panes/terminal_character.rs:1506",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "03e104cc429697f7",
               "place": "zellij-tile/src/ui_components/text.rs:517",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "293a336b0c9cca76",
               "place": "zellij-integration-tests/src/nested.rs:429",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "73486983fa2372e0",
               "place": "zellij-server/src/panes/tiled_panes/mod.rs:546",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "ffbf4d3e64a3b146",
               "place": "zellij-tile/src/ui_components/side_menu.rs:63",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "d3f3bb57711585ed",
               "place": "zellij-server/src/panes/floating_panes/mod.rs:1670",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "56ebbaabc3fff5bc",
               "place": "zellij-server/src/panes/grid.rs:7051",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "a90f03e1fdbd35b3",
               "place": "zellij-integration-tests/src/client_screen.rs:476",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "3b42d939aa4df3c0",
               "place": "zellij-tile/src/ui_components/text.rs:592",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "ef2156ae4ff70445",
               "place": "zellij-tile/src/ui_components/confirm_dialog.rs:99",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "7aa85e0e67c4623d",
               "place": "zellij-server/src/panes/floating_panes/mod.rs:491",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "60616de08d4dcb55",
               "place": "zellij-integration-tests/src/keys.rs:34",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "84559f3de9f52b11",
               "place": "zellij-client/src/os_input_output.rs:440",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "6c80ce9d3f423d64",
               "place": "zellij-tile/src/ui_components/confirm_dialog.rs:87",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "6ed938e7d7f1624a",
               "place": "zellij-tile/src/ui_components/text_input.rs:135",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "e6cecdb9c96a531d",
@@ -4589,31 +4589,31 @@
               "id": "4cddeb26a4e47a48",
               "place": "zellij-tile/src/ui_components/text.rs:434",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "459d0722374c2f39",
               "place": "zellij-tile/src/ui_components/text_input.rs:196",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "a5f71de4e631803c",
               "place": "zellij-server/src/panes/tiled_panes/mod.rs:3335",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "f3f7f227101617cd",
               "place": "zellij-integration-tests/src/client_screen.rs:400",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             },
             {
               "id": "4fbaf662799bd59b",
               "place": "zellij-tile/src/ui_components/text.rs:422",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "it compiles as `pub(crate)` (all features, default features and windows), rustc calls it dead, and a search finds no live use"
             }
           ]
         }

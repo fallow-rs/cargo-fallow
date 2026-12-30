@@ -7,6 +7,8 @@ import { buildsFor, compilerVerdict, readBuild, splitByBuild } from "./rule-prec
 import {
   clopperPearson,
   floorErrors,
+  futureErrors,
+  keepTuning,
   ledgerErrors,
   missingErrors,
   precision,
@@ -128,10 +130,7 @@ test("a tuning project stays a tuning project", () => {
     transitionErrors(before, ledgerOf(["a", 1, 1, 0]))[0],
     /must stay a tuning project/u,
   );
-  assert.match(
-    transitionErrors(before, ledgerOf(["b", 1, 1, 0]))[0],
-    /must stay a tuning project/u,
-  );
+  assert.match(transitionErrors(before, ledgerOf(["b", 1, 1, 0]))[0], /must stay in the corpus/u);
   assert.equal(transitionErrors(before, { ...before, rows: [] }).length, 1);
 });
 
@@ -142,20 +141,16 @@ test("a result cannot go or change without a record", () => {
     change(after, after.rows[0]);
     return transitionErrors(before, after).join("\n");
   };
-  const withoutA = (after, row) => {
-    delete after.corpus.a;
-    row.projects.shift();
-  };
   assert.equal(
     errorsOf(() => {}),
     "",
   );
-  assert.match(errorsOf(withoutA), /needs an entry in `removed`/u);
-  const recorded = (after, row) => {
-    withoutA(after, row);
+  const withoutA = (after, row) => {
+    delete after.corpus.a;
+    row.projects.shift();
     after.removed = [{ repo: before.corpus.a.repo, reason: "no lock file", date: "2026-12-31" }];
   };
-  assert.equal(errorsOf(recorded), "");
+  assert.match(errorsOf(withoutA), /a project with a result must stay in the corpus/u);
   assert.match(
     errorsOf((_, row) => row.projects.shift()),
     /the result is gone/u,
@@ -173,9 +168,41 @@ test("a result cannot go or change without a record", () => {
   assert.equal(errorsOf(later), "");
   const noise = (_, row) => (row.projects[0].verdicts[1].verdict = "real");
   assert.match(errorsOf(noise), /the verdict was `noise`, so it needs `was`/u);
-  const corrected = (_, row) =>
-    Object.assign(row.projects[0].verdicts[1], { verdict: "real", was: "noise" });
-  assert.equal(errorsOf(corrected), "");
+  const corrected = (reason) => (_, row) =>
+    Object.assign(row.projects[0].verdicts[1], { verdict: "real", was: "noise", reason });
+  assert.match(
+    errorsOf(corrected(before.rows[0].projects[0].verdicts[1].reason)),
+    /needs a new `reason`/u,
+  );
+  assert.equal(errorsOf(corrected("the macro does not name it")), "");
+  assert.match(
+    errorsOf((_, row) => (row.projects[0].verdicts[0].place = "other")),
+    /later `reviewed_on`/u,
+  );
+  assert.match(
+    errorsOf((_, row) => (row.reviewed_on = "2026-01-31")),
+    /went back/u,
+  );
+  assert.equal(futureErrors(before, "2026-12-30").length, 1);
+});
+
+test("a project leaves without a result, and its record stays", () => {
+  const before = { ...ledgerOf(["a", 1, 1, 0]), rows: [] };
+  const entry = { repo: before.corpus.a.repo, reason: "no lock file", date: "2026-12-31" };
+  const after = { ...before, corpus: {}, removed: [entry] };
+  assert.deepEqual(transitionErrors(before, after), []);
+  assert.match(transitionErrors(before, { ...after, removed: [] })[0], /needs an entry/u);
+  assert.match(transitionErrors(after, { ...after, removed: [] })[0], /the entry is gone/u);
+});
+
+test("a new measurement keeps the results of tuning projects", () => {
+  const ledger = retire(ledgerOf(["a", 1, 1, 0], ["b", 1, 1, 0]), "a", {
+    ref: REF,
+    date: "2026-12-31",
+  });
+  const [old] = ledger.rows;
+  const measured = { ...old, projects: old.projects.slice(1) };
+  assert.deepEqual(keepTuning(measured, old, ledger.corpus), old);
 });
 
 test("the summary shows the held-out precision and the causes of noise", () => {
@@ -212,6 +239,8 @@ test("the change of a dependency finding covers the whole entry", () => {
   assert.equal(edit(table, "unused-dependency", "", 1), "[features]\n");
   const dotted = '[dependencies]\na.workspace = true\na.features = ["x"]\nb = "1"\n';
   assert.equal(edit(dotted, "unused-dependency", "", 2), '[dependencies]\nb = "1"\n');
+  const long = '[dependencies]\na.features = [\n  "x",\n]\na.version = "1"\nb = "1"\n';
+  assert.equal(edit(long, "unused-dependency", "", 2), '[dependencies]\nb = "1"\n');
 });
 
 test("the change of a visibility finding edits one keyword", () => {
@@ -277,17 +306,19 @@ test("the judge reads the dead code of each target and the first error", () => {
         spans: [{ is_primary: true, file_name: "src/a.rs", line_start: 3 }],
       },
     });
-  const passed = readBuild(message("warning", "dead_code", "never used"), "", 0);
-  assert.deepEqual([...passed.dead.values()], [new Set(["src/a.rs:3"])]);
+  const dead = message("warning", "dead_code", "never used");
+  const artifact = (name) =>
+    JSON.stringify({ reason: "compiler-artifact", filenames: [`/t/${name}`] });
+  const deadIn = (files, ...lines) =>
+    readBuild(lines.join("\n"), "", 0, (output) => files[output] ?? []).dead;
+  const files = { "/t/lib": ["src/a.rs"], "/t/test": ["src/a.rs"], "/t/bin": ["src/main.rs"] };
+  const [lib, unit, bin] = ["lib", "test", "bin"].map(artifact);
+  assert.deepEqual(deadIn(files, dead, lib, bin), new Set(["src/a.rs:3"]));
+  assert.deepEqual(deadIn(files, dead, dead, lib, unit), new Set(["src/a.rs:3"]));
+  assert.deepEqual(deadIn(files, dead, lib, unit), new Set());
+  assert.deepEqual(deadIn({}, dead, lib), new Set());
   const failed = readBuild(message("error", "E0603", "`a` is private"), "", 101);
   assert.equal(failed.error, "E0603: `a` is private at src/a.rs:3");
-  // The library compiles with and without its unit tests, and only one of them has the warning.
-  const unit = JSON.stringify({
-    reason: "compiler-artifact",
-    target: { src_path: "/p/src/lib.rs", kind: ["lib"] },
-  });
-  const used = [message("warning", "dead_code", "never used"), unit, unit].join("\n");
-  assert.deepEqual([...readBuild(used, "", 0).dead.values()], [new Set()]);
 });
 
 test("an item is dead only when each build calls it dead", () => {

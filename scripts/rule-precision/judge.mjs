@@ -12,7 +12,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { applyFinding } from "./edits.mjs";
 
 const MAX_BUFFER = 1 << 30;
@@ -71,35 +71,44 @@ const jsonLines = (text) =>
     .filter((line) => line.startsWith("{"))
     .map((line) => JSON.parse(line));
 
-const targetKey = ({ src_path: path, kind }) => `${path}:${kind}`;
-
-/** The places that each compilation of a target calls dead. */
-const deadEverywhere = (counts, units) => {
-  const dead = new Map();
-  for (const [key, places] of counts) {
-    const wanted = units.get(key) ?? 1;
-    dead.set(key, new Set([...places].filter(([, count]) => count >= wanted).map(([at]) => at)));
-  }
-  return dead;
+/** The source files of one compilation, from the file that rustc writes next to its output. */
+const sourcesOf = (output) => {
+  const name = basename(output)
+    .replace(/^lib/u, "")
+    .replace(/\.\w+$/u, "");
+  const path = join(dirname(output), `${name}.d`);
+  if (!existsSync(path)) return [];
+  const rules = readFileSync(path, "utf8").split("\n");
+  return rules.filter((line) => line.endsWith(".rs:")).map((line) => line.slice(0, -1));
 };
 
 /**
- * The result of one build: the first error, and for each target of a package the
- * places that the compiler calls dead. Cargo can compile a target more than once,
- * for example a library with and without its unit tests. A place is dead only when
- * each of these compilations calls it dead.
+ * The places that the compiler calls dead in each compilation of the file. Cargo
+ * compiles a library with and without its unit tests, and two targets can share a
+ * file. `counts` has the number of warnings for each place. Without the source
+ * files of the compilations, no place counts as dead.
  */
-export const readBuild = (stdout, stderr, status) => {
+const deadEverywhere = (counts, artifacts, sources) => {
+  const compiled = new Map();
+  for (const { filenames } of artifacts) {
+    for (const file of filenames.length > 0 ? sources(filenames[0]) : []) {
+      compiled.set(file, (compiled.get(file) ?? 0) + 1);
+    }
+  }
+  const isDead = ([place, count]) =>
+    count >= (compiled.get(place.slice(0, place.lastIndexOf(":"))) ?? Infinity);
+  return new Set([...counts].filter(isDead).map(([place]) => place));
+};
+
+/** The result of one build: the first error, the dead places and the signature lints. */
+export const readBuild = (stdout, stderr, status, sources = sourcesOf) => {
   const lines = jsonLines(stdout);
   const messages = lines.filter((entry) => entry.reason === "compiler-message");
-  const units = new Map();
-  for (const { target } of lines.filter((entry) => entry.reason === "compiler-artifact")) {
-    units.set(targetKey(target), (units.get(targetKey(target)) ?? 0) + 1);
-  }
+  const artifacts = lines.filter((entry) => entry.reason === "compiler-artifact");
   const errors = messages.filter((entry) => entry.message.level === "error");
   const counts = new Map();
   const signatures = new Map();
-  for (const { target, message } of messages) {
+  for (const { message } of messages) {
     if (SIGNATURE_LINTS.has(message.code?.code)) {
       // The place of the less visible item is in a note.
       for (const span of message.children.flatMap((child) => child.spans)) {
@@ -107,14 +116,12 @@ export const readBuild = (stdout, stderr, status) => {
       }
     }
     if (message.code?.code !== "dead_code") continue;
-    const places = counts.get(targetKey(target)) ?? new Map();
     for (const span of message.spans.filter((entry) => entry.is_primary)) {
       const place = `${span.file_name}:${span.line_start}`;
-      places.set(place, (places.get(place) ?? 0) + 1);
+      counts.set(place, (counts.get(place) ?? 0) + 1);
     }
-    counts.set(targetKey(target), places);
   }
-  const dead = deadEverywhere(counts, units);
+  const dead = deadEverywhere(counts, artifacts, sources);
   if (status === 0) return { ok: true, dead, signatures };
   const first = errors.find((entry) => entry.message.code) ?? errors[0];
   const span = first?.message.spans.find((entry) => entry.is_primary);
@@ -223,7 +230,7 @@ const lintPlaces = (dir, builds, findings) =>
     const signatures = new Map();
     for (const build of builds) {
       const result = check(dir, build);
-      dead.push(new Set([...result.dead.values()].flatMap((places) => [...places])));
+      dead.push(result.dead);
       for (const [place, message] of result.signatures) signatures.set(place, message);
     }
     return { dead, signatures };

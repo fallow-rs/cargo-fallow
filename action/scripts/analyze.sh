@@ -24,7 +24,7 @@ set -euo pipefail
 #   INPUT_AUTO_CHANGED_SINCE, INPUT_BASELINE, INPUT_SAVE_BASELINE,
 #   INPUT_SARIF_OUTPUT, INPUT_ANNOTATIONS, INPUT_UPLOAD_SARIF,
 #   PR_BASE_SHA, PUSH_BEFORE_SHA, FALLOW_AUDIT_BASE (audit reads it),
-#   DEFAULT_BRANCH, GITHUB_REF, GITHUB_EVENT_NAME, GITHUB_SHA, GITHUB_WORKSPACE, GITHUB_OUTPUT, RUNNER_TEMP,
+#   PR_HEAD_SHA, DEFAULT_BRANCH, GITHUB_REF, GITHUB_EVENT_NAME, GITHUB_WORKSPACE, GITHUB_OUTPUT, RUNNER_TEMP,
 #   CARGO_FALLOW_BIN
 
 : "${INPUT_COMMAND:=}" "${INPUT_WORKING_DIRECTORY:=.}" "${INPUT_MANIFEST_PATH:=}" "${INPUT_FORMAT:=human}"
@@ -35,7 +35,7 @@ set -euo pipefail
 : "${INPUT_SARIF_OUTPUT:=always}" "${INPUT_ANNOTATIONS:=true}" "${INPUT_UPLOAD_SARIF:=false}"
 : "${INPUT_ARTIFACTS_DIR:=}" "${INPUT_PACKAGE:=}" "${INPUT_MAX_MUTANTS:=}"
 : "${INPUT_TIME_BUDGET:=}" "${INPUT_JOBS:=}" "${INPUT_TIMEOUT:=}" "${PR_BASE_SHA:=}" "${PUSH_BEFORE_SHA:=}"
-: "${FALLOW_AUDIT_BASE:=}" "${DEFAULT_BRANCH:=}" "${GITHUB_REF:=}" "${GITHUB_EVENT_NAME:=}" "${GITHUB_SHA:=}"
+: "${FALLOW_AUDIT_BASE:=}" "${DEFAULT_BRANCH:=}" "${GITHUB_REF:=}" "${GITHUB_EVENT_NAME:=}" "${PR_HEAD_SHA:=}"
 : "${GITHUB_WORKSPACE:=$PWD}" "${GITHUB_OUTPUT:=/dev/stdout}"
 : "${RUNNER_TEMP:=${TMPDIR:-/tmp}}" "${CARGO_FALLOW_BIN:=cargo-fallow}"
 
@@ -239,7 +239,8 @@ auto_base() {
   if [ "$DISPLAY_COMMAND" = "audit" ] && [ -z "$PR_BASE_SHA" ] \
     && [ "$GITHUB_REF" != "refs/heads/${DEFAULT_BRANCH}" ]; then
     if [ -n "$DEFAULT_BRANCH" ]; then
-      printf 'origin/%s' "$DEFAULT_BRANCH"
+      # The full name: git reads a tag or a branch `origin/main` before the short name.
+      printf 'refs/remotes/origin/%s' "$DEFAULT_BRANCH"
     else
       echo "::notice::base: auto found no default branch in the event. ${NO_BASE_END}" >&2
     fi
@@ -353,11 +354,21 @@ if [ "$DISPLAY_COMMAND" = "audit" ] && ! "$CARGO_FALLOW_BIN" audit --help > /dev
   found="$("$CARGO_FALLOW_BIN" --version 2> /dev/null || true)"
   fail "The installed ${found:-cargo-fallow} has no audit command. Set the version input to a release after 0.8.0, or use install: source."
 fi
-# On pull_request_target, the default checkout has no commit of the pull request.
-if [ "$DISPLAY_COMMAND" = "audit" ] && [ "$GITHUB_EVENT_NAME" = "pull_request_target" ]; then
-  head_sha="$(git -C "$(dirname "${INPUT_MANIFEST_PATH:-./Cargo.toml}")" rev-parse HEAD 2> /dev/null || true)"
-  if [ -n "$head_sha" ] && { [ "$head_sha" = "$GITHUB_SHA" ] || [ "$head_sha" = "$PR_BASE_SHA" ]; }; then
-    fail "The checkout of a pull_request_target run does not have the change of the pull request, so an audit has nothing to judge. Run command: audit on the pull_request event."
+# The checkout can be another commit than the pull request: the base branch on
+# pull_request_target, or the `ref` input of actions/checkout. An audit then finds
+# no change and passes. The head commit and the merge commit both have the head
+# of the pull request in their history.
+MANIFEST_DIR="$(dirname "${INPUT_MANIFEST_PATH:-./Cargo.toml}")"
+SHALLOW_ERROR="The checkout is shallow, and an audit needs the history up to the base commit. Set fetch-depth: 0 in actions/checkout."
+HEAD_UNKNOWN=false
+if [ "$DISPLAY_COMMAND" = "audit" ] && [ -n "$PR_HEAD_SHA" ] \
+  && git -C "$MANIFEST_DIR" rev-parse --git-dir > /dev/null 2>&1 \
+  && ! git -C "$MANIFEST_DIR" merge-base --is-ancestor "$PR_HEAD_SHA" HEAD 2> /dev/null; then
+  if [ "$GITHUB_EVENT_NAME" != "pull_request_target" ] && is_shallow "$MANIFEST_DIR"; then
+    # The history can end before the head, so only the run can tell.
+    HEAD_UNKNOWN=true
+  else
+    fail "The checkout does not have the head commit ${PR_HEAD_SHA} of the pull request, so an audit has nothing to judge. Run command: audit on the pull_request event, with no ref in actions/checkout or with the head commit as ref."
   fi
 fi
 
@@ -391,8 +402,8 @@ if jq -e '.error == true' "$RESULTS" > /dev/null; then
   if [ "$EXIT_CODE" -lt 2 ]; then
     EXIT_CODE=2
   fi
-  if [ "$DISPLAY_COMMAND" = "audit" ] && is_shallow "$(dirname "${INPUT_MANIFEST_PATH:-./Cargo.toml}")"; then
-    echo "::error::The checkout is shallow, and an audit needs the history up to the base commit. Set fetch-depth: 0 in actions/checkout."
+  if [ "$DISPLAY_COMMAND" = "audit" ] && is_shallow "$MANIFEST_DIR"; then
+    echo "::error::${SHALLOW_ERROR}"
   fi
 fi
 
@@ -401,6 +412,7 @@ fi
 if [ "$DISPLAY_COMMAND" = "audit" ] && ! jq -e '.error == true' "$RESULTS" > /dev/null; then
   jq -e '.kind == "audit" and (.verdict | IN("pass", "warn", "fail"))' "$RESULTS" > /dev/null \
     || fail "cargo fallow audit exited with ${EXIT_CODE}, but its report has no audit verdict. ${RESULTS} holds the report."
+  [ "$HEAD_UNKNOWN" = "false" ] || fail "$SHALLOW_ERROR"
   if [ "$EXIT_CODE" -eq 0 ] \
     && jq -e '.verdict == "fail" and .gate_outcomes["audit-verdict"].enforced != false' "$RESULTS" > /dev/null; then
     fail "cargo fallow audit exited with 0, but its verdict is fail. ${RESULTS} holds the report."

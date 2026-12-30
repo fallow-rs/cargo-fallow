@@ -997,7 +997,7 @@ assert_equals "$(output_of exit-code)" "1" "audit: a failed review run does not 
 run_audit INPUT_FORMAT=json PUSH_BEFORE_SHA="$SHA_A" GITHUB_REF=refs/heads/main DEFAULT_BRANCH=main
 assert_equals "$(audit_args)" "audit --base $SHA_A --format json " "audit: a push to the default branch takes the commit before the push"
 run_audit INPUT_FORMAT=json PUSH_BEFORE_SHA="$SHA_A" GITHUB_REF=refs/heads/feat DEFAULT_BRANCH=main
-assert_equals "$(audit_args)" "audit --base origin/main --format json " "audit: a push to another branch takes the default branch"
+assert_equals "$(audit_args)" "audit --base refs/remotes/origin/main --format json " "audit: a push to another branch takes the default branch"
 run_audit INPUT_FORMAT=json PUSH_BEFORE_SHA="$SHA_A" GITHUB_REF=refs/heads/feat DEFAULT_BRANCH=main INPUT_BASE=dev
 assert_equals "$(audit_args)" "audit --base dev --format json " "audit: the base input wins over the default branch"
 run_audit INPUT_FORMAT=json PUSH_BEFORE_SHA="$SHA_A" GITHUB_REF=refs/heads/feat DEFAULT_BRANCH=main FALLOW_AUDIT_BASE=dev
@@ -1052,11 +1052,43 @@ assert_equals "$CODE" "1" "audit: an enforced fail verdict with exit code 0 stop
 jq '.gate_outcomes["audit-verdict"].enforced = false' "$FIXTURES/audit.json" > "$WORK/audit-report-only.json"
 run_audit STUB_JSON="$WORK/audit-report-only.json" STUB_EXIT=0 INPUT_REPORT_ONLY=true
 assert_equals "$CODE" "0" "audit: a fail verdict with report-only passes the step"
-TARGET_HEAD="$(git -C "$WORK/complete-repo" rev-parse HEAD)"
-run_audit INPUT_WORKING_DIRECTORY="$WORK/complete-repo" GITHUB_EVENT_NAME=pull_request_target GITHUB_SHA="$TARGET_HEAD" PR_BASE_SHA="$TARGET_HEAD"
-assert_equals "$CODE" "1" "audit: the default checkout of pull_request_target stops the step"
-assert_equals "$(calls_made)" "0" "audit: the default checkout of pull_request_target runs nothing"
-assert_contains "$OUT" "on the pull_request event" "audit: pull_request_target names the event to use"
+# A pull request on the remote: its head commit and its merge commit.
+FIRST_SHA="$(git -C "$REMOTE" rev-parse HEAD)"
+git -C "$REMOTE" "${GIT_ID[@]}" commit -q --allow-empty -m head
+PR_HEAD="$(git -C "$REMOTE" rev-parse HEAD)"
+git -C "$REMOTE" reset -q --hard "$FIRST_SHA"
+git -C "$REMOTE" "${GIT_ID[@]}" commit -q --allow-empty -m newer
+NEWER_SHA="$(git -C "$REMOTE" rev-parse HEAD)"
+git -C "$REMOTE" "${GIT_ID[@]}" merge -q --no-ff -m merge "$PR_HEAD"
+PR_MERGE="$(git -C "$REMOTE" rev-parse HEAD)"
+git -C "$REMOTE" reset -q --hard "$NEWER_SHA"
+# Runs an audit of the pull request on commit $1 with fetch depth $2 (0: all).
+audit_checkout() {
+  local repo="$WORK/checkout-$RANDOM$RANDOM" commit="$1" depth=()
+  [ "$2" = 0 ] || depth=("--depth=$2")
+  shift 2
+  git init -q "$repo"
+  git -C "$repo" remote add origin "file://$REMOTE"
+  git -C "$repo" fetch -q ${depth[@]+"${depth[@]}"} origin "$commit"
+  git -C "$repo" checkout -q "$commit" 2> /dev/null
+  run_audit INPUT_FORMAT=json INPUT_WORKING_DIRECTORY="$repo" INPUT_BASE="$FIRST_SHA" GITHUB_EVENT_NAME=pull_request \
+    PR_BASE_SHA="$FIRST_SHA" PR_HEAD_SHA="$PR_HEAD" "$@"
+}
+for commit in "$PR_MERGE" "$PR_HEAD"; do
+  audit_checkout "$commit" 0
+  assert_equals "$CODE $(output_of exit-code)" "0 1" "audit: a checkout with the pull request head runs"
+done
+for event in pull_request pull_request_target; do
+  audit_checkout "$NEWER_SHA" 0 GITHUB_EVENT_NAME="$event"
+  assert_equals "$CODE $(calls_made)" "1 0" "audit: $event with a commit of the base branch stops the step"
+  assert_contains "$OUT" "does not have the head commit $PR_HEAD" "audit: $event with a commit of the base branch explains the failure"
+done
+audit_checkout "$PR_MERGE" 1 STUB_JSON="$FIXTURES/error.json" STUB_EXIT=2
+assert_equals "$(output_of exit-code)" "2" "audit: a merge commit with depth 1 keeps the error of the command"
+assert_contains "$OUT" "::error::The checkout is shallow" "audit: a merge commit with depth 1 names the checkout fix"
+audit_checkout "$NEWER_SHA" 2
+assert_equals "$CODE" "1" "audit: a shallow checkout with no pull request head does not pass"
+assert_contains "$OUT" "::error::The checkout is shallow" "audit: a shallow checkout with no pull request head names the checkout fix"
 
 # --- the review step of README.md ---------------------------------------------
 

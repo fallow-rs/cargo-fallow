@@ -155,7 +155,7 @@ because the base commit takes the place of a baseline.
   growth gate, and `mutation` runs each mutant.
 - On another event, for example `workflow_dispatch`, `schedule` or
   `merge_group`, there is no commit to use, so the run also compares with no base.
-- For `audit`, a push to another branch than the default branch compares with the
+- For `audit`, a push to another branch than the default branch, or a push of a tag, compares with the
   default branch. The commit before the push already has the findings of earlier
   pushes, so a second push would pass with them.
 - With no commit to use, `audit` [finds a base itself](../docs/audit.md#the-base-ref),
@@ -194,7 +194,8 @@ annotations and the SARIF log work as for the other commands:
   To prevent this for each command, set
   `ref: ${{ github.event.pull_request.head.sha }}` on the checkout step.
 - Use the `pull_request` event. The default checkout of `pull_request_target` does not
-  have the change, so the step fails. Do not check out the head of the pull request
+  have the change. The step fails when the head commit of the pull request is not in
+  the history of the checkout. Do not check out the head of the pull request
   in a `pull_request_target` job, because that job has a write token and secrets.
 - An inherited finding stays visible. It has the mark `(inherited)` in the
   summary, and its annotation is a notice. The `issues` output counts it too.

@@ -5,9 +5,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::Surface;
 use crate::graph::credits::{Credits, Site};
 use crate::graph::extract::{ItemKind, Origin};
-use crate::graph::resolve::{Credit, Source};
+use crate::graph::resolve::{Class, Credit, Source};
 use crate::graph::test_code::{import_is_test, is_test_module};
-use crate::graph::{CrateKind, Graph, ImportScope, ItemId};
+use crate::graph::{CrateKind, Graph, ImportScope, ItemId, ModuleId};
 
 /// The items that a walk from the roots reaches.
 pub(super) struct Live {
@@ -79,8 +79,8 @@ pub(super) fn live_items(
     // The group nodes are no items.
     production.retain(|&node| node < graph.items.len());
     any.retain(|&node| node < graph.items.len());
-    let paths = imported_paths(graph, credits, sites, all, &production);
-    production.extend(paths.into_iter().filter(|module| any.contains(module)));
+    let holders = needed_holders(graph, credits, &production);
+    production.extend(holders.into_iter().filter(|holder| any.contains(holder)));
     Live {
         production,
         any,
@@ -88,37 +88,50 @@ pub(super) fn live_items(
     }
 }
 
-/// The modules in the path of an import that a production build needs, because the
-/// import brings an item of `production` into scope. The walk has no edge for an
-/// import, so it does not reach these modules.
-fn imported_paths(
+/// The modules and enums that hold an item which production code outside them uses.
+/// A production build needs them, also when only a test names them, because
+/// `cfg(test)` on one of them removes the item too. The walk has no edge to them
+/// when an import supplies the name of the item.
+fn needed_holders(
     graph: &Graph,
     credits: &[&Credit],
-    sites: &[&Site],
-    all: &Credits,
     production: &FxHashSet<ItemId>,
 ) -> Vec<ItemId> {
-    let direct = credits
-        .iter()
-        .map(|credit| (credit.source, std::slice::from_ref(&credit.item)));
-    let grouped = sites
-        .iter()
-        .map(|site| (site.credit.source, all.targets(site)));
-    let needed: FxHashSet<usize> = direct
-        .chain(grouped)
-        .filter(|(_, items)| items.iter().any(|item| production.contains(item)))
-        .filter_map(|(source, _)| match source {
-            Source::Import(index) => Some(index),
-            Source::Ref(_) => None,
-        })
-        .collect();
-    credits
-        .iter()
-        .filter(|credit| matches!(credit.source, Source::Import(index) if needed.contains(&index)))
-        .filter(|credit| graph.items[credit.item].kind == ItemKind::Module)
-        .filter(|credit| names_outside_tests(graph, credit))
-        .map(|credit| credit.item)
-        .collect()
+    let mut holders = Vec::new();
+    for credit in credits {
+        let live = production.contains(&credit.item)
+            && credit.owner.is_none_or(|owner| production.contains(&owner));
+        let written = matches!(credit.source, Source::Ref(_))
+            && credit.class == Class::Exact
+            && !matches!(credit.origin, Origin::Doc | Origin::DocLink);
+        if !live || !written || credit_test_only(graph, credit) {
+            continue;
+        }
+        let entry = &graph.items[credit.item];
+        // An `impl` of a trait for the enum is a root, so it does not tell that
+        // other code uses the enum.
+        let in_trait_impl = credit
+            .owner
+            .is_some_and(|owner| graph.items[owner].flags.trait_impl);
+        holders.extend(
+            entry
+                .parent
+                .filter(|&parent| !in_trait_impl && graph.items[parent].kind == ItemKind::Enum),
+        );
+        holders.extend(
+            module_chain(graph, entry.module)
+                .take_while(|&module| {
+                    module_chain(graph, credit.module).all(|outer| outer != module)
+                })
+                .filter_map(|module| graph.modules[module].item),
+        );
+    }
+    holders
+}
+
+/// The module, its parent, and so on up to the crate root.
+fn module_chain(graph: &Graph, module: ModuleId) -> impl Iterator<Item = ModuleId> {
+    std::iter::successors(Some(module), |&module| graph.modules[module].parent)
 }
 
 /// True for a use in code that a build without tests compiles. The code of an

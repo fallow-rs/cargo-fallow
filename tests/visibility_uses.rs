@@ -119,20 +119,39 @@ fn the_step_of_a_test_only_item_tells_when_other_code_names_it() {
     );
 }
 
-/// A production `use` needs each module of its path, also when only a test names
-/// the module itself. `cfg(test)` on such a module breaks the `use`.
+/// `cfg(test)` on a module or an enum removes its items too. So it is not the step
+/// when production code uses one of the items through an import, and only a test
+/// names the module or the enum itself.
 #[test]
-fn a_module_in_the_path_of_a_production_import_is_not_test_only() {
+fn a_holder_of_a_production_item_is_not_test_only() {
     let found = steps(&[
         ("app/src/main.rs", "mod a;\nfn main() { a::g(); }\n"),
         (
             "app/src/a.rs",
-            "use self::live::f;\npub(super) mod live { pub(super) fn f() {} }\n\
-             pub(super) mod test_help { pub(super) fn h() {} }\npub(super) fn g() { f(); }\n\
-             #[cfg(test)]\nmod t {\n#[test]\nfn t() { super::live::f(); super::test_help::h(); }\n}\n",
+            "use self::path::f;\nuse self::outer::inner;\nuse self::inner::chain;\n\
+             use self::Choice::One;\nuse self::helper::only_a_test;\n\
+             pub(super) mod path { pub(super) fn f() {} }\n\
+             pub(super) mod outer { pub(crate) mod inner { pub(crate) fn chain() {} } }\n\
+             pub(super) mod block { pub(super) fn local() {} }\n\
+             pub(super) enum Choice { One }\n\
+             pub(super) mod helper { pub(super) fn only_a_test() {} }\n\
+             pub(super) fn g() { use self::block::local; f(); chain(); local(); let _ = One; }\n\
+             fn unused() { only_a_test(); }\n\
+             #[cfg(test)]\nmod t {\n#[test]\nfn t() {\n\
+             super::path::f(); super::outer::inner::chain(); super::block::local();\n\
+             let _ = super::Choice::One; super::helper::only_a_test(); super::unused();\n}\n}\n",
         ),
     ]);
-    assert_eq!(found, ["a::live: private", "a::test_help: cfg(test)"]);
+    assert_eq!(
+        found,
+        [
+            "a::path: private",
+            "a::outer: private",
+            "a::block: private",
+            "a::Choice: private",
+            "a::helper: cfg(test) on each",
+        ]
+    );
 }
 
 /// The string of an attribute can hold a type, bounds or an expression. The words

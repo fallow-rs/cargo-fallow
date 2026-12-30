@@ -127,14 +127,8 @@ pub fn paths_in_attribute_strings(node: &SyntaxNode, edition: Edition) -> Vec<To
         .filter_map(NodeOrToken::into_token)
         .filter(|token| token.kind() == SyntaxKind::STRING)
         .filter_map(|token| string_value(&token))
-        .flat_map(|text| {
-            let paths = paths_in_code(&text, edition);
-            // The check starts a parser, so a text without a name skips it.
-            if paths.is_empty() || !is_code(&text, edition) {
-                return Vec::new();
-            }
-            paths
-        })
+        .filter(|text| is_code(text, edition))
+        .flat_map(|text| paths_in_code(&text, edition))
         .collect()
 }
 
@@ -143,7 +137,7 @@ pub fn paths_in_attribute_strings(node: &SyntaxNode, edition: Edition) -> Vec<To
 fn is_code(text: &str, edition: Edition) -> bool {
     // Most strings of attributes are names or sentences, and need no parser.
     text.contains(['<', ':', '('])
-        && !is_sentence(text)
+        && may_name_items(text)
         && [
             format!("type T = {text};"),
             format!("fn f() where {} {{}}", where_bounds(text)),
@@ -161,19 +155,21 @@ fn where_bounds(text: &str) -> &str {
         .unwrap_or(text)
 }
 
-/// True for a text with two names in a row, which only the tokens of a macro call
-/// can have in code. `dyn` is a name to the lexer of edition 2015, but
-/// `Box<dyn a::B>` is a type there too, so the words of edition 2018 count.
-fn is_sentence(text: &str) -> bool {
+/// True for a text that has a name and is no sentence. A sentence has two names in
+/// a row, which only the tokens of a macro call can have in code. `dyn` is a name to
+/// the lexer of edition 2015, but `Box<dyn a::B>` is a type there too, so the words
+/// of edition 2018 count.
+fn may_name_items(text: &str) -> bool {
     let lexed = LexedStr::new(Edition::Edition2018, text);
     let kinds: Vec<SyntaxKind> = (0..lexed.len())
         .map(|index| lexed.kind(index))
         .filter(|kind| !kind.is_trivia())
         .collect();
-    !text.contains('!')
+    let sentence = !text.contains('!')
         && kinds
             .windows(2)
-            .any(|pair| pair == [SyntaxKind::IDENT, SyntaxKind::IDENT])
+            .any(|pair| pair == [SyntaxKind::IDENT, SyntaxKind::IDENT]);
+    kinds.contains(&SyntaxKind::IDENT) && !sentence
 }
 
 /// The paths and names in a code block of documentation.

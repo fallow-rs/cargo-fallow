@@ -16,13 +16,14 @@ mod reach;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use serde::Serialize;
 
 use crate::console::{Progress, printable};
 use crate::finding::{self as shared, Category, Draft, Impact, Location, Severity};
 use crate::gates::count_gate;
 use crate::graph::extract::{ItemKind, Vis};
+use crate::graph::shared_list::SharedList;
 use crate::graph::{CrateKind, Graph, Item, ItemId};
 use crate::modules::matches_prefix;
 use crate::report::RustGateName as Gate;
@@ -95,6 +96,9 @@ pub struct Finding {
     /// has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub export: Option<String>,
+    /// The `cfg` conditions of the function.
+    #[serde(skip)]
+    pub conditions: SharedList,
     /// The number of functions in the file, for an `untested-file` finding.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub functions: Option<usize>,
@@ -225,7 +229,6 @@ pub fn section(inputs: &Inputs<'_>) -> Checked<Report<Summary, Finding>> {
             }
         }
     }
-    findings.retain(|finding| is_visible(inputs.scope, finding));
     let decided = files.len() - undecided_files;
     let summary = Summary {
         source: if inputs.lcov.is_some() {
@@ -356,6 +359,7 @@ fn file_finding(path: &str, functions: usize, measured: bool) -> Finding {
         line: None,
         column: None,
         export: None,
+        conditions: SharedList::default(),
         functions: Some(functions),
         message: if measured {
             "The coverage data has no executed line in the functions of this file."
@@ -384,6 +388,7 @@ fn export_finding(graph: &Graph, path: &str, id: ItemId, measured: bool) -> Find
             format!("No test code can reach the public function `{export}`.")
         },
         export: Some(export),
+        conditions: item.cfg.clone(),
         functions: None,
         actions: vec![
             Action::manual("add-tests", "Add a test that calls the function"),
@@ -406,16 +411,15 @@ fn checked(
     inputs: &Inputs<'_>,
 ) -> Checked<Report<Summary, Finding>> {
     // Two `impl` blocks of one type can have a function with the same path.
-    let mut seen: FxHashMap<(&str, &str), usize> = FxHashMap::default();
-    let mut findings_shared: Vec<shared::Finding> = findings
-        .iter()
+    let mut ids = shared::Ids::default();
+    let (findings, mut findings_shared): (Vec<Finding>, Vec<shared::Finding>) = findings
+        .into_iter()
         .map(|finding| {
-            let export = finding.export.as_deref().unwrap_or_default();
-            let copies = seen.entry((&finding.path, export)).or_default();
-            *copies += 1;
-            shared_finding(finding, *copies)
+            let shared = ids.unique(shared_finding(&finding));
+            (finding, shared)
         })
-        .collect();
+        .filter(|(finding, _)| is_visible(inputs.scope, finding))
+        .unzip();
     let mut report = Report::new(CHECK, summary, findings);
     report.retain_baseline(inputs.scope, &mut findings_shared);
     let count = |rule: Rule| {
@@ -453,7 +457,7 @@ fn checked(
     }
 }
 
-fn shared_finding(finding: &Finding, copy: usize) -> shared::Finding {
+fn shared_finding(finding: &Finding) -> shared::Finding {
     let location = Location {
         path: finding.path.clone(),
         line: finding.line,
@@ -461,17 +465,18 @@ fn shared_finding(finding: &Finding, copy: usize) -> shared::Finding {
         end_line: None,
     };
     let export = finding.export.as_deref().unwrap_or_default();
-    let copy = copy.to_string();
+    let conditions: Vec<&str> = finding.conditions.iter().map(String::as_str).collect();
     shared::Finding::new(Draft {
         check: CHECK,
         rule: finding.rule,
         severity: Severity::Warn,
         message: finding.message.clone(),
         location,
-        identity: &[&finding.path, export, &copy],
+        identity: &[&finding.path, export],
         category: Category::BugRisk,
         impact: Impact::Minor,
     })
+    .with_anchor(&conditions)
     .with_actions(shared_actions(&finding.actions))
 }
 

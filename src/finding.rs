@@ -6,6 +6,8 @@
 //! `check` here, `finding_id` and `analysis` there. `column` here is a
 //! one-based character, and `col` there is a zero-based byte offset.
 
+use std::collections::BTreeMap;
+
 pub use fallow_report_protocol::{Action, Severity, fnv1a64_parts_hex as fingerprint};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -144,6 +146,26 @@ pub struct Finding {
     /// base commit of `audit` can have.
     #[serde(skip)]
     pub copies: Vec<Self>,
+    /// The call that breaks a boundary rule.
+    #[serde(skip)]
+    pub call: Option<Call>,
+}
+
+/// A call and the expression in front of it, as tokens. A comment, a space and
+/// a trailing comma do not count.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Call {
+    /// For example `a[0]` in `a[0].unwrap()`.
+    pub receiver: String,
+    /// For example `.unwrap()`. It is empty for a call that has no syntax tree,
+    /// for example in a macro with a syntax of its own.
+    pub text: String,
+    /// The function that has the call, with its `impl` and its inline modules.
+    pub function: String,
+    /// The receiver and the text without the code in braces and the bodies of
+    /// closures. For a call that has no syntax tree, the tokens around it. For a
+    /// comment, its line.
+    pub key: String,
 }
 
 /// The place of an item that its identity does not give.
@@ -180,9 +202,8 @@ pub struct Draft<'a> {
     pub message: String,
     /// The main place.
     pub location: Location,
-    /// The parts that make the finding unique in its check and rule. Use names
-    /// before line numbers where a name is unique, so an edit above the
-    /// finding does not change the id.
+    /// The names that say what the finding is about. Use no line and no index:
+    /// [`Finding::with_anchor`] tells two findings with one identity apart.
     pub identity: &'a [&'a str],
     /// The CodeClimate category.
     pub category: Category,
@@ -218,9 +239,21 @@ impl Finding {
             category: draft.category,
             impact: draft.impact,
             owner: None,
+            call: None,
             identity: draft.identity.iter().map(|&part| part.to_owned()).collect(),
             copies: Vec::new(),
         }
+    }
+
+    /// The finding with the code around it in its id, for example the function
+    /// and the text of a call. `audit` compares only [`Self::identity`], so an
+    /// edit of that code does not make an old finding new.
+    #[must_use]
+    pub fn with_anchor(mut self, anchor: &[&str]) -> Self {
+        let mut parts = vec![self.id.as_str()];
+        parts.extend_from_slice(anchor);
+        self.id = fingerprint(&parts);
+        self
     }
 
     /// The finding with its copies in the other crates that hold the file.
@@ -272,19 +305,25 @@ impl Finding {
     }
 }
 
-/// The place of each key among the entries with the same key, in line order.
-/// An id that uses a name plus this index stays the same when a line above the
-/// entry changes, and stays unique when two entries share a name.
-pub fn occurrences<K: Ord + Clone>(entries: &[(K, u32)]) -> Vec<usize> {
-    entries
-        .iter()
-        .map(|(key, line)| {
-            entries
-                .iter()
-                .filter(|(other, other_line)| other == key && other_line < line)
-                .count()
-        })
-        .collect()
+/// The ids that a check gave. Two findings that nothing but their place tells
+/// apart, for example two equal calls in one function, get two ids.
+#[derive(Debug, Default)]
+pub struct Ids(BTreeMap<String, usize>);
+
+impl Ids {
+    /// The finding with an id that no earlier finding has. Call it for the
+    /// findings of a file in line order, and also for a finding that a comment
+    /// hides. Of equal findings, only the later ones have their number in the
+    /// id, so a new one takes the last number and the others keep their ids.
+    #[must_use]
+    pub fn unique(&mut self, mut finding: Finding) -> Finding {
+        let count = self.0.entry(finding.id.clone()).or_default();
+        if *count > 0 {
+            finding.id = fingerprint(&[&finding.id, &count.to_string()]);
+        }
+        *count += 1;
+        finding
+    }
 }
 
 /// The findings as a CodeClimate report: a JSON array with one issue for each
@@ -356,9 +395,18 @@ mod tests {
     }
 
     #[test]
-    fn occurrences_count_the_earlier_lines_of_the_same_key() {
-        let entries = [("a", 9), ("b", 1), ("a", 3), ("a", 5)];
-        assert_eq!(occurrences(&entries), [2, 0, 0, 1]);
+    fn a_new_finding_with_another_anchor_changes_no_other_id() {
+        let place = Location::at("src/lib.rs", 1, 1);
+        let finding = |anchor| Finding::new(draft(&["x"], place.clone())).with_anchor(&[anchor]);
+        let ids = |anchors: &[&'static str]| -> Vec<String> {
+            let mut ids = Ids::default();
+            let unique = |anchor: &&'static str| ids.unique(finding(anchor)).id;
+            anchors.iter().map(unique).collect()
+        };
+        let old = ids(&["b", "b"]);
+        assert_ne!(old[0], old[1]);
+        assert_eq!(ids(&["a", "b", "b"])[1..], old);
+        assert_eq!(ids(&["b", "b", "b"])[..2], old);
     }
 
     #[test]

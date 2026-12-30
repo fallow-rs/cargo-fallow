@@ -21,7 +21,7 @@ use std::thread;
 
 use ra_ap_syntax::{AstNode, WalkEvent};
 
-use super::{Finding, Kind, Lexed, invalid, lex, line_col, package_of, source_finding};
+use super::{Finding, Kind, Lexed, Spot, invalid, lex, line_col, package_of, source_finding};
 use crate::attrs::{AttrClass, attributes_of};
 use crate::console::warn;
 use crate::error::CliError;
@@ -162,7 +162,10 @@ fn judge(
             collect_matches(code, tokens, pattern.as_str(), wanted, &mut places);
         } else if let Some(at) = first_match(code, tokens, pattern, wanted) {
             let (line, col) = line_col(&code.text, at);
-            found.push(source_finding(workspace, rule, path, pattern, line, col));
+            found.push(Finding {
+                spot: Spot::File,
+                ..source_finding(workspace, rule, path, pattern, line, col)
+            });
         }
     }
     let Some(max) = max else {
@@ -263,6 +266,7 @@ fn entry_finding(
     Finding {
         rule: rule.rule.clone(),
         kind: Kind::AllowEntry,
+        spot: Spot::File,
         from: package_of(workspace, path),
         to: rule.owner.clone().unwrap_or_default(),
         path: path.to_owned(),

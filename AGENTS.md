@@ -63,6 +63,7 @@ See "Module layers" in `CONTRIBUTING.md` for the nine-layer import order and its
 - `src/source_set.rs` holds the shared source file cache and generated-file
   checks.
 - `src/attrs.rs` reads attributes and names from the syntax tree.
+- `src/call.rs` reads the call at the place of a finding, for the finding id.
 - `src/graph/` holds the workspace module graph: crates, modules, items,
   imports and references, build-script name scans and the name resolution in
   `resolve/`. `folder_macros.rs` finds the files that a proc macro declares from

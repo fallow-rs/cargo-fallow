@@ -25,7 +25,9 @@ use crate::graph::extract::{Binding, ItemKind, Origin, Vis};
 use crate::graph::refs::RefView;
 use crate::graph::resolve::{PathResolution, Resolver};
 use crate::graph::{self, Graph, ImportScope, ItemId, ModuleId};
-use crate::structure::boundaries::{Finding, Kind, Names, Origin as FindingOrigin, fill, invalid};
+use crate::structure::boundaries::{
+    Finding, Kind, Names, Origin as FindingOrigin, Spot, fill, invalid,
+};
 use crate::structure::config::{ItemRule, ReexportRule};
 use crate::structure::report::Action;
 
@@ -321,6 +323,7 @@ impl Context<'_> {
             .or_insert_with(|| Finding {
                 rule: rule.rule.clone(),
                 kind: Kind::ItemPath,
+                spot: Spot::Line,
                 from,
                 to: to.to_owned(),
                 path,
@@ -377,6 +380,7 @@ impl Context<'_> {
             found.push(Finding {
                 rule: rule.rule.clone(),
                 kind: Kind::GlobReexport,
+                spot: Spot::Line,
                 from: krate.package.clone(),
                 to: to.to_owned(),
                 path,

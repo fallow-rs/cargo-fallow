@@ -15,6 +15,7 @@ mod api;
 mod attrs;
 mod audit;
 mod baseline;
+mod call;
 mod check;
 mod cli;
 mod console;

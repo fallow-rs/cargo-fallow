@@ -19,7 +19,7 @@ pub struct Guard {
     pub around: Vec<Condition>,
     /// The line and the column.
     pub place: (u32, u32),
-    /// The function or the other item with the guard, or an empty text.
+    /// The function or the other item with the guard, and the text of the guard.
     pub item: String,
     /// True for a `cfg` inside a `cfg_attr` that can be off: the check judges only whether a
     /// build can meet it. A `cfg_attr` that never applies always keeps its item.
@@ -121,7 +121,7 @@ fn attribute(attr: &ast::Attr, index: &LineIndex<'_>, found: &mut FileFlags) {
             own,
             around: conditions_around(attr.syntax(), Some(attr)),
             place: index.position(attr.syntax().text_range().start()),
-            item: item_path(attr.syntax()),
+            item: guard_item(attr.syntax()),
             is_applied,
             names_only: !judged || is_error,
             by_macro: None,
@@ -142,6 +142,12 @@ fn attribute(attr: &ast::Attr, index: &LineIndex<'_>, found: &mut FileFlags) {
             }
         }
     }
+}
+
+/// The items around a guard and its text, without whitespace.
+fn guard_item(guard: &SyntaxNode) -> String {
+    let text = compact(guard).replace(",)", ")");
+    format!("{}::{text}", item_path(guard))
 }
 
 /// True when the code of a node calls `compile_error!`.
@@ -189,7 +195,7 @@ fn macro_call(call: &ast::MacroCall, names: &Names, index: &LineIndex<'_>, found
                     own,
                     around: conditions_around(call.syntax(), None),
                     place,
-                    item: item_path(call.syntax()),
+                    item: guard_item(call.syntax()),
                     is_applied: false,
                     names_only: false,
                     by_macro,
@@ -211,7 +217,7 @@ fn macro_call(call: &ast::MacroCall, names: &Names, index: &LineIndex<'_>, found
                             own,
                             around: Vec::new(),
                             place: index.position(tree.syntax().text_range().start()),
-                            item: item_path(call.syntax()),
+                            item: guard_item(tree.syntax()),
                             is_applied: false,
                             names_only: true,
                             by_macro,

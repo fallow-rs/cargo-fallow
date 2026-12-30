@@ -647,13 +647,19 @@ impl Scope {
     pub fn baseline_summary(&self, sections: &[&Facts]) -> Option<baseline::Summary> {
         self.baseline.as_ref().map(|baseline| {
             let stale = if self.judges_stale() {
-                let checks: Vec<&str> = sections.iter().map(|facts| facts.kind).collect();
+                // The kind of a boundaries report is `architecture`.
+                let check =
+                    |facts: &Facts| crate::suppress::check_name(facts.kind).unwrap_or(facts.kind);
+                let checks: Vec<&str> = sections.iter().map(|facts| check(facts)).collect();
                 let mut stale = baseline.stale(&checks);
                 stale.retain(|entry| {
-                    sections
-                        .iter()
-                        .find(|facts| facts.kind == entry.check)
-                        .is_some_and(|facts| self.looks_for(facts, &entry.rule))
+                    // The entry of a boundary rule does not tell the kind of the
+                    // rule, and a flag can leave out a kind.
+                    (entry.check != "boundaries" || self.rule_selection.is_all())
+                        && sections
+                            .iter()
+                            .find(|facts| check(facts) == entry.check)
+                            .is_some_and(|facts| self.looks_for(facts, &entry.rule))
                 });
                 stale
             } else {

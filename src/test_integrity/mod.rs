@@ -188,6 +188,7 @@ struct Collected {
     /// One finding in the shared shape for each entry of `findings`, in the
     /// same order.
     shared: Vec<shared::Finding>,
+    ids: shared::Ids,
     /// The number of findings that code outside the graph can make wrong.
     held: usize,
 }
@@ -287,6 +288,7 @@ fn build_checked(
         findings,
         shared: mut shared_findings,
         held,
+        ..
     } = collected;
     let summary = Summary {
         tests: total_tests,
@@ -349,6 +351,7 @@ fn evaluate_test(
                     "Add test assertions or remove the empty test",
                 )],
                 &[path, &func.qual_path],
+                &[&func.item],
                 scope,
                 collected,
             );
@@ -376,6 +379,7 @@ fn evaluate_test(
                 "Assert the expected outcome or return a Result",
             )],
             &[path, &func.qual_path],
+            &[&func.item],
             scope,
             collected,
         );
@@ -410,6 +414,7 @@ fn evaluate_test(
                 "Call production code under test or remove the dead test",
             )],
             &[path, &func.qual_path],
+            &[&func.item],
             scope,
             collected,
         );
@@ -424,11 +429,7 @@ fn report_discards(
     scope: &Scope,
     collected: &mut Collected,
 ) {
-    let mut target_counts: FxHashMap<&str, usize> = FxHashMap::default();
     for discard in &func.discarded_results {
-        let count = target_counts.entry(discard.target.as_str()).or_insert(0);
-        let idx_str = count.to_string();
-        *count += 1;
         push_finding(
             Rule::DiscardedResult,
             severity,
@@ -444,7 +445,8 @@ fn report_discards(
                 "assert-result",
                 "Assert the returned value or error instead of discarding it",
             )],
-            &[path, &func.qual_path, &discard.target, &idx_str],
+            &[path, &func.qual_path, &discard.target],
+            &[&func.item, &discard.text],
             scope,
             collected,
         );
@@ -485,13 +487,10 @@ fn push_finding(
     message: String,
     actions: Vec<Action>,
     identity: &[&str],
+    anchor: &[&str],
     scope: &Scope,
     collected: &mut Collected,
 ) {
-    if !is_visible(rule, path, line, scope) {
-        return;
-    }
-
     let shared = shared::Finding::new(Draft {
         check: CHECK,
         rule: rule.as_str(),
@@ -502,7 +501,12 @@ fn push_finding(
         category: Category::BugRisk,
         impact: Impact::Major,
     })
+    .with_anchor(anchor)
     .with_actions(shared_actions(&actions));
+    let shared = collected.ids.unique(shared);
+    if !is_visible(rule, path, line, scope) {
+        return;
+    }
 
     collected.findings.push(Finding {
         rule: rule.as_str(),

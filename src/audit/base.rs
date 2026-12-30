@@ -5,13 +5,12 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::call::{Call, Place, calls};
 use super::{Head, PARSE};
 use crate::baseline::{Entry, File, Loaded};
 use crate::check::{self, report::CheckReport};
 use crate::diff::git;
 use crate::error::{CliError, ErrorCode};
-use crate::finding::{Finding, Location, fingerprint, id_rule};
+use crate::finding::{Call, Finding, Location};
 use crate::hooks::base::Export;
 use crate::suppress::STALE_RULE;
 use crate::workspace::crate_name;
@@ -160,7 +159,7 @@ pub(super) struct Side {
 /// The clone groups of a run, with the lines and the functions of each copy.
 pub(super) struct Clones {
     entries: Vec<Entry>,
-    /// The index of the group of each duplication finding, by finding id.
+    /// The index of each group, by fingerprint.
     groups: BTreeMap<String, usize>,
 }
 
@@ -175,34 +174,16 @@ impl Clones {
             .into_iter()
             .filter(|entry| !entry.instances.is_empty())
             .collect();
-        let mut groups = BTreeMap::new();
-        for (index, entry) in entries.iter().enumerate() {
-            for copy in &entry.instances {
-                let line = copy.start_line.to_string();
-                let parts = [
-                    entry.check.as_str(),
-                    id_rule(&entry.rule),
-                    &entry.id,
-                    &copy.file,
-                    &line,
-                ];
-                groups.insert(fingerprint(&parts), index);
-            }
-        }
+        let ids = entries.iter().map(|entry| entry.id.clone());
+        let groups = ids.zip(0..).collect();
         Ok(Self { entries, groups })
     }
 
-    /// The group of a duplication finding. A second copy on the same line has
-    /// its column in the id, so its place finds the group.
+    /// The group of a duplication finding. The fingerprint of the group is the
+    /// first part of the identity.
     fn index(&self, finding: &Finding) -> Option<usize> {
-        if finding.check != "duplication" {
-            return None;
-        }
-        self.groups.get(&finding.id).copied().or_else(|| {
-            self.entries
-                .iter()
-                .position(|entry| finding.message.contains(&entry.id))
-        })
+        let group = finding.identity.first().filter(|_| is_clone(finding))?;
+        self.groups.get(group).copied()
     }
 
     /// The fingerprint of the clone group of a duplication finding.
@@ -315,8 +296,7 @@ fn is_clone(finding: &Finding) -> bool {
 /// What the match of two findings compares.
 struct Traits<'a> {
     finding: &'a Finding,
-    /// The identity with the base path of each renamed file, and without the
-    /// part of [`position`].
+    /// The identity with the base path of each renamed file.
     identity: Vec<String>,
     /// The base path.
     path: &'a str,
@@ -330,7 +310,7 @@ struct Traits<'a> {
     /// The source line, when it has text.
     line: Option<Line>,
     /// The call that breaks a boundary rule. It can have more lines.
-    call: Option<Call>,
+    call: Option<&'a Call>,
 }
 
 /// A source line, without the indent and the space at its end.
@@ -373,14 +353,14 @@ impl Traits<'_> {
     }
 
     fn same_call(&self, other: &Self) -> bool {
-        self.call.is_some() && self.call == other.call
+        self.call == other.call && self.call.is_some_and(|call| !call.text.is_empty())
     }
 
     /// How much two places have in common: the receiver of the call, then the
     /// call, then the function around it, then the number of equal characters
     /// next to the column.
     fn likeness(&self, other: &Self) -> (bool, bool, bool, usize) {
-        let calls = self.call.as_ref().zip(other.call.as_ref());
+        let calls = self.call.zip(other.call);
         let lines = self.line.as_ref().zip(other.line.as_ref());
         let near = lines.map_or(0, |(one, two)| {
             let equal = |(a, b): &(char, char)| a == b;
@@ -434,23 +414,10 @@ impl Traits<'_> {
     }
 }
 
-/// The index of the identity part that an edit above the finding changes: a
-/// line, or the place among the findings with the same other parts.
-fn position(finding: &Finding) -> Option<usize> {
-    match finding.check {
-        _ if finding.rule == STALE_RULE => Some(2),
-        "complexity" => Some(2),
-        "boundaries" => Some(3),
-        _ => None,
-    }
-}
-
 /// The files of one version, read once.
 struct Sources<'a> {
     root: &'a Path,
     texts: BTreeMap<String, String>,
-    /// The calls that [`Sources::read_calls`] found, by file.
-    calls: BTreeMap<String, BTreeMap<Place, Call>>,
 }
 
 impl<'a> Sources<'a> {
@@ -458,7 +425,6 @@ impl<'a> Sources<'a> {
         Self {
             root,
             texts: BTreeMap::new(),
-            calls: BTreeMap::new(),
         }
     }
 
@@ -486,33 +452,12 @@ impl<'a> Sources<'a> {
         (!blank).then_some(line)
     }
 
-    /// Reads the call of each boundary violation, with one parse of each file.
-    fn read_calls<'f>(&mut self, findings: impl Iterator<Item = &'f Finding>) {
-        let mut places: BTreeMap<&str, BTreeSet<Place>> = BTreeMap::new();
-        for finding in findings.filter(|finding| finding.check == "boundaries") {
-            let location = &finding.location;
-            let rust = Path::new(&location.path)
-                .extension()
-                .is_some_and(|ext| ext == "rs");
-            if let (true, Some(place)) = (rust, location.line.zip(location.column)) {
-                places.entry(&location.path).or_default().insert(place);
-            }
-        }
-        for (path, places) in places {
-            let calls = calls(self.text(path), &places);
-            self.calls.insert(path.to_owned(), calls);
-        }
-    }
-
     fn traits<'f>(
         &mut self,
         finding: &'f Finding,
         renames: &'f BTreeMap<String, String>,
     ) -> Traits<'f> {
         let mut identity = finding.identity.clone();
-        if let Some(index) = position(finding).filter(|index| *index < identity.len()) {
-            identity.remove(index);
-        }
         // The manifest names the package of a dependency. An empty part stays
         // for the workspace table.
         if finding.check == "deps"
@@ -534,10 +479,6 @@ impl<'a> Sources<'a> {
         let place = &finding.location;
         let old = renames.get(&place.path);
         let line = self.line(place);
-        let call = place.line.zip(place.column).and_then(|at| {
-            let calls = self.calls.get(&place.path)?;
-            calls.get(&at).cloned()
-        });
         Traits {
             finding,
             identity,
@@ -546,7 +487,7 @@ impl<'a> Sources<'a> {
             added: false,
             old_package: None,
             line,
-            call,
+            call: finding.call.as_ref(),
         }
     }
 }
@@ -590,7 +531,6 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
     ];
     let unchanged = BTreeMap::new();
     let mut sources = Sources::new(head.workspace.root.as_std_path());
-    sources.read_calls(now.iter());
     let renamed = renamed_packages(head, root);
     let (old_findings, new_findings) = (base, now);
     let now: Vec<(usize, Traits<'_>)> = copies(new_findings)
@@ -610,7 +550,7 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
     let ids: BTreeSet<&str> = all().map(|new| new.finding.id.as_str()).collect();
     let items: BTreeSet<&str> = all().filter_map(Traits::item).map(|i| i.1).collect();
     let mut sources = Sources::new(root);
-    let base: Vec<(usize, &Finding)> = copies(old_findings)
+    let mut open: Vec<(usize, Traits<'_>)> = copies(old_findings)
         .filter(|(_, finding)| !is_clone(finding))
         // An item can move to another file and keep its name.
         .filter(|(_, finding)| {
@@ -621,10 +561,6 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
                     .get(1)
                     .is_some_and(|item| items.contains(item.as_str()))
         })
-        .collect();
-    sources.read_calls(base.iter().map(|(_, finding)| *finding));
-    let mut open: Vec<(usize, Traits<'_>)> = base
-        .into_iter()
         .map(|(index, finding)| (index, sources.traits(finding, &unchanged)))
         .collect();
     // For each base finding the findings that it pairs with, and the other way round.

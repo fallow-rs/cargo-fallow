@@ -447,9 +447,22 @@ pub fn plain_name(name: &ast::Name) -> String {
 }
 
 /// The path of the innermost item, field or variant around a node in its file,
-/// for example `store::Store for Disk::open`.
+/// for example `store::Store for Disk::open`. It has each `cfg` condition on the
+/// way, for example `cfg(unix)::open`, because two items can have one name in two
+/// builds. A new format of the code does not change the path.
 pub fn item_path(node: &SyntaxNode) -> String {
-    let mut parts: Vec<String> = node.ancestors().filter_map(|node| part(&node)).collect();
+    let conditions = |node: &SyntaxNode| -> Vec<String> {
+        let attrs = ast::AnyHasAttrs::cast(node.clone()).map(|owner| owner.attrs());
+        let bodies = attrs.into_iter().flatten().map(|attr| attr_body(&attr));
+        bodies
+            .filter(|body| body.starts_with("cfg("))
+            .map(|body| body.replace(",)", ")"))
+            .collect()
+    };
+    let mut parts: Vec<String> = node
+        .ancestors()
+        .flat_map(|node| part(&node).into_iter().chain(conditions(&node)))
+        .collect();
     parts.reverse();
     parts.join("::")
 }
@@ -471,7 +484,9 @@ fn part(node: &SyntaxNode) -> Option<String> {
     match ast::Item::cast(node.clone())? {
         ast::Item::Impl(item) => {
             let types = [item.trait_(), item.self_ty()].into_iter().flatten();
-            let types: Vec<String> = types.map(|ty| ty.syntax().text().to_string()).collect();
+            let types: Vec<String> = types
+                .map(|ty| compact(ty.syntax()).replace(",>", ">"))
+                .collect();
             Some(types.join(" for "))
         }
         ast::Item::Use(item) => Some(format!("use {}", compact(item.use_tree()?.syntax()))),

@@ -7,7 +7,7 @@
       "Bug Risk"
     ],
     "severity": "major",
-    "fingerprint": "5b3a079eac3a6e8e",
+    "fingerprint": "0bb40b0919583397",
     "location": {
       "path": "crates/process/Cargo.toml",
       "lines": {
@@ -23,7 +23,7 @@
       "Bug Risk"
     ],
     "severity": "major",
-    "fingerprint": "e3c618f5f2752664",
+    "fingerprint": "a7b0df7cd0e0a5f1",
     "location": {
       "path": "crates/app/src/lib.rs",
       "lines": {
@@ -39,7 +39,7 @@
       "Bug Risk"
     ],
     "severity": "major",
-    "fingerprint": "4139f93cbf798ef0",
+    "fingerprint": "8152a0ed5cf1b45a",
     "location": {
       "path": "crates/app/src/render.rs",
       "lines": {
@@ -55,7 +55,7 @@
       "Bug Risk"
     ],
     "severity": "major",
-    "fingerprint": "3a0a930787913fe1",
+    "fingerprint": "c41dbe7af6fa9f11",
     "location": {
       "path": "crates/app/src/render.rs",
       "lines": {

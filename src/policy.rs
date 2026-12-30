@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::baseline;
 use crate::diff::ChangedFiles;
 use crate::error::CliError;
-use crate::finding::{Action, Category, Draft, Finding, Impact, Location, Severity};
+use crate::finding::{Action, Category, Draft, Finding, Ids, Impact, Location, Severity};
 use crate::report::RustGateName;
 use crate::rules::Rules;
 use crate::scope::Scope;
@@ -163,9 +163,10 @@ fn check_policy(scope: &Scope, section: &mut Section) -> CheckPolicy {
         Some(check) => {
             let suppressed = Some(scope.hidden(check));
             let stale = scope.stale_suppressions(check, section);
-            for entry in &stale {
-                section.findings.push(stale_finding(check, entry));
-            }
+            let mut ids = Ids::default();
+            let findings = stale.iter().map(|entry| stale_finding(check, entry));
+            let findings = findings.map(|finding| ids.unique(finding));
+            section.findings.extend(findings);
             (suppressed, stale)
         }
         None => (None, Vec::new()),
@@ -221,17 +222,17 @@ fn findings_gate_for(kind: &str) -> Option<RustGateName> {
 /// Builds the shared finding for a stale suppression comment.
 fn stale_finding(check: &'static str, entry: &Stale) -> Finding {
     let kinds = entry.kinds.join(", ");
-    let line = entry.line.to_string();
     Finding::new(Draft {
         check,
         rule: STALE_RULE,
         severity: Severity::Warn,
         message: format!("The suppression of `{kinds}` hides no finding."),
         location: Location::at(entry.path.clone(), entry.line, 1),
-        identity: &[&entry.path, &kinds, &line],
+        identity: &[&entry.path, &kinds],
         category: Category::Clarity,
         impact: Impact::Minor,
     })
+    .with_anchor(&[&entry.code])
     .with_actions(vec![Action::new(
         "remove-suppression",
         false,

@@ -102,7 +102,7 @@
       "impact": "minor"
     },
     {
-      "id": "bb808c20d986882d",
+      "id": "5fc23bcda27d39b0",
       "check": "visibility",
       "rule": "stale-suppression",
       "severity": "warn",

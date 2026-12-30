@@ -192,10 +192,18 @@ no findings, so these formats show no mutant.
 
 A finding `id` and a CodeClimate `fingerprint` have the same value. The value
 is 16 hex digits of an FNV-1a hash of the check, the rule and the identity of
-the finding. Where a name is unique, the identity uses the name, for example
-the dependency key, or the crate and the item path. Because of this, an edit
-above such a finding does not change its id. The id of a `code-duplication`
-or a `stale-suppression` finding uses its line. The JavaScript CLI uses the same hash.
+the finding. The identity never uses a line number or a count. It uses names, for
+example the dependency key, or the crate and the item path. Where a file can
+have more findings of one kind, it also uses the code of the finding, for
+example the function around a call and the text of the call.
+
+- A line move, a change of only spaces, line breaks or comments, and a new
+  finding above an old one do not change an id.
+- A change of the code that the identity uses gives a new id. Examples are
+  another argument of a call, or another name for the function or the file.
+- When nothing tells two findings apart, for example two equal calls in one
+  function, the second one has its number in the id. A new equal call then adds
+  one id and does not change the others.
 
 The gates of `check` are the gates of the checks that ran: `parse-error`,
 `error-severity-findings` (deps), `unused-files` (files),

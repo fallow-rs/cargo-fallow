@@ -27,9 +27,12 @@ cargo fallow audit --brief
 
 The match uses the parts of the stable finding id, without line numbers. An edit
 above a finding does not make it new, and an item can move to another file of its
-module in the same package. One finding of the base commit makes one finding inherited. When there
-are more findings than before, one with an unchanged source line is inherited
-first. These cases have their own rules:
+module in the same package. One finding of the base commit makes one finding
+inherited. When there are more findings than before, one with an unchanged source
+line is inherited first. When a change also edits the line of an old call, the
+match compares the receiver, the arguments and the function of each call. This
+choice changes which call has the mark, not the number of introduced findings.
+These cases have their own rules:
 
 - **Renamed file**: the match uses the old path. A visibility finding also
   stays inherited when the module of the file gets another name, but not when

@@ -310,6 +310,15 @@ fn one_base_violation_makes_one_violation_inherited() {
         prints(MESSAGE, (FILE, &one), (FILE, &two)),
         [(2, true), (7, false)]
     );
+    // An equal call in another function is not the old one.
+    let edited =
+        |text: &str| text.replace("    println!(\"old\");", "    drop(println!(\"old\"));");
+    let one = "pub fn first() {\n}\npub fn show() {\n    println!(\"old\");\n}\n";
+    let two = edited(&one.replacen("{\n", &format!("{{\n{old_line}"), 1));
+    assert_eq!(
+        prints(MESSAGE, (FILE, one), (FILE, &two)),
+        [(2, true), (5, false)]
+    );
     // One message for both macros does not make them one violation.
     let other = old.replace("println!", "eprintln!");
     assert_eq!(prints(MESSAGE, (FILE, old), (FILE, &other)), [(2, true)]);

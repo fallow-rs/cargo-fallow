@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::call::{Call, Tokens};
+use super::call::{Call, Place, calls};
 use super::{Head, PARSE};
 use crate::baseline::{Entry, File, Loaded};
 use crate::check::{self, report::CheckReport};
@@ -372,8 +372,9 @@ impl Traits<'_> {
     }
 
     /// How much two places have in common: the receiver of the call, then the
-    /// call, then the number of equal characters next to the column.
-    fn likeness(&self, other: &Self) -> (bool, bool, usize) {
+    /// call, then the function around it, then the number of equal characters
+    /// next to the column.
+    fn likeness(&self, other: &Self) -> (bool, bool, bool, usize) {
         let calls = self.call.as_ref().zip(other.call.as_ref());
         let lines = self.line.as_ref().zip(other.line.as_ref());
         let near = lines.map_or(0, |(one, two)| {
@@ -385,6 +386,7 @@ impl Traits<'_> {
         (
             calls.is_some_and(|(one, two)| one.receiver == two.receiver),
             calls.is_some_and(|(one, two)| one.text == two.text),
+            calls.is_some_and(|(one, two)| one.function == two.function),
             near,
         )
     }
@@ -442,7 +444,8 @@ fn position(finding: &Finding) -> Option<usize> {
 struct Sources<'a> {
     root: &'a Path,
     texts: BTreeMap<String, String>,
-    tokens: BTreeMap<String, Tokens>,
+    /// The calls that [`Sources::read_calls`] found, by file.
+    calls: BTreeMap<String, BTreeMap<Place, Call>>,
 }
 
 impl<'a> Sources<'a> {
@@ -450,7 +453,7 @@ impl<'a> Sources<'a> {
         Self {
             root,
             texts: BTreeMap::new(),
-            tokens: BTreeMap::new(),
+            calls: BTreeMap::new(),
         }
     }
 
@@ -461,34 +464,39 @@ impl<'a> Sources<'a> {
         })
     }
 
-    /// The line of a place, and the byte offset of the place in its file.
-    fn line(&mut self, place: &Location) -> Option<(Line, usize)> {
+    /// The line of a place.
+    fn line(&mut self, place: &Location) -> Option<Line> {
         let index = usize::try_from(place.line?).ok()?.checked_sub(1)?;
         let skipped = usize::try_from(place.column.unwrap_or(1))
             .ok()?
             .checked_sub(1)?;
-        let text = self.text(&place.path);
-        let start = text.split_inclusive('\n').take(index).map(str::len).sum();
-        let line = text[start..].lines().next()?;
+        let line = self.text(&place.path).lines().nth(index)?;
         let column = line.char_indices().nth(skipped);
-        let column = column.map_or(line.len(), |(column, _)| column);
-        let (before, after) = line.split_at(column);
+        let (before, after) = line.split_at(column.map_or(line.len(), |(column, _)| column));
         let line = Line {
             before: before.trim_start().to_owned(),
             after: after.trim_end().to_owned(),
         };
         let blank = line.before.is_empty() && line.after.is_empty();
-        (!blank).then_some((line, start + column))
+        (!blank).then_some(line)
     }
 
-    /// The call at the byte `offset` of a Rust file.
-    fn call(&mut self, path: &str, offset: usize) -> Option<Call> {
-        self.text(path);
-        let text = self.texts.get(path)?;
-        let tokens = self.tokens.entry(path.to_owned());
-        tokens
-            .or_insert_with(|| Tokens::new(text))
-            .call(text, offset)
+    /// Reads the call of each boundary violation, with one parse of each file.
+    fn read_calls<'f>(&mut self, findings: impl Iterator<Item = &'f Finding>) {
+        let mut places: BTreeMap<&str, BTreeSet<Place>> = BTreeMap::new();
+        for finding in findings.filter(|finding| finding.check == "boundaries") {
+            let location = &finding.location;
+            let rust = Path::new(&location.path)
+                .extension()
+                .is_some_and(|ext| ext == "rs");
+            if let (true, Some(place)) = (rust, location.line.zip(location.column)) {
+                places.entry(&location.path).or_default().insert(place);
+            }
+        }
+        for (path, places) in places {
+            let calls = calls(self.text(path), &places);
+            self.calls.insert(path.to_owned(), calls);
+        }
     }
 
     fn traits<'f>(
@@ -520,15 +528,11 @@ impl<'a> Sources<'a> {
         }
         let place = &finding.location;
         let old = renames.get(&place.path);
-        let (line, offset) = self.line(place).unzip();
-        let call = offset
-            .filter(|_| {
-                finding.check == "boundaries"
-                    && Path::new(&place.path)
-                        .extension()
-                        .is_some_and(|ext| ext == "rs")
-            })
-            .and_then(|offset| self.call(&place.path, offset));
+        let line = self.line(place);
+        let call = place.line.zip(place.column).and_then(|at| {
+            let calls = self.calls.get(&place.path)?;
+            calls.get(&at).cloned()
+        });
         Traits {
             finding,
             identity,
@@ -573,6 +577,7 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
     ];
     let unchanged = BTreeMap::new();
     let mut sources = Sources::new(head.workspace.root.as_std_path());
+    sources.read_calls(now.iter());
     let renamed = renamed_packages(head, root);
     let now: Vec<Traits<'_>> = now
         .iter()
@@ -591,7 +596,7 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
     let ids: BTreeSet<&str> = now.iter().map(|new| new.finding.id.as_str()).collect();
     let items: BTreeSet<&str> = now.iter().filter_map(Traits::item).map(|i| i.1).collect();
     let mut sources = Sources::new(root);
-    let mut open: Vec<Traits<'_>> = base
+    let base: Vec<&Finding> = base
         .iter()
         .filter(|finding| !is_clone(finding))
         // An item can move to another file and keep its name.
@@ -603,6 +608,10 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
                     .get(1)
                     .is_some_and(|item| items.contains(item.as_str()))
         })
+        .collect();
+    sources.read_calls(base.iter().copied());
+    let mut open: Vec<Traits<'_>> = base
+        .into_iter()
         .map(|finding| sources.traits(finding, &unchanged))
         .collect();
     let mut paired = vec![false; now.len()];

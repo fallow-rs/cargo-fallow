@@ -268,12 +268,7 @@ fn an_item_in_a_shared_file_gets_a_step_that_is_correct_in_each_target() {
         (
             "tool/examples/e.rs",
             "fn main() { p::part(); }",
-            [
-                "p::part: 'pub(crate)' or cfg(test)",
-                "p::inner: private",
-                "p::inner: '' or cfg(test)",
-            ]
-            .as_slice(),
+            ["p::part: 'pub(crate)' or cfg(test)", "p::inner: private"].as_slice(),
         ),
         (
             "tool/tests/e.rs",

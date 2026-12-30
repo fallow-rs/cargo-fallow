@@ -341,7 +341,8 @@ A `change-visibility` action of a finding has `auto_fixable: true`, and
     and not name the item. A struct as the self type, as in `impl S`, does not count. A
     block without a trait does not count when only tests need its type.
   - An example has the file of the item too, through `#[path = ".."]`, and needs its own
-    copy of the item. Cargo builds an example without `cfg(test)`.
+    copy of the item. Cargo builds an example without `cfg(test)`. When that copy has
+    the same finding, `test_only` is `false` and the step is only the smaller keyword.
 
   `test_only` is `false` for an item of a library that an example, a doc test or a test
   of another crate uses through the library. Cargo builds such an item without

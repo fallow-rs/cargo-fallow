@@ -8,8 +8,10 @@ This file is the router for agents and contributors. Keep it short.
    command. `CONTRIBUTING.md` has the build, the gates and the DCO. Read the
    part that the task needs.
 2. Load the workflow from `.agents/skills/<name>/SKILL.md`. Each objective
-   goes through `implement`, `review`, `ship` and `sweep`. The objective is
-   done only when the definition of done in `implement` is true.
+   goes through `implement`, `panel-review` (when the change has user-facing
+   or design decisions), `review`, `ship`, and `sweep`. The objective is done
+   only when the definition of done in `implement` is true. `.agents/README.md`
+   indexes the skills and reviewer agents.
 
 The pull request, the hooks, green CI on the merged commit and a clean
 worktree always apply. They protect `main` and other sessions. The
@@ -131,6 +133,20 @@ Internal parts are modules, not crates. Shared wire types come from
 - The package never installs a binary named `fallow`. That name belongs to
   fallow for TypeScript and JavaScript.
 
+## Running cargo-fallow in this repository
+
+- Run the local build (`cargo run --bin cargo-fallow --`), not an installed
+  `cargo fallow` or `cargo-fallow`. `.claude/hooks/pre-bash-guard.py` refuses
+  an installed binary on this checkout, while permitting `./target/...`, a
+  saved binary under `.plans/`, `--version`, or runs targeting another
+  workspace.
+- Pass `--format json --quiet` and inspect flags with
+  `cargo run --bin cargo-fallow -- <command> --help`.
+- Use `--report-only` to inspect findings without enforcing gates.
+- Apply fixes only after `fix --dry-run --format json --quiet` and explicit
+  approval of the planned edits (`fix --yes`).
+- `skills/cargo-fallow/SKILL.md` holds the full end-user CLI contract.
+
 ## Validation
 
 The Quality gates section in `CONTRIBUTING.md` lists every gate.
@@ -153,12 +169,22 @@ as it is now. For a regression, state what breaks without the code, and link
 the issue. `scripts/check-comment-quality.mjs` blocks narration and history
 comments in the pre-commit hook, the JS Lint CI job, and Claude edits.
 
-## Skills
+## Skills and reviewer agents
 
-`.agents/skills/` holds the source of each skill. `.claude/skills/` holds
-the Claude adapters. `scripts/generate-agent-adapters.mjs` writes them.
-Edit only the source, then run `npm run generate:agent-adapters`. CI runs
-`npm run check:agent-adapters`.
+- `.agents/skills/` holds the canonical maintainer workflows. Codex and other
+  Agent Skills clients read it directly.
+- `skills/cargo-fallow/` holds the released end-user skill. The generator
+  mirrors it into `.agents/skills/cargo-fallow/` and
+  `.claude/skills/cargo-fallow/`.
+- `.agents/agents/` holds the canonical reviewer lenses.
+- `scripts/generate-agent-adapters.mjs` generates `.claude/skills/`,
+  `.claude/agents/`, and `.codex/agents/*.toml`. Edit only the canonical
+  source (`skills/` or `.agents/`), then run
+  `npm run generate:agent-adapters`. CI and `hk` run
+  `npm run check:agent-adapters`.
+- `.claude/rules/` holds path-scoped constraints for Claude sessions.
+- `.claude/settings.json` wires the Bash guard, pre-commit format and typo
+  check, comment-quality guards, and `SessionStart` hidden-unicode scan.
 
 ## Git
 

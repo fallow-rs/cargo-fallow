@@ -148,6 +148,9 @@ expansion:
   runs the code blocks of their documentation,
 - items behind a glob re-export.
 
+An enum keeps `pub` when a `pub use` re-exports its variants, for example
+`pub use E::A;`. rustc rejects the `use` when the enum is `pub(crate)`.
+
 Three other uses keep an item at its visibility, because the change would add
 a warning:
 
@@ -325,9 +328,14 @@ A `change-visibility` action of a finding has `auto_fixable: true`, and
   tells it. The step of a module, an enum or a trait is the smaller keyword, because
   code outside `cfg(test)` can need one of its items in a way that the check does not
   see. The step names `#[cfg(test)]` only as a second choice.
-  This does not hold for an item that an example, a doc test or a test of another
-  crate needs. Cargo builds such an item without `cfg(test)`, so its step is the
-  smaller keyword, and `cargo fallow fix` can apply it;
+  An item gets the smaller keyword as its step, and `cargo fallow fix` can apply it, in
+  these cases:
+  - An example, a doc test or a test of another crate needs the item. Cargo builds
+    it without `cfg(test)`. This also holds when an example has the file of the item
+    through `#[path = ".."]`.
+  - The header of an `impl` block names a struct, a type alias, a constant or a
+    function, for example `S` in `impl P<S> for R`. Production code can use the block
+    and not name the item. A struct as the self type, as in `impl S`, does not count;
 - the action of a name in a `pub use` with a `{...}` group, because the keyword
   applies to each name of the group. For an `unnecessary-public` finding with
   `test_only: false`, move the name to its own `pub(crate) use`;

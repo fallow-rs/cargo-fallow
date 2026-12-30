@@ -84,16 +84,77 @@ pub(super) fn live_items(
     let all_roots = [&walk.production_roots, &walk.other_roots, &walk.plain_roots];
     let mut any = reach(&walk.edges, all_roots.into_iter().flatten().copied(), true);
     production.extend(built_without_tests(graph, &walk, &any));
+    let headers = impl_header_items(graph, credits, sites, all);
+    production.extend(reach(&walk.edges, headers.into_iter(), false));
     // The group nodes are no items.
     production.retain(|&node| node < graph.items.len());
     any.retain(|&node| node < graph.items.len());
     let holders = needed_holders(graph, credits, &production);
     production.extend(holders.into_iter().filter(|holder| any.contains(holder)));
+    add_copies(graph, &mut production);
+    add_copies(graph, &mut named);
     Live {
         production,
         any,
         named,
     }
+}
+
+/// Adds the copies of each item in the other crates that hold its file. One
+/// `#[cfg(test)]` applies to all of them.
+fn add_copies(graph: &Graph, items: &mut FxHashSet<ItemId>) {
+    // An `automod::dir!` call gives each of its modules the same place.
+    let place = |item: ItemId| {
+        let entry = &graph.items[item];
+        (
+            graph.item_file(entry),
+            entry.line,
+            entry.column,
+            entry.name.as_str(),
+        )
+    };
+    let places: FxHashSet<_> = items.iter().map(|&item| place(item)).collect();
+    items.extend((0..graph.items.len()).filter(|&item| places.contains(&place(item))));
+}
+
+/// The items that the headers of the `impl` blocks outside `cfg(test)` name.
+fn impl_header_items(
+    graph: &Graph,
+    credits: &[&Credit],
+    sites: &[&Site],
+    all: &Credits,
+) -> Vec<ItemId> {
+    let direct = credits
+        .iter()
+        .map(|credit| (*credit, std::slice::from_ref(&credit.item)));
+    let grouped = sites.iter().map(|site| (&site.credit, all.targets(site)));
+    direct
+        .chain(grouped)
+        .filter(|(credit, _)| names_outside_tests(graph, credit))
+        .flat_map(|(credit, items)| items.iter().map(move |&item| (credit, item)))
+        .filter(|&(credit, item)| in_impl_header(graph, credit, item))
+        .map(|(_, item)| item)
+        .collect()
+}
+
+/// True when the header of an `impl` block names the item, but not as the self type.
+/// Production code can use the block and not name the item, and the check does not
+/// see that. An alias as the self type is such a name too: the block belongs to
+/// another type. A module, an enum and a trait have their own step for this case.
+fn in_impl_header(graph: &Graph, credit: &Credit, item: ItemId) -> bool {
+    let (Some(owner), Source::Ref(index)) = (credit.owner, credit.source) else {
+        return false;
+    };
+    let kind = graph.items[item].kind;
+    let block = &graph.items[owner];
+    let self_type = kind != ItemKind::TypeAlias
+        && block.impl_self.as_ref().is_some_and(|self_path| {
+            let path = graph.reference(index).path();
+            path.is_some_and(|path| path.names().eq(self_path))
+        });
+    block.kind == ItemKind::Impl
+        && !self_type
+        && !matches!(kind, ItemKind::Module | ItemKind::Enum | ItemKind::Trait)
 }
 
 /// The items that an example, a documentation test or a test of another crate needs.

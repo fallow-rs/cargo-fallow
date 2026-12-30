@@ -592,6 +592,8 @@ struct Surface {
     /// enums whose variants it re-exports.
     /// rustc rejects the `use` when the item becomes less visible.
     use_targets: FxHashSet<ItemId>,
+    /// The enums whose variants a `pub use` re-exports. The `use` needs a `pub` enum.
+    public_variant_enums: FxHashSet<ItemId>,
     excluded: FxHashSet<usize>,
     /// The library crates whose exported items are an external API: the
     /// excluded crates and the libraries that a registry can publish.
@@ -609,27 +611,29 @@ struct Surface {
     dead_allowed: Vec<bool>,
 }
 
-/// The items of [`Surface::use_targets`].
-fn use_targets(graph: &Graph, resolver: &Resolver<'_>) -> FxHashSet<ItemId> {
-    let mut targets = FxHashSet::default();
-    for (index, import) in graph.imports.iter().enumerate() {
-        if import.vis == Vis::Private {
-            continue;
-        }
-        if import.binding == Binding::Glob {
-            targets.extend(resolver.glob_sources(index).1);
-            continue;
-        }
-        for item in resolver.import_items(index).0 {
-            let entry = &graph.items[item];
-            targets.extend(entry.parent.filter(|_| entry.kind == ItemKind::Variant));
-            targets.insert(item);
+impl Surface {
+    /// Fills [`Self::use_targets`] and [`Self::public_variant_enums`].
+    fn add_use_targets(&mut self, graph: &Graph, resolver: &Resolver<'_>) {
+        for (index, import) in graph.imports.iter().enumerate() {
+            if import.vis == Vis::Private {
+                continue;
+            }
+            let enums: Vec<ItemId> = if import.binding == Binding::Glob {
+                resolver.glob_sources(index).1
+            } else {
+                let items = resolver.import_items(index).0;
+                self.use_targets.extend(items.iter().copied());
+                let entries = items.iter().map(|&item| &graph.items[item]);
+                let variants = entries.filter(|entry| entry.kind == ItemKind::Variant);
+                variants.filter_map(|entry| entry.parent).collect()
+            };
+            if import.vis == Vis::Public {
+                self.public_variant_enums.extend(enums.iter().copied());
+            }
+            self.use_targets.extend(enums);
         }
     }
-    targets
-}
 
-impl Surface {
     fn new(graph: &Graph, resolver: &Resolver<'_>, options: &Options) -> Self {
         let excluded: FxHashSet<usize> = graph
             .crates
@@ -660,6 +664,7 @@ impl Surface {
             reexport_targets: FxHashMap::default(),
             modules_with_reexports: FxHashSet::default(),
             use_targets: FxHashSet::default(),
+            public_variant_enums: FxHashSet::default(),
             excluded,
             api,
             types: FxHashMap::default(),
@@ -699,7 +704,7 @@ impl Surface {
                 break;
             }
         }
-        surface.use_targets = use_targets(graph, resolver);
+        surface.add_use_targets(graph, resolver);
         surface.exported = (0..graph.items.len())
             .map(|item| surface.compute_exported(graph, item))
             .collect();
@@ -1215,7 +1220,11 @@ fn public_kind(
             .reexport_targets
             .get(&item)
             .is_some_and(|targets| targets.iter().any(|target| required.contains(target)));
-    if !surface.public_candidate(graph, item) || required.contains(&item) || reexports_required {
+    if !surface.public_candidate(graph, item)
+        || required.contains(&item)
+        || reexports_required
+        || surface.public_variant_enums.contains(&item)
+    {
         return None;
     }
     let live = facts.live.any.contains(&item)

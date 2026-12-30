@@ -199,6 +199,92 @@ fn an_enum_with_re_exported_variants_keeps_its_keyword() {
     }
 }
 
+/// rustc rejects a `pub use` of a variant when its enum is `pub(crate)`.
+#[test]
+fn an_enum_with_publicly_re_exported_variants_stays_pub() {
+    for (code, stays) in [
+        ("pub use self::E::A;", true),
+        ("mod q { pub use crate::p::E::A; }", true),
+        ("pub(crate) use self::E::A;", false),
+    ] {
+        let part =
+            format!("pub enum E {{ A, B }}\n{code}\npub fn r() {{ let _ = (E::A, E::B); }}\n");
+        let found = steps(&[
+            ("app/src/main.rs", "fn main() {}\n"),
+            ("tool/src/lib.rs", "pub mod p;\n"),
+            ("tool/src/p.rs", &part),
+            ("tool/examples/e.rs", "fn main() { tool::p::r(); }\n"),
+        ]);
+        let narrowed = found.contains(&"p::E: pub(crate)".to_owned());
+        assert_eq!(narrowed, !stays, "{code}: {found:?}");
+    }
+}
+
+/// Production code can use an `impl` block and not name the items in its header. An
+/// alias as the self type is such an item, but a struct as the self type is not.
+#[test]
+fn an_item_in_the_header_of_an_impl_keeps_out_of_cfg_test() {
+    let found = steps(&[
+        ("app/src/main.rs", "mod a;\nfn main() { a::g(); }\n"),
+        (
+            "app/src/a.rs",
+            "pub(super) struct S;\npub(super) struct Own;\npub(super) struct Gated;\n\
+             pub(super) type D = R;\npub(super) const K: usize = 1;\n\
+             trait P<T> { fn m(&self) {} }\ntrait Q<const N: usize> { fn n(&self) {} }\nstruct R;\n\
+             impl P<S> for R {}\nimpl Q<{ K }> for R {}\nimpl D { fn d(&self) {} }\n\
+             impl Own { fn o(&self) {} }\n#[cfg(test)]\nimpl P<Gated> for u8 {}\n\
+             pub(super) fn g() { R.m(); R.n(); R.d(); }\n\
+             #[cfg(test)]\nmod t { #[test] fn t() {\n\
+             let _: super::D = super::R; let _ = (super::S, super::K, super::Gated); super::Own.o();\n} }\n",
+        ),
+    ]);
+    assert_eq!(
+        found,
+        [
+            "a::S: private",
+            "a::Own: cfg(test) on each",
+            "a::Gated: cfg(test)",
+            "a::D: private",
+            "a::K: private",
+        ]
+    );
+}
+
+/// One `#[cfg(test)]` applies to each target that holds the file, and Cargo builds an
+/// example without `cfg(test)`. A test target has `cfg(test)`.
+#[test]
+fn an_item_in_a_shared_file_gets_a_step_that_is_correct_in_each_target() {
+    for (path, code, steps_of_item) in [
+        (
+            "tool/examples/e.rs",
+            "fn main() { p::part(); }",
+            ["p::part: pub(crate)", "p::inner: private"],
+        ),
+        (
+            "tool/tests/e.rs",
+            "#[test]\nfn t() { p::part(); }",
+            ["p::part: cfg(test)", "p::inner: cfg(test) on each"],
+        ),
+    ] {
+        let target = format!("#[path = \"../src/p.rs\"]\nmod p;\n{code}\n");
+        let mut found = steps(&[
+            ("app/src/main.rs", "fn main() {}\n"),
+            (
+                "tool/src/lib.rs",
+                "pub mod p;\n#[cfg(test)]\nmod t { #[test] fn t() { crate::p::part(); } }\n",
+            ),
+            (
+                "tool/src/p.rs",
+                "pub fn part() { inner(); }\npub(crate) fn inner() {}\n",
+            ),
+            (path, &target),
+        ]);
+        found.retain(|row| row.starts_with("p::"));
+        found.dedup();
+        assert_eq!(found, steps_of_item, "{path}");
+    }
+}
+
 /// Cargo builds a library without `cfg(test)` for an example and for a test of another
 /// crate, and it builds the modules of an example without it too.
 #[test]

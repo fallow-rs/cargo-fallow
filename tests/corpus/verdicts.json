@@ -5643,13 +5643,6 @@
           "line": 18,
           "verdict": "baseline"
         },
-        "136ec1bb3e44bb07": {
-          "check": "deps",
-          "rule": "unused-workspace-dependency",
-          "path": "Cargo.toml",
-          "line": 23,
-          "verdict": "baseline"
-        },
         "168dfe7369b1f6dd": {
           "check": "visibility",
           "rule": "unnecessary-restricted-visibility",

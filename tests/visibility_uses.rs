@@ -109,7 +109,7 @@ fn the_step_of_a_test_only_item_tells_when_other_code_names_it() {
         found,
         [
             "part::inner: cfg(test) on each",
-            "util: cfg(test)",
+            "util: pub(crate)",
             "util::outer: cfg(test)",
             "util::inner: cfg(test) on each",
             "util::block: cfg(test)",

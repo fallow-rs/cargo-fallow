@@ -600,6 +600,12 @@ pub fn merge(
                             .findings
                             .iter()
                             .any(|finding| same_family(finding) && finding.test_only));
+                let named_outside_tests = test_only
+                    && (candidate.named_outside_tests
+                        || analysis
+                            .findings
+                            .iter()
+                            .any(|finding| same_family(finding) && finding.named_outside_tests));
                 analysis.findings.retain(|finding| !same_family(finding));
                 // A variant has no keyword, so a use in its own crate keeps it.
                 if kind == FindingKind::UnnecessaryPublic && is_variant(candidate.item) {
@@ -608,6 +614,7 @@ pub fn merge(
                 analysis.findings.push(Finding {
                     kind,
                     test_only,
+                    named_outside_tests,
                     ..candidate
                 });
             }
@@ -693,6 +700,7 @@ mod tests {
             kind,
             item,
             test_only: false,
+            named_outside_tests: false,
         }
     }
 
@@ -704,10 +712,12 @@ mod tests {
                 finding(FindingKind::UnnecessaryPublic, 2),
                 Finding {
                     test_only: true,
+                    named_outside_tests: false,
                     ..finding(FindingKind::UnnecessaryPublic, 6)
                 },
                 Finding {
                     test_only: true,
+                    named_outside_tests: false,
                     ..finding(FindingKind::UnnecessaryPublic, 7)
                 },
             ],
@@ -773,6 +783,7 @@ mod tests {
             finding(FindingKind::UnnecessaryRestricted, 3),
             Finding {
                 test_only: true,
+                named_outside_tests: false,
                 ..finding(FindingKind::UnnecessaryPublic, 6)
             },
             finding(FindingKind::DeadPublic, 7),

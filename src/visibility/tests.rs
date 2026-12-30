@@ -60,6 +60,7 @@ fn precise_findings(proto_header: &str) -> Vec<String> {
         kind: FindingKind::UnnecessaryPublic,
         item: thing,
         test_only: false,
+        named_outside_tests: false,
     });
     refine(&module_graph, &options, &mut analysis);
     skip_generated(&module_graph, &mut analysis);

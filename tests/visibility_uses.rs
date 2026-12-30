@@ -49,7 +49,11 @@ fn steps(files: &[(&str, &str)]) -> Vec<String> {
         .iter()
         .map(|row| {
             let item = row["item"].as_str().expect("an item");
-            let step = match row["actions"][0]["to"].as_str() {
+            let action = &row["actions"][0];
+            let text = action["description"].as_str().expect("a description");
+            assert!(row["test_only"] != true || action["auto_fixable"] == false);
+            let step = match action["to"].as_str() {
+                _ if text.contains("and on that code") => "cfg(test) on each",
                 _ if row["test_only"] == true => "cfg(test)",
                 Some("") => "private",
                 Some(to) => to,
@@ -77,9 +81,9 @@ fn an_item_that_a_build_script_reaches_is_not_test_only() {
 }
 
 /// `#[cfg(test)]` on an item breaks the build when a function or a `use` without
-/// that attribute names the item.
+/// that attribute names the item. A `use` in a test module has the attribute.
 #[test]
-fn an_item_that_other_code_names_does_not_get_the_test_only_step() {
+fn the_step_of_a_test_only_item_tells_when_other_code_names_it() {
     let found = steps(&[
         (
             "app/src/main.rs",
@@ -92,20 +96,25 @@ fn an_item_that_other_code_names_does_not_get_the_test_only_step() {
         ),
         (
             "tool/src/lib.rs",
-            "pub mod util;\n#[cfg(test)]\nmod t { #[test] fn t() { crate::util::outer(); } }\n",
+            "pub mod util;\n#[cfg(test)]\nmod t {\n    use crate::util::{Made, outer};\n    \
+             #[test] fn t() { use crate::util::block; outer(); block(); Made::new(); }\n}\n",
         ),
         (
             "tool/src/util.rs",
-            "pub fn outer() { inner(); }\npub fn inner() {}\n",
+            "pub fn outer() { inner(); }\npub fn inner() {}\npub fn block() {}\n\
+             pub struct Made;\nimpl Made { pub fn new() -> Made { Made } }\n",
         ),
     ]);
     assert_eq!(
         found,
         [
-            "part::inner: private",
+            "part::inner: cfg(test) on each",
             "util: cfg(test)",
             "util::outer: cfg(test)",
-            "util::inner: pub(crate)",
+            "util::inner: cfg(test) on each",
+            "util::block: cfg(test)",
+            "util::Made: cfg(test) on each",
+            "util::Made::new: cfg(test)",
         ]
     );
 }
@@ -121,14 +130,15 @@ fn the_code_in_an_attribute_string_is_a_use() {
              #[schemars(with = \"Option<Vec<schema::Listed>>\")]\na: u8,\n\
              #[builder(default = \"schema::build(1)\")]\nb: u8,\n\
              #[serde(bound = \"u8: schema::Bound\")]\nc: u8,\n\
+             #[educe(bound = \"where u8: schema::Where\")]\ne: u8,\n\
              #[arg(help = \"Use a Sentence (schema::Sentence) for this\")]\nd: u8,\n}\n\
              fn main() {}\n",
         ),
         (
             "app/src/schema.rs",
             "pub(super) struct Listed;\npub(super) fn build(x: u8) -> u8 { x }\n\
-             pub(super) trait Bound {}\npub(super) struct Sentence;\n\
-             fn _own(_: Listed, _: Sentence) -> u8 where u8: Bound { build(2) }\n",
+             pub(super) trait Bound {}\npub(super) trait Where {}\npub(super) struct Sentence;\n\
+             fn _own(_: Listed, _: Sentence) -> u8 where u8: Bound + Where { build(2) }\n",
         ),
     ]);
     assert_eq!(found, ["schema::Sentence: private"]);

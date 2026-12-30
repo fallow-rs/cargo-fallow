@@ -5,8 +5,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::Surface;
 use crate::graph::credits::{Credits, Site};
 use crate::graph::extract::{ItemKind, Origin};
-use crate::graph::resolve::Credit;
-use crate::graph::{CrateKind, Graph, ItemId};
+use crate::graph::resolve::{Credit, Source};
+use crate::graph::test_code::{import_is_test, is_test_module};
+use crate::graph::{CrateKind, Graph, ImportScope, ItemId};
 
 /// The items that a walk from the roots reaches.
 pub(super) struct Live {
@@ -20,10 +21,15 @@ pub(super) struct Live {
 }
 
 impl Live {
-    /// True when only tests reach the item and `#[cfg(test)]` on it breaks no
-    /// other code.
+    /// True when only tests reach the item.
     pub(super) fn test_only(&self, item: ItemId) -> bool {
-        self.any.contains(&item) && !self.production.contains(&item) && !self.named.contains(&item)
+        self.any.contains(&item) && !self.production.contains(&item)
+    }
+
+    /// True when only tests reach the item, but `#[cfg(test)]` on it alone breaks
+    /// the code that names it.
+    pub(super) fn test_only_named(&self, item: ItemId) -> bool {
+        self.test_only(item) && self.named.contains(&item)
     }
 }
 
@@ -41,7 +47,7 @@ pub(super) fn live_items(
     let group_node = |group: usize| graph.items.len() + group;
     for credit in credits {
         walk.add(graph, credit, credit.item);
-        if credit.owner != Some(credit.item) && names_outside_tests(graph, credit) {
+        if names_outside_tests(graph, credit) {
             named.insert(credit.item);
         }
     }
@@ -80,9 +86,24 @@ pub(super) fn live_items(
     }
 }
 
-/// True for a use in code that a build without tests compiles.
+/// True for a use in code that a build without tests compiles. The code of an
+/// item can name the item itself. For a `use` item in a block, the graph does not
+/// know the function, and the code of that function names the item too.
 fn names_outside_tests(graph: &Graph, credit: &Credit) -> bool {
-    credit.origin != Origin::DocLink && !credit_test_only(graph, credit)
+    let test = match credit.source {
+        Source::Import(index) => {
+            let import = &graph.imports[index];
+            import.scope == ImportScope::Block
+                || import.item == Some(credit.item)
+                || import_is_test(graph, import)
+        }
+        Source::Ref(_) => {
+            credit.owner == Some(credit.item)
+                || credit_test_only(graph, credit)
+                || is_test_module(graph, credit.module)
+        }
+    };
+    credit.origin != Origin::DocLink && !test
 }
 
 /// The edges and the roots of the walk of live items.

@@ -11,6 +11,7 @@ use crate::graph::extract::{Binding, Origin};
 use crate::graph::includes::include_macros;
 use crate::graph::refs::{RefPath, RefView};
 use crate::graph::resolve::{Resolver, visible_crates};
+use crate::graph::test_code::{import_is_test, is_test_module, requires_test};
 use crate::graph::{CrateId, CrateKind, Graph, Import, ModuleId};
 use crate::modules::list_rust_files;
 
@@ -622,20 +623,6 @@ fn invoked_context(reference: RefView<'_>, context: Context) -> Context {
     }
 }
 
-/// True when a `cfg` condition with no whitespace holds only in a test build:
-/// `test`, or `all(..)` with such a part.
-fn requires_test(condition: &str) -> bool {
-    condition == "test"
-        || condition
-            .strip_prefix("all(")
-            .and_then(|rest| rest.strip_suffix(')'))
-            .is_some_and(|list| {
-                crate::attrs::split_list(list)
-                    .into_iter()
-                    .any(requires_test)
-            })
-}
-
 fn add_invoked(
     usage: &mut BTreeMap<String, PackageUsage>,
     package: &str,
@@ -671,48 +658,9 @@ const fn context_of(kind: CrateKind, test: bool, doc: bool) -> Option<Context> {
     Some(context)
 }
 
-/// True when `import` is inside a test module or gated by a test-only `cfg`.
-fn import_is_test(graph: &Graph, import: &crate::graph::Import) -> bool {
-    is_test_module(graph, import.module) || import.cfg.iter().any(|cfg| requires_test(cfg))
-}
-
-/// True when the module or a parent module exists only in test builds.
-fn is_test_module(graph: &Graph, module: ModuleId) -> bool {
-    let mut current = Some(module);
-    while let Some(id) = current {
-        if graph.modules[id]
-            .item
-            .is_some_and(|item| graph.items[item].test_only)
-        {
-            return true;
-        }
-        current = graph.modules[id].parent;
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_condition_holds_only_in_a_test_build_when_each_build_needs_test() {
-        for condition in [
-            "test",
-            "all(test,feature=\"a\")",
-            "all(unix,all(test,windows))",
-        ] {
-            assert!(requires_test(condition), "{condition}");
-        }
-        for condition in [
-            "unix",
-            "any(test,unix)",
-            "not(test)",
-            "all(unix,feature=\"test\")",
-        ] {
-            assert!(!requires_test(condition), "{condition}");
-        }
-    }
 
     fn usage_of(names: &[(&str, Context)]) -> PackageUsage {
         let mut usage = PackageUsage::default();

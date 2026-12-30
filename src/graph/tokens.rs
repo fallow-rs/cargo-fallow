@@ -137,13 +137,31 @@ pub fn paths_in_attribute_strings(node: &SyntaxNode, edition: Edition) -> Vec<To
 fn is_code(text: &str, edition: Edition) -> bool {
     // Most strings of attributes are names or sentences, and need no parser.
     text.contains(['<', ':', '('])
+        && !is_sentence(text, edition)
         && [
             format!("type T = {text};"),
-            format!("fn f() where {text} {{}}"),
+            format!(
+                "fn f() where {} {{}}",
+                text.strip_prefix("where ").unwrap_or(text)
+            ),
             format!("const C: () = {text};"),
         ]
         .iter()
         .any(|code| with_parsed(code, edition, |_, _| ()).is_ok())
+}
+
+/// True for a text with two names in a row, which only the tokens of a macro call
+/// can have in code.
+fn is_sentence(text: &str, edition: Edition) -> bool {
+    let lexed = LexedStr::new(edition, text);
+    let kinds: Vec<SyntaxKind> = (0..lexed.len())
+        .map(|index| lexed.kind(index))
+        .filter(|kind| !kind.is_trivia())
+        .collect();
+    !text.contains('!')
+        && kinds
+            .windows(2)
+            .any(|pair| pair == [SyntaxKind::IDENT, SyntaxKind::IDENT])
 }
 
 /// The paths and names in a code block of documentation.

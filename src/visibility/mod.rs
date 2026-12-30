@@ -106,6 +106,9 @@ pub struct Finding {
     /// `#[cfg(test)]`, not a smaller keyword. An `unnecessary-restricted-visibility`
     /// finding on an item that exists only in test builds has `false`.
     pub test_only: bool,
+    /// True for a `test_only` finding on an item that code outside `cfg(test)`
+    /// names. That code needs the attribute too.
+    pub named_outside_tests: bool,
 }
 
 /// The result of the check.
@@ -1146,21 +1149,25 @@ fn judge(
     let mut findings = Vec::new();
     for item in 0..graph.items.len() {
         let test_only = facts.live.test_only(item);
+        let named_outside_tests = facts.live.test_only_named(item);
         findings.extend(
             public_kind(graph, surface, facts, required, item).map(|kind| Finding {
                 kind,
                 item,
                 test_only,
+                named_outside_tests,
             }),
         );
         if restricted_finding(graph, surface, facts.uses, item) {
             // An item that exists only in test builds already has its
             // `#[cfg(test)]`, and the compiler already checks it for dead code.
             // So the keyword change is its step.
+            let in_test_build = graph.items[item].test_only;
             findings.push(Finding {
                 kind: FindingKind::UnnecessaryRestricted,
                 item,
-                test_only: test_only && !graph.items[item].test_only,
+                test_only: test_only && !in_test_build,
+                named_outside_tests: named_outside_tests && !in_test_build,
             });
         }
     }

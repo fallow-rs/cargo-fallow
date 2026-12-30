@@ -216,6 +216,8 @@ fn metadata(
     cargo_flags: &[String],
 ) -> Result<cargo_metadata::Metadata, CliError> {
     let mut command = MetadataCommand::new();
+    // An escape code before `error` hides the cause of a failed run.
+    command.env("CARGO_TERM_COLOR", "never");
     if resolve {
         command.features(cargo_metadata::CargoOpt::AllFeatures);
     } else {

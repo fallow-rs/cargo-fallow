@@ -1633,14 +1633,59 @@ fn an_output_does_not_replace_an_input_of_the_workspace() {
     refuse(&["--save-baseline", "new.json", "--json-file", "known.json"]);
     assert!(!root.join("new.json").exists());
     refuse(&["--save-baseline", "Cargo.toml"]);
+    // `report` reads no workspace, so it looks for one near its outputs.
+    let saved = fallow(&["--json-file", "saved.json"]);
+    assert_eq!(saved.code, 0, "{}", saved.stderr);
+    let report = ["report", "--from", "saved.json"];
+    refuse(&[&report[..], &["--json-file", "known.json"]].concat());
+    let outside = tempfile::tempdir().expect("create a folder with no workspace");
+    fs::copy(root.join("saved.json"), outside.path().join("saved.json")).expect("copy the report");
+    let known = root.join("known.json");
+    let known = known.to_str().expect("UTF-8");
+    let result = saved_report(outside.path(), &["-o", "ok.md", "-f", "markdown"]);
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    let mut command = cargo_fallow();
+    command.current_dir(outside.path());
+    let result = run(command, &[&report[..], &["--json-file", known]].concat());
+    assert_eq!(result.code, 2, "{}", result.stderr);
+    assert_eq!(fs::read(known).expect("read the baseline"), baseline);
+    // Only the snapshot can replace the file of `--trend-from`.
+    let trend = ["--save-snapshot", "trend.json", "--trend-from"];
+    assert_eq!(fallow(&trend[..2]).code, 0);
+    let snapshot = fs::read(root.join("trend.json")).expect("read the snapshot");
+    refuse(&[
+        "--save-baseline",
+        "trend.json",
+        "--trend-from",
+        "trend.json",
+    ]);
+    assert_eq!(
+        fs::read(root.join("trend.json")).expect("read the snapshot"),
+        snapshot
+    );
+    let result = fallow(&[&trend[..], &["./trend.json"]].concat());
+    assert_eq!(result.code, 0, "{}", result.stderr);
     #[cfg(unix)]
     {
+        let null = "/dev/null";
+        let result = fallow(&["--save-baseline", null, "--save-snapshot", null]);
+        assert_eq!(result.code, 0, "{}", result.stderr);
         fs::rename(root.join("Cargo.toml"), root.join("real.toml")).expect("move the manifest");
         std::os::unix::fs::symlink("real.toml", root.join("Cargo.toml")).expect("a link");
         refuse(&["--json-file", "real.toml"]);
+        refuse(&[&report[..], &["-o", "real.toml", "-f", "markdown"]].concat());
         let kept = fs::read(root.join("real.toml")).expect("read the manifest");
         assert_eq!(kept, manifest);
     }
+    // A workspace that Cargo cannot read does not stop `report`.
+    fs::write(outside.path().join("Cargo.toml"), "[broken").expect("write a broken manifest");
+    let mut command = cargo_fallow();
+    command.current_dir(outside.path());
+    let result = run(
+        command,
+        &[&report[..], &["--json-file", "new.json"]].concat(),
+    );
+    assert_eq!(result.code, 0, "{}", result.stderr);
     // The save replaces the configured baseline, and a free path is accepted.
     let saved = fallow(&["--save-baseline", "known.json", "--json-file", "ok.json"]);
     assert_eq!(saved.code, 0, "{}", saved.stderr);

@@ -7,6 +7,7 @@ use clap::parser::ValueSource;
 
 use super::{CliError, Format, Output, Parsed};
 use crate::audit::{Options, View};
+use crate::fsio::resolve;
 use crate::render::output::invalid;
 use crate::workspace::Outputs;
 
@@ -85,9 +86,13 @@ pub(super) fn written_files(parsed: &Parsed, output: &Output, matches: &ArgMatch
     let mut inputs = Vec::from_iter(path("baseline"));
     if let Parsed::Run(options) | Parsed::DeadCodePrecise(options) = parsed {
         let snapshot = options.health.save_snapshot.as_deref();
+        let snapshot = snapshot.filter(|path| !path.is_empty()).map(Path::new);
         // The snapshot can replace the file of `--trend-from`: the run reads the
         // old snapshot first.
-        files.extend(snapshot.filter(|path| !path.is_empty()).map(PathBuf::from));
+        let trend = options.health.trend_from.as_deref();
+        let replaced = |old: &Path| snapshot.is_some_and(|new| resolve(new) == resolve(old));
+        inputs.extend(trend.filter(|old| !replaced(old)).map(Path::to_path_buf));
+        files.extend(snapshot.map(Path::to_path_buf));
         inputs.extend(options.coverage.path.clone());
     }
     if let Parsed::Tests(crate::affected::Action::Map(options)) = parsed {

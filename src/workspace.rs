@@ -1,6 +1,6 @@
 //! The workspace model, built from `cargo metadata`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -358,8 +358,38 @@ fn keep_inputs(metadata: &Metadata) -> Result<(), CliError> {
         .try_for_each(|path| check_output(path, &inputs))
 }
 
+/// Checks the outputs of a command that reads no workspace, against the
+/// workspaces of the current folder and of the folder of each output. A folder
+/// with no workspace, or with one that Cargo cannot read, has no check.
+pub fn check_outputs_nearby() -> Result<(), CliError> {
+    let files = OUTPUTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .files
+        .clone();
+    if files.is_empty() {
+        return Ok(());
+    }
+    let files = files.iter().filter_map(|path| crate::fsio::resolve(path));
+    let mut folders: BTreeSet<PathBuf> = files
+        .filter_map(|file| file.parent().map(Path::to_path_buf))
+        .collect();
+    folders.extend(crate::fsio::resolve(Path::new(".")));
+    for folder in folders {
+        let mut command = MetadataCommand::new();
+        // This check is no reason to download a toolchain.
+        command.env("RUSTUP_AUTO_INSTALL", "0");
+        command.no_deps().current_dir(folder);
+        if let Ok(metadata) = run_metadata(&command) {
+            keep_inputs(&metadata)?;
+        }
+    }
+    Ok(())
+}
+
 /// Refuses the output `path` when it has the name of a source file, or when it
-/// is one of `inputs` through a link or another spelling.
+/// is one of `inputs` through a link or another spelling. A device such as
+/// `/dev/null` has no content to lose, so two flags can name it.
 pub fn check_output(path: &Path, inputs: &[impl AsRef<Path>]) -> Result<(), CliError> {
     let refuse = |text: &str| {
         Err(CliError::new(
@@ -367,6 +397,9 @@ pub fn check_output(path: &Path, inputs: &[impl AsRef<Path>]) -> Result<(), CliE
             format!("{} {text}", path.display()),
         ))
     };
+    if path.metadata().is_ok_and(|meta| !meta.is_file()) {
+        return Ok(());
+    }
     let real = crate::fsio::resolve(path);
     if is_source(path) || real.as_deref().is_some_and(is_source) {
         return refuse("is a source file of the project");

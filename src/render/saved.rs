@@ -78,6 +78,7 @@ pub fn run(
                 .map_err(|err| invalid(format!("{}: {}", path.display(), err.message)))?,
         );
     }
+    crate::workspace::check_outputs_nearby()?;
     output.write(format, &|f| saved.text(f))?;
     Ok(0)
 }

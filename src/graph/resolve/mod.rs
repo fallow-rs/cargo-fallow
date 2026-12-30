@@ -14,6 +14,7 @@
 
 mod alias;
 mod cycles;
+mod imports;
 mod index;
 mod origins;
 mod refs;
@@ -585,24 +586,6 @@ impl<'g> Resolver<'g> {
             }
         }
         (items, modules)
-    }
-
-    /// The modules and the enums that a glob import reads.
-    pub fn glob_sources(&self, index: usize) -> (Vec<ModuleId>, Vec<ItemId>) {
-        let import = &self.graph.imports[index];
-        let path = self.edition_path(import.krate, import.global, &import.path);
-        let (targets, _, _) =
-            self.resolve_path(import.krate, import.module, &path, import.global, false);
-        let mut modules = Vec::new();
-        let mut items = Vec::new();
-        for target in targets {
-            match (self.module_of(target), target) {
-                (Some(module), _) => modules.push(module),
-                (None, Target::Item(item)) => items.push(item),
-                _ => {}
-            }
-        }
-        (modules, items)
     }
 
     /// Resolves a path from `module`, for the item rules of `boundaries`.

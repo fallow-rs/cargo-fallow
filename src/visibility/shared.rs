@@ -105,12 +105,14 @@ pub(super) fn groups(graph: &Graph, findings: &[Finding]) -> Vec<Group> {
                 } = &mut groups[*entry.get()];
                 first.test_only &= finding.test_only;
                 first.named_outside_tests |= finding.named_outside_tests;
+                first.needed_outside_tests |= finding.needed_outside_tests;
                 copies.push(finding.item);
             }
         }
     }
     for Group { finding, copies } in &mut groups {
         finding.named_outside_tests &= finding.test_only;
+        finding.needed_outside_tests &= finding.test_only;
         if !copies.is_empty() {
             // The paths differ when a target also has the shared file as its root,
             // as Cargo does for `benches/data.rs`. The rows have the same order.

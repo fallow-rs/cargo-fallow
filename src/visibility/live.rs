@@ -7,7 +7,7 @@ use crate::graph::credits::{Credits, Site};
 use crate::graph::extract::{ItemKind, Origin};
 use crate::graph::resolve::{Class, Credit, Source};
 use crate::graph::test_code::{import_is_test, is_test_module};
-use crate::graph::{CrateKind, Graph, ImportScope, ItemId, ModuleId};
+use crate::graph::{CrateId, CrateKind, Graph, ImportScope, ItemId, ModuleId};
 
 /// The items that a walk from the roots reaches.
 pub(super) struct Live {
@@ -18,6 +18,11 @@ pub(super) struct Live {
     /// The items that code outside `cfg(test)` names, also when only a test
     /// reaches that code.
     named: FxHashSet<ItemId>,
+    /// The items that a build without tests needs or can need in one of the crates that
+    /// hold the file of the item.
+    needed: FxHashSet<ItemId>,
+    /// The items that the header of an `impl` block outside `cfg(test)` reaches.
+    in_headers: FxHashSet<ItemId>,
 }
 
 impl Live {
@@ -30,6 +35,17 @@ impl Live {
     /// the code that names it.
     pub(super) fn test_only_named(&self, item: ItemId) -> bool {
         self.test_only(item) && self.named.contains(&item)
+    }
+
+    /// True when only tests reach the item, but a build without tests can need it.
+    pub(super) fn test_only_needed(&self, item: ItemId) -> bool {
+        self.test_only(item) && self.needed.contains(&item)
+    }
+
+    /// True when only tests reach the item, but the header of an `impl` block outside
+    /// `cfg(test)` needs it.
+    pub(super) fn test_only_in_header(&self, item: ItemId) -> bool {
+        self.test_only(item) && self.in_headers.contains(&item)
     }
 }
 
@@ -89,11 +105,105 @@ pub(super) fn live_items(
     any.retain(|&node| node < graph.items.len());
     let holders = needed_holders(graph, credits, &production);
     production.extend(holders.into_iter().filter(|holder| any.contains(holder)));
+    let headers = impl_header_items(graph, all);
+    let mut in_headers = reach(&walk.edges, headers.into_iter(), false);
+    in_headers.retain(|&node| node < graph.items.len());
+    add_copies(graph, &mut in_headers);
+    let mut needed: FxHashSet<ItemId> = production.union(&in_headers).copied().collect();
+    needed.extend(import_aliases(graph, all));
+    add_copies(graph, &mut needed);
+    add_copies(graph, &mut named);
     Live {
         production,
         any,
         named,
+        needed,
+        in_headers,
     }
+}
+
+/// The `use` items that an import outside `cfg(test)` goes through, for example `Alias` in
+/// `use Alias::A`. The code that uses `A` does not name `Alias`, so the walk has no edge to
+/// it. For a `use` in a block, the graph does not know if the function is a test.
+fn import_aliases(graph: &Graph, all: &Credits) -> impl Iterator<Item = ItemId> {
+    let direct = all.direct.iter();
+    direct
+        .filter(|credit| {
+            let Source::Import(index) = credit.source else {
+                return false;
+            };
+            let import = &graph.imports[index];
+            graph.items[credit.item].kind == ItemKind::Use
+                && import.item != Some(credit.item)
+                && !is_test_target(graph, import.krate)
+                && !import_is_test(graph, import)
+        })
+        .map(|credit| credit.item)
+}
+
+/// True for an integration test or a bench. Cargo sets `cfg(test)` for its crate.
+fn is_test_target(graph: &Graph, krate: CrateId) -> bool {
+    matches!(graph.crates[krate].kind, CrateKind::Test | CrateKind::Bench)
+}
+
+/// The place of the item in the code. The copies of an item in the other crates that hold
+/// its file have the same place. An `automod::dir!` call gives each of its modules one place,
+/// so the name is a part of it.
+pub(super) fn place(graph: &Graph, item: ItemId) -> (&str, u32, u32, &str) {
+    let entry = &graph.items[item];
+    (
+        graph.item_file(entry),
+        entry.line,
+        entry.column,
+        &entry.name,
+    )
+}
+
+/// Adds the copies of each item in the other crates that hold its file. A change in the
+/// file applies to all of them.
+fn add_copies(graph: &Graph, items: &mut FxHashSet<ItemId>) {
+    let places: FxHashSet<_> = items.iter().map(|&item| place(graph, item)).collect();
+    items.extend((0..graph.items.len()).filter(|&item| places.contains(&place(graph, item))));
+}
+
+/// The items that the headers of the `impl` blocks outside `cfg(test)` name. It reads each
+/// credit, also when the walk has only the credits with a type: `--precise` mode does not
+/// judge the step.
+fn impl_header_items(graph: &Graph, all: &Credits) -> FxHashSet<ItemId> {
+    let direct = all.direct.iter();
+    let mut items: FxHashSet<ItemId> = direct
+        .filter(|credit| in_impl_header(graph, credit, &[credit.item]))
+        .map(|credit| credit.item)
+        .collect();
+    let sites = all.sites.iter();
+    let groups: FxHashSet<usize> = sites
+        .filter(|site| in_impl_header(graph, &site.credit, all.targets(site)))
+        .map(|site| site.group)
+        .collect();
+    items.extend(groups.into_iter().flat_map(|group| &all.groups[group]));
+    items
+}
+
+/// True when the header of an `impl` block outside `cfg(test)` names `items`, but not as
+/// the self type. Production code can use the block and not name the item, and the
+/// check does not see that. An alias or a `use .. as ..` as the self type is such a name
+/// too: the block belongs to another type.
+fn in_impl_header(graph: &Graph, credit: &Credit, items: &[ItemId]) -> bool {
+    let (Some(owner), Source::Ref(index)) = (credit.owner, credit.source) else {
+        return false;
+    };
+    let block = &graph.items[owner];
+    if block.kind != ItemKind::Impl || !names_outside_tests(graph, credit) {
+        return false;
+    }
+    let path = graph.reference(index).path();
+    let self_type = block
+        .impl_self
+        .as_ref()
+        .is_some_and(|self_path| path.is_some_and(|path| path.names().eq(self_path)));
+    let alias =
+        |&item: &ItemId| matches!(graph.items[item].kind, ItemKind::TypeAlias | ItemKind::Use);
+    !self_type || items.iter().any(alias)
 }
 
 /// The items that an example, a documentation test or a test of another crate needs.
@@ -182,6 +292,9 @@ fn module_chain(graph: &Graph, module: ModuleId) -> impl Iterator<Item = ModuleI
 /// item can name the item itself. For a `use` item in a block, the graph does not
 /// know the function, and the code of that function names the item too.
 fn names_outside_tests(graph: &Graph, credit: &Credit) -> bool {
+    if is_test_target(graph, credit.krate) {
+        return false;
+    }
     let test = match credit.source {
         Source::Import(index) => {
             let import = &graph.imports[index];

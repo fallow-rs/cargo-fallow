@@ -600,12 +600,14 @@ pub fn merge(
                             .findings
                             .iter()
                             .any(|finding| same_family(finding) && finding.test_only));
-                let named_outside_tests = test_only
-                    && (candidate.named_outside_tests
-                        || analysis
-                            .findings
-                            .iter()
-                            .any(|finding| same_family(finding) && finding.named_outside_tests));
+                let flag = |has: fn(&Finding) -> bool| {
+                    let mut findings = analysis.findings.iter();
+                    test_only
+                        && (has(&candidate)
+                            || findings.any(|finding| same_family(finding) && has(finding)))
+                };
+                let named_outside_tests = flag(|finding| finding.named_outside_tests);
+                let needed_outside_tests = flag(|finding| finding.needed_outside_tests);
                 analysis.findings.retain(|finding| !same_family(finding));
                 // A variant has no keyword, so a use in its own crate keeps it.
                 if kind == FindingKind::UnnecessaryPublic && is_variant(candidate.item) {
@@ -615,6 +617,7 @@ pub fn merge(
                     kind,
                     test_only,
                     named_outside_tests,
+                    needed_outside_tests,
                     ..candidate
                 });
             }
@@ -701,6 +704,7 @@ mod tests {
             item,
             test_only: false,
             named_outside_tests: false,
+            needed_outside_tests: false,
         }
     }
 
@@ -713,11 +717,13 @@ mod tests {
                 Finding {
                     test_only: true,
                     named_outside_tests: false,
+                    needed_outside_tests: false,
                     ..finding(FindingKind::UnnecessaryPublic, 6)
                 },
                 Finding {
                     test_only: true,
                     named_outside_tests: false,
+                    needed_outside_tests: false,
                     ..finding(FindingKind::UnnecessaryPublic, 7)
                 },
             ],
@@ -784,6 +790,7 @@ mod tests {
             Finding {
                 test_only: true,
                 named_outside_tests: false,
+                needed_outside_tests: false,
                 ..finding(FindingKind::UnnecessaryPublic, 6)
             },
             finding(FindingKind::DeadPublic, 7),

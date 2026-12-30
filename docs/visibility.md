@@ -147,6 +147,15 @@ expansion:
   runs the code blocks of their documentation,
 - items behind a glob re-export.
 
+An enum keeps `pub` when a `pub use` re-exports its variants, for example
+`pub use E::A;`. rustc rejects the `use` when the enum is `pub(crate)`.
+
+An item that only tests use has no finding when the header of an `impl` block outside
+`cfg(test)` names it, for example `S` in `impl P<S> for R`. Production code can use the
+block and not name the item. `#[cfg(test)]` then removes the block, and rustc can reject
+a smaller keyword. A struct as the self type, as in `impl S`, does not count. A trait, a
+module and a `pub use` keep their finding, with the smaller keyword as the step.
+
 Three other uses keep an item at its visibility, because the change would add
 a warning:
 
@@ -330,13 +339,19 @@ A `change-visibility` action of a finding has `auto_fixable: true`, and
   `cfg(test)` names the item, that code needs the attribute too, and the message
   tells it. The step of a module, an enum or a trait is the smaller keyword, because
   code outside `cfg(test)` can need one of its items in a way that the check does not
-  see. The step names `#[cfg(test)]` only as a second choice.
-  This does not hold for an item that an example, a doc test or a test of another
-  crate needs. Cargo builds such an item without `cfg(test)`, so its step is the
-  smaller keyword, and `cargo fallow fix` can apply it;
+  see. So is the step of a `pub use` that an import outside `cfg(test)` goes through, for
+  example `Alias` in `use Alias::A`. The step names `#[cfg(test)]` only as a second choice. An example can
+  have the file of an item too, through `#[path = ".."]`, and need its own copy of the
+  item. Cargo builds an example without `cfg(test)`, so the item has the same step. When
+  that copy has the same finding, `test_only` is `false` and the step is only the
+  smaller keyword.
+
+  `test_only` is `false` for an item of a library that an example, a doc test or a test
+  of another crate uses through the library. Cargo builds such an item without
+  `cfg(test)`, so its step is the smaller keyword, and `cargo fallow fix` can apply it;
 - the action of a name in a `pub use` with a `{...}` group, because the keyword
-  applies to each name of the group. For an `unnecessary-public` finding with
-  `test_only: false`, move the name to its own `pub(crate) use`;
+  applies to each name of the group. For an `unnecessary-public` finding, move the name
+  to its own `pub(crate) use`, but not when the step is `#[cfg(test)]`;
 - the action of each undecided candidate.
 
 `undecided` lists the candidates that are used only by a name match without a

@@ -105,13 +105,18 @@ pub struct Finding {
     pub item: ItemId,
     /// True when the check sees only test code that reaches the item. The step is
     /// `#[cfg(test)]`, not a smaller keyword. A module, an enum or a trait keeps the
-    /// smaller keyword as its step, because other code can still need it. An
+    /// smaller keyword as its step, because other code can still need it. So does an item
+    /// that another target with the file needs, and a `pub use` that the header of an
+    /// `impl` outside `cfg(test)` names. An
     /// `unnecessary-restricted-visibility` finding on an item that exists only in test
     /// builds has `false`.
     pub test_only: bool,
     /// True for a `test_only` finding on an item that code outside `cfg(test)`
     /// names. That code needs the attribute too.
     pub named_outside_tests: bool,
+    /// True for a `test_only` finding on an item that a build without tests can need.
+    /// The smaller keyword is then the step, and `#[cfg(test)]` a second choice.
+    pub needed_outside_tests: bool,
 }
 
 /// The result of the check.
@@ -273,8 +278,11 @@ pub fn analyze(graph: &Graph, options: &Options) -> Analysis {
 fn analyze_with_context(graph: &Graph, options: &Options) -> (Analysis, Credits, Surface) {
     // Each item that a name can mean is a use. An exported item must be the one
     // that the re-export means.
-    let credits = Resolver::wide(graph).credits();
-    let surface = Surface::new(graph, &Resolver::new(graph), options);
+    let wide = Resolver::wide(graph);
+    let credits = wide.credits();
+    let surface = Surface::new(graph, &Resolver::new(graph), &wide, options);
+    // The resolver is large, and the check does not read it again.
+    drop(wide);
     let findings = decide(graph, &surface, &credits, options, |_| true);
     // A doc block credit and a doc link credit stay: a type-aware check of
     // the crate cannot see the doc tests and the doc links either.
@@ -588,7 +596,7 @@ fn hold_opaque(graph: &Graph, options: &Options, credits: &Credits, analysis: &m
 /// groups, and files in more than one crate.
 pub fn refine(graph: &Graph, options: &Options, analysis: &mut Analysis) {
     let resolver = Resolver::new(graph);
-    let surface = Surface::new(graph, &resolver, options);
+    let surface = Surface::new(graph, &resolver, &Resolver::wide(graph), options);
     wait_for_reexports(graph, &surface, &mut analysis.findings);
     if options.uniform_fields {
         keep_field_groups(graph, &surface, &mut analysis.findings);
@@ -613,6 +621,11 @@ struct Surface {
     /// enums whose variants it re-exports.
     /// rustc rejects the `use` when the item becomes less visible.
     use_targets: FxHashSet<ItemId>,
+    /// The items that a `pub use` needs, but that do not wait for a finding on the `use`:
+    /// an enum with a re-exported variant, the target of `as _`, each target of a `use`
+    /// that has one for each `cfg`, and an item that an example or another target
+    /// re-exports from a shared file.
+    needed_by_use: FxHashSet<ItemId>,
     excluded: FxHashSet<usize>,
     /// The library crates whose exported items are an external API: the
     /// excluded crates and the libraries that a registry can publish.
@@ -630,28 +643,70 @@ struct Surface {
     dead_allowed: Vec<bool>,
 }
 
-/// The items of [`Surface::use_targets`].
-fn use_targets(graph: &Graph, resolver: &Resolver<'_>) -> FxHashSet<ItemId> {
-    let mut targets = FxHashSet::default();
-    for (index, import) in graph.imports.iter().enumerate() {
-        if import.vis == Vis::Private {
-            continue;
+impl Surface {
+    /// Fills [`Self::use_targets`] and [`Self::needed_by_use`]. `wide` gives each item
+    /// that a `use` can name in one of the builds.
+    fn add_use_targets(&mut self, graph: &Graph, resolver: &Resolver<'_>, wide: &Resolver<'_>) {
+        for (index, import) in graph.imports.iter().enumerate() {
+            if import.vis == Vis::Private {
+                continue;
+            }
+            let (items, through) = wide.import_trail(index);
+            let glob = import.binding == Binding::Glob;
+            if import.vis == Vis::Public && !glob {
+                let kind = |item: &&ItemId| graph.items[**item].kind;
+                let targets = items.iter().filter(|item| kind(item) != ItemKind::Use);
+                let library = graph.crates[import.krate].kind.is_library();
+                if !library || import.binding == Binding::Underscore || targets.count() > 1 {
+                    self.needed_by_use.extend(items.iter().copied());
+                }
+            }
+            let mut enums = if glob {
+                items
+            } else {
+                self.use_targets.extend(resolver.import_items(index).0);
+                let parents: FxHashSet<ItemId> = items
+                    .iter()
+                    .filter_map(|&item| graph.items[item].parent)
+                    .collect();
+                let owners = through.into_iter();
+                owners.filter(|owner| parents.contains(owner)).collect()
+            };
+            enums.retain(|&item| graph.items[item].kind == ItemKind::Enum);
+            if import.vis == Vis::Public {
+                self.needed_by_use.extend(enums.iter().copied());
+            }
+            self.use_targets.extend(enums);
         }
-        if import.binding == Binding::Glob {
-            targets.extend(resolver.glob_sources(index).1);
-            continue;
+        self.hold_reexport_chains(graph);
+    }
+
+    /// Adds the copies of each needed item, and the targets of each `pub use` that another
+    /// `pub use` needs. Without a finding on the `use`, [`wait_for_reexports`] does not hold
+    /// its targets.
+    fn hold_reexport_chains(&mut self, graph: &Graph) {
+        if self.needed_by_use.is_empty() {
+            return;
         }
-        for item in resolver.import_items(index).0 {
-            let entry = &graph.items[item];
-            targets.extend(entry.parent.filter(|_| entry.kind == ItemKind::Variant));
-            targets.insert(item);
+        let mut copies: FxHashMap<_, Vec<ItemId>> = FxHashMap::default();
+        for item in 0..graph.items.len() {
+            copies
+                .entry(live::place(graph, item))
+                .or_default()
+                .push(item);
+        }
+        let mut waiting: Vec<ItemId> = self.needed_by_use.drain().collect();
+        while let Some(item) = waiting.pop() {
+            if self.needed_by_use.insert(item) {
+                waiting.extend(self.reexport_targets.get(&item).into_iter().flatten());
+                // The first copy takes the list, because it adds each other copy.
+                let others = copies.remove(&live::place(graph, item));
+                waiting.extend(others.into_iter().flatten());
+            }
         }
     }
-    targets
-}
 
-impl Surface {
-    fn new(graph: &Graph, resolver: &Resolver<'_>, options: &Options) -> Self {
+    fn new(graph: &Graph, resolver: &Resolver<'_>, wide: &Resolver<'_>, options: &Options) -> Self {
         let excluded: FxHashSet<usize> = graph
             .crates
             .iter()
@@ -681,6 +736,7 @@ impl Surface {
             reexport_targets: FxHashMap::default(),
             modules_with_reexports: FxHashSet::default(),
             use_targets: FxHashSet::default(),
+            needed_by_use: FxHashSet::default(),
             excluded,
             api,
             types: FxHashMap::default(),
@@ -720,7 +776,7 @@ impl Surface {
                 break;
             }
         }
-        surface.use_targets = use_targets(graph, resolver);
+        surface.add_use_targets(graph, resolver, wide);
         surface.exported = (0..graph.items.len())
             .map(|item| surface.compute_exported(graph, item))
             .collect();
@@ -1188,14 +1244,28 @@ fn judge(
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
     for item in 0..graph.items.len() {
+        // No step is always correct for such an item. Production code can use the `impl`
+        // block and not name the item: `#[cfg(test)]` then removes the block, and rustc
+        // can reject a smaller keyword. A module, a `use` and an implemented trait are
+        // only names for the code that uses the block, so the smaller keyword stays their
+        // step. An `impl` block outside tests cannot name an item that has `#[cfg(test)]`.
+        let only_name = matches!(
+            graph.items[item].kind,
+            ItemKind::Trait | ItemKind::Use | ItemKind::Module
+        );
+        if !only_name && !graph.items[item].test_only && facts.live.test_only_in_header(item) {
+            continue;
+        }
         let test_only = facts.live.test_only(item);
         let named_outside_tests = facts.live.test_only_named(item);
+        let needed_outside_tests = facts.live.test_only_needed(item);
         findings.extend(
             public_kind(graph, surface, facts, required, item).map(|kind| Finding {
                 kind,
                 item,
                 test_only,
                 named_outside_tests,
+                needed_outside_tests,
             }),
         );
         if restricted_finding(graph, surface, facts.uses, item) {
@@ -1208,6 +1278,7 @@ fn judge(
                 item,
                 test_only: test_only && !in_test_build,
                 named_outside_tests: named_outside_tests && !in_test_build,
+                needed_outside_tests: needed_outside_tests && !in_test_build,
             });
         }
     }
@@ -1236,7 +1307,11 @@ fn public_kind(
             .reexport_targets
             .get(&item)
             .is_some_and(|targets| targets.iter().any(|target| required.contains(target)));
-    if !surface.public_candidate(graph, item) || required.contains(&item) || reexports_required {
+    if !surface.public_candidate(graph, item)
+        || required.contains(&item)
+        || reexports_required
+        || surface.needed_by_use.contains(&item)
+    {
         return None;
     }
     let live = facts.live.any.contains(&item)

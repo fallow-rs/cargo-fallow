@@ -17,6 +17,7 @@ mod commands;
 mod crypto;
 mod flow;
 mod names;
+mod places;
 mod randomness;
 mod scan;
 mod secrets;

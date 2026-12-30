@@ -10,12 +10,16 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use ra_ap_syntax::ast::{self, HasArgList, HasName, LiteralKind};
-use ra_ap_syntax::{AstNode, AstToken, NodeOrToken, SyntaxNode, TextRange, TextSize, WalkEvent};
-use rustc_hash::FxHashMap;
+use ra_ap_syntax::{AstNode, AstToken, SyntaxNode, TextRange, TextSize, WalkEvent};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::attrs::plain_name;
 use crate::security::commands::Shell;
 use crate::security::names::{Rank, is_password, rank};
+use crate::security::places::{
+    Access, access, appends, borrowed, empty_places, fills_empty, has_index, lent_places,
+    macro_places, removes,
+};
 use crate::structure::imports::Names;
 
 /// A text in the source.
@@ -60,7 +64,7 @@ pub struct Value {
     /// an outside source. A value can have a fixed text with the name of a
     /// secret next to other data, and that text is no password of a person.
     pub secret_is_given: bool,
-    /// True for a variable with no value yet.
+    /// True for a variable with no value yet, and for an empty text.
     pub unset: bool,
     /// The text of the value.
     pub text: Option<Text>,
@@ -100,6 +104,14 @@ impl Value {
         Self {
             unset: true,
             ..Self::default()
+        }
+    }
+
+    /// The value of a text that is empty.
+    fn empty() -> Self {
+        Self {
+            unset: true,
+            ..Self::fixed()
         }
     }
 
@@ -185,6 +197,16 @@ impl Value {
             self.secret_is_given = self.secret.is_some() && self.at_run_time;
         }
         self
+    }
+
+    /// The value of a field that the code did not write.
+    fn field(self, name: &str) -> Self {
+        let value = Self {
+            taint: self.taint,
+            at_run_time: self.at_run_time,
+            ..Self::default()
+        };
+        value.named(name)
     }
 
     /// The value without its text, for a step that keeps the origin only.
@@ -316,10 +338,6 @@ const WRAPS: [&str; 15] = [
     "from_utf8_lossy",
     "mem::take",
 ];
-/// Methods that remove the old value of the receiver.
-const REMOVES: [&str; 3] = ["clear", "clone_from", "replace_range"];
-/// Methods that add a text to the end of the receiver.
-const APPENDS: [&str; 4] = ["push_str", "push", "extend", "extend_from_slice"];
 /// Functions that quote a text for a shell.
 const QUOTES: [&str; 6] = [
     "quote",
@@ -362,10 +380,18 @@ pub struct Flow<'a> {
     pub consts: &'a FxHashMap<String, Text>,
     /// The variables around this scope, for the value of a nested expression.
     outer: Option<&'a Self>,
-    /// The value of each variable, and of each field that the code writes, for
-    /// example `user.password`.
+    /// The key of each name in scope. Each variable has its own key, so a
+    /// variable that hides another one does not share its value.
+    keys: FxHashMap<String, String>,
+    /// The number of the keys in the function.
+    key_count: Rc<Cell<usize>>,
+    /// The place behind each variable that holds a `&mut`, by key. A write
+    /// through the reference is a write to the place.
+    links: FxHashMap<String, String>,
+    /// The value of each variable, and of each field that the code writes, by
+    /// key. The key of a field is for example `user#1.password`.
     vars: FxHashMap<String, Value>,
-    /// The names in `vars` that are fields.
+    /// The keys in `vars` that are fields.
     fields: BTreeSet<String>,
     /// What the open scopes changed, in order.
     changes: Vec<Change>,
@@ -376,12 +402,10 @@ pub struct Flow<'a> {
     /// The values at each `return` of each open closure and `async` block.
     returns: Vec<Vec<(String, Value)>>,
     /// The places that the open statement gives to a function as `&mut`.
-    lent: Vec<ast::Expr>,
+    lent: Vec<String>,
     /// The values of the expressions that must not be read again, by place: a
     /// `take`, which leaves an empty variable, and the input of a `match`.
     recorded: FxHashMap<TextRange, Value>,
-    /// The fields that the code can write through another name.
-    lent_fields: Vec<String>,
     /// What is left of [`MAX_WORK`] for the function.
     work: Rc<Cell<usize>>,
 }
@@ -401,9 +425,9 @@ pub enum Exit {
 
 /// One change of a variable in an open scope.
 enum Change {
-    /// A new variable with the name, and the variable that it hides.
-    Bound(String, Option<Value>),
-    /// The variable got a new value. This is the old one.
+    /// A new variable with the name, its key, and the key that the name had.
+    Bound(String, String, Option<String>),
+    /// The variable with the key got a new value. This is the old one.
     Updated(String, Value),
 }
 
@@ -419,6 +443,9 @@ impl<'a> Flow<'a> {
             names,
             consts,
             outer: None,
+            keys: FxHashMap::default(),
+            key_count: Rc::default(),
+            links: FxHashMap::default(),
             vars: FxHashMap::default(),
             fields: BTreeSet::new(),
             changes: Vec::new(),
@@ -427,7 +454,6 @@ impl<'a> Flow<'a> {
             returns: Vec::new(),
             lent: Vec::new(),
             recorded: FxHashMap::default(),
-            lent_fields: Vec::new(),
             work: Rc::new(Cell::new(MAX_WORK)),
         };
         let params = function
@@ -466,6 +492,9 @@ impl<'a> Flow<'a> {
             names: self.names,
             consts: self.consts,
             outer: Some(self),
+            keys: FxHashMap::default(),
+            key_count: Rc::clone(&self.key_count),
+            links: FxHashMap::default(),
             vars: FxHashMap::default(),
             fields: BTreeSet::new(),
             changes: Vec::new(),
@@ -474,7 +503,6 @@ impl<'a> Flow<'a> {
             returns: Vec::new(),
             lent: Vec::new(),
             recorded: FxHashMap::default(),
-            lent_fields: Vec::new(),
             work: Rc::clone(&self.work),
         }
     }
@@ -501,33 +529,27 @@ impl<'a> Flow<'a> {
     /// value before the scope.
     fn unwind(&mut self) -> Vec<(String, Value)> {
         let start = self.scopes.last().copied().unwrap_or(0);
-        let mut changed: Vec<(String, Value)> = Vec::new();
-        while self.changes.len() > start
-            && let Some(change) = self.changes.pop()
-        {
+        let mut changed: FxHashMap<String, Value> = FxHashMap::default();
+        let mut ended: FxHashSet<String> = FxHashSet::default();
+        for change in self.changes.drain(start..).rev() {
             match change {
-                Change::Bound(name, hidden) => {
-                    // The fields of the inner variable end with it.
-                    let field = format!("{name}.");
-                    changed.retain(|(other, _)| {
-                        let is_field = other.starts_with(&field);
-                        if is_field {
-                            self.vars.remove(other);
-                        }
-                        !is_field && *other != name
-                    });
+                Change::Bound(name, key, hidden) => {
+                    self.vars.remove(&key);
                     match hidden {
-                        Some(value) => self.vars.insert(name, value),
-                        None => self.vars.remove(&name),
+                        Some(hidden) => self.keys.insert(name, hidden),
+                        None => self.keys.remove(&name),
                     };
+                    ended.insert(key);
                 }
-                Change::Updated(name, old) => {
-                    changed.retain(|(other, _)| *other != name);
-                    changed.push((name, old));
+                // The first change has the value from before the scope.
+                Change::Updated(key, old) => {
+                    changed.insert(key, old);
                 }
             }
         }
-        changed
+        // The fields of a variable end with it.
+        changed.retain(|key, _| !ended.contains(root(key)));
+        changed.into_iter().collect()
     }
 
     /// Ends the names of the last scope, which stays open: the names of an
@@ -535,11 +557,14 @@ impl<'a> Flow<'a> {
     pub fn end_names(&mut self) {
         let start = self.scopes.last().copied().unwrap_or(0);
         if let Some(branch) = self.branches.last_mut().and_then(|all| all.last_mut()) {
-            for change in &self.changes[start..] {
-                if let Change::Bound(name, _) = change {
-                    branch.remove(name);
-                }
-            }
+            let changes = self.changes[start..].iter();
+            let ended: FxHashSet<&str> = changes
+                .filter_map(|change| match change {
+                    Change::Bound(_, key, _) => Some(key.as_str()),
+                    Change::Updated(..) => None,
+                })
+                .collect();
+            branch.retain(|key, _| !ended.contains(root(key)));
         }
         let changed = self.unwind();
         let changed = changed.into_iter();
@@ -596,25 +621,66 @@ impl<'a> Flow<'a> {
     }
 
     /// Records that a function gets `&mut place`, and can write to it.
-    pub fn lend(&mut self, place: ast::Expr) {
-        self.lent.push(place);
+    pub fn lend(&mut self, place: &ast::Expr) {
+        self.lent.extend(self.key(place));
     }
 
     /// The analysis knows what the function writes to `expr`.
     pub fn keep(&mut self, expr: &ast::Expr) {
-        let name = place(expr);
-        self.lent.retain(|lent| place(lent) != name);
+        let mut key = self.key(expr);
+        while let Some(known) = key.filter(|_| self.can_work(EVAL_WORK)) {
+            self.lent.retain(|lent| *lent != known);
+            key = self.behind(&known);
+        }
     }
 
     /// The statement ends: the functions have written to their arguments.
     pub fn take_lent(&mut self) {
-        for place in std::mem::take(&mut self.lent) {
-            self.update(&place, Value::overwritten);
+        for key in std::mem::take(&mut self.lent) {
+            let old = self.value_at(&key);
+            self.change(key, old, Value::overwritten);
         }
-        for field in std::mem::take(&mut self.lent_fields) {
-            let old = self.var(&field).cloned().unwrap_or_default();
-            self.fields.insert(field.clone());
-            self.write(field, old, Value::default().overwritten());
+    }
+
+    /// Reads a use of a variable. The code can give a reference to other code,
+    /// and that code can write to the place behind the reference. `applies`
+    /// tells whether the flow applies a write that the syntax shows.
+    pub fn read_use(&mut self, path: &ast::PathExpr, applies: impl Fn(&SyntaxNode) -> bool) {
+        let is_reference = path
+            .path()
+            .filter(|path| path.qualifier().is_none())
+            .and_then(|path| path.segment()?.name_ref())
+            .is_some_and(|name| self.is_reference(&plain(&name)));
+        if !is_reference {
+            return;
+        }
+        let (expr, access) = access(path);
+        let is_known = match access {
+            Access::Read => true,
+            Access::Write => expr
+                .syntax()
+                .parent()
+                .is_some_and(|parent| applies(&parent)),
+            Access::Unknown => false,
+        };
+        if !is_known && let Some(key) = self.key(&expr) {
+            self.lent.extend(self.behind(&key));
+        }
+    }
+
+    /// Reads the uses of references in a macro call. The parser gives only the
+    /// tokens, so each use can be a write.
+    pub fn read_macro(&mut self, call: &ast::MacroCall) {
+        let has_links = std::iter::successors(Some(&*self), |flow| flow.outer)
+            .any(|flow| !flow.links.is_empty());
+        if !has_links {
+            return;
+        }
+        for place in macro_places(call) {
+            if self.is_reference(root(&place)) {
+                let key = self.key_of(&place);
+                self.lent.extend(self.behind(&key));
+            }
         }
     }
 
@@ -681,9 +747,12 @@ impl<'a> Flow<'a> {
                     ..value.clone()
                 }
             };
-            self.forget_fields(&name);
-            let hidden = self.vars.insert(name.clone(), value);
-            self.changes.push(Change::Bound(name, hidden));
+            let count = self.key_count.get() + 1;
+            self.key_count.set(count);
+            let key = format!("{name}#{count}");
+            self.vars.insert(key.clone(), value);
+            let hidden = self.keys.insert(name.clone(), key.clone());
+            self.changes.push(Change::Bound(name, key, hidden));
         }
     }
 
@@ -691,40 +760,42 @@ impl<'a> Flow<'a> {
     /// fields of `expr` stays in the fields of the new name.
     pub fn bind_to(&mut self, pat: &ast::Pat, expr: Option<&ast::Expr>, value: &Value) {
         let mut parts = Vec::new();
-        if let Some(from) = expr.and_then(place) {
+        if let Some(from) = expr.and_then(|expr| self.key(expr)) {
             self.written_parts(pat, &from, &mut parts);
         }
         self.bind(pat, value);
         for (name, value) in parts {
-            if name.contains('.') {
-                self.fields.insert(name.clone());
-                let hidden = self.vars.insert(name.clone(), value);
-                self.changes.push(Change::Bound(name, hidden));
-            } else {
-                self.vars.insert(name, value);
+            let key = self.key_of(&name);
+            if key.contains('.') {
+                self.fields.insert(key.clone());
             }
+            self.vars.insert(key, value);
         }
     }
 
-    /// Lends what the code after `let name = &mut place` can write through the
-    /// name: the fields that it uses, or the whole place.
-    pub fn lend_borrowed(&mut self, statement: &ast::LetStmt) {
-        let Some((name, target)) = borrowed(statement) else {
+    /// Binds the names of a `let`. `is_sure` is false for a `let` that not each
+    /// build has.
+    pub fn bind_let(&mut self, statement: &ast::LetStmt, value: &Value, is_sure: bool) {
+        let Some(pat) = statement.pat() else {
             return;
         };
-        let Some(from) = place(&target) else {
-            return;
-        };
-        if from.split('.').next() == Some(name.as_str()) {
-            // The new name hides the place.
-            return;
+        // The new name can hide the place.
+        let target = borrowed(statement).and_then(|found| {
+            let key = self.key(&found.place)?;
+            Some((found, key))
+        });
+        if is_sure {
+            self.bind_to(&pat, statement.initializer().as_ref(), value);
+        } else {
+            self.bind_in_some_builds(&pat, value);
         }
-        match used_fields(statement, &name) {
-            Some(fields) => {
-                let fields = fields.into_iter().map(|field| format!("{from}.{field}"));
-                self.lent_fields.extend(fields);
-            }
-            None => self.lend(target),
+        let Some((reference, key)) = target else {
+            return;
+        };
+        if is_sure && !reference.can_move && !has_index(&reference.place) {
+            self.links.insert(self.key_of(&reference.name), key);
+        } else {
+            self.lent.push(key);
         }
     }
 
@@ -734,7 +805,7 @@ impl<'a> Flow<'a> {
         if let Some(name) = whole_name(pat) {
             let scopes = std::iter::successors(Some(self), |flow| flow.outer);
             for field in scopes.flat_map(|flow| flow.written_fields(from)) {
-                let value = self.var(&field).cloned();
+                let value = self.stored(&field).cloned();
                 let copy = format!("{name}{}", &field[from.len()..]);
                 into.extend(value.map(|value| (copy, value)));
             }
@@ -748,83 +819,154 @@ impl<'a> Flow<'a> {
                 continue;
             };
             let from = format!("{from}.{}", name.text().trim_start_matches("r#"));
-            let written = whole_name(&pat).zip(self.var(&from).cloned());
+            let written = whole_name(&pat).zip(self.stored(&from).cloned());
             into.extend(written);
             self.written_parts(&pat, &from, into);
         }
     }
 
     /// Binds the names of a `let` that not each build has.
-    pub fn bind_in_some_builds(&mut self, pat: &ast::Pat, value: &Value) {
+    fn bind_in_some_builds(&mut self, pat: &ast::Pat, value: &Value) {
         let before: Vec<(String, Value)> = pattern_names(pat)
             .into_iter()
             .filter_map(|name| Some((name.clone(), self.var(&name)?.clone())))
             .collect();
         self.bind(pat, value);
         for (name, old) in before {
-            let new = self.vars.remove(&name).unwrap_or_default();
-            self.vars.insert(name, old.or(new));
+            let key = self.key_of(&name);
+            let new = self.vars.remove(&key).unwrap_or_default();
+            self.vars.insert(key, old.or(new));
         }
     }
 
-    /// The fields of a variable or a field that the code writes.
-    fn written_fields(&self, name: &str) -> Vec<String> {
-        let start = format!("{name}.");
-        let fields = self.fields.iter();
+    /// The keys of the fields of a variable or a field that the code writes.
+    fn written_fields(&self, key: &str) -> Vec<String> {
+        let start = format!("{key}.");
+        let fields = self.fields.range(start.clone()..);
         fields
-            .filter(|field| field.starts_with(&start))
+            .take_while(|field| field.starts_with(&start))
             .cloned()
             .collect()
     }
 
-    /// Drops what the code wrote into the fields of a variable that gets a new
-    /// value.
-    fn forget_fields(&mut self, name: &str) {
-        for field in self.written_fields(name) {
-            if let Some(old) = self.vars.remove(&field) {
-                self.changes.push(Change::Bound(field, Some(old)));
-            }
-        }
-    }
-
     /// The value that a variable has, when the analysis knows it.
     pub fn var(&self, name: &str) -> Option<&Value> {
-        let mut scope = Some(self);
-        while let Some(flow) = scope {
-            if let Some(value) = flow.vars.get(name) {
-                return Some(value);
-            }
-            scope = flow.outer;
+        self.stored(self.key_of_name(name).unwrap_or(name))
+    }
+
+    /// The value with a key.
+    fn stored(&self, key: &str) -> Option<&Value> {
+        std::iter::successors(Some(self), |flow| flow.outer).find_map(|flow| flow.vars.get(key))
+    }
+
+    /// The key of the variable that a name means here.
+    fn key_of_name(&self, name: &str) -> Option<&str> {
+        std::iter::successors(Some(self), |flow| flow.outer)
+            .find_map(|flow| flow.keys.get(name))
+            .map(String::as_str)
+    }
+
+    /// The key of a place such as `user.password`. A name that is no variable of
+    /// the function is its own key.
+    fn key_of(&self, place: &str) -> String {
+        let name = root(place);
+        let key = self.key_of_name(name).unwrap_or(name);
+        format!("{key}{}", &place[name.len()..])
+    }
+
+    /// The key of the variable or the field that `expr` names.
+    fn key(&self, expr: &ast::Expr) -> Option<String> {
+        place(expr).map(|place| self.key_of(&place))
+    }
+
+    /// The place behind the variable with a key, when it holds a `&mut`.
+    fn link(&self, key: &str) -> Option<&str> {
+        std::iter::successors(Some(self), |flow| flow.outer)
+            .find_map(|flow| flow.links.get(key))
+            .map(String::as_str)
+    }
+
+    /// True for the name of a variable that holds a `&mut` to a known place.
+    fn is_reference(&self, name: &str) -> bool {
+        self.key_of_name(name)
+            .is_some_and(|key| self.link(key).is_some())
+    }
+
+    /// The key of the place that `key` reaches through one reference.
+    fn behind(&self, key: &str) -> Option<String> {
+        let name = root(key);
+        let target = self.link(name)?;
+        Some(format!("{target}{}", &key[name.len()..]))
+    }
+
+    /// The value of the variable or the field with a key.
+    fn value_at(&self, key: &str) -> Value {
+        if let Some(value) = self.stored(key) {
+            return value.clone();
         }
-        None
+        let Some((base, field)) = key.rsplit_once('.') else {
+            return Value {
+                at_run_time: key == "self",
+                ..Value::default()
+            };
+        };
+        self.value_at(base).field(field)
     }
 
     /// Changes the value of the variable or the field that `expr` names, for
     /// example the buffer in `read_line(&mut text)`.
-    pub fn update(&mut self, expr: &ast::Expr, change: impl FnOnce(Value) -> Value) {
-        let Some(name) = place(expr) else {
+    pub fn update(&mut self, expr: &ast::Expr, change: impl Fn(Value) -> Value) {
+        let Some(key) = self.key(expr) else {
             return;
         };
-        let old = if name.contains('.') {
-            self.fields.insert(name.clone());
+        let old = if key.contains('.') {
             self.eval(expr)
         } else {
-            self.var(&name).cloned().unwrap_or_default()
+            self.stored(&key).cloned().unwrap_or_default()
         };
-        let new = change(old.clone());
-        self.write(name, old, new);
+        self.change(key, old, change);
     }
 
-    /// Gives a variable or a field a new value.
-    fn write(&mut self, name: String, old: Value, new: Value) {
+    /// Changes the value with a key, and the value of each place behind it.
+    fn change(&mut self, mut key: String, mut old: Value, change: impl Fn(Value) -> Value) {
+        loop {
+            let next = self.behind(&key);
+            self.write(key, old.clone(), change(old));
+            let Some(target) = next.filter(|_| self.can_work(EVAL_WORK)) else {
+                return;
+            };
+            old = self.value_at(&target);
+            key = target;
+        }
+    }
+
+    /// Gives the value with a key a new value.
+    fn write(&mut self, key: String, old: Value, new: Value) {
+        if key.contains('.') {
+            self.fields.insert(key.clone());
+        }
         // A write to the whole value also writes each field.
-        for field in self.written_fields(&name) {
+        for field in self.written_fields(&key) {
             if let Some(old) = self.vars.remove(&field) {
                 self.changes.push(Change::Updated(field, old));
             }
         }
-        self.changes.push(Change::Updated(name.clone(), old));
-        self.vars.insert(name, new);
+        self.changes.push(Change::Updated(key.clone(), old));
+        self.vars.insert(key, new);
+    }
+
+    /// Applies what a true condition says: a text that `is_empty()` holds no
+    /// password, and the code after the condition can fill it.
+    pub fn assume(&mut self, condition: &ast::Expr) {
+        for place in empty_places(condition) {
+            // A constant has its value in no variable.
+            let is_known = self
+                .key(&place)
+                .is_some_and(|key| key.contains('.') || self.stored(&key).is_some());
+            if is_known {
+                self.update(&place, |_| Value::empty());
+            }
+        }
     }
 
     /// The value of an expression.
@@ -850,16 +992,10 @@ impl<'a> Flow<'a> {
             },
             ast::Expr::FieldExpr(field) => {
                 let name = field.name_ref().map_or_default(|name| plain(&name));
-                if let Some(written) = place(expr).and_then(|place| self.var(&place)) {
+                if let Some(written) = self.key(expr).and_then(|key| self.stored(&key)) {
                     return written.clone().named(&name);
                 }
-                let base = self.inner(field.expr());
-                let value = Value {
-                    taint: base.taint,
-                    at_run_time: base.at_run_time,
-                    ..Value::default()
-                };
-                value.named(&name)
+                self.inner(field.expr()).field(&name)
             }
             ast::Expr::MethodCallExpr(call) => self.method(call),
             ast::Expr::CallExpr(call) => self.call(call),
@@ -893,19 +1029,13 @@ impl<'a> Flow<'a> {
         if !self.can_read(statement.syntax()) {
             return;
         }
-        self.lend_arguments(statement.syntax());
+        self.lend_places(statement);
         match statement {
             ast::Stmt::LetStmt(statement) => {
-                if let Some(pat) = statement.pat() {
-                    let first = statement.initializer();
-                    let value = first
-                        .as_ref()
-                        .map_or_else(Value::unset, |expr| self.eval(expr));
-                    // The new name can hide a variable that the statement empties.
-                    self.take_lent();
-                    self.bind_to(&pat, first.as_ref(), &value);
-                }
-                self.lend_borrowed(statement);
+                let first = statement.initializer();
+                let value = first.map_or_else(Value::unset, |expr| self.eval(&expr));
+                self.take_lent();
+                self.bind_let(statement, &value, true);
             }
             ast::Stmt::ExprStmt(statement) => match statement.expr() {
                 Some(ast::Expr::BinExpr(bin)) => assign(self, &bin),
@@ -917,28 +1047,57 @@ impl<'a> Flow<'a> {
         self.take_lent();
     }
 
-    /// Lends each place that a function in the statement gets as `&mut`.
-    fn lend_arguments(&mut self, statement: &SyntaxNode) {
-        let own = ast::LetStmt::cast(statement.clone()).and_then(|found| found.pat());
-        let inner: Vec<String> = statement
-            .descendants()
-            .filter_map(ast::IdentPat::cast)
-            .filter(|pat| {
-                own.as_ref()
-                    .is_none_or(|own| !holds(own.syntax(), pat.syntax()))
-            })
-            .filter_map(|pat| Some(plain_name(&pat.name()?)))
-            .collect();
-        let lists = statement.descendants().filter_map(ast::ArgList::cast);
-        for arg in lists.flat_map(|list| list.args()) {
-            let writes = matches!(&arg, ast::Expr::RefExpr(found) if found.mut_token().is_some());
-            // A variable inside the statement is not the one of this scope.
-            let is_outer = place(&arg)
-                .is_some_and(|name| !inner.iter().any(|own| name.split('.').next() == Some(own)));
-            if writes && is_outer {
-                self.lend(arg);
+    /// Lends each place that code in the statement can write through `&mut` or
+    /// through a reference.
+    fn lend_places(&mut self, statement: &ast::Stmt) {
+        let node = statement.syntax();
+        for place in lent_places(node, |expr| self.is_replaced(expr)) {
+            self.lend(&place);
+        }
+        // The parts of the statement whose writes `replay` applies.
+        let whole = match statement {
+            ast::Stmt::ExprStmt(statement) => statement.expr(),
+            _ => None,
+        };
+        let applies = |write: &SyntaxNode| match &whole {
+            _ if ast::RefExpr::can_cast(write.kind()) => true,
+            Some(whole @ (ast::Expr::BinExpr(_) | ast::Expr::MethodCallExpr(_))) => {
+                whole.syntax() == write
+            }
+            Some(_) => true,
+            None => false,
+        };
+        for node in node.descendants() {
+            if let Some(path) = ast::PathExpr::cast(node.clone()) {
+                self.read_use(&path, applies);
+            } else if let Some(call) = ast::MacroCall::cast(node) {
+                self.read_macro(&call);
             }
         }
+    }
+
+    /// True for an argument of `mem::take`, `mem::replace` or `mem::swap`, which
+    /// write to the place behind it.
+    fn is_replaced(&self, expr: &ast::Expr) -> bool {
+        let list = expr.syntax().parent().and_then(ast::ArgList::cast);
+        let call = list.and_then(|list| ast::CallExpr::cast(list.syntax().parent()?));
+        call.is_some_and(|call| self.replaced(&call).contains(expr))
+    }
+
+    /// The arguments that `mem::take`, `mem::replace` or `mem::swap` writes to.
+    pub fn replaced(&self, call: &ast::CallExpr) -> Vec<ast::Expr> {
+        let callee = self.callee(call).unwrap_or_default();
+        let count = match callee.as_slice() {
+            [.., module, name] if module == "mem" => match name.as_str() {
+                "take" | "replace" => 1,
+                "swap" => 2,
+                _ => 0,
+            },
+            _ => 0,
+        };
+        let mut args = arguments(call);
+        args.truncate(count);
+        args
     }
 
     /// Applies the writes inside a statement that does not always run them, for
@@ -951,7 +1110,7 @@ impl<'a> Flow<'a> {
                     && !is_named_argument(&bin)
                 {
                     let new = self.eval(&right);
-                    self.update(&left, |old| old.or(new));
+                    self.update(&left, |old| old.or(new.clone()));
                 }
             } else if let Some(call) = ast::MethodCallExpr::cast(node)
                 && (removes(&call) || fills_empty(&call))
@@ -1022,7 +1181,9 @@ impl<'a> Flow<'a> {
     fn with_names_of(&self, node: &SyntaxNode) -> Option<Flow<'_>> {
         let (pat, from) = if let Some(branch) = ast::IfExpr::cast(node.clone()) {
             let mut scope = self.child();
-            scope.bind_condition(&branch.condition()?);
+            let condition = branch.condition()?;
+            scope.bind_condition(&condition);
+            scope.assume(&condition);
             return Some(scope);
         } else if let Some(arm) = ast::MatchArm::cast(node.clone()) {
             let found = node.ancestors().find_map(ast::MatchExpr::cast)?;
@@ -1049,7 +1210,7 @@ impl<'a> Flow<'a> {
 
     /// The value that the parameters of `closure` get from the method that
     /// calls it, for example from `password.map(|text| ..)`.
-    pub fn closure_input(&self, closure: &ast::ClosureExpr) -> Value {
+    pub fn closure_input(&mut self, closure: &ast::ClosureExpr) -> Value {
         let call = closure
             .syntax()
             .ancestors()
@@ -1058,7 +1219,12 @@ impl<'a> Flow<'a> {
         let Some(call) = call else {
             return Value::given();
         };
-        let receiver = self.inner(call.receiver()).without_text();
+        // Each closure of a chain of calls needs the value of the calls before it.
+        let receiver = call.receiver();
+        if let Some(expr @ ast::Expr::MethodCallExpr(_)) = &receiver {
+            self.record(expr);
+        }
+        let receiver = self.inner(receiver).without_text();
         let gives = call
             .name_ref()
             .is_some_and(|name| name.text() == "for_each" || TRANSFORMS.contains(&name.text()));
@@ -1101,6 +1267,7 @@ impl<'a> Flow<'a> {
         let mut scope = self.child();
         if let Some(condition) = branch.condition() {
             scope.bind_condition(&condition);
+            scope.assume(&condition);
         }
         let first = branch.then_branch().map(ast::Expr::BlockExpr);
         let first = first
@@ -1455,7 +1622,7 @@ pub fn named_argument(arg: &ast::Expr) -> Option<String> {
 
 /// The names of the variables that a pattern makes. A name in upper case is a
 /// constant or a variant.
-fn pattern_names(pat: &ast::Pat) -> Vec<String> {
+pub fn pattern_names(pat: &ast::Pat) -> Vec<String> {
     pat.syntax()
         .descendants()
         .filter_map(ast::IdentPat::cast)
@@ -1500,7 +1667,7 @@ pub fn variable(expr: &ast::Expr) -> Option<String> {
 
 /// The variable or the field that `expr` names, for example `user.password`.
 /// A reference and the value behind it are one place.
-fn place(expr: &ast::Expr) -> Option<String> {
+pub fn place(expr: &ast::Expr) -> Option<String> {
     match expr {
         ast::Expr::FieldExpr(field) => {
             let base = place(&field.expr()?)?;
@@ -1516,8 +1683,13 @@ fn place(expr: &ast::Expr) -> Option<String> {
     }
 }
 
+/// The variable of a place or a key such as `user.password`.
+pub fn root(place: &str) -> &str {
+    place.split_once('.').map_or(place, |(root, _)| root)
+}
+
 /// The text of a name with no `r#`.
-fn plain(name: &ast::NameRef) -> String {
+pub fn plain(name: &ast::NameRef) -> String {
     name.text().trim_start_matches("r#").to_owned()
 }
 
@@ -1705,13 +1877,16 @@ pub fn assign(flow: &mut Flow<'_>, bin: &ast::BinExpr) {
     }
     let whole = matches!(target, ast::Expr::PathExpr(_) | ast::Expr::FieldExpr(_));
     flow.update(&left, |old| match op {
-        None if whole => new,
-        _ => appended(old, new),
+        None if whole => new.clone(),
+        _ => appended(old, new.clone()),
     });
 }
 
 /// The value after the text of `new` goes after the text of `old`.
 fn appended(old: Value, new: Value) -> Value {
+    if old.unset {
+        return new;
+    }
     let literal = old.text.is_some() || new.text.is_some();
     let text = old.text.clone();
     let both = old.with(new);
@@ -1728,53 +1903,6 @@ fn is_named_argument(bin: &ast::BinExpr) -> bool {
     let call = list.and_then(|list| ast::CallExpr::cast(list.syntax().parent()?));
     call.is_some_and(|call| is_macro(&call))
         && named_argument(&ast::Expr::BinExpr(bin.clone())).is_some()
-}
-
-/// True for a call that removes the old value of its receiver.
-fn removes(call: &ast::MethodCallExpr) -> bool {
-    let first = arguments(call).into_iter().next();
-    let is_zero = first.is_some_and(|arg| arg.syntax().text() == "0");
-    call.name_ref().is_some_and(|name| {
-        REMOVES.contains(&name.text()) || (name.text() == "truncate" && is_zero)
-    })
-}
-
-/// True for an append in the block of `if text.is_empty()` on the same text:
-/// the result has only the new text.
-fn fills_empty(call: &ast::MethodCallExpr) -> bool {
-    let appends = call
-        .name_ref()
-        .is_some_and(|name| APPENDS.contains(&name.text()));
-    let Some(target) = call
-        .receiver()
-        .filter(|_| appends)
-        .and_then(|to| place(&to))
-    else {
-        return false;
-    };
-    let mut around = call.syntax().ancestors();
-    let Some(block) = around.find_map(ast::BlockExpr::cast) else {
-        return false;
-    };
-    let branch = around.next().and_then(ast::IfExpr::cast);
-    let is_then = |branch: &ast::IfExpr| branch.then_branch().as_ref() == Some(&block);
-    let Some(condition) = branch.filter(is_then).and_then(|branch| branch.condition()) else {
-        return false;
-    };
-    let on_target = |call: &ast::MethodCallExpr| {
-        call.receiver().and_then(|text| place(&text)).as_ref() == Some(&target)
-    };
-    // The second append goes after the text of the first one.
-    let mut calls = block.syntax().descendants();
-    let first = calls.find_map(|node| ast::MethodCallExpr::cast(node).filter(on_target));
-    first.as_ref() == Some(call)
-        && matches!(condition, ast::Expr::MethodCallExpr(test)
-            if on_target(&test) && test.name_ref().is_some_and(|name| name.text() == "is_empty"))
-}
-
-/// True when `outer` is `inner` or has it inside.
-fn holds(outer: &SyntaxNode, inner: &SyntaxNode) -> bool {
-    outer.text_range().contains_range(inner.text_range())
 }
 
 /// True for code with a `return` that leaves the function around the code, and
@@ -1795,47 +1923,6 @@ fn has_return(node: &SyntaxNode) -> bool {
     false
 }
 
-/// The name and the place of `let name = &mut place`.
-pub fn borrowed(statement: &ast::LetStmt) -> Option<(String, ast::Expr)> {
-    let name = whole_name(&statement.pat()?)?;
-    let ast::Expr::RefExpr(reference) = statement.initializer()? else {
-        return None;
-    };
-    reference.mut_token()?;
-    Some((name, reference.expr()?))
-}
-
-/// The fields of the variable `name` that the code after the statement uses.
-/// `None` when the code uses the whole variable.
-fn used_fields(statement: &ast::LetStmt, name: &str) -> Option<Vec<String>> {
-    let after = statement.syntax().text_range().end();
-    let block = statement.syntax().parent()?;
-    // The tokens also show a use in the arguments of a macro.
-    let tokens = block
-        .descendants_with_tokens()
-        .filter_map(NodeOrToken::into_token)
-        .filter(|token| token.text_range().start() >= after && !token.kind().is_trivia());
-    let texts: Vec<String> = tokens
-        .map(|token| token.text().trim_start_matches("r#").to_owned())
-        .collect();
-    let mut fields = Vec::new();
-    for (at, text) in texts.iter().enumerate() {
-        let is_field = at > 0 && texts[at - 1] == ".";
-        if text != name || is_field {
-            continue;
-        }
-        let next = |step: usize| texts.get(at + step).map(String::as_str);
-        let (Some("."), Some(field)) = (next(1), next(2)) else {
-            return None;
-        };
-        if matches!(next(3), Some("(" | "::")) || field == "await" {
-            return None;
-        }
-        fields.push(field.to_owned());
-    }
-    Some(fields)
-}
-
 /// The calls that write into an argument or into the receiver.
 pub fn read_into(flow: &mut Flow<'_>, call: &ast::MethodCallExpr) {
     let Some(name) = call.name_ref() else {
@@ -1851,7 +1938,7 @@ pub fn read_into(flow: &mut Flow<'_>, call: &ast::MethodCallExpr) {
         // `Option::take` leaves nothing. The one of an iterator has a count.
         "take" if first.is_none() => {
             flow.record(&ast::Expr::MethodCallExpr(call.clone()));
-            flow.lend(receiver.clone());
+            flow.lend(&receiver);
         }
         _ => {}
     }
@@ -1863,7 +1950,7 @@ pub fn read_into(flow: &mut Flow<'_>, call: &ast::MethodCallExpr) {
             if let Some(origin) = flow.eval(&receiver).taint {
                 flow.keep(&first);
                 flow.update(&first, |value| Value {
-                    taint: Some(origin),
+                    taint: Some(origin.clone()),
                     text: None,
                     fixed: false,
                     at_run_time: true,
@@ -1871,15 +1958,9 @@ pub fn read_into(flow: &mut Flow<'_>, call: &ast::MethodCallExpr) {
                 });
             }
         }
-        name if APPENDS.contains(&name) => {
+        _ if appends(call) => {
             let new = flow.eval(&first);
-            let fills = fills_empty(call);
-            flow.update(
-                &receiver,
-                |old| {
-                    if fills { new } else { appended(old, new) }
-                },
-            );
+            flow.update(&receiver, |old| appended(old, new.clone()));
         }
         _ => {}
     }

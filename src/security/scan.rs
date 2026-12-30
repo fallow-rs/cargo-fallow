@@ -9,8 +9,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::attrs::{item_path, plain_name};
 use crate::parse::{Edition, with_parsed};
 use crate::security::flow::{
-    EXPRESSION_MACROS, Exit, Flow, Origin, Text, Value, assign, borrowed, leaves, read_into,
+    EXPRESSION_MACROS, Exit, Flow, Origin, Text, Value, assign, leaves, read_into,
 };
+use crate::security::places::borrowed;
 use crate::security::{Rule, commands, crypto, randomness, secrets, transport};
 use crate::structure::cfg::{Attribute, Condition, is_removed};
 use crate::structure::imports::Names;
@@ -401,8 +402,11 @@ fn read_body(
                     continue;
                 }
                 enter(&mut flow, &node);
-                if let Some(path) = ast::PathExpr::cast(node) {
+                if let Some(path) = ast::PathExpr::cast(node.clone()) {
                     crypto::hash(scan, &flow, &name, &path);
+                    flow.read_use(&path, |_| true);
+                } else if let Some(call) = ast::MacroCall::cast(node) {
+                    flow.read_macro(&call);
                 }
             }
             // The walk also leaves a node that it skips.
@@ -428,8 +432,11 @@ fn read_call(scan: &mut Scan<'_>, flow: &mut Flow<'_>, node: &SyntaxNode) {
     } else if let Some(call) = ast::CallExpr::cast(node.clone()) {
         commands::call(scan, flow, &call);
         transport::call(scan, flow, &call);
-        let callee = flow.callee(&call).unwrap_or_default();
-        if callee.ends_with(&["mem".to_owned(), "take".to_owned()]) {
+        let replaced = flow.replaced(&call);
+        for place in &replaced {
+            flow.lend(place);
+        }
+        if !replaced.is_empty() {
             flow.record(&ast::Expr::CallExpr(call));
         }
     }
@@ -490,6 +497,14 @@ fn enter(flow: &mut Flow<'_>, node: &SyntaxNode) {
     }
     if let Some((pat, expr, value)) = bound {
         flow.bind_to(&pat, Some(&expr), &value);
+    }
+    let branch = node.parent().and_then(ast::IfExpr::cast);
+    let is_then = |branch: &ast::IfExpr| {
+        let then = branch.then_branch();
+        then.is_some_and(|then| then.syntax() == node)
+    };
+    if let Some(condition) = branch.filter(is_then).and_then(|found| found.condition()) {
+        flow.assume(&condition);
     }
 }
 
@@ -615,12 +630,12 @@ fn bind_after(scan: &Scan<'_>, flow: &mut Flow<'_>, node: &SyntaxNode) {
         }
     } else if let Some(reference) = ast::RefExpr::cast(node.clone()) {
         // The function that gets `&mut value` can change the value.
-        // For `let me = &mut *self`, see `Flow::lend_borrowed`.
+        // For `let me = &mut *self`, see `Flow::bind_let`.
         let statement = reference.syntax().parent().and_then(ast::LetStmt::cast);
         let is_name = statement.is_some_and(|statement| borrowed(&statement).is_some());
         let writes = reference.mut_token().is_some() && !is_name;
         if let Some(inner) = reference.expr().filter(|_| writes) {
-            flow.lend(inner);
+            flow.lend(&inner);
         }
     } else if let Some(statement) = ast::ExprStmt::cast(node.clone()) {
         if let Some(expr) = statement.expr() {
@@ -632,11 +647,7 @@ fn bind_after(scan: &Scan<'_>, flow: &mut Flow<'_>, node: &SyntaxNode) {
 }
 
 fn bind_let(scan: &Scan<'_>, flow: &mut Flow<'_>, statement: &ast::LetStmt) {
-    let Some(pat) = statement.pat() else {
-        return;
-    };
-    let first = statement.initializer();
-    let value = first.clone().map_or_else(Value::unset, |expr| {
+    let value = statement.initializer().map_or_else(Value::unset, |expr| {
         let value = flow.eval(&expr);
         let start = statement.syntax().text_range().start();
         Value {
@@ -647,10 +658,5 @@ fn bind_let(scan: &Scan<'_>, flow: &mut Flow<'_>, statement: &ast::LetStmt) {
     });
     // The new name can hide a variable that the statement empties.
     flow.take_lent();
-    if is_in_some_builds(statement.syntax()) {
-        flow.bind_in_some_builds(&pat, &value);
-    } else {
-        flow.bind_to(&pat, first.as_ref(), &value);
-    }
-    flow.lend_borrowed(statement);
+    flow.bind_let(statement, &value, !is_in_some_builds(statement.syntax()));
 }

@@ -65,6 +65,10 @@ pub(super) fn validate(
         Parsed::Mutation(options) if options.inspect.is_none() && options.from_report.is_none() => {
             options.format
         }
+        Parsed::Session(session) if output == &Output::default() => {
+            super::session::validate(session, matches)?;
+            return Ok(parsed);
+        }
         _ if output == &Output::default() => return Ok(parsed),
         _ => {
             return Err(invalid(
@@ -87,7 +91,7 @@ pub(super) fn validate(
     Ok(parsed)
 }
 
-fn check_flags(matches: &ArgMatches, extra: &[&str]) -> Result<(), CliError> {
+pub(super) fn check_flags(matches: &ArgMatches, extra: &[&str]) -> Result<(), CliError> {
     for args in [Some(matches), matches.subcommand().map(|(_, m)| m)]
         .into_iter()
         .flatten()

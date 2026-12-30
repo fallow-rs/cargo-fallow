@@ -30,7 +30,7 @@ use crate::workspace::Workspace;
 const EXIT_WARNINGS: u8 = 1;
 
 /// Known top-level keys under `[workspace.metadata.fallow]`.
-const KNOWN_FALLOW_KEYS: [&str; 8] = [
+const KNOWN_FALLOW_KEYS: [&str; 9] = [
     "baseline",
     "rules",
     "deps",
@@ -39,6 +39,7 @@ const KNOWN_FALLOW_KEYS: [&str; 8] = [
     "boundaries",
     "health",
     "duplication",
+    "watch",
 ];
 
 /// The flags of `doctor`.
@@ -309,6 +310,9 @@ fn validate_workspace_sections(
         push_config_error(manifest_rel, &err, warnings);
     }
     if let Err(err) = crate::structure::config::duplication_section(workspace) {
+        push_config_error(manifest_rel, &err, warnings);
+    }
+    if let Err(err) = crate::watch::inputs::ignore_patterns(workspace) {
         push_config_error(manifest_rel, &err, warnings);
     }
 }

@@ -17,6 +17,9 @@ for each command.
 | [API changes](api.md) | `api --base <REF>` |
 | [Inspect and guard](lookup.md) | References, complexity, hotspots, findings and rules for proposed files |
 | [Trace](trace.md) | Shortest import paths and traces of symbols, dependencies and clone groups |
+| [Watch](watch.md) | `watch`: the combined analysis again after each change |
+| [Editors](editors.md) | `lsp`: the setup for VS Code, Neovim, Zed and JetBrains IDEs |
+| [MCP server](mcp.md) | `mcp`: the tools, their parameters and their results |
 | [Mutation testing](mutation-testing.md) | `mutation`: tiers, status, test selection and safety |
 | [Test selection](test-selection.md) | `tests map` and `tests select`: run only the tests that a change can affect |
 | [Test integrity (preview)](test-integrity.md) | Opt-in `--preview` rules for empty tests, missing assertions, discarded results, and tests reaching zero production code |

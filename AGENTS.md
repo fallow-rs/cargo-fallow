@@ -87,6 +87,14 @@ See "Module layers" in `CONTRIBUTING.md` for the nine-layer import order and its
   `mod name;` in the tokens of the call, and `automod::dir!`.
 - `src/api/`, `src/fix/`, `src/init.rs`, `src/doctor/`, `src/hooks/` and `src/agent/` each
   hold the command with that name. `src/affected/` holds the `tests` command.
+- `src/watch/` holds the `watch` command: the list of inputs, the ignore
+  patterns and the poll loop. `lsp` uses the same list.
+- `src/mcp/` and `src/lsp/` hold the servers with those names, and `src/rpc.rs`
+  their JSON-RPC messages. They hold no rule logic. An MCP tool is one entry in
+  `src/mcp/tools.rs` that maps its parameters to the flags of a command. A
+  quick fix comes from the planner of `src/fix/`.
+- `src/runner/retained.rs` keeps the parse of unchanged files between the runs
+  of `watch` and `lsp`.
 - `src/scope.rs`, `src/baseline.rs` and `src/suppress.rs` remove findings from
   a report: `--changed-since`, `--baseline` and the suppression comments.
 - `src/rules.rs` holds the severity of each rule, `src/rule_texts.rs` its prose

@@ -9,7 +9,7 @@ use crate::console::Progress;
 use crate::error::CliError;
 use crate::graph::{self, Graph, GraphFile};
 use crate::parse::{Edition, ParseOutcome};
-use crate::runner::FileData;
+use crate::runner::{FileData, retained};
 use crate::source_set::{Failure, SourceSet};
 use crate::visibility;
 use crate::visibility::config::VisibilityOptions;
@@ -179,6 +179,7 @@ fn graph_file(
             // graph read.
             crate::work::count(crate::work::Work::FilesRead);
             let source = fs::read_to_string(root.join(path))?;
+            retained::note(path, &source);
             let facts = graph::extract::extract(&source, edition).map_err(Failure::Parse)?;
             Ok(GraphFile {
                 facts: Arc::new(facts),

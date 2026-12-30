@@ -262,6 +262,14 @@ fn one_base_violation_makes_one_violation_inherited() {
         prints("", (FILE, old), (FILE, twice)),
         [(2, true), (3, false)]
     );
+    // A new call with the text of the old one is still the new call.
+    let old_line = "    println!(\"old\");\n";
+    let show = format!("pub fn first() {{\n}}\npub fn show() {{\n{old_line}}}\n");
+    let equal = show.replacen("{\n", &format!("{{\n{old_line}"), 1);
+    assert_eq!(
+        prints(MESSAGE, (FILE, &show), (FILE, &equal)),
+        [(2, true), (5, false)]
+    );
     let moved = "engine/src/moved.rs";
     assert_eq!(
         prints(MESSAGE, (FILE, old), (moved, twice)),
@@ -604,7 +612,7 @@ fn the_base_comes_from_the_variable_then_the_remote_then_the_local_branch() {
     // A local branch with the name of the remote branch does not hide it.
     git(root, &["branch", "origin/main"]);
     let (report, code) = json(root, &[]);
-    assert_eq!(report["base_ref"], "remotes/origin/main");
+    assert_eq!(report["base_ref"], "refs/remotes/origin/main");
     assert_eq!(code, Some(1), "{report:#}");
     git(root, &["branch", "-q", "-D", "origin/main"]);
     // A local upstream is not a pushed copy.

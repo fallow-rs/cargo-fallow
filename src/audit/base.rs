@@ -111,16 +111,17 @@ impl Git<'_> {
         (!text.is_empty()).then_some(text)
     }
 
-    /// The shortest name that git reads as the ref `full`, when it exists. A
-    /// local branch can have the name `origin/main`, and then the name of the
-    /// remote branch is `remotes/origin/main`.
+    /// The name of the ref `full`, when the ref exists. It is the short name,
+    /// except when git reads another commit from that name: a local branch can
+    /// have the name `origin/main`, `@` or a commit hash.
     fn short(&self, full: &str) -> Option<String> {
-        let names = self.line(&["for-each-ref", "--format=%(refname) %(refname:short)", full])?;
-        names
-            .lines()
-            .filter_map(|line| line.split_once(' '))
-            .find(|(name, _)| *name == full)
-            .map(|(_, short)| short.to_owned())
+        let commit = |name: &str| self.line(&["rev-parse", "--verify", "--quiet", name]);
+        let wanted = commit(full)?;
+        let name = ["refs/heads/", "refs/remotes/"]
+            .iter()
+            .find_map(|prefix| full.strip_prefix(prefix))?;
+        let same = commit(name) == Some(wanted);
+        Some(if same { name } else { full }.to_owned())
     }
 
     /// The upstream of the current branch, and true when it is the pushed copy
@@ -314,6 +315,8 @@ struct Traits<'a> {
     path: &'a str,
     /// True when the file has a new path.
     moved: bool,
+    /// True when the change adds the line.
+    added: bool,
     /// The name that the package of the item had in the
     /// base commit, when the change gives the package another name.
     old_package: Option<String>,
@@ -466,6 +469,7 @@ impl<'a> Sources<'a> {
             identity,
             path: old.unwrap_or(&place.path),
             moved: old.is_some(),
+            added: false,
             old_package: None,
             line: line.filter(|(line, _)| !line.is_empty()),
         }
@@ -508,6 +512,10 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
             let mut traits = sources.traits(finding, &head.diff.renames);
             let old = |name: &str| renamed.get(name).cloned();
             traits.old_package = traits.package().and_then(old);
+            let place = &finding.location;
+            traits.added = place
+                .line
+                .is_some_and(|line| head.diff.first_added(&place.path, line, line).is_some());
             traits
         })
         .collect();
@@ -530,8 +538,11 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
         .map(|finding| sources.traits(finding, &unchanged))
         .collect();
     let mut paired = vec![false; now.len()];
-    for test in TESTS {
-        for (new, paired) in now.iter().zip(&mut paired).filter(|(_, paired)| !**paired) {
+    // A new line can have the text of an old one. The old line pairs first.
+    let steps = TESTS.iter().flat_map(|test| [(test, false), (test, true)]);
+    for (test, added) in steps {
+        let left = now.iter().zip(&mut paired);
+        for (new, paired) in left.filter(|(new, paired)| new.added == added && !**paired) {
             if let Some(index) = open.iter().position(|old| test(old, new)) {
                 open.remove(index);
                 *paired = true;

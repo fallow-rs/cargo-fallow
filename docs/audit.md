@@ -144,11 +144,11 @@ that git ignores.
 
 `--decisions` prints only the decisions. A decision is a new external package,
 a change of the API of a published library, a new dependency between members, or
-a new boundary violation. A new dev-dependency is no decision. The brief does not resolve
-the dependencies: a registry package with the name of a member and a version that
-fits counts as that member. The first decision has the largest `consequence`: the
-number of affected files outside the diff, times a weight for how hard the
-decision is to undo. `--max-decisions <N>` sets the limit, from 3 to 5. The
+a new boundary violation. A new dev-dependency is no decision. A decision does
+not use the resolved dependencies: a registry package with the name of a member
+and a version that fits counts as that member. The first decision has the largest
+`consequence`: the number of affected files outside the diff, times a weight for
+how hard the decision is to undo. `--max-decisions <N>` sets the limit, from 3 to 5. The
 default is 4. `truncated` counts the decisions over the limit.
 
 Both flags have only `human`, `json` and `markdown` output. They choose their

@@ -115,13 +115,13 @@ impl Git<'_> {
     /// except when git reads another commit from that name: a local branch can
     /// have the name `origin/main`, `@` or a commit hash.
     fn short(&self, full: &str) -> Option<String> {
-        let commit = |name: &str| self.line(&["rev-parse", "--verify", "--quiet", name]);
-        let wanted = commit(full)?;
+        // `rev-parse` also finds a branch that has the full name as its name.
+        let wanted = self.line(&["show-ref", "--verify", "--hash", full])?;
         let name = ["refs/heads/", "refs/remotes/"]
             .iter()
-            .find_map(|prefix| full.strip_prefix(prefix))?;
-        let same = commit(name) == Some(wanted);
-        Some(if same { name } else { full }.to_owned())
+            .find_map(|prefix| full.strip_prefix(prefix))
+            .filter(|name| self.line(&["rev-parse", "--verify", "--quiet", name]) == Some(wanted));
+        Some(name.unwrap_or(full).to_owned())
     }
 
     /// The upstream of the current branch, and true when it is the pushed copy
@@ -354,6 +354,12 @@ impl Traits<'_> {
         self.line.is_some() && self.line == other.line
     }
 
+    /// True for the same text from the column on. A new call in front of an old
+    /// one keeps this text of the old one.
+    fn same_tail(&self, other: &Self) -> bool {
+        matches!((&self.line, &other.line), (Some(one), Some(two)) if one.1 == two.1)
+    }
+
     /// The crate, the module path with the name, and the kind of an item.
     fn item(&self) -> Option<(&str, &str, &str)> {
         match self.identity.as_slice() {
@@ -498,8 +504,9 @@ fn renamed_packages(head: &Head<'_>, root: &Path) -> BTreeMap<String, String> {
 /// to an old one does not take its place.
 fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Vec<bool> {
     type Test = fn(&Traits<'_>, &Traits<'_>) -> bool;
-    const TESTS: [Test; 3] = [
+    const TESTS: [Test; 4] = [
         |old, new| old.same(new) && old.same_source(new),
+        |old, new| old.same(new) && old.same_tail(new),
         |old, new| old.same(new),
         |old, new| old.same_moved_item(new),
     ];

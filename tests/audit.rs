@@ -281,6 +281,11 @@ fn one_base_violation_makes_one_violation_inherited() {
         prints(MESSAGE, (FILE, old), (FILE, line)),
         [(2, false), (2, true)]
     );
+    let line = "pub fn show() {\n    println!(\"new\"); println!(\"old\");\n}\n";
+    assert_eq!(
+        prints(MESSAGE, (FILE, old), (FILE, line)),
+        [(2, true), (2, false)]
+    );
     // One message for both macros does not make them one violation.
     let other = old.replace("println!", "eprintln!");
     assert_eq!(prints(MESSAGE, (FILE, old), (FILE, &other)), [(2, true)]);

@@ -393,22 +393,31 @@ fn manifest_line(head: &Head<'_>, manifest: &str, link: &Link) -> u32 {
         LinkKind::Build => Section::Build,
     };
     let key = link.rename.as_ref().unwrap_or(&link.package);
-    let entries = entries(&text);
-    let line = |platform: fn(&str) -> String| {
-        let wanted = link.platform.as_deref().map(platform);
-        entries
-            .iter()
-            .find(|entry| {
-                entry.section == section
-                    && entry.key == *key
-                    && entry.platform.as_deref().map(platform) == wanted
-            })
-            .map(|entry| entry.line)
-    };
-    // Cargo leaves out a trailing comma of the platform.
-    line(normalize_platform)
-        .or_else(|| line(|platform| normalize_platform(platform).replace(",)", ")")))
-        .unwrap_or(1)
+    let platform = link.platform.as_deref().map(without_trailing_commas);
+    entries(&text)
+        .into_iter()
+        .find(|entry| {
+            entry.section == section
+                && entry.key == *key
+                && entry.platform.as_deref().map(without_trailing_commas) == platform
+        })
+        .map_or(1, |entry| entry.line)
+}
+
+/// The platform text without spaces and trailing commas. Cargo leaves out such
+/// a comma. A comma in quotes stays.
+fn without_trailing_commas(platform: &str) -> String {
+    let mut text = String::new();
+    let mut quoted = false;
+    for ch in normalize_platform(platform).chars() {
+        if ch == '"' {
+            quoted = !quoted;
+        } else if ch == ')' && !quoted && text.ends_with(',') {
+            text.pop();
+        }
+        text.push(ch);
+    }
+    text
 }
 
 /// The changes of the public API, with one decision for each library.

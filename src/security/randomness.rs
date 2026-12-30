@@ -143,7 +143,7 @@ pub fn fill(scan: &mut Scan<'_>, flow: &mut Flow<'_>, call: &ast::MethodCallExpr
         }
     }
     flow.update(&target, |value| Value {
-        weak_random: Some(generator),
+        weak_random: Some(generator.clone()),
         ..value
     });
 }

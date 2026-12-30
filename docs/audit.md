@@ -40,6 +40,11 @@ These cases have their own rules:
   The result is the same before and after `git add`.
 - **Renamed package**: an item with the same module path stays inherited, and so
   does each dependency finding of the package.
+- **File that more than one target holds**: the match compares the item in each
+  target, and one match is sufficient. So a visibility finding stays inherited when
+  a target is added, removed or renamed. When targets get their own copies of the
+  file, one finding of the base commit makes the finding in each copy inherited.
+  But it makes only one finding of each module inherited.
 - **Dependency**: the table and the key in `Cargo.toml` name the entry, the same
   as in a [baseline](adoption.md). An unused entry stays inherited when it gets
   another version, path or source. An entry with a new key is introduced.

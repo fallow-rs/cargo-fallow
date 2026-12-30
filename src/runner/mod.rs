@@ -1440,7 +1440,7 @@ fn graph_sections(
         };
         if run.counts_health() {
             part.public_items = Some(public_items(module_graph, options));
-            part.dead_public = Some(report.summary.dead_public);
+            part.dead_public = Some(dead_items(&report).map(|(_, copies)| copies).sum());
             // A scope, a baseline or a kind filter hides findings, so the ratio
             // would read too low. The file scores then have no ratio.
             let all_dead = scope.is_full()
@@ -1489,12 +1489,23 @@ fn dead_counts(
             counts.entry(file).or_default().0 += 1;
         }
     }
-    for finding in &report.findings {
-        if finding.kind == visibility::FindingKind::DeadPublic.label() {
-            counts.entry(finding.file.clone()).or_default().1 += 1;
-        }
+    for (file, copies) in dead_items(report) {
+        counts.entry(file.to_owned()).or_default().1 += copies;
     }
     counts
+}
+
+/// The file of each `dead_public` finding, with the number of crates that hold the
+/// item. The scores count a `pub` item one time for each crate, so they count a
+/// dead item the same way.
+fn dead_items(
+    report: &visibility::report::VisibilityReport,
+) -> impl Iterator<Item = (&str, usize)> {
+    report
+        .findings
+        .iter()
+        .filter(|finding| finding.kind == visibility::FindingKind::DeadPublic.label())
+        .map(|finding| (finding.file.as_str(), 1 + finding.copies.len()))
 }
 
 /// The `pub` items of the crates whose public items are not an external API.

@@ -3891,13 +3891,6 @@
       "repository": "https://github.com/crate-ci/typos",
       "commit": "4c8b7f51ca60df14e3c5ca82770dfbbe6c3dae85",
       "findings": {
-        "11c9d7862d1a00d1": {
-          "check": "visibility",
-          "rule": "unnecessary-restricted-visibility",
-          "path": "crates/typos-cli/benches/data.rs",
-          "line": 10,
-          "verdict": "baseline"
-        },
         "20a9fd6f196abf41": {
           "check": "visibility",
           "rule": "unnecessary-restricted-visibility",
@@ -3905,39 +3898,11 @@
           "line": 124,
           "verdict": "baseline"
         },
-        "21eee200de22c781": {
-          "check": "visibility",
-          "rule": "unnecessary-restricted-visibility",
-          "path": "crates/typos-cli/benches/data.rs",
-          "line": 20,
-          "verdict": "baseline"
-        },
         "239ba13277ec525a": {
           "check": "visibility",
           "rule": "unnecessary-restricted-visibility",
           "path": "crates/typos-cli/src/bin/typos-cli/args.rs",
           "line": 155,
-          "verdict": "baseline"
-        },
-        "29859d759da7defd": {
-          "check": "visibility",
-          "rule": "unnecessary-restricted-visibility",
-          "path": "crates/typos-cli/benches/data.rs",
-          "line": 3,
-          "verdict": "baseline"
-        },
-        "305048159ef82c0a": {
-          "check": "visibility",
-          "rule": "unnecessary-restricted-visibility",
-          "path": "crates/typos-cli/benches/data.rs",
-          "line": 7,
-          "verdict": "baseline"
-        },
-        "33e013780aab95f0": {
-          "check": "visibility",
-          "rule": "unnecessary-restricted-visibility",
-          "path": "crates/typos-cli/benches/data.rs",
-          "line": 5,
           "verdict": "baseline"
         },
         "3b0920e47022fcfa": {
@@ -3954,32 +3919,11 @@
           "line": 33,
           "verdict": "baseline"
         },
-        "53ba54ed5647ff80": {
-          "check": "visibility",
-          "rule": "unnecessary-restricted-visibility",
-          "path": "crates/typos-cli/benches/data.rs",
-          "line": 7,
-          "verdict": "baseline"
-        },
-        "6d3d5bd9c34dbb2b": {
-          "check": "visibility",
-          "rule": "unnecessary-restricted-visibility",
-          "path": "crates/typos-cli/benches/data.rs",
-          "line": 10,
-          "verdict": "baseline"
-        },
         "73bdefdd865e6dd4": {
           "check": "deps",
           "rule": "unused-dev-dependency",
           "path": "crates/misspell-dict/Cargo.toml",
           "line": 21,
-          "verdict": "baseline"
-        },
-        "78fe662c4e9d5770": {
-          "check": "visibility",
-          "rule": "unnecessary-restricted-visibility",
-          "path": "crates/typos-cli/benches/data.rs",
-          "line": 33,
           "verdict": "baseline"
         },
         "7f6677c76dff9c84": {
@@ -3994,27 +3938,6 @@
           "rule": "unnecessary-restricted-visibility",
           "path": "crates/typos-cli/benches/data.rs",
           "line": 33,
-          "verdict": "baseline"
-        },
-        "8cb2adfe7bdcddfe": {
-          "check": "visibility",
-          "rule": "unnecessary-restricted-visibility",
-          "path": "crates/typos-cli/benches/data.rs",
-          "line": 5,
-          "verdict": "baseline"
-        },
-        "8de70455ca67b8b3": {
-          "check": "visibility",
-          "rule": "unnecessary-restricted-visibility",
-          "path": "crates/typos-cli/benches/data.rs",
-          "line": 20,
-          "verdict": "baseline"
-        },
-        "922826d060da163b": {
-          "check": "visibility",
-          "rule": "unnecessary-restricted-visibility",
-          "path": "crates/typos-cli/benches/data.rs",
-          "line": 3,
           "verdict": "baseline"
         },
         "a317ae2f29e066ee": {
@@ -4043,13 +3966,6 @@
           "rule": "unnecessary-restricted-visibility",
           "path": "crates/typos-cli/src/bin/typos-cli/args.rs",
           "line": 215,
-          "verdict": "baseline"
-        },
-        "d36c20b2859043ea": {
-          "check": "visibility",
-          "rule": "unnecessary-restricted-visibility",
-          "path": "crates/typos-cli/benches/data.rs",
-          "line": 33,
           "verdict": "baseline"
         },
         "df9478bad3ca60bd": {

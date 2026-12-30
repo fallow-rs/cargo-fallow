@@ -450,6 +450,246 @@ fn a_renamed_package_keeps_only_the_items_with_the_same_module() {
     assert_eq!(code, Some(1));
 }
 
+const SHARED_TEST: &str = "mod common;\n#[test]\nfn t() { common::outer(); }\n";
+const SHARED_LIB: &str = "mod util;\npub fn used() -> u32 { util::outer(); 1 }\n";
+const SHARED_MAIN: &str = "mod util;\nfn main() { util::outer(); }\n";
+const INNER: &str = "#[cfg(unix)]\npub(crate) fn inner() {}\n";
+const NOT_UNIX: &str = "#[cfg(not(unix))]\npub(crate) fn inner";
+const OUTER: &str = "pub(crate) fn outer() { inner() }\n";
+
+/// The path and the text of each file.
+type Files<'a> = &'a [(&'a str, &'a str)];
+
+/// Writes files of the package `engine`. An empty text removes the file.
+fn write_engine(root: &Path, files: Files<'_>) {
+    for (path, text) in files {
+        let path = format!("engine/{path}");
+        if text.is_empty() {
+            fs::remove_file(root.join(path)).expect("remove a file");
+        } else {
+            write(root, &path, text);
+        }
+    }
+}
+
+/// Commits the shared files with the files `before`, applies `changes` and compares
+/// the `introduced` marks of the findings.
+fn assert_shared_marks(case: &str, before: Files<'_>, changes: Files<'_>, expected: &[bool]) {
+    let old = format!("{INNER}{OUTER}");
+    let dir = repo();
+    let root = dir.path();
+    git(root, &["checkout", "-q", "main"]);
+    write_engine(
+        root,
+        &[
+            ("tests/b.rs", SHARED_TEST),
+            ("tests/c.rs", SHARED_TEST),
+            ("tests/common/mod.rs", &old),
+            ("src/lib.rs", SHARED_LIB),
+            ("src/main.rs", SHARED_MAIN),
+            ("src/util.rs", &old),
+        ],
+    );
+    write_engine(root, before);
+    commit(root);
+    git(root, &["checkout", "-q", "-B", "feature"]);
+    write_engine(root, changes);
+    let (report, code) = json(root, &["--base", "main"]);
+    let found = marks(&report, "unnecessary-restricted-visibility");
+    let introduced: Vec<bool> = found.iter().map(|found| found.1 == true).collect();
+    assert_eq!(introduced, expected, "{case}: {report:#}");
+    assert_eq!(code, Some(i32::from(expected.contains(&true))), "{case}");
+}
+
+/// A finding in a file that targets share has the id of one of the targets. The
+/// mark must not depend on that target (fallow-rs/cargo-fallow#476).
+#[test]
+fn a_finding_in_a_shared_file_keeps_its_mark_when_its_targets_change() {
+    let old = format!("{INNER}{OUTER}");
+    let edited = old.replace("inner() {}", "inner() { }");
+    let twin = format!("{INNER}{NOT_UNIX}() {{}}\n{OUTER}");
+    let own = |text: &str| format!("#[path = \"own/mod.rs\"]\n{text}");
+    let (own_test, own_main) = (own(SHARED_TEST), own(SHARED_MAIN));
+    let moved = SHARED_TEST.replace("common", "support");
+    let edited_twin = twin.replacen(
+        &format!("{NOT_UNIX}() {{}}"),
+        &format!("{NOT_UNIX}() {{ }}"),
+        1,
+    );
+    // The files of the base commit, the files of the change, and the marks.
+    let cases: [(&str, Files<'_>, Files<'_>, &[bool]); 7] = [
+        (
+            "the target of the id is removed",
+            &[],
+            &[("tests/b.rs", ""), ("tests/common/mod.rs", &edited)],
+            &[false],
+        ),
+        (
+            "a new target gives the id",
+            &[],
+            &[
+                ("tests/a.rs", SHARED_TEST),
+                ("tests/common/mod.rs", &edited),
+            ],
+            &[false],
+        ),
+        (
+            "each test gets its own file",
+            &[],
+            &[
+                ("tests/c.rs", &own_test),
+                ("tests/own/mod.rs", &edited),
+                ("tests/common/mod.rs", &edited),
+            ],
+            &[false, false],
+        ),
+        (
+            "a library and a binary with one name get their own files",
+            &[],
+            &[
+                ("src/main.rs", &own_main),
+                ("src/own/mod.rs", &edited),
+                ("src/util.rs", &edited),
+            ],
+            &[false, false],
+        ),
+        (
+            "a binary with the name of the library gets a file with two items of one name",
+            &[("src/main.rs", "fn main() {}\n"), ("src/util.rs", &twin)],
+            &[("src/main.rs", SHARED_MAIN), ("src/util.rs", &edited_twin)],
+            &[false, false],
+        ),
+        (
+            "a new item has the name of the old one",
+            &[],
+            &[("tests/common/mod.rs", &twin)],
+            &[false, true],
+        ),
+        (
+            "a new item has the name of the old one, a test leaves, and the file moves",
+            &[],
+            &[
+                ("tests/b.rs", ""),
+                ("tests/c.rs", &moved),
+                ("tests/common/mod.rs", ""),
+                ("tests/support/mod.rs", &twin),
+            ],
+            &[false, true],
+        ),
+    ];
+    for (case, before, changes, expected) in cases {
+        assert_shared_marks(case, before, changes, expected);
+    }
+}
+
+/// Two modules of one target can include one file, so one base finding stands for an
+/// item in each module.
+#[test]
+fn a_finding_in_an_included_file_keeps_its_mark_when_its_modules_change() {
+    let old = format!("{INNER}{OUTER}");
+    let edited = old.replace("inner() {}", "inner() { }");
+    let twin = format!("{INNER}{NOT_UNIX}() {{}}\n{OUTER}");
+    let include = "include!(\"both.rs\");\n";
+    let included: Files<'_> = &[
+        (
+            "src/main.rs",
+            "mod a;\nmod b;\nfn main() { a::outer(); b::outer(); }\n",
+        ),
+        ("src/a.rs", include),
+        ("src/b.rs", include),
+        ("src/both.rs", &old),
+    ];
+    assert_shared_marks(
+        "one of the modules gets its own file",
+        included,
+        &[
+            ("src/b.rs", "include!(\"own.rs\");\n"),
+            ("src/own.rs", &edited),
+            ("src/both.rs", &edited),
+        ],
+        &[false, false],
+    );
+    assert_shared_marks(
+        "a new item has the name of the old one",
+        included,
+        &[("src/both.rs", &twin)],
+        &[false, true],
+    );
+    let inline = |body: &str| {
+        format!("mod a {{\n{body}}}\nmod b {{\n{body}}}\nfn main() {{ a::outer(); b::outer(); }}\n")
+    };
+    assert_shared_marks(
+        "two inline modules get one file, with a new item",
+        &[("src/main.rs", &inline(&old))],
+        &[("src/main.rs", &inline(include)), ("src/both.rs", &twin)],
+        &[false, true],
+    );
+    // The library and the binary have one name.
+    assert_shared_marks(
+        "two inline modules of a library go to one file of a library and a binary",
+        &[
+            ("src/lib.rs", &inline(&old).replace("fn main", "pub fn go")),
+            ("src/main.rs", "fn main() {}\n"),
+        ],
+        &[
+            (
+                "src/lib.rs",
+                "mod a { include!(\"both.rs\"); }\npub fn go() { a::outer(); }\n",
+            ),
+            (
+                "src/main.rs",
+                "mod b { include!(\"both.rs\"); }\nfn main() { b::outer(); }\n",
+            ),
+            ("src/both.rs", &twin),
+        ],
+        &[false, true],
+    );
+}
+
+/// The saved baseline has the id of the first target. The report has the id of the
+/// new one.
+#[test]
+fn a_saved_baseline_hides_a_finding_in_a_shared_file_with_a_new_target() {
+    let dir = repo();
+    let root = dir.path();
+    git(root, &["checkout", "-q", "main"]);
+    let common = format!("{INNER}{OUTER}");
+    write_engine(
+        root,
+        &[
+            ("tests/b.rs", SHARED_TEST),
+            ("tests/common/mod.rs", &common),
+        ],
+    );
+    let saved = Command::new(BIN)
+        .args(["dead-code", "--quiet", "--report-only"])
+        .args(["--save-baseline", "saved.json"])
+        .current_dir(root)
+        .status()
+        .expect("run the binary");
+    assert!(saved.success());
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).expect("read the manifest");
+    let config = "[workspace.metadata.fallow]\nbaseline = \"saved.json\"\n";
+    write(root, "Cargo.toml", &format!("{manifest}\n{config}"));
+    commit(root);
+    git(root, &["checkout", "-q", "-B", "feature"]);
+    let edited = common.replace("{}", "{ }");
+    let more = format!("{edited}pub(crate) fn new() {{}}\npub(crate) fn user() {{ new() }}\n");
+    let user = SHARED_TEST.replace("common::outer()", "common::outer(); common::user()");
+    for (tests, common, expected) in [(SHARED_TEST, &edited, 0), (&*user, &more, 1)] {
+        let files = [
+            ("tests/a.rs", tests),
+            ("tests/b.rs", tests),
+            ("tests/common/mod.rs", common),
+        ];
+        write_engine(root, &files);
+        let (report, code) = json(root, &["--base", "main"]);
+        let found = marks(&report, "unnecessary-restricted-visibility");
+        assert_eq!(found.len(), expected, "{report:#}");
+        assert_eq!(code, Some(i32::from(expected > 0)));
+    }
+}
+
 #[test]
 fn an_unused_dependency_is_inherited_with_the_same_key() {
     let unused = |line: &str| {

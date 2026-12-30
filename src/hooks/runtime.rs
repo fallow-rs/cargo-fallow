@@ -382,7 +382,9 @@ fn baseline_overlaps(path: &Path, report: &CheckReport) -> bool {
     };
     let has_dupes = loaded.has_dupes();
     report.findings.iter().any(|finding| {
-        loaded.contains_id(&finding.id)
+        finding
+            .in_each_crate()
+            .any(|copy| loaded.contains_id(&copy.id))
             || (matches!(finding.check, "duplication" | "dupes") && has_dupes)
     })
 }

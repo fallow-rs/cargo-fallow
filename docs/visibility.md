@@ -310,6 +310,13 @@ The JSON report has `protocol_version`, `schema_version`, `version`, `kind`
 `summary`, `gate_outcomes`, `precise`, `graph`, `crates`, `findings` and
 `undecided`.
 
+More than one target can hold a file, for example `tests/common/mod.rs`. An item
+in such a file gets a finding only when the change is correct in each target. The
+report then has one finding for the item, with the `crate` of one of the targets. The
+id of the finding has this crate, so it can change when a target is added or removed.
+A saved baseline has the id of each target, and each of these ids hides the finding.
+`undecided` has one entry for each target.
+
 Each finding has an `actions` array. The first action has the type
 `change-visibility`. The action gives the written keyword (`from`), the new
 keyword (`to`, an empty text for private) and the `range` of the keyword. An

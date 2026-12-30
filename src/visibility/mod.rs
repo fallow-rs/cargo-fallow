@@ -23,6 +23,7 @@ pub mod consumers;
 mod live;
 pub mod precise;
 pub mod report;
+mod shared;
 pub mod trace;
 
 use std::collections::BTreeSet;
@@ -153,19 +154,34 @@ impl Analysis {
     /// and the findings that the baseline of `scope` does not hold. Call it
     /// after [`refine`] and [`Self::retain_kinds`]: a re-export finding
     /// outside the scope still holds back its target.
+    ///
+    /// The copies of an item in a shared file are one finding of the report. So
+    /// one suppression comment hides one finding, and the baseline hides each copy
+    /// when it holds the id of one of them.
     pub fn retain_scope(&mut self, graph: &Graph, scope: &crate::scope::Scope) {
         let in_files = |finding: &Finding| scope.keeps(graph.item_file(&graph.items[finding.item]));
+        let mut shown: FxHashMap<shared::Key<'_>, bool> = FxHashMap::default();
         self.findings.retain(|finding| {
-            let item = &graph.items[finding.item];
-            in_files(finding)
-                && !scope.hides(
-                    "visibility",
-                    finding.kind.label(),
-                    graph.item_file(item),
-                    Some(&(item.line..=item.line)),
-                )
-                && scope.keeps_entry_of(|| report::baseline_entry(graph, finding))
+            *shown.entry(shared::key(graph, finding)).or_insert_with(|| {
+                let item = &graph.items[finding.item];
+                in_files(finding)
+                    && !scope.hides(
+                        "visibility",
+                        finding.kind.label(),
+                        graph.item_file(item),
+                        Some(&(item.line..=item.line)),
+                    )
+            })
         });
+        // The baseline sees each copy, so no saved id of a copy is stale.
+        let saved: FxHashSet<shared::Key<'_>> = self
+            .findings
+            .iter()
+            .filter(|finding| !scope.keeps_entry_of(|| report::baseline_entry(graph, finding)))
+            .map(|finding| shared::key(graph, finding))
+            .collect();
+        self.findings
+            .retain(|finding| !saved.contains(&shared::key(graph, finding)));
         self.undecided.retain(in_files);
         self.opaque.retain(in_files);
     }

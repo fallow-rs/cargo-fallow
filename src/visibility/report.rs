@@ -7,11 +7,13 @@ use fallow_report_protocol::{GateFile, GateOutcome, GateStatus, TypeAwareStatus}
 use serde::Serialize;
 
 use crate::console::printable;
+use crate::finding::Owner;
 use crate::graph::extract::{ItemKind, Vis};
-use crate::graph::{Graph, Item};
+use crate::graph::{Graph, Item, ItemId};
 use crate::report::RustGateName;
 use crate::section::{Checked, Facts, Section};
 use crate::visibility::precise::PreciseSummary;
+use crate::visibility::shared::{self, Group};
 use crate::visibility::{Analysis, Finding, FindingKind};
 
 /// Applies the run scope and the configured kinds to a fast analysis.
@@ -199,9 +201,9 @@ pub struct FindingRow {
     pub krate: String,
     /// The item path from the crate root.
     pub item: String,
-    /// The item path from the module of its file. It is not part of the report.
+    /// The place of the item for a match in `audit`. It is not part of the report.
     #[serde(skip)]
-    pub path_in_file: String,
+    pub owner: Owner,
     /// The item kind.
     pub item_kind: &'static str,
     /// The file, relative to the workspace root.
@@ -231,8 +233,42 @@ pub struct FindingRow {
     /// and the step tell it.
     #[serde(skip)]
     pub named_outside_tests: bool,
+    /// The same item in each other crate that holds the file. It is not part of the
+    /// report.
+    #[serde(skip)]
+    pub copies: Vec<ItemCopy>,
     /// The next steps.
     pub actions: Vec<Action>,
+}
+
+/// The names of an item in one of the crates that hold its file.
+#[derive(Debug, Clone)]
+pub struct ItemCopy {
+    /// The crate name.
+    pub krate: String,
+    /// The item path from the crate root.
+    pub item: String,
+    /// The place of the item for a match in `audit`.
+    pub owner: Owner,
+}
+
+impl ItemCopy {
+    fn new(graph: &Graph, item: ItemId) -> Self {
+        Self {
+            krate: graph.crates[graph.items[item].krate].name.clone(),
+            item: graph.item_path(item),
+            owner: owner(graph, item),
+        }
+    }
+}
+
+fn owner(graph: &Graph, item: ItemId) -> Owner {
+    let entry = &graph.items[item];
+    Owner {
+        package: graph.crates[entry.krate].package.clone(),
+        module: entry.module,
+        path_in_file: graph.path_in_file(item),
+    }
 }
 
 /// The change of the visibility keyword.
@@ -298,14 +334,18 @@ impl VisibilityReport {
             precise,
             enforced,
         } = inputs;
-        let rows = |findings: &[Finding], decided: bool| -> Vec<FindingRow> {
-            let mut rows: Vec<FindingRow> = findings
-                .iter()
-                .map(|finding| {
-                    let mut row = row(graph, finding);
+        let rows = |groups: Vec<Group>, decided: bool| -> Vec<FindingRow> {
+            let mut rows: Vec<FindingRow> = groups
+                .into_iter()
+                .map(|Group { finding, copies }| {
+                    let mut row = row(graph, &finding);
                     for action in &mut row.actions {
-                        action.auto_fixable = decided && fixable(graph, finding, action);
+                        action.auto_fixable = decided && fixable(graph, &finding, action);
                     }
+                    row.copies = copies
+                        .into_iter()
+                        .map(|item| ItemCopy::new(graph, item))
+                        .collect();
                     row
                 })
                 .collect();
@@ -315,22 +355,21 @@ impl VisibilityReport {
             });
             rows
         };
-        let findings = rows(&analysis.findings, true);
-        let undecided = rows(&analysis.undecided, false);
+        let findings = rows(shared::groups(graph, &analysis.findings), true);
+        let candidates = analysis.undecided.iter().copied().map(Group::from);
+        let undecided = rows(candidates.collect(), false);
         let mut summary = Summary {
             undecided: undecided.len(),
             held: analysis.opaque.len(),
             ..Summary::default()
         };
-        for finding in &analysis.findings {
-            match finding.kind {
-                FindingKind::DeadPublic => summary.dead_public += 1,
-                FindingKind::UnnecessaryPublic => summary.unnecessary_public += 1,
-                FindingKind::UnnecessaryRestricted => {
-                    summary.unnecessary_restricted_visibility += 1;
-                }
-            }
-        }
+        let count = |kind: FindingKind| {
+            let of_kind = findings.iter().filter(|row| row.kind == kind.label());
+            of_kind.count()
+        };
+        summary.dead_public = count(FindingKind::DeadPublic);
+        summary.unnecessary_public = count(FindingKind::UnnecessaryPublic);
+        summary.unnecessary_restricted_visibility = count(FindingKind::UnnecessaryRestricted);
         let mut gate_outcomes = BTreeMap::new();
         gate_outcomes.insert(
             RustGateName::VisibilityFindings,
@@ -474,31 +513,40 @@ impl VisibilityReport {
                 } else {
                     Category::Clarity
                 };
-                Finding::new(Draft {
-                    check: KIND,
-                    rule: finding.kind,
-                    severity: SEVERITY,
-                    message: message(finding),
-                    location: Location {
-                        path: finding.file.clone(),
-                        line: Some(finding.line),
-                        column: Some(finding.column),
-                        end_line: Some(finding.end_line),
-                    },
-                    identity: &[&finding.krate, &finding.item, finding.item_kind],
-                    category,
-                    impact: Impact::Minor,
-                })
-                .with_owner(&finding.package, &finding.path_in_file)
-                .with_actions(
-                    finding
-                        .actions
-                        .iter()
-                        .map(|action| {
-                            Step::new(action.kind, action.auto_fixable, action.description)
-                        })
-                        .collect(),
-                )
+                let of = |krate: &str, item: &str, owner: &Owner| {
+                    Finding::new(Draft {
+                        check: KIND,
+                        rule: finding.kind,
+                        severity: SEVERITY,
+                        message: message(finding),
+                        location: Location {
+                            path: finding.file.clone(),
+                            line: Some(finding.line),
+                            column: Some(finding.column),
+                            end_line: Some(finding.end_line),
+                        },
+                        identity: &[krate, item, finding.item_kind],
+                        category,
+                        impact: Impact::Minor,
+                    })
+                    .with_owner(owner.clone())
+                };
+                let copies = finding.copies.iter();
+                of(&finding.krate, &finding.item, &finding.owner)
+                    .with_copies(
+                        copies
+                            .map(|copy| of(&copy.krate, &copy.item, &copy.owner))
+                            .collect(),
+                    )
+                    .with_actions(
+                        finding
+                            .actions
+                            .iter()
+                            .map(|action| {
+                                Step::new(action.kind, action.auto_fixable, action.description)
+                            })
+                            .collect(),
+                    )
             })
             .collect()
     }
@@ -707,7 +755,7 @@ fn row(graph: &Graph, finding: &Finding) -> FindingRow {
         package: krate.package.clone(),
         krate: krate.name.clone(),
         item: graph.item_path(finding.item),
-        path_in_file: graph.path_in_file(finding.item),
+        owner: owner(graph, finding.item),
         item_kind: item.kind.label(),
         file: graph.item_file(item).to_owned(),
         line: item.line,
@@ -718,6 +766,7 @@ fn row(graph: &Graph, finding: &Finding) -> FindingRow {
         test_only: finding.test_only,
         needed_outside_tests: needed_outside_tests(finding, item.kind),
         named_outside_tests: finding.named_outside_tests,
+        copies: Vec::new(),
         actions: actions(finding, item, written, suggested, range),
     }
 }
@@ -809,7 +858,7 @@ fn variant_row(graph: &Graph, finding: &Finding) -> FindingRow {
         package: krate.package.clone(),
         krate: krate.name.clone(),
         item: graph.item_path(finding.item),
-        path_in_file: graph.path_in_file(finding.item),
+        owner: owner(graph, finding.item),
         item_kind: item.kind.label(),
         file: graph.item_file(item).to_owned(),
         line: item.line,
@@ -820,6 +869,7 @@ fn variant_row(graph: &Graph, finding: &Finding) -> FindingRow {
         test_only: finding.test_only,
         needed_outside_tests: needed_outside_tests(finding, item.kind),
         named_outside_tests: finding.named_outside_tests,
+        copies: Vec::new(),
         actions: vec![Action {
             kind: REMOVE_ACTION,
             auto_fixable: false,

@@ -678,7 +678,26 @@ impl Surface {
             }
             self.use_targets.extend(enums);
         }
-        live::add_copies(graph, &mut self.needed_by_use);
+        self.hold_reexport_chains(graph);
+    }
+
+    /// Adds the targets of each `pub use` that another `pub use` needs. Without a finding
+    /// on the `use`, [`wait_for_reexports`] does not hold them.
+    fn hold_reexport_chains(&mut self, graph: &Graph) {
+        loop {
+            live::add_copies(graph, &mut self.needed_by_use);
+            let before = self.needed_by_use.len();
+            let held = self.needed_by_use.iter();
+            let targets: Vec<ItemId> = held
+                .filter_map(|item| self.reexport_targets.get(item))
+                .flatten()
+                .copied()
+                .collect();
+            self.needed_by_use.extend(targets);
+            if self.needed_by_use.len() == before {
+                return;
+            }
+        }
     }
 
     fn new(graph: &Graph, resolver: &Resolver<'_>, wide: &Resolver<'_>, options: &Options) -> Self {
@@ -1223,12 +1242,12 @@ fn judge(
         // block and not name the item: `#[cfg(test)]` then removes the block, and rustc
         // can reject a smaller keyword. A module, a `use` and an implemented trait are
         // only names for the code that uses the block, so the smaller keyword stays their
-        // step.
+        // step. An `impl` block outside tests cannot name an item that has `#[cfg(test)]`.
         let only_name = matches!(
             graph.items[item].kind,
             ItemKind::Trait | ItemKind::Use | ItemKind::Module
         );
-        if !only_name && facts.live.test_only_in_header(item) {
+        if !only_name && !graph.items[item].test_only && facts.live.test_only_in_header(item) {
             continue;
         }
         let test_only = facts.live.test_only(item);

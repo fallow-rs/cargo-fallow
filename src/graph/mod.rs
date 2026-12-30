@@ -1112,6 +1112,7 @@ fn add_raw_items(
         let module = modules.inline(graph, &raw.inline);
         let id = graph.items.len();
         ids.push(id);
+        let test_only = raw.test_only || scope.test_only || module_is_test(graph, module);
         let child_module = (raw.kind == ItemKind::Module).then(|| {
             let mut child = modules.base.clone();
             child.extend(raw.inline.iter().cloned());
@@ -1119,7 +1120,7 @@ fn add_raw_items(
             let child_id = module_id(graph, modules.by_path, &child);
             // A test build can declare the module a second time, with a mock
             // file. The module is then not test code.
-            let mock = raw.test_only
+            let mock = test_only
                 && graph.modules[child_id]
                     .item
                     .is_some_and(|known| !graph.items[known].test_only);
@@ -1145,7 +1146,7 @@ fn add_raw_items(
             impl_self: raw.impl_self.clone(),
             impl_trait: raw.impl_trait.is_some(),
             child_module,
-            test_only: raw.test_only || scope.test_only || module_is_test(graph, module),
+            test_only,
             under_cfg: raw.under_cfg || scope.under_cfg,
             cfg: scope.cfg.joined(&raw.cfg),
             flags: raw.flags,

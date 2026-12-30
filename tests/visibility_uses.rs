@@ -293,6 +293,50 @@ fn an_item_in_a_shared_file_gets_a_step_that_is_correct_in_each_target() {
     }
 }
 
+/// The step of an item in a file of two targets, when a `use` in one of them supplies the
+/// name, and the step of an item in the header of an `impl` that has a mock file.
+#[test]
+fn a_use_or_a_mock_file_does_not_hide_the_need_for_an_item() {
+    let alias = "#[path = \"../src/p.rs\"]\nmod p;\nuse p::Alias::A;\nfn main() { let _ = A; }\n";
+    let chain = "#[path = \"../src/p.rs\"]\nmod p;\npub fn f() {}\npub use p::api;\n\
+                 fn main() { tool::g(); p::api(); }\n";
+    let mock = "pub struct S;\nstruct R;\ntrait P<T> { fn m(&self) {} }\n\
+                #[cfg(not(test))]\nmod p;\n#[cfg(test)]\n#[path = \"mock.rs\"]\nmod p;\n\
+                pub fn g() { R.m(); }\n#[test]\nfn t() { let _ = S; }\n";
+    for (lib, part, example, expected) in [
+        (
+            "pub mod p;\n#[test]\nfn t() { let _ = p::Alias::A; }\n",
+            "pub enum E { A }\npub use E as Alias;\n",
+            alias,
+            ["p::Alias: 'pub(crate)' or cfg(test)"].as_slice(),
+        ),
+        (
+            "pub mod p;\npub fn f() {}\npub fn g() { p::api(); }\n",
+            "pub use crate::f as api;\n",
+            chain,
+            [].as_slice(),
+        ),
+        (
+            mock,
+            "mod sub { impl crate::P<crate::S> for crate::R {} }\n",
+            "fn main() { tool::g(); }\n",
+            [].as_slice(),
+        ),
+    ] {
+        let found = steps(&[
+            ("app/src/main.rs", "fn main() {}\n"),
+            ("tool/src/lib.rs", lib),
+            ("tool/src/p.rs", part),
+            (
+                "tool/src/mock.rs",
+                "mod sub { impl crate::P<()> for crate::R {} }\n",
+            ),
+            ("tool/examples/e.rs", example),
+        ]);
+        assert_eq!(found, expected, "{lib}");
+    }
+}
+
 /// Cargo builds a library without `cfg(test)` for an example and for a test of another
 /// crate, and it builds the modules of an example without it too.
 #[test]

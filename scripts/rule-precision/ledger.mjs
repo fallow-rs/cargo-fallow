@@ -177,6 +177,17 @@ const projectErrors = (entry, row, corpus) => {
   return errors;
 };
 
+/** An error for each held-out project that a rule has no measurement of. */
+export const missingErrors = ({ corpus, rows }) => {
+  const heldOut = Object.keys(corpus).filter((name) => corpus[name].role === "held_out");
+  return rows.flatMap((row) => {
+    const names = new Set(row.projects.map((entry) => entry.project));
+    return heldOut
+      .filter((name) => !names.has(name))
+      .map((name) => `${row.rule} ${name}: no measurement of this held-out project`);
+  });
+};
+
 /** The errors in the shape and the counts of a ledger. */
 export const ledgerErrors = (ledger) => {
   const { corpus, rows } = ledger;
@@ -184,7 +195,6 @@ export const ledgerErrors = (ledger) => {
     ...(ledger.schema_version === 1 ? [] : ["schema_version must be 1"]),
     ...corpusErrors(corpus),
   ];
-  const heldOut = Object.keys(corpus).filter((name) => corpus[name].role === "held_out");
   const seen = new Set();
   for (const row of rows) {
     if (seen.has(row.rule)) errors.push(`${row.rule}: two rows`);
@@ -196,9 +206,6 @@ export const ledgerErrors = (ledger) => {
     }
     const names = row.projects.map((entry) => entry.project);
     if (new Set(names).size !== names.length) errors.push(`${row.rule}: a project is there twice`);
-    for (const name of heldOut.filter((entry) => !names.includes(entry))) {
-      errors.push(`${row.rule} ${name}: no measurement of this held-out project`);
-    }
     for (const entry of row.projects) {
       for (const error of projectErrors(entry, row, corpus)) {
         errors.push(`${row.rule} ${entry.project}: ${error}`);

@@ -35,7 +35,7 @@ count for the floor. See `docs/rule-precision.md` for the method.
 | alacritty | held_out | alacritty/alacritty | `407c3980a89f` |
 | atuin | tuning | atuinsh/atuin | `201e13f4866c` |
 | axum | tuning | tokio-rs/axum | `c53176cd714b` |
-| biome | held_out | biomejs/biome | `9a64530bf448` |
+| biome | tuning | biomejs/biome | `9a64530bf448` |
 | clap | held_out | clap-rs/clap | `275db34ea9ac` |
 | coreutils | held_out | uutils/coreutils | `14a358a3d4bd` |
 | dprint | tuning | dprint/dprint | `f195ce4915e9` |
@@ -48,6 +48,7 @@ count for the floor. See `docs/rule-precision.md` for the method.
 | just | held_out | casey/just | `192be38435e4` |
 | lychee | tuning | lycheeverse/lychee | `7da85d3a0515` |
 | mdbook | tuning | rust-lang/mdBook | `7fb5bc8ee833` |
+| meilisearch | held_out | meilisearch/meilisearch | `e324d79e7941` |
 | nextest | tuning | nextest-rs/nextest | `2c82cc5b37b6` |
 | nushell | tuning | nushell/nushell | `4c7459c247af` |
 | ratatui | tuning | ratatui/ratatui | `6db589aae4b0` |
@@ -58,5 +59,6 @@ count for the floor. See `docs/rule-precision.md` for the method.
 | tree-sitter | held_out | tree-sitter/tree-sitter | `0386ef2470de` |
 | typos | tuning | crate-ci/typos | `4c8b7f51ca60` |
 | typst | tuning | typst/typst | `172df910adba` |
+| uv | held_out | astral-sh/uv | `26bb5c78b06c` |
 | watchexec | tuning | watchexec/watchexec | `be6862c55ca4` |
 | zellij | held_out | zellij-org/zellij | `f9f665b2fd92` |

@@ -32,8 +32,13 @@
     "biome": {
       "repo": "biomejs/biome",
       "commit": "9a64530bf448418e712c93016b2d64d9a59cdf9f",
-      "role": "held_out",
-      "tuned_by": []
+      "role": "tuning",
+      "tuned_by": [
+        {
+          "ref": "https://github.com/fallow-rs/cargo-fallow/pull/469",
+          "date": "2026-12-30"
+        }
+      ]
     },
     "clap": {
       "repo": "clap-rs/clap",

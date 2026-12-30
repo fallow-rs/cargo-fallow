@@ -14,6 +14,7 @@ import {
   buildRow,
   floorErrors,
   ledgerErrors,
+  missingErrors,
   renderSummary,
   retire,
   SAMPLE_SIZE,
@@ -142,11 +143,12 @@ const record = (options) => {
   samples.sort((a, b) => order.indexOf(a.project) - order.indexOf(b.project));
   const { reviewed_on: reviewedOn, verdicts } = readJson(options.verdicts);
   const rows = MEASURED_RULES.map((rule) => buildRow(rule, samples, verdicts, reviewedOn));
-  return save({ ...ledger, rows });
+  return save({ ...ledger, rows }, missingErrors);
 };
 
-const save = (ledger) => {
-  const errors = ledgerErrors(ledger);
+/** `retire` has no `extra` errors: the project that replaces it has no measurement yet. */
+const save = (ledger, extra = () => []) => {
+  const errors = [...ledgerErrors(ledger), ...extra(ledger)];
   if (errors.length > 0) throw new Error(errors.join("\n"));
   writeJson(LEDGER, ledger);
   return summary(ledger);
@@ -172,6 +174,7 @@ const check = (options) => {
   const errors = [
     ...coverageErrors(defaultErrorRules(readFileSync("src/registry.rs", "utf8"))),
     ...ledgerErrors(ledger),
+    ...missingErrors(ledger),
   ];
   // The floors need a ledger with a valid shape.
   if (errors.length === 0) errors.push(...floorErrors(ledger, MEASURED_RULES));

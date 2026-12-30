@@ -8,6 +8,7 @@ import {
   clopperPearson,
   floorErrors,
   ledgerErrors,
+  missingErrors,
   precision,
   renderSummary,
   retire,
@@ -107,6 +108,16 @@ test("a ledger with a missing or a double verdict is not valid", () => {
   const other = ledgerOf(["a", 1, 1, 0]);
   other.corpus.a.commit = "b".repeat(40);
   assert.match(ledgerErrors(other)[0], /pins another commit/u);
+});
+
+test("a new held-out project needs a measurement, but does not stop a retirement", () => {
+  const ledger = ledgerOf(["a", 1, 1, 0]);
+  ledger.corpus.b = { ...ledger.corpus.a, repo: "x/b" };
+  const retired = retire(ledger, "a", { ref: REF, date: "2026-12-31" });
+  assert.deepEqual(ledgerErrors(retired), []);
+  assert.deepEqual(missingErrors(retired), [
+    "unused-dependency b: no measurement of this held-out project",
+  ]);
 });
 
 test("a tuning project stays a tuning project", () => {

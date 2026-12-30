@@ -311,12 +311,16 @@ fn metadata_error(err: &cargo_metadata::Error, resolve: bool) -> CliError {
 }
 
 /// The first error line of the cargo stderr, with its location when cargo
-/// prints one on the next line.
+/// prints one on the next line. Cargo and rustup can print progress and warnings
+/// before the error. The first line counts when no line starts with `error`.
 fn first_cargo_error(stderr: &str) -> Option<String> {
-    let mut lines = stderr
+    let lines: Vec<&str> = stderr
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty());
+        .filter(|line| !line.is_empty())
+        .collect();
+    let start = lines.iter().position(|line| line.starts_with("error"));
+    let mut lines = lines.into_iter().skip(start.unwrap_or(0));
     let first = lines.next()?;
     let message = first.strip_prefix("error: ").unwrap_or(first);
     let location = lines.next().and_then(|line| line.strip_prefix("--> "));
@@ -958,6 +962,14 @@ mod tests {
             Some("unclosed table, expected `]` (/w/Cargo.toml:1:9)")
         );
         assert_eq!(first_cargo_error("\n\n"), None);
+        assert_eq!(
+            first_cargo_error(
+                "info: syncing channel updates\n    Updating crates.io index\n\
+                 error: no matching package\n"
+            )
+            .as_deref(),
+            Some("no matching package")
+        );
         assert_eq!(
             first_cargo_error("error: no members\nCaused by:\n").as_deref(),
             Some("no members")

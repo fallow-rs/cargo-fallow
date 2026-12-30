@@ -3813,7 +3813,7 @@
         },
         "test_only": {
           "type": "boolean",
-          "description": "True when the check sees only test code that reaches the item. The step is\n`#[cfg(test)]`, not a smaller keyword. A module, an enum or a trait keeps the\nsmaller keyword as its step, because other code can still need it. So does an item\nthat another target with the file needs, and a `pub use` that the header of an\n`impl` outside `cfg(test)` names. An\n`unnecessary-restricted-visibility` finding on an item that exists only in test\nbuilds has `false`."
+          "description": "True when the check sees only test code that reaches the item. The step is\n`#[cfg(test)]`, not a smaller keyword. A module, an enum or a trait keeps the\nsmaller keyword as its step, because other code can still need it. So does an item\nthat another target with the file needs, and a `pub use` that an import or the\nheader of an `impl` outside `cfg(test)` names. An\n`unnecessary-restricted-visibility` finding on an item that exists only in test\nbuilds has `false`."
         },
         "actions": {
           "type": "array",

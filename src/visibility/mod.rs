@@ -681,21 +681,27 @@ impl Surface {
         self.hold_reexport_chains(graph);
     }
 
-    /// Adds the targets of each `pub use` that another `pub use` needs. Without a finding
-    /// on the `use`, [`wait_for_reexports`] does not hold them.
+    /// Adds the copies of each needed item, and the targets of each `pub use` that another
+    /// `pub use` needs. Without a finding on the `use`, [`wait_for_reexports`] does not hold
+    /// its targets.
     fn hold_reexport_chains(&mut self, graph: &Graph) {
-        loop {
-            live::add_copies(graph, &mut self.needed_by_use);
-            let before = self.needed_by_use.len();
-            let held = self.needed_by_use.iter();
-            let targets: Vec<ItemId> = held
-                .filter_map(|item| self.reexport_targets.get(item))
-                .flatten()
-                .copied()
-                .collect();
-            self.needed_by_use.extend(targets);
-            if self.needed_by_use.len() == before {
-                return;
+        if self.needed_by_use.is_empty() {
+            return;
+        }
+        let mut copies: FxHashMap<_, Vec<ItemId>> = FxHashMap::default();
+        for item in 0..graph.items.len() {
+            copies
+                .entry(live::place(graph, item))
+                .or_default()
+                .push(item);
+        }
+        let mut waiting: Vec<ItemId> = self.needed_by_use.drain().collect();
+        while let Some(item) = waiting.pop() {
+            if self.needed_by_use.insert(item) {
+                waiting.extend(self.reexport_targets.get(&item).into_iter().flatten());
+                // The first copy takes the list, because it adds each other copy.
+                let others = copies.remove(&live::place(graph, item));
+                waiting.extend(others.into_iter().flatten());
             }
         }
     }

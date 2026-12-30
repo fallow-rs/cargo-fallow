@@ -339,7 +339,8 @@ A `change-visibility` action of a finding has `auto_fixable: true`, and
   `cfg(test)` names the item, that code needs the attribute too, and the message
   tells it. The step of a module, an enum or a trait is the smaller keyword, because
   code outside `cfg(test)` can need one of its items in a way that the check does not
-  see. The step names `#[cfg(test)]` only as a second choice. An example can
+  see. So is the step of a `pub use` that an import outside `cfg(test)` goes through, for
+  example `Alias` in `use Alias::A`. The step names `#[cfg(test)]` only as a second choice. An example can
   have the file of an item too, through `#[path = ".."]`, and need its own copy of the
   item. Cargo builds an example without `cfg(test)`, so the item has the same step. When
   that copy has the same finding, `test_only` is `false` and the step is only the

@@ -146,21 +146,24 @@ fn is_test_target(graph: &Graph, krate: CrateId) -> bool {
     matches!(graph.crates[krate].kind, CrateKind::Test | CrateKind::Bench)
 }
 
+/// The place of the item in the code. The copies of an item in the other crates that hold
+/// its file have the same place. An `automod::dir!` call gives each of its modules one place,
+/// so the name is a part of it.
+pub(super) fn place(graph: &Graph, item: ItemId) -> (&str, u32, u32, &str) {
+    let entry = &graph.items[item];
+    (
+        graph.item_file(entry),
+        entry.line,
+        entry.column,
+        &entry.name,
+    )
+}
+
 /// Adds the copies of each item in the other crates that hold its file. A change in the
 /// file applies to all of them.
-pub(super) fn add_copies(graph: &Graph, items: &mut FxHashSet<ItemId>) {
-    // An `automod::dir!` call gives each of its modules the same place.
-    let place = |item: ItemId| {
-        let entry = &graph.items[item];
-        (
-            graph.item_file(entry),
-            entry.line,
-            entry.column,
-            entry.name.as_str(),
-        )
-    };
-    let places: FxHashSet<_> = items.iter().map(|&item| place(item)).collect();
-    items.extend((0..graph.items.len()).filter(|&item| places.contains(&place(item))));
+fn add_copies(graph: &Graph, items: &mut FxHashSet<ItemId>) {
+    let places: FxHashSet<_> = items.iter().map(|&item| place(graph, item)).collect();
+    items.extend((0..graph.items.len()).filter(|&item| places.contains(&place(graph, item))));
 }
 
 /// The items that the headers of the `impl` blocks outside `cfg(test)` name. It reads each

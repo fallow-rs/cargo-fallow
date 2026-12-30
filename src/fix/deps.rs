@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use toml_edit::{DocumentMut, Item, Table, TableLike};
 
-use crate::deps::manifest::normalize_platform;
+use crate::deps::manifest::{self, normalize_platform};
 use crate::deps::report::{DepsReport, Rule};
 
 /// The section label of the workspace table.
@@ -111,9 +111,11 @@ pub fn apply(text: &str, edits: &[&Edit]) -> Result<String, String> {
     let mut doc: DocumentMut = text
         .parse()
         .map_err(|err| format!("the manifest does not parse: {err}"))?;
+    let entries = manifest::entries(text);
     let mut removed = BTreeSet::new();
     for edit in edits {
-        let platform = edit.platform.as_deref();
+        let written = written_platform(&mut doc, &entries, edit)?;
+        let platform = written.or(edit.platform.as_deref());
         let entry = table(&mut doc, &edit.section, platform, &edit.dependency)
             .and_then(|table| {
                 let key = table.key(&edit.dependency).cloned()?;
@@ -152,6 +154,46 @@ pub fn apply(text: &str, edits: &[&Edit]) -> Result<String, String> {
     Ok(doc.to_string())
 }
 
+/// The written platform of the entry of an edit. Two spellings of one platform
+/// can declare the key, and the line tells them apart. When one line has both,
+/// the entries must be equal.
+fn written_platform<'a>(
+    doc: &mut DocumentMut,
+    entries: &'a [manifest::Entry],
+    edit: &Edit,
+) -> Result<Option<&'a str>, String> {
+    let wanted = edit.platform.as_deref().map(normalize_platform);
+    let mut found: Option<(&str, String)> = None;
+    for entry in entries {
+        let Some(platform) = entry.platform.as_deref().filter(|platform| {
+            Some(entry.line) == edit.line
+                && entry.key == edit.dependency
+                && entry.section.label() == edit.section
+                && Some(normalize_platform(platform)) == wanted
+        }) else {
+            continue;
+        };
+        // An earlier edit can have removed the entry.
+        let Some(value) = table(doc, &edit.section, Some(platform), &edit.dependency)
+            .and_then(|table| table.get(&edit.dependency))
+            .map(|item| item.to_string().trim().to_owned())
+        else {
+            continue;
+        };
+        match &found {
+            None => found = Some((platform, value)),
+            Some((_, first)) if *first == value => {}
+            Some(_) => {
+                return Err(format!(
+                    "line {} has two different `{}` entries for `{}`. Put each entry on its own line",
+                    entry.line, edit.dependency, platform
+                ));
+            }
+        }
+    }
+    Ok(found.map(|(platform, _)| platform))
+}
+
 /// True when two edits change the same entry in the same way.
 pub fn same_entry(a: &Edit, b: &Edit) -> bool {
     (
@@ -160,12 +202,14 @@ pub fn same_entry(a: &Edit, b: &Edit) -> bool {
         &a.section,
         &a.platform,
         &a.dependency,
+        a.line,
     ) == (
         b.kind,
         &b.manifest_path,
         &b.section,
         &b.platform,
         &b.dependency,
+        b.line,
     )
 }
 
@@ -215,11 +259,15 @@ fn platform_base<'a>(
         return Some(doc.as_table_mut());
     };
     let target = doc.get_mut("target")?.as_table_like_mut()?;
-    let wanted = normalize_platform(platform);
-    let key = target
-        .iter()
-        .map(|(key, _)| key.to_owned())
-        .find(|key| normalize_platform(key) == wanted)?;
+    let key = if target.contains_key(platform) {
+        platform.to_owned()
+    } else {
+        let wanted = normalize_platform(platform);
+        target
+            .iter()
+            .map(|(key, _)| key.to_owned())
+            .find(|key| normalize_platform(key) == wanted)?
+    };
     target.get_mut(&key)?.as_table_like_mut()
 }
 
@@ -322,6 +370,54 @@ mod tests {
         let remove = edit("remove-dependency", "dependencies", Some("cfg(unix)"), "a");
         let out = apply(text, &[&remove]).expect("the edit applies");
         assert_eq!(out, "[target.\"cfg( unix )\".dependencies]\nb = \"1\"\n");
+    }
+
+    #[test]
+    fn removal_edits_the_spelling_at_the_line_of_the_finding() {
+        let text = "[target.'cfg(any(unix))'.dependencies]\na = { version = \"1\", optional = true }\n\n[target.'cfg(any(unix,))'.dependencies]\na = \"1\"\n";
+        let mut remove = edit(
+            "remove-dependency",
+            "dependencies",
+            Some("cfg(any(unix))"),
+            "a",
+        );
+        remove.line = Some(5);
+        let out = apply(text, &[&remove]).expect("the edit applies");
+        assert_eq!(out, text.replace("a = \"1\"\n", ""));
+    }
+
+    #[test]
+    fn removal_edits_the_platform_of_the_finding_on_a_line_with_two() {
+        let text = "target = { 'cfg(unix)' = { dependencies = { a = \"1\" } }, 'cfg(windows)' = { dependencies = { a = \"1\" } } }\n";
+        let mut unix = edit("remove-dependency", "dependencies", Some("cfg(unix)"), "a");
+        unix.line = Some(1);
+        let mut windows = unix.clone();
+        windows.platform = Some("cfg(windows)".to_owned());
+        let out = apply(text, &[&windows]).expect("the edit applies");
+        assert_eq!(out.matches("a = ").count(), 1);
+        assert!(out.find("a = ") < out.find("windows"), "{out}");
+        let out = apply(text, &[&unix, &windows]).expect("the edits apply");
+        assert_eq!(out.matches("a = ").count(), 0);
+    }
+
+    #[test]
+    fn two_spellings_on_one_line_need_equal_entries() {
+        let text = |value: &str| {
+            format!(
+                "target = {{ 'cfg(any(unix,))' = {{ dependencies = {{ a = {value} }} }}, 'cfg(any(unix))' = {{ dependencies = {{ a = {{ version = \"1\" }} }} }} }}\n"
+            )
+        };
+        let mut remove = edit(
+            "remove-dependency",
+            "dependencies",
+            Some("cfg(any(unix))"),
+            "a",
+        );
+        remove.line = Some(1);
+        assert!(apply(&text("{ version = \"1\", optional = true }"), &[&remove]).is_err());
+        let equal = text("{ version = \"1\" }");
+        let out = apply(&equal, &[&remove, &remove]).expect("the edits apply");
+        assert_eq!(out.matches("a = ").count(), 0, "{out}");
     }
 
     #[test]

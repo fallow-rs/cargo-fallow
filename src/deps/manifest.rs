@@ -53,6 +53,32 @@ pub struct Entry {
     /// True when the entry inherits from `[workspace.dependencies]` with
     /// `workspace = true`.
     pub inherits: bool,
+    /// True when the entry has `optional = true`.
+    pub optional: bool,
+}
+
+impl Entry {
+    /// True when the entry is the one of a dependency with these facts.
+    pub fn declares(
+        &self,
+        section: &str,
+        platform: Option<&str>,
+        key: &str,
+        optional: bool,
+    ) -> bool {
+        self.section.label() == section
+            && self.key == key
+            && self.optional == optional
+            && self.platform.as_deref().map(normalize_platform) == platform.map(normalize_platform)
+    }
+}
+
+/// Takes the first entry that `is_wanted` accepts out of `entries` and returns
+/// its line. Two spellings of one platform can hold equal entries, so the next
+/// equal dependency then gets the other line.
+pub fn take_line(entries: &mut Vec<Entry>, is_wanted: impl Fn(&Entry) -> bool) -> Option<u32> {
+    let index = entries.iter().position(is_wanted)?;
+    Some(entries.remove(index).line)
 }
 
 /// The dependency keys of a manifest, in file order. A key appears once for
@@ -78,6 +104,7 @@ pub fn entries(text: &str) -> Vec<Entry> {
                 key: key.to_owned(),
                 line: u32::try_from(line).unwrap_or(u32::MAX),
                 inherits: dependency.get("workspace").and_then(Item::as_bool) == Some(true),
+                optional: dependency.get("optional").and_then(Item::as_bool) == Some(true),
             });
         }
     };
@@ -149,10 +176,27 @@ fn split_dotted(key: &str) -> Vec<String> {
     parts
 }
 
-/// The platform text without spaces, so that two spellings of one `cfg`
-/// compare equal.
+/// The platform text without spaces and trailing commas outside strings, so
+/// that two spellings of one `cfg` compare equal. `cargo metadata` writes a
+/// `cfg` without a trailing comma.
 pub fn normalize_platform(platform: &str) -> String {
-    platform.chars().filter(|ch| !ch.is_whitespace()).collect()
+    let mut text = String::with_capacity(platform.len());
+    let mut in_string = false;
+    for ch in platform.chars() {
+        if ch == '"' {
+            in_string = !in_string;
+        } else if !in_string {
+            if ch.is_whitespace() {
+                continue;
+            }
+            // A comma of a string has the closing quote after it.
+            if ch == ')' && text.ends_with(',') {
+                text.pop();
+            }
+        }
+        text.push(ch);
+    }
+    text
 }
 
 /// The one-based line of the first quoted `name` after the header line of
@@ -234,6 +278,7 @@ mod tests {
                     key: "beta".to_owned(),
                     line: 1,
                     inherits: false,
+                    optional: false,
                 },
                 Entry {
                     section: Section::Normal,
@@ -241,6 +286,7 @@ mod tests {
                     key: "beta".to_owned(),
                     line: 3,
                     inherits: true,
+                    optional: false,
                 },
                 Entry {
                     section: Section::Dev,
@@ -248,6 +294,7 @@ mod tests {
                     key: "gamma".to_owned(),
                     line: 4,
                     inherits: true,
+                    optional: false,
                 },
             ]
         );
@@ -348,6 +395,10 @@ mod tests {
         assert_eq!(
             normalize_platform("cfg(any(unix, windows))"),
             normalize_platform("cfg(any(unix,windows))")
+        );
+        assert_eq!(
+            normalize_platform("cfg(any(unix, all(windows, feature = \"a, ,)\",) , ))"),
+            "cfg(any(unix,all(windows,feature=\"a, ,)\")))"
         );
     }
 }

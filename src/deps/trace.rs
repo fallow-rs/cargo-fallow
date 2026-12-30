@@ -9,7 +9,7 @@ use cargo_metadata::DependencyKind;
 use serde::Serialize;
 
 use super::analyze;
-use super::manifest::{self, Section, normalize_platform};
+use super::manifest::{self, Section};
 use super::report::{Finding, SkippedPackage};
 use super::usage::{self, Context, Site};
 use crate::console::printable;
@@ -131,13 +131,14 @@ pub fn trace(
         let manifest_path = workspace::relative_path(&workspace.root, &package.manifest_path);
         let entries = fs::read_to_string(&package.manifest_path)
             .map_or_default(|text| manifest::entries(&text));
+        let mut free = entries.clone();
         for dependency in &package.dependencies {
             let key = dependency.rename.as_deref().unwrap_or(&dependency.name);
             if !matches(key, &dependency.name) {
                 continue;
             }
             let (declaration, sites) =
-                declaration_of(&inputs, package, dependency, &entries, &manifest_path);
+                declaration_of(&inputs, package, dependency, &mut free, &manifest_path);
             uses.extend(sites);
             declarations.push(declaration);
         }
@@ -243,12 +244,12 @@ struct Inputs<'a> {
 }
 
 /// The declaration of one dependency entry of `package`, and the places in
-/// the code of the package that use it.
+/// the code of the package that use it. Takes the entry out of `entries`.
 fn declaration_of(
     inputs: &Inputs<'_>,
     package: &cargo_metadata::Package,
     dependency: &cargo_metadata::Dependency,
-    entries: &[manifest::Entry],
+    entries: &mut Vec<manifest::Entry>,
     manifest_path: &str,
 ) -> (Declaration, Vec<TracedSite>) {
     let key = dependency.rename.as_deref().unwrap_or(&dependency.name);
@@ -263,7 +264,14 @@ fn declaration_of(
         .map(|resolved| analyze::code_name(dependency, &resolved));
     let mut declaration = Declaration {
         manifest_path: manifest_path.to_owned(),
-        line: line_of(entries, section, platform.as_deref(), key),
+        line: manifest::take_line(entries, |entry| {
+            entry.declares(
+                section.label(),
+                platform.as_deref(),
+                key,
+                dependency.optional,
+            )
+        }),
         package: Some(package.name.to_string()),
         section: section.label(),
         platform,
@@ -306,23 +314,6 @@ fn traced_site(package: &str, code_name: &str, site: Site) -> TracedSite {
         via,
         name: site.name,
     }
-}
-
-fn line_of(
-    entries: &[manifest::Entry],
-    section: Section,
-    platform: Option<&str>,
-    key: &str,
-) -> Option<u32> {
-    let platform = platform.map(normalize_platform);
-    entries
-        .iter()
-        .find(|entry| {
-            entry.section == section
-                && entry.key == key
-                && entry.platform.as_deref().map(normalize_platform) == platform
-        })
-        .map(|entry| entry.line)
 }
 
 impl DepsTrace {

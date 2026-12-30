@@ -7,7 +7,7 @@ use std::fs;
 use cargo_metadata::{DependencyKind, Metadata, Package, PackageId};
 use serde_json::Value;
 
-use super::manifest::{self, Entry, Section, normalize_platform};
+use super::manifest::{self, Entry, Section};
 use super::report::{Action, Finding, Rule, SkippedPackage};
 use super::usage::{self, Context, PackageUsage};
 use crate::finding::Severity;
@@ -315,8 +315,9 @@ fn add_findings(
     let [own, above] = ignores;
     let mut removed = Vec::new();
     let mut out_of_package = Vec::new();
+    let mut free = entries.to_vec();
     for finding in found {
-        let Some(finding) = prepare_finding(finding, own, above, manifest_path, entries) else {
+        let Some(finding) = prepare_finding(finding, own, above, manifest_path, &mut free) else {
             continue;
         };
         let visibility = classify(&finding);
@@ -339,13 +340,14 @@ fn add_findings(
 }
 
 /// Sets the manifest path, line and actions of a finding, or returns `None`
-/// when an ignore list hides it.
+/// when an ignore list hides it. Takes the entry of the finding out of
+/// `entries`.
 fn prepare_finding(
     mut finding: Finding,
     own: &mut IgnoreList,
     above: &mut IgnoreList,
     manifest_path: &str,
-    entries: &[Entry],
+    entries: &mut Vec<Entry>,
 ) -> Option<Finding> {
     let names = [finding.dependency.as_str(), package_name(&finding)];
     // Each list must see the names, so that each list marks its hits.
@@ -357,7 +359,7 @@ fn prepare_finding(
     manifest_path.clone_into(&mut finding.manifest_path);
     // A feature finding has the line of its key already.
     if finding.rule != Rule::UnusedFeature {
-        finding.line = line_of(entries, &finding);
+        finding.line = manifest::take_line(entries, |entry| is_entry_of(entry, &finding));
     }
     finding.actions = actions(&finding);
     Some(finding)
@@ -471,9 +473,9 @@ fn kept_inherited_keys<'a>(
         .iter()
         .filter(|entry| entry.inherits)
         .filter(|entry| {
-            removed.iter().any(|finding| {
-                finding.manual.is_some() && line_of(std::slice::from_ref(*entry), finding).is_some()
-            })
+            removed
+                .iter()
+                .any(|finding| finding.manual.is_some() && is_entry_of(entry, finding))
         })
         .map(|entry| entry.key.clone())
 }
@@ -491,7 +493,7 @@ fn guarded_inherited_keys<'a>(
             removed
                 .iter()
                 .filter(|finding| finding.manual.is_none())
-                .find(|finding| line_of(std::slice::from_ref(entry), finding).is_some())
+                .find(|finding| is_entry_of(entry, finding))
                 .and_then(|finding| finding.guard.clone())
                 .map(|name| (entry.key.clone(), name))
         })
@@ -503,11 +505,7 @@ fn inherited_keys(entries: &[Entry], removed: &[Finding]) -> Vec<String> {
     entries
         .iter()
         .filter(|entry| entry.inherits)
-        .filter(|entry| {
-            !removed
-                .iter()
-                .any(|finding| line_of(std::slice::from_ref(*entry), finding).is_some())
-        })
+        .filter(|entry| !removed.iter().any(|finding| is_entry_of(entry, finding)))
         .map(|entry| entry.key.clone())
         .collect()
 }
@@ -520,11 +518,7 @@ fn matched_inherited_keys<'a>(
     entries
         .iter()
         .filter(|entry| entry.inherits)
-        .filter(|entry| {
-            matched
-                .iter()
-                .any(|finding| line_of(std::slice::from_ref(*entry), finding).is_some())
-        })
+        .filter(|entry| matched.iter().any(|finding| is_entry_of(entry, finding)))
         .map(|entry| entry.key.clone())
 }
 
@@ -1072,16 +1066,14 @@ fn redundant_ignore(
     found
 }
 
-fn line_of(entries: &[Entry], finding: &Finding) -> Option<u32> {
-    let platform = finding.platform.as_deref().map(normalize_platform);
-    entries
-        .iter()
-        .find(|entry| {
-            entry.section.label() == finding.section
-                && entry.key == finding.dependency
-                && entry.platform.as_deref().map(normalize_platform) == platform
-        })
-        .map(|entry| entry.line)
+/// True when the finding is about the entry.
+fn is_entry_of(entry: &Entry, finding: &Finding) -> bool {
+    entry.declares(
+        &finding.section,
+        finding.platform.as_deref(),
+        &finding.dependency,
+        finding.optional,
+    )
 }
 
 /// The written table name, for example `[target.'cfg(windows)'.dependencies]`.

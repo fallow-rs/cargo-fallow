@@ -161,7 +161,13 @@
       "repo": "meilisearch/meilisearch",
       "commit": "e324d79e79413bb557f30c66eecb127ae028a6a0",
       "role": "held_out",
-      "tuned_by": []
+      "tuned_by": [],
+      "build": {
+        "rustflags": [
+          "--cfg",
+          "tracing_unstable"
+        ]
+      }
     },
     "nextest": {
       "repo": "nextest-rs/nextest",

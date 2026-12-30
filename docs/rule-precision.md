@@ -33,6 +33,8 @@ project in the ledger tells the compile step what to do:
   and that another build tool of the project makes.
 - `exclude`: packages that compile for another target only, such as a plugin for
   WebAssembly. Read the findings about these packages without the compiler.
+- `rustflags`: the compiler flags of the `.cargo/config.toml` of the project,
+  because the flags of the compile step replace them.
 
 ## Verdicts
 

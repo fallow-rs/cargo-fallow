@@ -121,11 +121,13 @@ const isTextList = (value) =>
 /** A path inside the project: relative, without a step to a parent folder. */
 const isInside = (path) => !path.startsWith("/") && !path.split("/").includes("..");
 
+const BUILD_MEMBERS = new Set(["create", "exclude", "rustflags"]);
+
 /** The errors of the `build` member of a project, which is optional. */
 const buildErrors = (build = {}) => {
   const errors = [];
   for (const [name, value] of Object.entries(build)) {
-    if (name !== "create" && name !== "exclude") errors.push(`\`build.${name}\` is unknown`);
+    if (!BUILD_MEMBERS.has(name)) errors.push(`\`build.${name}\` is unknown`);
     else if (!isTextList(value)) errors.push(`\`build.${name}\` must be a list of texts`);
     else if (name === "create" && !value.every(isInside)) {
       errors.push("each path of `build.create` must stay inside the project");

@@ -197,7 +197,7 @@ test("a project can name files to make and packages to leave out", () => {
     ledger.corpus.a.build = build;
     return ledgerErrors(ledger).map((error) => error.replace("corpus a: ", ""));
   };
-  const valid = { create: ["target/a.wasm"], exclude: ["plugin"] };
+  const valid = { create: ["target/a.wasm"], exclude: ["plugin"], rustflags: ["--cfg", "a"] };
   assert.deepEqual(errorsOf(valid), []);
   assert.deepEqual(errorsOf({ create: ["../a"] }), [
     "each path of `build.create` must stay inside the project",
@@ -205,6 +205,7 @@ test("a project can name files to make and packages to leave out", () => {
   assert.deepEqual(errorsOf({ exclude: "plugin" }), ["`build.exclude` must be a list of texts"]);
   assert.deepEqual(errorsOf({ run: ["make"] }), ["`build.run` is unknown"]);
   assert.ok(buildsFor(valid).every((build) => build.args.join(" ").endsWith("--exclude plugin")));
+  assert.deepEqual(buildsFor(valid)[0].rustflags, ["--cfg", "a"]);
   assert.ok(buildsFor().every((build) => !build.args.includes("--exclude")));
 });
 

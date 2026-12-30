@@ -45,7 +45,7 @@ const freeSpace = (dir) => {
   if (bavail * bsize < MIN_FREE_BYTES) clean(dir);
 };
 
-const cargo = (dir, args) => {
+const cargo = (dir, args, rustflags = []) => {
   freeSpace(dir);
   return spawnSync("cargo", args, {
     cwd: dir,
@@ -54,7 +54,8 @@ const cargo = (dir, args) => {
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       ...process.env,
-      RUSTFLAGS,
+      // This variable replaces the flags in the cargo configuration of the project.
+      RUSTFLAGS: [RUSTFLAGS, ...rustflags].join(" "),
       CARGO_TERM_COLOR: "never",
       CARGO_INCREMENTAL: "1",
       CARGO_PROFILE_DEV_DEBUG: "0",
@@ -103,11 +104,13 @@ export const readBuild = (stdout, stderr, status) => {
 
 /**
  * The builds for a project. `exclude` names the packages that compile for another
- * target only, for example a plugin for WebAssembly.
+ * target only, for example a plugin for WebAssembly. `rustflags` has the flags that
+ * the project sets for itself.
  */
 export const buildsFor = (settings = {}) =>
   BUILDS.map((build) => ({
     ...build,
+    rustflags: settings.rustflags ?? [],
     args: [...build.args, ...(settings.exclude ?? []).flatMap((name) => ["--exclude", name])],
   }));
 
@@ -124,13 +127,8 @@ const createFiles = (dir, files = []) => {
 };
 
 const check = (dir, build) => {
-  const run = cargo(dir, [
-    "check",
-    "--offline",
-    "--ignore-rust-version",
-    "--message-format=json",
-    ...build.args,
-  ]);
+  const options = ["--offline", "--ignore-rust-version", "--message-format=json"];
+  const run = cargo(dir, ["check", ...options, ...build.args], build.rustflags);
   return readBuild(run.stdout ?? "", run.stderr ?? "", run.status);
 };
 
@@ -159,7 +157,8 @@ const withEdits = (dir, findings, use) => {
       const path = join(dir, finding.location.path);
       const text = readFileSync(path, "utf8");
       if (!before.has(path)) before.set(path, text);
-      writeFileSync(path, applyFinding(text, finding));
+      // Two targets can report one item of a shared file. The first edit is then enough.
+      writeFileSync(path, applyFinding(text, finding) ?? text);
     }
     return use();
   } finally {

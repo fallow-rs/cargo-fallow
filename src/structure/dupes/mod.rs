@@ -131,6 +131,9 @@ pub struct Instance {
     pub start_col: u32,
     /// The column after the last character.
     pub end_col: u32,
+    /// The sorted names of the functions that share code with the place.
+    #[serde(skip)]
+    pub functions: Vec<String>,
 }
 
 /// One clone group.
@@ -399,7 +402,7 @@ fn threshold_gate(
 
 /// The clone groups that the scope keeps and the baseline does not hold.
 fn kept_groups(groups: Vec<CloneGroup>, loaded: &Loaded, scope: &Scope) -> Vec<CloneGroup> {
-    let scoped: Vec<_> = groups
+    let mut scoped: Vec<_> = groups
         .into_iter()
         .filter(|group| {
             scope.keeps_any(
@@ -410,6 +413,11 @@ fn kept_groups(groups: Vec<CloneGroup>, loaded: &Loaded, scope: &Scope) -> Vec<C
             )
         })
         .collect();
+    for instance in scoped.iter_mut().flat_map(|group| &mut group.instances) {
+        if let Some(file) = file_of(loaded, &instance.file) {
+            instance.functions = touched_functions(file, instance);
+        }
+    }
     if !scope.uses_baseline() {
         return scoped
             .into_iter()
@@ -441,6 +449,14 @@ fn kept_groups(groups: Vec<CloneGroup>, loaded: &Loaded, scope: &Scope) -> Vec<C
         .collect()
 }
 
+/// The loaded file of a path.
+fn file_of<'a>(loaded: &'a Loaded, path: &str) -> Option<&'a File> {
+    let index = loaded
+        .files
+        .binary_search_by(|file| file.path.as_str().cmp(path));
+    index.ok().map(|index| &loaded.files[index])
+}
+
 /// The lines, the functions and the tokens of each copy of `group`, as a
 /// baseline saves them.
 fn regions(group: &CloneGroup, loaded: &Loaded) -> Vec<Region> {
@@ -448,16 +464,12 @@ fn regions(group: &CloneGroup, loaded: &Loaded) -> Vec<Region> {
         .instances
         .iter()
         .map(|instance| {
-            let file = loaded
-                .files
-                .binary_search_by(|file| file.path.as_str().cmp(&instance.file))
-                .ok()
-                .map(|index| &loaded.files[index]);
+            let file = file_of(loaded, &instance.file);
             Region {
                 file: instance.file.clone(),
                 start_line: instance.start_line,
                 end_line: instance.end_line,
-                functions: file.map_or_default(|file| touched_functions(file, instance)),
+                functions: instance.functions.clone(),
                 tokens: file.map(|file| count_tokens(file, instance)),
             }
         })
@@ -475,13 +487,17 @@ fn count_tokens(file: &File, instance: &Instance) -> u32 {
     u32::try_from(end.saturating_sub(first)).unwrap_or(u32::MAX)
 }
 
-/// The sorted names of the functions that share a line with `instance`.
+/// The sorted names of the functions that share code with `instance`.
 fn touched_functions(file: &File, instance: &Instance) -> Vec<String> {
     let names: BTreeSet<&str> = file
         .functions
         .iter()
         .filter(|function| {
-            function.start_line <= instance.end_line && instance.start_line <= function.end_line
+            let start = (function.start_line, function.start_column);
+            let end = (function.end_line, function.end_column);
+            // The end column of a copy is after its last character.
+            start < (instance.end_line, instance.end_col)
+                && (instance.start_line, instance.start_col) <= end
         })
         .map(|function| function.name.as_str())
         .collect();
@@ -499,54 +515,37 @@ fn place(instance: &Instance) -> Location {
 
 /// The findings in the shared shape: one for each place of each clone group,
 /// the same as the SARIF results. The id uses the group fingerprint, the file
-/// and the first line of the place. A second copy that starts on the same line
-/// adds its start column so each finding keeps a unique id.
+/// and the functions of the place, not the line.
 fn shared_findings(report: &Report<Summary, CloneGroup>) -> Vec<shared::Finding> {
-    report
-        .findings
-        .iter()
-        .flat_map(|group| {
-            let mut seen_lines: BTreeMap<(&str, u32), usize> = BTreeMap::new();
-            group.instances.iter().map(move |instance| {
-                let line = instance.start_line.to_string();
-                let count = seen_lines
-                    .entry((instance.file.as_str(), instance.start_line))
-                    .or_default();
-                *count += 1;
-                let col = instance.start_col.to_string();
-                let identity: &[&str] = if *count == 1 {
-                    &[&group.fingerprint, &instance.file, &line]
-                } else {
-                    &[&group.fingerprint, &instance.file, &line, &col]
-                };
-                shared::Finding::new(Draft {
-                    check: "duplication",
-                    rule: DUPES_RULE,
-                    severity: Severity::Warn,
-                    message: format!(
-                        "Clone {}: {} lines, {} tokens, {} instances.",
-                        group.fingerprint,
-                        group.line_count,
-                        group.token_count,
-                        group.instances.len()
-                    ),
-                    location: place(instance),
-                    identity,
-                    category: Category::Duplication,
-                    impact: Impact::Minor,
-                })
-                .with_related(
-                    group
-                        .instances
-                        .iter()
-                        .filter(|other| *other != instance)
-                        .map(place)
-                        .collect(),
-                )
-                .with_actions(shared_actions(&group.actions))
+    let mut ids = shared::Ids::default();
+    let mut findings = Vec::new();
+    for group in &report.findings {
+        for instance in &group.instances {
+            let functions: Vec<&str> = instance.functions.iter().map(String::as_str).collect();
+            let others = group.instances.iter().filter(|other| *other != instance);
+            let finding = shared::Finding::new(Draft {
+                check: "duplication",
+                rule: DUPES_RULE,
+                severity: Severity::Warn,
+                message: format!(
+                    "Clone {}: {} lines, {} tokens, {} instances.",
+                    group.fingerprint,
+                    group.line_count,
+                    group.token_count,
+                    group.instances.len()
+                ),
+                location: place(instance),
+                identity: &[&group.fingerprint, &instance.file],
+                category: Category::Duplication,
+                impact: Impact::Minor,
             })
-        })
-        .collect()
+            .with_anchor(&functions)
+            .with_related(others.map(place).collect())
+            .with_actions(shared_actions(&group.actions));
+            findings.push(ids.unique(finding));
+        }
+    }
+    findings
 }
 
 /// The result of a clone search.
@@ -1073,6 +1072,7 @@ fn line_group(files: &[&File], group: &Raw, settings: &Duplication) -> Option<(C
                 end_line: last.end_line,
                 start_col: first.column(),
                 end_col: last.end_column,
+                functions: Vec::new(),
             }
         })
         .collect();

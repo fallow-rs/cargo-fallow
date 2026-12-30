@@ -491,12 +491,12 @@ struct Subject<'a> {
     kind: Kind,
     path: &'a str,
     place: (u32, u32),
-    /// The item with the flag, for the id of the finding.
+    /// The item and the text of the flag, for the id of the finding.
     item: &'a str,
 }
 
 /// A finding with the item around it. A finding that a comment or a rule level
-/// hides stays in the list until each finding has its number, so the id of a
+/// hides stays in the list until each finding has its id, so the id of a
 /// finding does not depend on the others that show.
 struct Row {
     finding: Finding,
@@ -780,24 +780,15 @@ impl<'a> Check<'a> {
         self.rows.sort_by(|a, b| order(a).cmp(&order(b)));
         // One attribute can name a feature in two conditions.
         self.rows.dedup_by(|a, b| order(a) == order(b));
-        let mut seen: BTreeMap<(String, &str, Kind, String, String), usize> = BTreeMap::new();
+        let mut ids = shared::Ids::default();
         let mut findings = Vec::new();
         let mut shared = Vec::new();
         for row in self.rows {
-            let finding = row.finding;
-            let key = (
-                finding.path.clone(),
-                finding.rule,
-                finding.kind,
-                finding.flag_name.clone(),
-                row.item.clone(),
-            );
-            let count = seen.entry(key).or_default();
+            let finding = ids.unique(shared_finding(&row.finding, &row.item));
             if !row.is_hidden {
-                shared.push(shared_finding(&finding, &row.item, *count));
-                findings.push(finding);
+                shared.push(finding);
+                findings.push(row.finding);
             }
-            *count += 1;
         }
         (findings, shared)
     }
@@ -824,8 +815,7 @@ fn order(row: &Row) -> (&str, u32, u32, &str, &str) {
     )
 }
 
-fn shared_finding(finding: &Finding, item: &str, number: usize) -> shared::Finding {
-    let number = number.to_string();
+fn shared_finding(finding: &Finding, item: &str) -> shared::Finding {
     shared::Finding::new(Draft {
         check: CHECK,
         rule: finding.rule,
@@ -837,7 +827,6 @@ fn shared_finding(finding: &Finding, item: &str, number: usize) -> shared::Findi
             finding.kind.as_str(),
             &finding.flag_name,
             item,
-            &number,
         ],
         category: Category::Clarity,
         impact: Impact::Minor,

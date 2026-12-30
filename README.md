@@ -312,9 +312,9 @@ the test selection and the limits.
 
 ## What cargo-fallow guarantees
 
-- If the source does not change, the report does not change. Most finding ids
-  do not use line numbers, so an edit above such a finding keeps its id. The id
-  of a `code-duplication` or a `stale-suppression` finding uses its line.
+- If the source does not change, the report does not change. Finding ids do
+  not use line numbers, so an edit above a finding keeps its id. See
+  [Output formats](docs/output.md) for the changes that give a new id.
 - When cargo-fallow cannot tell from the syntax if code uses an item, it
   counts the item as used. Examples are a method call on an unknown type, a
   name in macro tokens, and an `include!` from `OUT_DIR`.

@@ -77,7 +77,7 @@ pub struct Region {
     pub start_line: u32,
     /// The last line.
     pub end_line: u32,
-    /// The sorted names of the functions that share a line with the copy.
+    /// The sorted names of the functions that share code with the copy.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub functions: Vec<String>,
     /// The number of tokens from the start to the end of the copy. A file from

@@ -311,7 +311,7 @@
       "impact": "minor"
     },
     {
-      "id": "5b3a079eac3a6e8e",
+      "id": "0bb40b0919583397",
       "check": "boundaries",
       "rule": "process-stays-a-leaf",
       "severity": "error",
@@ -332,7 +332,7 @@
       "impact": "major"
     },
     {
-      "id": "e3c618f5f2752664",
+      "id": "a7b0df7cd0e0a5f1",
       "check": "boundaries",
       "rule": "process-tree-in-process",
       "severity": "error",
@@ -353,7 +353,7 @@
       "impact": "major"
     },
     {
-      "id": "4139f93cbf798ef0",
+      "id": "4514f8c82009c09f",
       "check": "boundaries",
       "rule": "render-does-not-run",
       "severity": "error",
@@ -374,7 +374,7 @@
       "impact": "major"
     },
     {
-      "id": "3a0a930787913fe1",
+      "id": "392a98f1abddc16a",
       "check": "boundaries",
       "rule": "render-does-not-run",
       "severity": "error",
@@ -416,7 +416,7 @@
       "impact": "minor"
     },
     {
-      "id": "86c93bef8fad876d",
+      "id": "416b4bcfc60dba43",
       "check": "complexity",
       "rule": "complexity",
       "severity": "error",
@@ -442,7 +442,7 @@
       "impact": "minor"
     },
     {
-      "id": "b17e9118122d6e6c",
+      "id": "94da3e336b55db51",
       "check": "duplication",
       "rule": "code-duplication",
       "severity": "warn",
@@ -477,7 +477,7 @@
       "impact": "minor"
     },
     {
-      "id": "f97614e6feed94f6",
+      "id": "0e1aa7b9ff6c5209",
       "check": "duplication",
       "rule": "code-duplication",
       "severity": "warn",
@@ -512,7 +512,7 @@
       "impact": "minor"
     },
     {
-      "id": "0e4f7a389185254a",
+      "id": "fd1d2323a1bf988d",
       "check": "duplication",
       "rule": "code-duplication",
       "severity": "warn",
@@ -547,7 +547,7 @@
       "impact": "minor"
     },
     {
-      "id": "83a55f0595d72e30",
+      "id": "f2928d0a20954c4d",
       "check": "duplication",
       "rule": "code-duplication",
       "severity": "warn",
@@ -1193,7 +1193,7 @@
         "successful": true,
         "findings": [
           {
-            "id": "5b3a079eac3a6e8e",
+            "id": "0bb40b0919583397",
             "check": "boundaries",
             "rule": "process-stays-a-leaf",
             "severity": "error",
@@ -1214,7 +1214,7 @@
             "impact": "major"
           },
           {
-            "id": "e3c618f5f2752664",
+            "id": "a7b0df7cd0e0a5f1",
             "check": "boundaries",
             "rule": "process-tree-in-process",
             "severity": "error",
@@ -1235,7 +1235,7 @@
             "impact": "major"
           },
           {
-            "id": "4139f93cbf798ef0",
+            "id": "4514f8c82009c09f",
             "check": "boundaries",
             "rule": "render-does-not-run",
             "severity": "error",
@@ -1256,7 +1256,7 @@
             "impact": "major"
           },
           {
-            "id": "3a0a930787913fe1",
+            "id": "392a98f1abddc16a",
             "check": "boundaries",
             "rule": "render-does-not-run",
             "severity": "error",
@@ -1583,7 +1583,7 @@
         "successful": true,
         "findings": [
           {
-            "id": "b17e9118122d6e6c",
+            "id": "94da3e336b55db51",
             "check": "duplication",
             "rule": "code-duplication",
             "severity": "warn",
@@ -1618,7 +1618,7 @@
             "impact": "minor"
           },
           {
-            "id": "f97614e6feed94f6",
+            "id": "0e1aa7b9ff6c5209",
             "check": "duplication",
             "rule": "code-duplication",
             "severity": "warn",
@@ -1653,7 +1653,7 @@
             "impact": "minor"
           },
           {
-            "id": "0e4f7a389185254a",
+            "id": "fd1d2323a1bf988d",
             "check": "duplication",
             "rule": "code-duplication",
             "severity": "warn",
@@ -1688,7 +1688,7 @@
             "impact": "minor"
           },
           {
-            "id": "83a55f0595d72e30",
+            "id": "f2928d0a20954c4d",
             "check": "duplication",
             "rule": "code-duplication",
             "severity": "warn",

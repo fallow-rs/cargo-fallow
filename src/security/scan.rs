@@ -7,6 +7,7 @@ use ra_ap_syntax::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::attrs::{item_path, plain_name};
+use crate::call::key_at;
 use crate::parse::{Edition, with_parsed};
 use crate::security::flow::{EXPRESSION_MACROS, Flow, Origin, Text, read_into};
 use crate::security::{Rule, commands, crypto, randomness, secrets, transport, walk};
@@ -45,6 +46,8 @@ pub struct Hit {
     pub function: String,
     /// The path of the item with the candidate, for the id of a finding.
     pub item: String,
+    /// The call of the sink, for the id of a finding.
+    pub call: String,
     /// The `cfg` conditions around the candidate, in the same file.
     pub conditions: Vec<Condition>,
     /// The conditions around each later call that makes the candidate sure. The
@@ -236,6 +239,7 @@ fn hits(
                 .right_biased()
                 .and_then(|token| token.parent())
                 .map_or_default(|node| item_path(&node)),
+            call: key_at(file.syntax(), candidate.at),
             conditions: conditions(candidate.at),
             proofs: proofs
                 .get(&position)

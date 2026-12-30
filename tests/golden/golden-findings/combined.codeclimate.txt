@@ -156,7 +156,7 @@
       "Bug Risk"
     ],
     "severity": "major",
-    "fingerprint": "5b3a079eac3a6e8e",
+    "fingerprint": "0bb40b0919583397",
     "location": {
       "path": "crates/process/Cargo.toml",
       "lines": {
@@ -172,7 +172,7 @@
       "Bug Risk"
     ],
     "severity": "major",
-    "fingerprint": "e3c618f5f2752664",
+    "fingerprint": "a7b0df7cd0e0a5f1",
     "location": {
       "path": "crates/app/src/lib.rs",
       "lines": {
@@ -188,7 +188,7 @@
       "Bug Risk"
     ],
     "severity": "major",
-    "fingerprint": "4139f93cbf798ef0",
+    "fingerprint": "4514f8c82009c09f",
     "location": {
       "path": "crates/app/src/render.rs",
       "lines": {
@@ -204,7 +204,7 @@
       "Bug Risk"
     ],
     "severity": "major",
-    "fingerprint": "3a0a930787913fe1",
+    "fingerprint": "392a98f1abddc16a",
     "location": {
       "path": "crates/app/src/render.rs",
       "lines": {
@@ -236,7 +236,7 @@
       "Complexity"
     ],
     "severity": "minor",
-    "fingerprint": "86c93bef8fad876d",
+    "fingerprint": "416b4bcfc60dba43",
     "location": {
       "path": "crates/core/src/lib.rs",
       "lines": {
@@ -252,7 +252,7 @@
       "Duplication"
     ],
     "severity": "minor",
-    "fingerprint": "b17e9118122d6e6c",
+    "fingerprint": "94da3e336b55db51",
     "location": {
       "path": "crates/core/src/lib.rs",
       "lines": {
@@ -278,7 +278,7 @@
       "Duplication"
     ],
     "severity": "minor",
-    "fingerprint": "f97614e6feed94f6",
+    "fingerprint": "0e1aa7b9ff6c5209",
     "location": {
       "path": "crates/core/src/lib.rs",
       "lines": {
@@ -304,7 +304,7 @@
       "Duplication"
     ],
     "severity": "minor",
-    "fingerprint": "0e4f7a389185254a",
+    "fingerprint": "fd1d2323a1bf988d",
     "location": {
       "path": "crates/core/src/lib.rs",
       "lines": {
@@ -330,7 +330,7 @@
       "Duplication"
     ],
     "severity": "minor",
-    "fingerprint": "83a55f0595d72e30",
+    "fingerprint": "f2928d0a20954c4d",
     "location": {
       "path": "crates/process/src/lib.rs",
       "lines": {

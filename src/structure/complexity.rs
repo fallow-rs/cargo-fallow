@@ -71,6 +71,9 @@ pub struct Function {
     /// The name: `name`, `Type::name` in an `impl` or a trait, or the `let`
     /// name of a closure.
     pub name: String,
+    /// The hash of the items around the name, and of the call that has an
+    /// unnamed closure. It tells two functions with one name apart.
+    pub anchor: u64,
     /// The line of the name. It starts at 1.
     pub line: u32,
     /// The column of the name. It starts at 1.
@@ -78,10 +81,14 @@ pub struct Function {
     /// The first line of the function, without its attributes and its doc
     /// comments.
     pub start_line: u32,
+    /// The column of the first character on `start_line`.
+    pub start_column: u32,
     /// The first line of the attributes and the doc comments.
     pub attr_line: u32,
     /// The last line.
     pub end_line: u32,
+    /// The column of the last character.
+    pub end_column: u32,
     /// The standard cyclomatic complexity. The health score and the hotspots
     /// read this count.
     pub cyclomatic: u32,
@@ -187,7 +194,7 @@ impl Walker<'_, '_> {
             Some(owner) if !owner.is_empty() => format!("{owner}::{name}"),
             _ => name,
         };
-        let anchor = item.name().map_or_else(
+        let start = item.name().map_or_else(
             || node.text_range().start(),
             |name| name.syntax().text_range().start(),
         );
@@ -198,7 +205,7 @@ impl Walker<'_, '_> {
         let owners = std::mem::take(&mut self.owners);
         let frame = self.unit(body.syntax());
         self.owners = owners;
-        self.push(node, name, anchor, params, &frame);
+        self.push(node, name, start, params, &frame);
     }
 
     fn closure(&mut self, node: &SyntaxNode) {
@@ -224,18 +231,23 @@ impl Walker<'_, '_> {
         &mut self,
         node: &SyntaxNode,
         name: String,
-        anchor: ra_ap_syntax::TextSize,
+        start: ra_ap_syntax::TextSize,
         params: usize,
         frame: &Frame,
     ) {
-        let (line, column) = self.index.position(anchor);
+        let (line, column) = self.index.position(start);
+        let (start_line, start_column) = self.index.position(code_start(node));
+        let last = node.text_range().end() - ra_ap_syntax::TextSize::from(1);
         self.found.push(Function {
+            anchor: anchor(node),
             name,
             line,
             column,
-            start_line: self.index.position(code_start(node)).0,
+            start_line,
+            start_column,
             attr_line: self.index.position(node.text_range().start()).0,
-            end_line: self.index.end_line(node.text_range().end()),
+            end_line: self.index.position(last).0,
+            end_column: self.index.position(last).1,
             cyclomatic: frame.cyclomatic,
             flat_match_arms: frame.flat_match_arms,
             cognitive: frame.cognitive,
@@ -428,6 +440,21 @@ fn owner_name(node: &SyntaxNode) -> String {
     text.map_or_default(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
+/// The value of [`Function::anchor`].
+fn anchor(node: &SyntaxNode) -> u64 {
+    let mut text = crate::attrs::item_path(node);
+    if node.kind() == SyntaxKind::CLOSURE_EXPR
+        && let Some(call) = node
+            .parent()
+            .filter(|parent| ast::ArgList::can_cast(parent.kind()))
+        && let Some(call) = call.parent()
+    {
+        text.push('\n');
+        text.push_str(&crate::call::key(&call));
+    }
+    xxhash_rust::xxh3::xxh3_64(text.as_bytes())
+}
+
 /// The `let` name of a closure, or [`CLOSURE_NAME`].
 fn closure_name(node: &SyntaxNode) -> String {
     let named = node
@@ -538,6 +565,9 @@ pub struct Finding {
     pub path: String,
     /// The function name.
     pub name: String,
+    /// The value of [`Function::anchor`].
+    #[serde(skip)]
+    pub anchor: u64,
     /// The line of the name.
     pub line: u32,
     /// The column of the name.
@@ -763,31 +793,28 @@ const fn impact(severity: Severity) -> Impact {
 }
 
 /// The findings in the shared shape. The id uses the file, the function name
-/// and its place among the functions of the same name in the file, not the
-/// line.
+/// and the items around the function, not the line.
 fn shared_findings(report: &Report<Summary, Finding>) -> Vec<shared::Finding> {
-    let keys: Vec<((&str, &str), u32)> = report
-        .findings
-        .iter()
-        .map(|finding| ((finding.path.as_str(), finding.name.as_str()), finding.line))
-        .collect();
+    let mut ids = shared::Ids::default();
     report
         .findings
         .iter()
-        .zip(shared::occurrences(&keys))
-        .map(|(finding, index)| {
-            let index = index.to_string();
-            shared::Finding::new(Draft {
+        .map(|finding| {
+            // The name in the report has the spaces of the source.
+            let name: String = finding.name.split_whitespace().collect();
+            let shared = shared::Finding::new(Draft {
                 check: "complexity",
                 rule: finding.rule(),
                 severity: shared::Severity::Error,
                 message: message(finding),
                 location: Location::at(finding.path.clone(), finding.line, finding.col),
-                identity: &[&finding.path, &finding.name, &index],
+                identity: &[&finding.path, &name],
                 category: Category::Complexity,
                 impact: impact(finding.severity),
             })
-            .with_actions(shared_actions(&finding.actions))
+            .with_anchor(&[&format!("{:016x}", finding.anchor)])
+            .with_actions(shared_actions(&finding.actions));
+            ids.unique(shared)
         })
         .collect()
 }
@@ -872,6 +899,7 @@ fn finding(
     Some(Finding {
         path: path.to_owned(),
         name: function.name.clone(),
+        anchor: function.anchor,
         line: function.line,
         col: function.column,
         cyclomatic,
@@ -1209,11 +1237,14 @@ mod tests {
         let settings = config::Complexity::default();
         let function = Function {
             name: "f".to_owned(),
+            anchor: 0,
             line: 1,
             column: 4,
             start_line: 1,
+            start_column: 1,
             attr_line: 1,
             end_line: 3,
+            end_column: 1,
             cyclomatic: 20,
             flat_match_arms: 0,
             cognitive: 15,

@@ -24,7 +24,7 @@
       "Clarity"
     ],
     "severity": "minor",
-    "fingerprint": "bb808c20d986882d",
+    "fingerprint": "5fc23bcda27d39b0",
     "location": {
       "path": "crates/app/src/engine.rs",
       "lines": {

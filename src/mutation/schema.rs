@@ -11,9 +11,8 @@
 //! original operands, and only the default arm holds the switches of nested
 //! sites. The text then grows with the nesting depth, not exponentially.
 //!
-//! [`SwitchForm`](crate::mutation::switch_form::SwitchForm) adds two parts where a
-//! plain switch can change the code around it: a tuple in each arm, and a `match` on
-//! the operands around the switch:
+//! A plain switch can change the code around it. [`SwitchForm`] then selects a tuple in
+//! each arm, or a `match` on the borrowed operands around the switch:
 //!
 //! ```text
 //! ((match crate::__fallow_schema::active() { 17_u64 => (a - b,), _ => (a + b,) }).0)

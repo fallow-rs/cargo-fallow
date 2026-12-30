@@ -8,6 +8,25 @@ count for the floor. See `docs/rule-precision.md` for the method.
 
 | Rule | Findings | Judged | Real | Noise | Unsure | Held-out precision | Tuning precision | Measured on |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `unused-dependency` | 33 | 33 | 28 | 5 | 0 | 85% (48 to 97) | n/a | 0.8.0, 2026-12-30 |
+| `unused-dev-dependency` | 12 | 12 | 11 | 1 | 0 | 92% (27 to 100) | n/a | 0.8.0, 2026-12-30 |
+| `unused-build-dependency` | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.8.0, 2026-12-30 |
+| `unused-workspace-dependency` | 2 | 2 | 0 | 2 | 0 | 0% (0 to 99) | n/a | 0.8.0, 2026-12-30 |
+| `misplaced-dependency` | 10 | 10 | 10 | 0 | 0 | 100% (27 to 100) | n/a | 0.8.0, 2026-12-30 |
+| `feature-unification-drift` | 0 | 0 | 0 | 0 | 0 | n/a | n/a | 0.8.0, 2026-12-30 |
+| `unused-file` | 1 | 1 | 1 | 0 | 0 | 100% (2 to 100) | n/a | 0.8.0, 2026-12-30 |
+| `unnecessary-restricted-visibility` | 1615 | 199 | 197 | 2 | 0 | 100% (81 to 100) | n/a | 0.8.0, 2026-12-30 |
+| `dead-public` with `public-crates = []` | 199 | 123 | 122 | 1 | 0 | 99% (77 to 100) | n/a | 0.8.0, 2026-12-30 |
+| `unnecessary-public` with `public-crates = []` | 4076 | 240 | 237 | 3 | 0 | 99% (80 to 100) | n/a | 0.8.0, 2026-12-30 |
+
+## Causes of noise
+
+- `unused-dependency`: feature-only (2), macro (2), version-pin (1)
+- `unused-dev-dependency`: feature-only (1)
+- `unused-workspace-dependency`: feature-only (1), macro (1)
+- `unnecessary-restricted-visibility`: trait-method (2)
+- `dead-public`: template (1)
+- `unnecessary-public`: private-in-public (2), doc-test (1)
 
 ## Corpus
 

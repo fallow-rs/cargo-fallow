@@ -106,7 +106,8 @@ pub struct Finding {
     /// True when the check sees only test code that reaches the item. The step is
     /// `#[cfg(test)]`, not a smaller keyword. A module, an enum or a trait keeps the
     /// smaller keyword as its step, because other code can still need it. So does an item
-    /// that another target with the file needs. An
+    /// that another target with the file needs, and a `pub use` that the header of an
+    /// `impl` names. An
     /// `unnecessary-restricted-visibility` finding on an item that exists only in test
     /// builds has `false`.
     pub test_only: bool,
@@ -615,9 +616,10 @@ struct Surface {
     /// enums whose variants it re-exports.
     /// rustc rejects the `use` when the item becomes less visible.
     use_targets: FxHashSet<ItemId>,
-    /// The enums whose variants a `pub use` re-exports, in one of the crates that hold
-    /// the file. The `use` needs a `pub` enum.
-    public_variant_enums: FxHashSet<ItemId>,
+    /// The items that a `pub use` needs, but that do not wait for a finding on the `use`:
+    /// an enum with a re-exported variant, the target of `as _`, and an item that an
+    /// example or another target re-exports from a shared file.
+    needed_by_use: FxHashSet<ItemId>,
     excluded: FxHashSet<usize>,
     /// The library crates whose exported items are an external API: the
     /// excluded crates and the libraries that a registry can publish.
@@ -636,31 +638,36 @@ struct Surface {
 }
 
 impl Surface {
-    /// Fills [`Self::use_targets`] and [`Self::public_variant_enums`]. `wide` gives each
-    /// enum that a `use` can name in one of the builds.
+    /// Fills [`Self::use_targets`] and [`Self::needed_by_use`]. `wide` gives each item
+    /// that a `use` can name in one of the builds.
     fn add_use_targets(&mut self, graph: &Graph, resolver: &Resolver<'_>, wide: &Resolver<'_>) {
         for (index, import) in graph.imports.iter().enumerate() {
             if import.vis == Vis::Private {
                 continue;
             }
             let path = wide.resolve_import(index);
+            let library = graph.crates[import.krate].kind.is_library();
+            let no_finding = !library || import.binding == Binding::Underscore;
+            if import.vis == Vis::Public && no_finding && import.binding != Binding::Glob {
+                self.needed_by_use.extend(path.items.iter().copied());
+            }
             let mut enums = if import.binding == Binding::Glob {
                 path.items
             } else {
                 self.use_targets.extend(resolver.import_items(index).0);
-                let holds = |&owner: &ItemId| {
-                    let mut items = path.items.iter();
-                    items.any(|&item| graph.items[item].parent == Some(owner))
-                };
-                path.through.iter().copied().filter(holds).collect()
+                let items = path.items.iter();
+                let parents: FxHashSet<ItemId> =
+                    items.filter_map(|&item| graph.items[item].parent).collect();
+                let through = path.through.iter().copied();
+                through.filter(|owner| parents.contains(owner)).collect()
             };
             enums.retain(|&item| graph.items[item].kind == ItemKind::Enum);
             if import.vis == Vis::Public {
-                self.public_variant_enums.extend(enums.iter().copied());
+                self.needed_by_use.extend(enums.iter().copied());
             }
             self.use_targets.extend(enums);
         }
-        live::add_copies(graph, &mut self.public_variant_enums);
+        live::add_copies(graph, &mut self.needed_by_use);
     }
 
     fn new(graph: &Graph, resolver: &Resolver<'_>, wide: &Resolver<'_>, options: &Options) -> Self {
@@ -693,7 +700,7 @@ impl Surface {
             reexport_targets: FxHashMap::default(),
             modules_with_reexports: FxHashSet::default(),
             use_targets: FxHashSet::default(),
-            public_variant_enums: FxHashSet::default(),
+            needed_by_use: FxHashSet::default(),
             excluded,
             api,
             types: FxHashMap::default(),
@@ -1263,7 +1270,7 @@ fn public_kind(
     if !surface.public_candidate(graph, item)
         || required.contains(&item)
         || reexports_required
-        || surface.public_variant_enums.contains(&item)
+        || surface.needed_by_use.contains(&item)
     {
         return None;
     }
@@ -1407,6 +1414,7 @@ fn required_items(
     work.extend(groups.seeds(graph, names, &mut expanded));
     let members = members_of_types(graph);
     work.extend(start_work(graph, surface, uses, held));
+    let linked = linked_targets(surface);
     let mut required: FxHashSet<ItemId> = FxHashSet::default();
     let mut holding: FxHashSet<ItemId> = FxHashSet::default();
     while let Some(next) = work.pop() {
@@ -1444,15 +1452,8 @@ fn required_items(
         if matches!(next, Work::Hold(_)) {
             continue;
         }
-        work.extend(
-            surface
-                .reexport_targets
-                .get(&item)
-                .into_iter()
-                .flatten()
-                .copied()
-                .map(Work::Require),
-        );
+        let targets = linked.get(&item).into_iter().flatten();
+        work.extend(targets.copied().map(Work::Require));
         let mut module = Some(graph.items[item].module);
         while let Some(id) = module {
             work.extend(graph.modules[id].item.map(Work::Require));
@@ -1518,6 +1519,20 @@ fn signature_map(
     (signature, work)
 }
 
+/// The items that must stay `pub` with a required item: the targets of a re-export. A
+/// `use` can have a target for each `cfg`. It stays `pub` when one of them is required,
+/// and rustc then needs the others, so each target leads to the next one in a ring.
+fn linked_targets(surface: &Surface) -> FxHashMap<ItemId, Vec<ItemId>> {
+    let mut linked = surface.reexport_targets.clone();
+    for targets in surface.reexport_targets.values() {
+        let next = targets.iter().cycle().skip(1);
+        for (&target, &next) in targets.iter().zip(next).filter(|(a, b)| a != b) {
+            linked.entry(target).or_default().push(next);
+        }
+    }
+    linked
+}
+
 /// The first steps of [`required_items`]: each item that another crate uses,
 /// each glob re-export, the API surface, and each item that stays `pub`
 /// without a path.
@@ -1537,6 +1552,12 @@ fn start_work(
             .filter(|&item| held.contains(&item) || surface.stays_exported(graph, item))
             .map(Work::Hold),
     );
+    // A `use` that another `use` needs keeps its own targets `pub`.
+    let targets = surface
+        .needed_by_use
+        .iter()
+        .filter_map(|item| surface.reexport_targets.get(item));
+    work.extend(targets.flatten().copied().map(Work::Require));
     work
 }
 

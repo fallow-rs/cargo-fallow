@@ -428,6 +428,12 @@ jobs:
       # .claude/skills/ is a generated copy of .agents/skills/.
       - name: Agent adapters
         run: npm run check:agent-adapters
+      # The step also checks that no result of the base branch is gone.
+      - name: Rule precision ledger
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node scripts/rule-precision.mjs check --base "origin/$BASE_REF"
       # A pull request adds a fragment to changelog.d/ and does not edit the
       # [Unreleased] section of CHANGELOG.md. See changelog.d/README.md.
       - name: Changelog fragments

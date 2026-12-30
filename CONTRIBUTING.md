@@ -162,6 +162,7 @@ hooks.
 | Static analysis | CodeQL | none | `codeql.yml`, Rust on main only |
 | Supply chain | OpenSSF Scorecard | none | `scorecard.yml`, main and weekly |
 | Corpus regression | `scripts/corpus-run.sh` and `node scripts/corpus-check.mjs`, see `tests/corpus/README.md` | none | `corpus.yml`, weekly and on each release commit |
+| Rule precision | `node scripts/rule-precision.mjs check --base origin/main`, see `docs/rule-precision.md` | none | `ci.yml`; `rule-precision.yml` measures |
 
 A file over 2000 lines must not grow. Move new code to a new module.
 

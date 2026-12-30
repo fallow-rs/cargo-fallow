@@ -33,6 +33,8 @@ for each command.
   document. `cargo fallow schema` prints the same schema.
 - [`health-score.md`](health-score.md) records the corpus data behind the
   weights of the health score.
+- [`rule-precision.md`](rule-precision.md) records how often the findings of
+  each default error rule are right in real projects.
 
 ## Maintainers
 

@@ -22,7 +22,7 @@ const RUSTFLAGS =
   "--force-warn dead_code --force-warn private_interfaces --force-warn private_bounds --cap-lints warn";
 /** These lints name an item that a more visible item has in its signature. */
 const SIGNATURE_LINTS = new Set(["private_interfaces", "private_bounds"]);
-/** A build of the largest project needs less than this. */
+/** One build of the largest project needs less than this. */
 const MIN_FREE_BYTES = 15 * 1024 ** 3;
 const WINDOWS = "x86_64-pc-windows-gnu";
 
@@ -40,13 +40,15 @@ export const clean = (dir) => rmSync(join(dir, "target"), { recursive: true, for
  * A change in a manifest gives new names to the build output of the packages that
  * depend on it, and cargo keeps the old output. So a large project can fill the disk.
  */
-const freeSpace = (dir) => {
+const freeSpace = (dir, files) => {
   const { bavail, bsize } = statfsSync(dir);
-  if (bavail * bsize < MIN_FREE_BYTES) clean(dir);
+  if (bavail * bsize >= MIN_FREE_BYTES) return;
+  clean(dir);
+  createFiles(dir, files);
 };
 
-const cargo = (dir, args, rustflags = []) => {
-  freeSpace(dir);
+const cargo = (dir, args, { create, rustflags = [] } = {}) => {
+  freeSpace(dir, create);
   return spawnSync("cargo", args, {
     cwd: dir,
     encoding: "utf8",
@@ -69,14 +71,33 @@ const jsonLines = (text) =>
     .filter((line) => line.startsWith("{"))
     .map((line) => JSON.parse(line));
 
+const targetKey = ({ src_path: path, kind }) => `${path}:${kind}`;
+
+/** The places that each compilation of a target calls dead. */
+const deadEverywhere = (counts, units) => {
+  const dead = new Map();
+  for (const [key, places] of counts) {
+    const wanted = units.get(key) ?? 1;
+    dead.set(key, new Set([...places].filter(([, count]) => count >= wanted).map(([at]) => at)));
+  }
+  return dead;
+};
+
 /**
  * The result of one build: the first error, and for each target of a package the
- * places that the compiler calls dead.
+ * places that the compiler calls dead. Cargo can compile a target more than once,
+ * for example a library with and without its unit tests. A place is dead only when
+ * each of these compilations calls it dead.
  */
 export const readBuild = (stdout, stderr, status) => {
-  const messages = jsonLines(stdout).filter((entry) => entry.reason === "compiler-message");
+  const lines = jsonLines(stdout);
+  const messages = lines.filter((entry) => entry.reason === "compiler-message");
+  const units = new Map();
+  for (const { target } of lines.filter((entry) => entry.reason === "compiler-artifact")) {
+    units.set(targetKey(target), (units.get(targetKey(target)) ?? 0) + 1);
+  }
   const errors = messages.filter((entry) => entry.message.level === "error");
-  const dead = new Map();
+  const counts = new Map();
   const signatures = new Map();
   for (const { target, message } of messages) {
     if (SIGNATURE_LINTS.has(message.code?.code)) {
@@ -86,12 +107,14 @@ export const readBuild = (stdout, stderr, status) => {
       }
     }
     if (message.code?.code !== "dead_code") continue;
-    const places = dead.get(`${target.src_path}:${target.kind}`) ?? new Set();
+    const places = counts.get(targetKey(target)) ?? new Map();
     for (const span of message.spans.filter((entry) => entry.is_primary)) {
-      places.add(`${span.file_name}:${span.line_start}`);
+      const place = `${span.file_name}:${span.line_start}`;
+      places.set(place, (places.get(place) ?? 0) + 1);
     }
-    dead.set(`${target.src_path}:${target.kind}`, places);
+    counts.set(targetKey(target), places);
   }
+  const dead = deadEverywhere(counts, units);
   if (status === 0) return { ok: true, dead, signatures };
   const first = errors.find((entry) => entry.message.code) ?? errors[0];
   const span = first?.message.spans.find((entry) => entry.is_primary);
@@ -110,6 +133,7 @@ export const readBuild = (stdout, stderr, status) => {
 export const buildsFor = (settings = {}) =>
   BUILDS.map((build) => ({
     ...build,
+    create: settings.create ?? [],
     rustflags: settings.rustflags ?? [],
     args: [...build.args, ...(settings.exclude ?? []).flatMap((name) => ["--exclude", name])],
   }));
@@ -128,7 +152,7 @@ const createFiles = (dir, files = []) => {
 
 const check = (dir, build) => {
   const options = ["--offline", "--ignore-rust-version", "--message-format=json"];
-  const run = cargo(dir, ["check", ...options, ...build.args], build.rustflags);
+  const run = cargo(dir, ["check", ...options, ...build.args], build);
   return readBuild(run.stdout ?? "", run.stderr ?? "", run.status);
 };
 
@@ -192,14 +216,14 @@ export const splitByBuild = (findings, failureOf) => {
   ];
 };
 
-/** The dead places in each target, and the items in a more visible signature. */
+/** The dead places in each build, and the items in a more visible signature. */
 const lintPlaces = (dir, builds, findings) =>
   withEdits(dir, findings, () => {
     const dead = [];
     const signatures = new Map();
     for (const build of builds) {
       const result = check(dir, build);
-      dead.push(...result.dead.values());
+      dead.push(new Set([...result.dead.values()].flatMap((places) => [...places])));
       for (const [place, message] of result.signatures) signatures.set(place, message);
     }
     return { dead, signatures };
@@ -276,7 +300,7 @@ export const judgeProject = (dir, findings, settings, log) => {
 };
 
 /** What the compiler says about a finding. `manual` needs a person. */
-const compilerVerdict = (finding, judged, lints) => {
+export const compilerVerdict = (finding, judged, lints) => {
   const error = judged.get(finding.id);
   if (error === undefined) return { compiler: "manual", evidence: "no automatic change" };
   if (error !== null) return { compiler: "noise", evidence: error };
@@ -285,10 +309,11 @@ const compilerVerdict = (finding, judged, lints) => {
   if (signature) return { compiler: "manual", evidence: signature };
   if (finding.rule !== "dead-public") return { compiler: "real", evidence: "the change compiles" };
   const reported = lints.dead.filter((places) => places.has(place)).length;
-  return reported > 0
-    ? { compiler: "real", evidence: `dead_code in ${reported} targets` }
+  // One build can call an item dead that the code of another platform or feature uses.
+  return reported === lints.dead.length
+    ? { compiler: "real", evidence: `dead_code in each of ${reported} builds` }
     : {
         compiler: "manual",
-        evidence: "it compiles as pub(crate), but rustc does not call it dead",
+        evidence: `it compiles as pub(crate), but only ${reported} of ${lints.dead.length} builds call it dead`,
       };
 };

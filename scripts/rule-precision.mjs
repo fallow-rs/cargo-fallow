@@ -41,7 +41,7 @@ const USAGE = `Usage: node scripts/rule-precision.mjs <command> [options]
   summary Write ${SUMMARY}.
   check   [--base <git ref>]
           Check the ledger, the floors and the summary. With --base, also check
-          that no result of that ref is gone.`;
+          that no result of that ref is gone or changed without a record.`;
 
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 const writeJson = (path, value) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);

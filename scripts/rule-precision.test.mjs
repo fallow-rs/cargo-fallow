@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { applyFinding } from "./rule-precision/edits.mjs";
-import { buildsFor, readBuild, splitByBuild } from "./rule-precision/judge.mjs";
+import { buildsFor, compilerVerdict, readBuild, splitByBuild } from "./rule-precision/judge.mjs";
 import {
   clopperPearson,
   floorErrors,
@@ -135,6 +135,49 @@ test("a tuning project stays a tuning project", () => {
   assert.equal(transitionErrors(before, { ...before, rows: [] }).length, 1);
 });
 
+test("a result cannot go or change without a record", () => {
+  const before = ledgerOf(["a", 2, 1, 1], ["b", 1, 1, 0]);
+  const errorsOf = (change) => {
+    const after = structuredClone(before);
+    change(after, after.rows[0]);
+    return transitionErrors(before, after).join("\n");
+  };
+  const withoutA = (after, row) => {
+    delete after.corpus.a;
+    row.projects.shift();
+  };
+  assert.equal(
+    errorsOf(() => {}),
+    "",
+  );
+  assert.match(errorsOf(withoutA), /needs an entry in `removed`/u);
+  const recorded = (after, row) => {
+    withoutA(after, row);
+    after.removed = [{ repo: before.corpus.a.repo, reason: "no lock file", date: "2026-12-31" }];
+  };
+  assert.equal(errorsOf(recorded), "");
+  assert.match(
+    errorsOf((_, row) => row.projects.shift()),
+    /the result is gone/u,
+  );
+  assert.match(
+    errorsOf((after) => (after.corpus.a.commit = "c".repeat(40))),
+    /commit must stay the same/u,
+  );
+  const more = (_, row) => (row.projects[0].findings = 200);
+  assert.match(errorsOf(more), /another sample needs a later `reviewed_on`/u);
+  const later = (after, row) => {
+    more(after, row);
+    row.reviewed_on = "2027-01-31";
+  };
+  assert.equal(errorsOf(later), "");
+  const noise = (_, row) => (row.projects[0].verdicts[1].verdict = "real");
+  assert.match(errorsOf(noise), /the verdict was `noise`, so it needs `was`/u);
+  const corrected = (_, row) =>
+    Object.assign(row.projects[0].verdicts[1], { verdict: "real", was: "noise" });
+  assert.equal(errorsOf(corrected), "");
+});
+
 test("the summary shows the held-out precision and the causes of noise", () => {
   const text = renderSummary(ledgerOf(["a", 30, 24, 6]));
   assert.match(
@@ -167,6 +210,8 @@ test("the change of a dependency finding covers the whole entry", () => {
   );
   const table = '[dependencies.a]\nversion = "1"\n\n[features]\n';
   assert.equal(edit(table, "unused-dependency", "", 1), "[features]\n");
+  const dotted = '[dependencies]\na.workspace = true\na.features = ["x"]\nb = "1"\n';
+  assert.equal(edit(dotted, "unused-dependency", "", 2), '[dependencies]\nb = "1"\n');
 });
 
 test("the change of a visibility finding edits one keyword", () => {
@@ -185,6 +230,7 @@ test("the change of a visibility finding edits one keyword", () => {
     ),
     "pub struct A { b: u8, pub c: u8 }\n",
   );
+  assert.equal(edit("pub enum E { A, B }\n", "dead-public", "the variant `E::A`", 1, 14), null);
   assert.equal(
     edit("pub use a::{B, C};\n", "unnecessary-public", "Make it `pub(crate)`.", 1, 13),
     null,
@@ -235,4 +281,19 @@ test("the judge reads the dead code of each target and the first error", () => {
   assert.deepEqual([...passed.dead.values()], [new Set(["src/a.rs:3"])]);
   const failed = readBuild(message("error", "E0603", "`a` is private"), "", 101);
   assert.equal(failed.error, "E0603: `a` is private at src/a.rs:3");
+  // The library compiles with and without its unit tests, and only one of them has the warning.
+  const unit = JSON.stringify({
+    reason: "compiler-artifact",
+    target: { src_path: "/p/src/lib.rs", kind: ["lib"] },
+  });
+  const used = [message("warning", "dead_code", "never used"), unit, unit].join("\n");
+  assert.deepEqual([...readBuild(used, "", 0).dead.values()], [new Set()]);
+});
+
+test("an item is dead only when each build calls it dead", () => {
+  const finding = { id: "f", rule: "dead-public", location: { path: "a.rs", line: 3 } };
+  const resultOf = (...dead) =>
+    compilerVerdict(finding, new Map([["f", null]]), { dead, signatures: new Map() }).compiler;
+  assert.equal(resultOf(new Set(["a.rs:3"]), new Set(["a.rs:3"])), "real");
+  assert.equal(resultOf(new Set(["a.rs:3"]), new Set()), "manual");
 });

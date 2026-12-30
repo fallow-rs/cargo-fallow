@@ -428,7 +428,8 @@ jobs:
       # .claude/skills/ is a generated copy of .agents/skills/.
       - name: Agent adapters
         run: npm run check:agent-adapters
-      # The step also checks that no result of the base branch is gone.
+      # The step also checks that no result of the base branch is gone or changed
+      # without a record.
       - name: Rule precision ledger
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:

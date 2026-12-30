@@ -159,6 +159,17 @@ const corpusErrors = (corpus) => {
   return errors;
 };
 
+/** The errors of the list of projects that left the corpus. */
+const removedErrors = (removed = [], corpus) => {
+  const current = new Set(Object.values(corpus).map((project) => project.repo?.toLowerCase()));
+  return removed.flatMap(({ repo, reason, date }) => {
+    if (!repo || !reason || !isDate(date)) {
+      return [`removed ${repo}: needs \`repo\`, \`reason\` and \`date\``];
+    }
+    return current.has(repo.toLowerCase()) ? [`removed ${repo}: the corpus still has it`] : [];
+  });
+};
+
 const projectErrors = (entry, row, corpus) => {
   const errors = [];
   if (!(entry.project in corpus)) errors.push("the project is not in the corpus");
@@ -171,7 +182,10 @@ const projectErrors = (entry, row, corpus) => {
   }
   const ids = new Set(entry.verdicts.map((verdict) => verdict.id));
   if (ids.size !== entry.verdicts.length) errors.push("a finding has two verdicts");
-  for (const { id, verdict, class: noiseClass, reason } of entry.verdicts) {
+  for (const { id, verdict, was, class: noiseClass, reason } of entry.verdicts) {
+    if (was !== undefined && (!VERDICTS.has(was) || was === verdict)) {
+      errors.push(`${id}: \`was\` must be the earlier verdict`);
+    }
     if (!VERDICTS.has(verdict)) errors.push(`${id}: unknown verdict \`${verdict}\``);
     if (verdict === "noise" && !noiseClass) errors.push(`${id}: a noise verdict needs a class`);
     if (!reason) errors.push(`${id}: a verdict needs a reason`);
@@ -196,6 +210,7 @@ export const ledgerErrors = (ledger) => {
   const errors = [
     ...(ledger.schema_version === 1 ? [] : ["schema_version must be 1"]),
     ...corpusErrors(corpus),
+    ...removedErrors(ledger.removed, corpus),
   ];
   const seen = new Set();
   for (const row of rows) {
@@ -222,9 +237,10 @@ export const ledgerErrors = (ledger) => {
  * held-out projects, or a verdict on each finding when there are fewer.
  */
 export const floorErrors = (ledger, rules) =>
-  rules.flatMap(({ rule }) => {
+  rules.flatMap(({ rule, config }) => {
     const row = ledger.rows.find((entry) => entry.rule === rule);
     if (!row) return [`${rule}: no measurement`];
+    if (row.config !== config) return [`${rule}: measured with another configuration`];
     const projects = withRole(row, ledger.corpus, "held_out");
     const totals = projects.map(countsOf);
     const findings = totals.reduce((sum, entry) => sum + entry.findings, 0);
@@ -243,17 +259,63 @@ export const floorErrors = (ledger, rules) =>
 
 const referenceKey = (entry) => `${entry.ref} ${entry.date}`;
 
+/** The changes that would hide a result in one project of a row. */
+const resultErrors = (old, now, later) => {
+  if (!now) return ["the result is gone"];
+  const errors = [];
+  const verdicts = new Map(now.verdicts.map((entry) => [entry.id, entry]));
+  const sameSample =
+    old.findings === now.findings && old.verdicts.every((entry) => verdicts.has(entry.id));
+  if (!sameSample && !later) {
+    errors.push("another sample needs a later `reviewed_on`");
+  }
+  for (const { id, verdict } of old.verdicts) {
+    const entry = verdicts.get(id);
+    if (entry && entry.verdict !== verdict && entry.was !== verdict) {
+      errors.push(`${id}: the verdict was \`${verdict}\`, so it needs \`was\``);
+    }
+  }
+  return errors;
+};
+
+/** The results of a row of `before` that `after` does not have any more. */
+const rowErrors = (old, after, removed) => {
+  const now = after.rows.find((row) => row.rule === old.rule);
+  if (!now) return [`${old.rule}: the row is gone`];
+  return old.projects
+    .filter((entry) => !removed.has(entry.project))
+    .flatMap((entry) => {
+      const found = now.projects.find((other) => other.project === entry.project);
+      return resultErrors(entry, found, now.reviewed_on > old.reviewed_on).map(
+        (error) => `${old.rule} ${entry.project}: ${error}`,
+      );
+    });
+};
+
 /**
  * The changes that would hide a result: a tuning project that becomes held out
- * or leaves the corpus, a lost `tuned_by` entry, or a lost row.
+ * or leaves the corpus, a lost `tuned_by` entry, a held-out project that goes
+ * without an entry in `removed`, another commit, or a lost or changed result.
  */
 export const transitionErrors = (before, after) => {
   const errors = [];
+  const gone = new Set((after.removed ?? []).map((entry) => entry.repo.toLowerCase()));
+  const removed = new Set();
   for (const [name, old] of Object.entries(before.corpus)) {
-    if (old.role !== "tuning") continue;
     const now = Object.values(after.corpus).find(
       (entry) => entry.repo.toLowerCase() === old.repo.toLowerCase(),
     );
+    if (old.role === "held_out" && !now && gone.has(old.repo.toLowerCase())) {
+      removed.add(name);
+      continue;
+    }
+    if (now && now.commit !== old.commit) {
+      errors.push(`corpus ${name}: the pinned commit must stay the same`);
+    }
+    if (old.role === "held_out") {
+      if (!now) errors.push(`corpus ${name}: a project that leaves needs an entry in \`removed\``);
+      continue;
+    }
     if (now?.role !== "tuning") {
       errors.push(`corpus ${name}: a tuning project must stay a tuning project`);
       continue;
@@ -263,10 +325,7 @@ export const transitionErrors = (before, after) => {
       errors.push(`corpus ${name}: the \`tuned_by\` entry ${entry.ref} is gone`);
     }
   }
-  for (const { rule } of before.rows) {
-    if (!after.rows.some((row) => row.rule === rule)) errors.push(`${rule}: the row is gone`);
-  }
-  return errors;
+  return [...errors, ...before.rows.flatMap((row) => rowErrors(row, after, removed))];
 };
 
 /** Makes a project a tuning project. There is no way back. */
@@ -296,10 +355,11 @@ export const buildRow = ({ rule, config }, samples, verdicts, reviewedOn) => {
         errors.push(`${rule} ${sample.project} ${finding.id}: ${found.length} verdicts`);
         return null;
       }
-      const { verdict, class: noiseClass, reason } = found[0];
+      const { verdict, was, class: noiseClass, reason } = found[0];
       const { path, line } = finding.location;
       const place = line ? `${path}:${line}` : path;
-      return { id: finding.id, place, verdict, ...(noiseClass && { class: noiseClass }), reason };
+      const extra = { ...(was && { was }), ...(noiseClass && { class: noiseClass }) };
+      return { id: finding.id, place, verdict, ...extra, reason };
     });
     const { project, commit } = sample;
     return { project, commit, findings: part.findings, verdicts: judged };

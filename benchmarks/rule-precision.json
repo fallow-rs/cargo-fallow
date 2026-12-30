@@ -307,6 +307,23 @@
       "tuned_by": []
     }
   },
+  "removed": [
+    {
+      "repo": "launchbadge/sqlx",
+      "reason": "the repository has no `Cargo.lock`; removed before its first measurement",
+      "date": "2026-12-30"
+    },
+    {
+      "repo": "sxyazi/yazi",
+      "reason": "it needs a newer Rust version than the stable one, so the compile step failed; its sample had 8 `unused-dependency` findings and 1 `unused-workspace-dependency` finding without a verdict",
+      "date": "2026-12-30"
+    },
+    {
+      "repo": "tokio-rs/tokio",
+      "reason": "the repository has no `Cargo.lock`; removed before its first measurement",
+      "date": "2026-12-30"
+    }
+  ],
   "rows": [
     {
       "rule": "unused-dependency",
@@ -3549,7 +3566,7 @@
               "id": "a97fbb671cced097",
               "place": "src/uu/mktemp/src/mktemp.rs:661",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features and default features), and no example or other platform uses it"
+              "reason": "rustc calls it dead after `pub(crate)`. Its comment names nushell as a user, so the verdict holds inside the workspace only"
             },
             {
               "id": "29b7a2f282817f90",
@@ -4403,13 +4420,13 @@
               "id": "b17c1d7ae3454cad",
               "place": "crates/uv-client/src/base_client.rs:458",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "rustc calls it dead after `pub(crate)`. `hawk.toml` names Pixi as a user, so the verdict holds inside the workspace only"
             },
             {
               "id": "7fd22ee73a8dd815",
               "place": "crates/uv-client/src/registry_client.rs:138",
               "verdict": "real",
-              "reason": "rustc calls it dead after `pub(crate)` (all features, default features and windows), and no example or other platform uses it"
+              "reason": "rustc calls it dead after `pub(crate)`. `hawk.toml` names users in other repositories, so the verdict holds inside the workspace only"
             }
           ]
         },

@@ -12,8 +12,19 @@ const openBrackets = (text) => {
   return (code.match(/[[{]/gu) ?? []).length - (code.match(/[\]}]/gu) ?? []).length;
 };
 
+/** The name before a dotted key, for example `foo` of `foo.workspace = true`. */
+const dottedName = (line) => line?.match(/^\s*("[^"]+"|[\w-]+)\s*\./u)?.[1];
+
 /** The range of lines of the manifest entry that starts at line index `at`. */
 const entryRange = (lines, at) => {
+  const name = dottedName(lines[at]);
+  if (name) {
+    let start = at;
+    let end = at + 1;
+    while (start > 0 && dottedName(lines[start - 1]) === name) start -= 1;
+    while (dottedName(lines[end]) === name) end += 1;
+    return [start, end];
+  }
   if (/^\s*\[/u.test(lines[at])) {
     let end = at + 1;
     while (end < lines.length && !/^\s*\[/u.test(lines[end])) end += 1;
@@ -103,6 +114,8 @@ export const applyFinding = (text, finding) => {
       : null;
   }
   if (finding.check === "deps") return removeEntry(text, location.line);
+  // A variant has no visibility keyword, so the edit would change the enum.
+  if (/\bthe variant `/u.test(message)) return null;
   if (rule === "dead-public") return setVisibility(text, location, "pub(crate)");
   if (/Only test code uses/u.test(message)) return markTestOnly(text, location);
   const wanted = wantedVisibility(message);

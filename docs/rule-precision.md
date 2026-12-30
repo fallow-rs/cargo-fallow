@@ -24,7 +24,8 @@ never becomes held out again, and CI checks this. Choose a new held-out project
 before you run cargo-fallow on it, and do not remove a project because its
 result is bad. A project must have a `Cargo.lock` in the repository and compile
 without changes on a stable Rust version. Replace a project that does not,
-because a result must be repeatable.
+because a result must be repeatable. `removed` in the ledger lists each project
+that left the corpus, with the reason.
 
 Some projects need more than `cargo check`. The optional member `build` of a
 project in the ledger tells the compile step what to do:
@@ -43,12 +44,13 @@ from the verdicts.
 
 | Verdict | Meaning |
 | --- | --- |
-| `real` | The statement of the finding is true, and the change that it asks for is valid on its own. |
+| `real` | The statement of the finding is true, and the change that it asks for is valid. When only other dead code uses an item, the change can need the removal of that code too. |
 | `noise` | The statement is false, or the change breaks the project. The verdict needs a `class` that names the cause. |
 | `unsure` | The available evidence does not decide it. It counts for neither side. |
 
 A maintainer can still have a reason to keep the code. That does not make a
-finding `noise`.
+finding `noise`. When you correct a verdict, put the earlier one in `was` and
+explain the change in `reason`.
 
 ## Floor
 
@@ -56,14 +58,35 @@ finding `noise`.
 limits in the held-out projects:
 
 - a precision of 80 percent or more,
-- 30 judged findings, or a verdict on each finding when there are fewer.
+- 30 judged findings, or a `real` or `noise` verdict on each finding when there
+  are fewer.
 
 Large projects have more findings than small ones. The precision weights each
 project by its count of findings. The range in the summary comes from an exact
-95 percent interval for each project.
+interval for each project. With several projects, each interval uses a stricter
+level, so the range holds with 95 percent for all of them together. The range
+treats the findings of a project as independent. It is too narrow when one cause
+gives many of them.
 
 When a rule misses the floor, repair the rule or lower its default level. Do not
 change a verdict or the limit.
+
+With `--base`, the check also fails when a result of the base branch is gone or
+changed without a record: a project or a row that is not there, another pinned
+commit, another sample without a later `reviewed_on`, or another verdict without
+`was`. It cannot see if a verdict is true. A reviewer must sample the verdicts.
+
+## Results that changed a rule
+
+These held-out projects showed a defect, and became tuning projects. The table in
+the summary does not count them, so it says nothing about code like this in the
+release that had the defect.
+
+| Project | Result before the change | Change |
+| --- | --- | --- |
+| nextest | 277 wrong findings about the package of `cargo hakari`: 208 `unused-dependency`, 63 `unused-build-dependency` and 6 in other members | [#458](https://github.com/fallow-rs/cargo-fallow/pull/458) |
+| gleam, nushell | each sampled `unused-workspace-dependency` finding was wrong. In the first run, this rule also failed the compile step in atuin, jj and typst | [#463](https://github.com/fallow-rs/cargo-fallow/pull/463) |
+| biome | about half of the 84 `unused-dependency` findings were wrong, because a procedural macro declares the files that use the crates | [#469](https://github.com/fallow-rs/cargo-fallow/pull/469) |
 
 ## Rules without a measurement
 

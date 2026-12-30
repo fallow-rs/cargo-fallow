@@ -2,8 +2,8 @@
 //!
 //! `a + b` can be a type with no `Sub`, a replaced body can have the wrong
 //! type, and a deleted arm can leave a match without an arm for a value. Each
-//! mutant outside a constant context also gets a schema form. Such a mutant
-//! goes into the schema, and the removal loop moves it to a rebuild when it
+//! mutant outside a constant context also gets a schema form, unless a switch
+//! changes the code around it (see [`switch_form`]). Such a mutant goes into the schema, and the removal loop moves it to a rebuild when it
 //! breaks the build. In a rebuild, a mutant that does not compile gets the
 //! status `compile_error`.
 

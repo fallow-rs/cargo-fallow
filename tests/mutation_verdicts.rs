@@ -999,10 +999,15 @@ fn a_switch_does_not_change_the_code_around_an_operator() {
             .map(|m| (m["tier"].clone(), m["status"].clone()))
     };
     let expected = |tier: &str, status: &str| Some((tier.into(), status.into()));
+    // The drop of the operand comes after the next element of the tuple.
+    assert_eq!(status("fn order", 25, "!="), expected("schema", "killed"));
     // Another result type selects another `&` for the outer operator.
     assert_eq!(status("fn types", 7, "|"), expected("rebuild", "killed"));
     // The borrow lives until the outer `&` has read its right operand.
-    assert_eq!(status("fn borrow", 18, "|"), expected("schema", "survived"));
+    assert_eq!(
+        status("fn borrow", 18, "|"),
+        expected("rebuild", "survived")
+    );
 }
 
 const AROUND_AN_OPERATOR: &str = r"

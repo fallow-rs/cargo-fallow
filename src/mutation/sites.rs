@@ -78,16 +78,6 @@ pub struct Mutant {
     pub equivalent: Option<Reason>,
 }
 
-impl Mutant {
-    /// The new operator of a mutant that replaces an operator. The text of a shift
-    /// can also hold the left operand in parentheses.
-    pub fn operator_text(&self) -> &str {
-        self.text.as_deref().map_or(self.replacement, |text| {
-            text.rsplit(' ').next().unwrap_or(text)
-        })
-    }
-}
-
 /// The replacement text of a negated condition.
 pub const NEGATE: &str = "!";
 

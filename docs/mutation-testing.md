@@ -407,9 +407,9 @@ A switch has one of these forms:
 
 - For an operator or a match guard, the switch is a `match` on the active mutant
   around the expression.
-- When a temporary value of an operand must live longer than an arm, for example a
-  `RefCell` borrow in a function argument, a second `match` around the switch
-  evaluates the operands first. The value then lives as long as in the source.
+- When a temporary value in a comparison must live longer than an arm, for example a
+  `RefCell` borrow in a function argument, a second `match` around the switch borrows
+  the operands first. The value then lives as long as in the source.
 - For a return value, the switch is the same `match`, as the whole body of the
   function.
 - For a deleted arm, the switch is a new guard on the arm. The guard is false when
@@ -424,10 +424,8 @@ rebuild tier.
 In a run of both tiers, these mutants are rebuilds, because a switch would change
 the code around them:
 
-- A compound assignment, for example `*x.lock() += 1`, when its temporary values must
-  live longer than the assignment.
-- An arithmetic or unary operator when the switch must evaluate the operands first, and
-  the operator can select the type of an operand, for example `x.get() + y.into()`.
+- An arithmetic operator, a unary operator or a compound assignment with a temporary
+  value that must live longer than an arm, for example `f(x.len() + 1)`.
 - A deleted unary operator when the code around it can use the operand in its place,
   for example `(-x).abs()` or `let _ = !x`. When the syntax shows that `x` is a
   number, the mutant stays in the schema tier.
@@ -467,7 +465,8 @@ constant context when the code around it is a constant context.
 The score is `killed + timeout` over `killed + timeout + survived`.
 
 A switch can change the result of a test also when no mutant is active. For
-example, `column!()` on the line of a site returns another value. `baseline.regressions` and the human report
+example, `column!()` on the line of a site returns another value.
+`baseline.regressions` and the human report
 name such a test. The test does not run in the schema tier, so each mutant that it
 executes runs as a rebuild. A doctest has no line data. When the switch changes
 the result of a doctest, therefore, each schema mutant moves to the rebuild tier. This move
@@ -927,5 +926,6 @@ The `gaps` part of the report counts the code that a run does not test:
 - The compiler finds one type for each variable, and all schema mutants are in one
   build. When only the type of an operator gives the type of a variable, for example
   `let x = Some(1)`, each mutant uses the type of the original code. A rebuild can
-  select another type when an overloaded operator accepts more than one. To check such
-  a result, run with `--no-schema`.
+  select another type when an overloaded operator accepts more than one. Also, a macro
+  call can declare a constant that the syntax does not show, and a switch can drop its
+  value too early. To check such a result, run with `--no-schema`.

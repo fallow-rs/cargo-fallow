@@ -36,6 +36,11 @@ struct Names {
     scopes: FxHashMap<TextRange, Scope>,
     /// The names that a pattern of a function binds, by the range of the function.
     variables: FxHashMap<TextRange, FxHashSet<String>>,
+    /// The names of the constants and of the imports.
+    constants: FxHashSet<String>,
+    /// The functions with a glob import in a block, by the range of the function. The
+    /// import can hide a variable.
+    globs: FxHashSet<TextRange>,
 }
 
 /// The items of one list that can hide a name around it.
@@ -79,22 +84,31 @@ impl Types {
         }
     }
 
-    /// True when `path` is `self` or a name that a pattern of its function binds. A
-    /// pattern can also name a constant, so a name with an uppercase letter is no
-    /// variable.
+    /// True when `path` is `self` or a variable of its function. The declaration of a
+    /// constant in a macro call is not visible here.
     pub fn is_variable(&self, path: &ast::PathExpr) -> bool {
         let Some(name) = path.path().and_then(|path| path.as_single_name_ref()) else {
             return false;
         };
         let name = plain(name.text());
-        let function = path.syntax().ancestors().find_map(ast::Fn::cast);
-        name == "self"
-            || (!name.contains(char::is_uppercase)
-                && function.is_some_and(|function| {
-                    let range = function.syntax().text_range();
-                    let variables = self.names().variables.get(&range);
-                    variables.is_some_and(|variables| variables.contains(name))
-                }))
+        if name == "self" {
+            return true;
+        }
+        let Some(function) = path.syntax().ancestors().find_map(ast::Fn::cast) else {
+            return false;
+        };
+        let (range, names) = (function.syntax().text_range(), self.names());
+        let is_bound = |variables: &FxHashSet<String>| variables.contains(name);
+        !self.is_constant(name)
+            && !names.globs.contains(&range)
+            && names.variables.get(&range).is_some_and(is_bound)
+    }
+
+    /// True when a pattern with only `name` can be a constant or a unit struct and not
+    /// a new variable.
+    pub fn is_constant(&self, name: &str) -> bool {
+        let name = plain(name);
+        name.contains(char::is_uppercase) || self.names().constants.contains(name)
     }
 
     fn names(&self) -> &Names {
@@ -189,13 +203,7 @@ impl Names {
             if is_scope(&node) {
                 names.scopes.insert(node.text_range(), Scope::read(&node));
             }
-            if let Some(name) = ast::IdentPat::cast(node.clone()).and_then(|pat| pat.name())
-                && let Some(function) = node.ancestors().find_map(ast::Fn::cast)
-            {
-                let range = function.syntax().text_range();
-                let variables = names.variables.entry(range).or_default();
-                variables.insert(plain(name.text()).to_owned());
-            }
+            names.read_values(&node);
         }
         // Macro tokens have no tree, so the token before a name tells a declaration.
         let mut after_keyword = false;
@@ -223,6 +231,36 @@ impl Names {
             );
         }
         names
+    }
+
+    /// Reads a node that declares a variable or a constant.
+    fn read_values(&mut self, node: &SyntaxNode) {
+        let function = || {
+            let function = node.ancestors().find_map(ast::Fn::cast)?;
+            Some(function.syntax().text_range())
+        };
+        let text = |name: ast::Name| plain(name.text()).to_owned();
+        if let Some(pat) = ast::IdentPat::cast(node.clone()) {
+            if let (Some(name), Some(range)) = (pat.name(), function()) {
+                self.variables.entry(range).or_default().insert(text(name));
+            }
+        } else if ast::Const::can_cast(node.kind()) || ast::Static::can_cast(node.kind()) {
+            self.constants
+                .extend(node.children().find_map(ast::Name::cast).map(text));
+        } else if ast::Use::can_cast(node.kind()) {
+            for token in node
+                .descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+            {
+                match token.kind() {
+                    SyntaxKind::STAR => self.globs.extend(function()),
+                    SyntaxKind::IDENT => {
+                        self.constants.insert(plain(token.text()).to_owned());
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
     fn scope(&self, node: &SyntaxNode) -> Option<&Scope> {

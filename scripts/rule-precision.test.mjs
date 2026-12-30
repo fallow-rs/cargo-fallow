@@ -165,7 +165,13 @@ test("the change of a visibility finding edits one keyword", () => {
     "pub struct A { pub(super) b: u8, pub(crate) c: u8 }\n",
   );
   assert.equal(
-    edit(source, "unnecessary-restricted-visibility", "Put it there, or make the field private.", 1, 27),
+    edit(
+      source,
+      "unnecessary-restricted-visibility",
+      "Put it there, or make the field private.",
+      1,
+      27,
+    ),
     "pub struct A { b: u8, pub c: u8 }\n",
   );
   assert.equal(

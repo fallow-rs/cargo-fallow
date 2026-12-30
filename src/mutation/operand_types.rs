@@ -36,7 +36,7 @@ struct Names {
     scopes: FxHashMap<TextRange, Scope>,
     /// The names that a pattern of a function binds, by the range of the function.
     variables: FxHashMap<TextRange, FxHashSet<String>>,
-    /// The names of the constants and of the imports.
+    /// The names of the constants, of the structs and of the imports.
     constants: FxHashSet<String>,
     /// The functions with a glob import in a block, by the range of the function. The
     /// import can hide a variable.
@@ -84,8 +84,8 @@ impl Types {
         }
     }
 
-    /// True when `path` is `self` or a variable of its function. The declaration of a
-    /// constant in a macro call is not visible here.
+    /// True when `path` is `self` or a variable of its function. A constant from a
+    /// macro call or from a glob import of the module is not visible here.
     pub fn is_variable(&self, path: &ast::PathExpr) -> bool {
         let Some(name) = path.path().and_then(|path| path.as_single_name_ref()) else {
             return false;
@@ -244,7 +244,10 @@ impl Names {
             if let (Some(name), Some(range)) = (pat.name(), function()) {
                 self.variables.entry(range).or_default().insert(text(name));
             }
-        } else if ast::Const::can_cast(node.kind()) || ast::Static::can_cast(node.kind()) {
+        } else if matches!(
+            node.kind(),
+            SyntaxKind::CONST | SyntaxKind::STATIC | SyntaxKind::STRUCT
+        ) {
             self.constants
                 .extend(node.children().find_map(ast::Name::cast).map(text));
         } else if ast::Use::can_cast(node.kind()) {

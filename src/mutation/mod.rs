@@ -5,9 +5,10 @@
 //!
 //! The engine has two tiers:
 //!
-//! - The schema tier puts all mutants outside a constant context into one build,
+//! - The schema tier puts the mutants outside a constant context into one build,
 //!   and a runtime switch selects one mutant in each test process. A mutant that
-//!   breaks the build goes back to the rebuild tier.
+//!   breaks the build goes back to the rebuild tier. A mutant whose switch would
+//!   change the code around it starts there.
 //! - The rebuild tier runs each other mutant in its own rebuild of one reused
 //!   scratch copy, in the style of cargo-mutants. There is no rebuild for a mutant
 //!   when the schema build shows that it does not compile.

@@ -409,7 +409,9 @@ A switch has one of these forms:
   around the expression.
 - When a temporary value in a comparison must live longer than an arm, for example a
   `RefCell` borrow in a function argument, a second `match` around the switch borrows
-  the operands first. The value then lives as long as in the source.
+  the operands first. The value then lives as long as in the source. Rust does not
+  permit a borrow of a field of a packed struct, so such a comparison is a rebuild, and
+  it gets `compile_error` with `--tier schema`.
 - For a return value, the switch is the same `match`, as the whole body of the
   function.
 - For a deleted arm, the switch is a new guard on the arm. The guard is false when
@@ -427,8 +429,7 @@ the code around them:
 - An arithmetic operator, a unary operator or a compound assignment with a temporary
   value that must live longer than an arm, for example `f(x.len() + 1)`.
 - A deleted unary operator when the code around it can use the operand in its place,
-  for example `(-x).abs()` or `let _ = !x`. When the syntax shows that `x` is a
-  number, the mutant stays in the schema tier.
+  for example `(-x).abs()` or `let _ = !x`.
 
 A switch cannot remove a field of a struct expression. Also, an `impl Trait`
 return value can have no switch, because each arm has a different concrete type.
@@ -926,6 +927,6 @@ The `gaps` part of the report counts the code that a run does not test:
 - The compiler finds one type for each variable, and all schema mutants are in one
   build. When only the type of an operator gives the type of a variable, for example
   `let x = Some(1)`, each mutant uses the type of the original code. A rebuild can
-  select another type when an overloaded operator accepts more than one. Also, a macro
-  call can declare a constant that the syntax does not show, and a switch can drop its
-  value too early. To check such a result, run with `--no-schema`.
+  select another type when an overloaded operator accepts more than one. Also, a glob
+  import or a macro call can bring a constant or a unit struct with a lowercase name.
+  The syntax does not show it, and a switch can drop its value too early. To check such a result, run with `--no-schema`.

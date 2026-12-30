@@ -99,9 +99,7 @@ pub fn prefix(expr: &ast::PrefixExpr, types: &Types, edition: Edition) -> Option
     let operand = expr.expr()?;
     // Without the operator, the code around it uses the operand in its place. An arm
     // moves or copies the operand out of that place.
-    let leaves_place = is_place(&operand)
-        && is_used_in_place(expr.syntax(), types)
-        && types.of(&operand).is_none();
+    let leaves_place = is_place(&operand) && is_used_in_place(expr.syntax(), types);
     let keeps_temporaries = ends_temporaries(expr.syntax(), true, types, edition)
         || !has_temporary(&operand, false, types);
     (keeps_temporaries && !leaves_place).then_some(SwitchForm::Tuple)
@@ -114,7 +112,6 @@ fn has_temporary(expr: &ast::Expr, is_borrowed: bool, types: &Types) -> bool {
     let part = |part: Option<ast::Expr>, is_borrowed| {
         part.is_none_or(|part| has_temporary(&part, is_borrowed, types))
     };
-    let is_value = || is_borrowed && types.of(expr).is_none();
     match expr {
         ast::Expr::Literal(_) => false,
         // A borrow of a constant makes a new value.
@@ -126,20 +123,27 @@ fn has_temporary(expr: &ast::Expr, is_borrowed: bool, types: &Types) -> bool {
         ast::Expr::IndexExpr(index) => part(index.base(), true) || part(index.index(), false),
         ast::Expr::PrefixExpr(prefix) => match prefix.op_kind() {
             Some(ast::UnaryOp::Deref) => part(prefix.expr(), true),
-            _ => is_value() || part(prefix.expr(), false),
+            _ => is_borrowed || part(prefix.expr(), false),
         },
         ast::Expr::BinExpr(binary) => {
             let is_borrowed = match binary.op_kind() {
                 // Rust drops the temporary values of each operand at its end.
                 Some(ast::BinaryOp::LogicOp(_)) => return false,
                 Some(ast::BinaryOp::CmpOp(_)) => true,
-                Some(ast::BinaryOp::ArithOp(_)) if !is_value() => false,
+                Some(ast::BinaryOp::ArithOp(_)) if !is_borrowed => false,
                 _ => return true,
             };
             part(binary.lhs(), is_borrowed) || part(binary.rhs(), is_borrowed)
         }
         _ => true,
     }
+}
+
+fn without_parentheses(mut expr: ast::Expr) -> Option<ast::Expr> {
+    while let ast::Expr::ParenExpr(paren) = expr {
+        expr = paren.expr()?;
+    }
+    Some(expr)
 }
 
 /// True when `expr` names a place in memory and not a new value.
@@ -183,10 +187,12 @@ fn is_used_in_place(expr: &SyntaxNode, types: &Types) -> bool {
             ast::BinExpr::cast(parent).is_some_and(|binary| match binary.op_kind() {
                 Some(ast::BinaryOp::CmpOp(_)) | None => false,
                 // `_ = x` and `Unit = x` leave `x` in its place.
-                Some(ast::BinaryOp::Assignment { op: None }) => match binary.lhs() {
-                    Some(ast::Expr::PathExpr(path)) => types.is_variable(&path),
-                    left => left.is_some_and(|left| is_place(&left)),
-                },
+                Some(ast::BinaryOp::Assignment { op: None }) => {
+                    match binary.lhs().and_then(without_parentheses) {
+                        Some(ast::Expr::PathExpr(path)) => types.is_variable(&path),
+                        left => left.is_some_and(|left| is_place(&left)),
+                    }
+                }
                 Some(_) => true,
             })
         }
@@ -323,7 +329,10 @@ mod tests {
             ("let _ = !v;", "rebuild"),
             ("let Unit = !v;", "rebuild"),
             ("Unit = !v;", "rebuild"),
+            ("(Unit) = !v;", "rebuild"),
+            ("struct unit; let unit = !v;", "rebuild"),
             ("_ = !v;", "rebuild"),
+            ("let v = 1_i8; g(&mut -v);", "rebuild"),
             ("match -(v.a) { _ => {} }", "rebuild"),
             ("(-v).abs();", "rebuild"),
             ("g(&!*v);", "rebuild"),
@@ -333,7 +342,6 @@ mod tests {
             ("v = !v;", "switch"),
             ("v.a = !v.a;", "switch"),
             ("g(-v);", "switch"),
-            ("let v = 1_i8; (-v).abs();", "switch"),
         ] {
             assert_eq!(form_of(body, Edition::Edition2021), form, "{body}");
         }

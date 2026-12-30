@@ -8,7 +8,7 @@
 
 use std::ops::Range;
 
-use ra_ap_syntax::ast::{self, HasLoopBody};
+use ra_ap_syntax::ast::{self, HasArgList, HasLoopBody, LiteralKind};
 use ra_ap_syntax::{AstNode, SyntaxKind, SyntaxNode};
 
 use crate::mutation::operand_types::{Types, is_macro_call};
@@ -127,8 +127,12 @@ pub fn binary(expr: &ast::BinExpr, types: &Types, edition: Edition) -> Option<Sw
         });
     }
     // The left operand of an assignment is a place, and the type gives the order of
-    // the two operands. So no switch can evaluate them first.
-    if is_assignment {
+    // the two operands. So no switch can evaluate them first. A comparison and its
+    // replacement use one trait, so they select one type for each operand.
+    let has_own_types = [&left, &right]
+        .into_iter()
+        .all(|operand| matches!(operand, ast::Expr::Literal(_)) || has_own_type(operand));
+    if is_assignment || !(by_reference || has_own_types) {
         return None;
     }
     Some(SwitchForm {
@@ -142,11 +146,20 @@ pub fn binary(expr: &ast::BinExpr, types: &Types, edition: Edition) -> Option<Sw
     })
 }
 
-/// The form of the switch around a unary operator.
+/// The form of the switch around a unary operator, or `None` when no switch gives the
+/// same code as a rebuild.
 pub fn prefix(expr: &ast::PrefixExpr, types: &Types, edition: Edition) -> Option<SwitchForm> {
     let operand = expr.expr()?;
+    // Without the operator, the code around it uses the operand in its place. An arm
+    // moves or copies the operand out of that place.
+    if is_place(&operand) && is_used_in_place(expr.syntax()) && types.of(&operand).is_none() {
+        return None;
+    }
     let needs_operands =
         has_temporary(&operand, false, types) && !ends_temporaries(expr.syntax(), true, edition);
+    if needs_operands && !has_own_type(&operand) {
+        return None;
+    }
     let operands = if needs_operands {
         Some(Operands {
             left: None,
@@ -178,15 +191,10 @@ fn has_temporary(expr: &ast::Expr, is_borrowed: bool, types: &Types) -> bool {
     let is_value = || is_borrowed && types.of(expr).is_none();
     match expr {
         ast::Expr::Literal(_) => false,
-        // A borrow of a constant makes a new value.
+        // A borrow of a constant makes a new value. A constant can start with `_`.
         ast::Expr::PathExpr(path) => {
             let name = path.path().and_then(|path| path.segment()?.name_ref());
-            is_borrowed
-                && name.is_none_or(|name| {
-                    name.text()
-                        .trim_start_matches("r#")
-                        .starts_with(char::is_uppercase)
-                })
+            is_borrowed && name.is_none_or(|name| name.text().contains(char::is_uppercase))
         }
         ast::Expr::ParenExpr(paren) => part(paren.expr(), is_borrowed),
         ast::Expr::CastExpr(cast) => part(cast.expr(), false),
@@ -197,16 +205,129 @@ fn has_temporary(expr: &ast::Expr, is_borrowed: bool, types: &Types) -> bool {
             Some(ast::UnaryOp::Deref) => part(prefix.expr(), true),
             _ => is_value() || part(prefix.expr(), false),
         },
-        ast::Expr::BinExpr(binary) => match binary.op_kind() {
-            Some(ast::BinaryOp::LogicOp(_)) => false,
-            Some(ast::BinaryOp::CmpOp(_)) => part(binary.lhs(), true) || part(binary.rhs(), true),
-            Some(ast::BinaryOp::ArithOp(_)) => {
-                is_value() || part(binary.lhs(), false) || part(binary.rhs(), false)
-            }
-            Some(ast::BinaryOp::Assignment { .. }) | None => true,
-        },
+        ast::Expr::BinExpr(binary) => {
+            let is_borrowed = match binary.op_kind() {
+                // Rust drops the temporary values of each operand at its end.
+                Some(ast::BinaryOp::LogicOp(_)) => return false,
+                Some(ast::BinaryOp::CmpOp(_)) => true,
+                Some(ast::BinaryOp::ArithOp(_)) if !is_value() => false,
+                _ => return true,
+            };
+            part(binary.lhs(), is_borrowed) || part(binary.rhs(), is_borrowed)
+        }
         _ => true,
     }
+}
+
+/// The functions of the standard library with a result type that the code around the
+/// call selects.
+const OPEN_RESULTS: [&str; 9] = [
+    "collect", "default", "from", "into", "parse", "product", "sum", "try_from", "try_into",
+];
+
+/// True when the operator around `expr` does not select the type of `expr`. The arms of
+/// a switch share the type of an operand that the switch evaluates first, but in a
+/// rebuild the new operator can select another type. For example, `Some(1)` can be an
+/// `Option<u8>` for one operator and an `Option<i32>` for another. Each doubt gives
+/// `false`.
+fn has_own_type(expr: &ast::Expr) -> bool {
+    let part = |part: Option<ast::Expr>| part.is_some_and(|part| has_own_type(&part));
+    let is_closed = |name: Option<ast::NameRef>, args: Option<ast::ArgList>| {
+        name.is_some_and(|name| {
+            name.text()
+                .starts_with(|c: char| c == '_' || c.is_lowercase())
+                && !OPEN_RESULTS.contains(&name.text())
+        }) && args.is_some_and(|args| !has_open_literal(args.syntax()))
+    };
+    match expr {
+        ast::Expr::Literal(_) => !has_open_literal(expr.syntax()),
+        ast::Expr::PathExpr(path) => {
+            let name = path.path().and_then(|path| path.segment()?.name_ref());
+            name.is_some_and(|name| name.text() != "None")
+        }
+        ast::Expr::CastExpr(cast) => cast.ty().is_some_and(|ty| {
+            let mut parts = ty.syntax().descendants();
+            !parts.any(|part| ast::InferType::can_cast(part.kind()))
+        }),
+        ast::Expr::ParenExpr(paren) => part(paren.expr()),
+        ast::Expr::RefExpr(reference) => part(reference.expr()),
+        ast::Expr::PrefixExpr(prefix) => part(prefix.expr()),
+        ast::Expr::FieldExpr(field) => part(field.expr()),
+        ast::Expr::IndexExpr(index) => part(index.base()),
+        ast::Expr::TryExpr(attempt) => part(attempt.expr()),
+        ast::Expr::AwaitExpr(future) => part(future.expr()),
+        ast::Expr::BinExpr(binary) => part(binary.lhs()) || part(binary.rhs()),
+        ast::Expr::MethodCallExpr(call) => {
+            part(call.receiver()) && is_closed(call.name_ref(), call.arg_list())
+        }
+        ast::Expr::CallExpr(call) => match call.expr() {
+            Some(ast::Expr::PathExpr(path)) => is_closed(
+                path.path().and_then(|path| path.segment()?.name_ref()),
+                call.arg_list(),
+            ),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// True when `node` has a number with no type suffix.
+fn has_open_literal(node: &SyntaxNode) -> bool {
+    node.descendants()
+        .filter_map(ast::Literal::cast)
+        .any(|literal| match literal.kind() {
+            LiteralKind::IntNumber(number) => number.suffix().is_none(),
+            LiteralKind::FloatNumber(number) => number.suffix().is_none(),
+            _ => false,
+        })
+}
+
+/// True when `expr` names a place in memory and not a new value.
+fn is_place(expr: &ast::Expr) -> bool {
+    match expr {
+        ast::Expr::ParenExpr(paren) => paren.expr().is_some_and(|inner| is_place(&inner)),
+        ast::Expr::PrefixExpr(prefix) => prefix.op_kind() == Some(ast::UnaryOp::Deref),
+        ast::Expr::PathExpr(_) | ast::Expr::FieldExpr(_) | ast::Expr::IndexExpr(_) => true,
+        _ => false,
+    }
+}
+
+/// True when the code around `expr` can use a place without a move or a copy.
+fn is_used_in_place(expr: &SyntaxNode) -> bool {
+    let Some(node) = expr.ancestors().find(
+        |node| !matches!(node.parent(), Some(parent) if ast::ParenExpr::can_cast(parent.kind())),
+    ) else {
+        return false;
+    };
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        SyntaxKind::REF_EXPR
+        | SyntaxKind::MATCH_EXPR
+        | SyntaxKind::LET_EXPR
+        | SyntaxKind::METHOD_CALL_EXPR
+        | SyntaxKind::FIELD_EXPR
+        | SyntaxKind::INDEX_EXPR => true,
+        SyntaxKind::LET_STMT => !binds_value(parent),
+        SyntaxKind::BIN_EXPR => ast::BinExpr::cast(parent)
+            .and_then(|binary| binary.op_kind())
+            .is_some_and(|kind| {
+                matches!(
+                    kind,
+                    ast::BinaryOp::CmpOp(_) | ast::BinaryOp::Assignment { op: None }
+                )
+            }),
+        _ => false,
+    }
+}
+
+/// True for a `let` that moves its value into one variable.
+fn binds_value(statement: SyntaxNode) -> bool {
+    matches!(
+        ast::LetStmt::cast(statement).and_then(|binding| binding.pat()),
+        Some(ast::Pat::IdentPat(name)) if name.ref_token().is_none() && name.pat().is_none()
+    )
 }
 
 /// True when Rust drops the temporary values of `expr` directly after `expr`, so the
@@ -237,12 +358,7 @@ fn ends_temporaries(expr: &SyntaxNode, can_drop: bool, edition: Edition) -> bool
             // Rust drops a value with no name before the temporary values.
             SyntaxKind::EXPR_STMT => return !can_drop,
             SyntaxKind::LET_STMT => {
-                return !can_drop
-                    || matches!(
-                        ast::LetStmt::cast(parent).and_then(|binding| binding.pat()),
-                        Some(ast::Pat::IdentPat(name))
-                            if name.ref_token().is_none() && name.pat().is_none()
-                    );
+                return !can_drop || binds_value(parent);
             }
             // The last expression of a block. Before the 2024 edition, its temporary
             // values live longer than the variables of the block.
@@ -305,6 +421,7 @@ mod tests {
             ("g(a.b() == 1, h())", "operands"),
             ("g(-a.b(), h())", "operands"),
             ("g(a == EMPTY, h())", "operands"),
+            ("g(a == _EMPTY, h())", "operands"),
             ("match a.b() + 1 { _ => h() }", "operands"),
             ("for _ in a.b() + 1 {}", "operands"),
             ("let _ = a.b() + 1;", "operands"),
@@ -316,6 +433,38 @@ mod tests {
             ("let g = |x| (a.b() + x);", "plain"),
             ("*a.b() += 1;", "plain"),
             ("g(*a.b() += 1, h())", "rebuild"),
+        ] {
+            assert_eq!(form_of(body, Edition::Edition2021), form, "{body}");
+        }
+    }
+
+    #[test]
+    fn an_operator_that_can_select_the_type_of_an_operand_needs_a_rebuild() {
+        for (body, form) in [
+            ("g(a | Some(1), h())", "rebuild"),
+            ("g(a.b() + c.into(), h())", "rebuild"),
+            ("g(a.b() + c.d(1), h())", "rebuild"),
+            ("g(-a.b().sum(), h())", "rebuild"),
+            ("g(a.b()? + c.d(1_u8), h())", "operands"),
+            ("g(a.b() + (c.into() as u8), h())", "operands"),
+            ("g(a.b() + d::e(c), h())", "operands"),
+            // Each comparison uses the same trait as its replacement.
+            ("g(a == Some(1), h())", "operands"),
+        ] {
+            assert_eq!(form_of(body, Edition::Edition2021), form, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_deleted_unary_operator_can_leave_a_place() {
+        for (body, form) in [
+            ("let _ = !v;", "rebuild"),
+            ("match -(v.a) { _ => {} }", "rebuild"),
+            ("(-v).abs();", "rebuild"),
+            ("g(&!*v);", "rebuild"),
+            ("let x = !v;", "plain"),
+            ("g(-v);", "plain"),
+            ("let v = 1_i8; (-v).abs();", "plain"),
         ] {
             assert_eq!(form_of(body, Edition::Edition2021), form, "{body}");
         }

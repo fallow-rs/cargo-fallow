@@ -419,8 +419,18 @@ The compiler converts the value of each arm of a `match` to one type. That can s
 another implementation of an operator around the switch. So each arm of an arithmetic
 or unary operator holds a tuple, and the compiler does not convert a tuple. An
 operator with another result type then breaks the build, and the mutant goes to the
-rebuild tier. A compound assignment, for example `*x.lock() += 1`, is a rebuild when
-its temporary values must live longer than the assignment.
+rebuild tier.
+
+In a run of both tiers, these mutants are rebuilds, because a switch would change
+the code around them:
+
+- A compound assignment, for example `*x.lock() += 1`, when its temporary values must
+  live longer than the assignment.
+- An arithmetic or unary operator when the switch must evaluate the operands first, and
+  the operator can select the type of an operand, for example `x.get() + y.into()`.
+- A deleted unary operator when the code around it can use the operand in its place,
+  for example `(-x).abs()` or `let _ = !x`. When the syntax shows that `x` is a
+  number, the mutant stays in the schema tier.
 
 A switch cannot remove a field of a struct expression. Also, an `impl Trait`
 return value can have no switch, because each arm has a different concrete type.
@@ -914,3 +924,8 @@ The `gaps` part of the report counts the code that a run does not test:
 - A test that closes each inherited file descriptor disables the schema switch. A
   system with no `/dev/fd` has the same effect. A mutant can then survive. To
   check such a result, run with `--no-schema`.
+- The compiler finds one type for each variable, and all schema mutants are in one
+  build. When only the type of an operator gives the type of a variable, for example
+  `let x = Some(1)`, each mutant uses the type of the original code. A rebuild can
+  select another type when an overloaded operator accepts more than one. To check such
+  a result, run with `--no-schema`.

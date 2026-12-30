@@ -992,22 +992,17 @@ fn a_switch_does_not_change_the_code_around_an_operator() {
         run.report["baseline"]["regressions"],
         Value::Array(Vec::new())
     );
-    let status = |item: &str, original: &str, replacement: &str| {
+    let status = |item: &str, column: u64, replacement: &str| {
         run.mutants()
             .iter()
-            .find(|m| {
-                m["item"] == item && m["original"] == original && m["replacement"] == replacement
-            })
+            .find(|m| m["item"] == item && m["column"] == column && m["replacement"] == replacement)
             .map(|m| (m["tier"].clone(), m["status"].clone()))
     };
     let expected = |tier: &str, status: &str| Some((tier.into(), status.into()));
     // Another result type selects another `&` for the outer operator.
-    assert_eq!(status("fn types", "&", "|"), expected("rebuild", "killed"));
+    assert_eq!(status("fn types", 7, "|"), expected("rebuild", "killed"));
     // The borrow lives until the outer `&` has read its right operand.
-    assert_eq!(
-        status("fn borrow", "&", "|"),
-        expected("schema", "survived")
-    );
+    assert_eq!(status("fn borrow", 18, "|"), expected("schema", "survived"));
 }
 
 const AROUND_AN_OPERATOR: &str = r"

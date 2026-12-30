@@ -143,6 +143,7 @@ pub fn analyze_with(
     let mut usage = usage::collect(graph, workspace.root.as_std_path());
     add_codegen_names(metadata, &mut usage);
     add_compile_test_names(metadata, &mut usage);
+    super::hakari::add_names(metadata, &mut usage);
     let mut analysis = Analysis::default();
     let skipped = skipped_packages(graph);
     let features = super::features::FeatureRule::new(workspace, metadata);

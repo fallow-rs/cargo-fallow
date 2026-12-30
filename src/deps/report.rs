@@ -392,6 +392,13 @@ pub fn shared_finding(finding: &Finding) -> crate::finding::Finding {
         category: Category::BugRisk,
         impact,
     })
+    .with_owner(
+        finding
+            .package_name
+            .as_deref()
+            .unwrap_or(&finding.dependency),
+        "",
+    )
     .with_actions(
         finding
             .actions

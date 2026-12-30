@@ -394,6 +394,46 @@ fn a_renamed_package_keeps_only_the_items_with_the_same_module() {
 }
 
 #[test]
+fn an_unused_dependency_is_inherited_only_with_the_same_target() {
+    let unused = |line: &str| {
+        manifest(
+            "app",
+            &format!("\n[dependencies]\nengine = {{ path = \"../engine\" }}\n{line}\n"),
+        )
+    };
+    let (alias, plain) = (
+        "tool = { path = \"../other\", package = \"other\" }",
+        "tool = { path = \"../old\" }",
+    );
+    // The package `old` gets the name `tool`.
+    for (before, after, introduced) in [
+        ("old = { path = \"../old\" }", plain, false),
+        (alias, alias, false),
+        (alias, plain, true),
+    ] {
+        let dir = repo();
+        let root = dir.path();
+        git(root, &["checkout", "-q", "main"]);
+        let members = "[workspace]\nmembers = [\"app\", \"engine\", \"old\", \"other\"]\n";
+        write(root, "Cargo.toml", members);
+        for name in ["old", "other"] {
+            write(root, &format!("{name}/Cargo.toml"), &manifest(name, ""));
+            write(root, &format!("{name}/src/lib.rs"), "");
+        }
+        write(root, "app/Cargo.toml", &unused(before));
+        commit(root);
+        git(root, &["checkout", "-q", "-B", "feature"]);
+        write(root, "old/Cargo.toml", &manifest("tool", ""));
+        // A comment keeps the manifest in the change.
+        write(root, "app/Cargo.toml", &unused(&format!("{after} # note")));
+        let (report, _) = json(root, &["--base", "main"]);
+        let found = marks(&report, "unused-dependency");
+        assert_eq!(found.len(), 1, "{report:#}");
+        assert_eq!(found[0].1, introduced, "{before} -> {after}: {report:#}");
+    }
+}
+
+#[test]
 fn a_package_filter_leaves_out_the_change_of_another_package() {
     let dir = repo();
     let root = dir.path();

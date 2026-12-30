@@ -151,7 +151,7 @@ struct Head<'a> {
 pub fn run(options: &Options, output: &Output) -> Result<u8, CliError> {
     let progress = Progress::new(options.quiet);
     let head = Head::load(options)?;
-    head.keep_baseline(output)?;
+    head.keep_inputs(output)?;
     let judged = head.judge(progress)?;
     let report = &judged.report;
     let fails = match options.view {
@@ -206,12 +206,18 @@ impl<'a> Head<'a> {
         })
     }
 
-    /// Refuses an output file that is the configured baseline.
-    fn keep_baseline(&self, output: &Output) -> Result<(), CliError> {
+    /// Refuses an output file that is an input of the run: a manifest, the lock
+    /// file or the configured baseline. Each of them can be a link.
+    fn keep_inputs(&self, output: &Output) -> Result<(), CliError> {
+        let root = self.workspace.root.as_std_path();
+        let mut inputs = vec![root.join("Cargo.toml"), root.join("Cargo.lock")];
+        let members = self.workspace.members.iter();
+        inputs.extend(members.map(|member| root.join(&member.manifest_path)));
         let baseline = self.workspace.metadata.pointer("/fallow/baseline");
-        let path = baseline.and_then(serde_json::Value::as_str);
-        let path = path.map(|path| self.workspace.root.as_std_path().join(path));
-        let inputs: Vec<&Path> = path.iter().map(PathBuf::as_path).collect();
+        if let Some(path) = baseline.and_then(serde_json::Value::as_str) {
+            inputs.push(root.join(path));
+        }
+        let inputs: Vec<&Path> = inputs.iter().map(PathBuf::as_path).collect();
         output.validate(self.options.format, &inputs)
     }
 

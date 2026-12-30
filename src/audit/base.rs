@@ -295,8 +295,8 @@ struct Traits<'a> {
     path: &'a str,
     /// True when the file has a new path.
     moved: bool,
-    /// The name that the package of the item had in the base commit, when the
-    /// change gives the package another name.
+    /// The name that the package of [`Owner`](crate::finding::Owner) had in the
+    /// base commit, when the change gives the package another name.
     old_package: Option<String>,
     /// The trimmed source line, and its text from the column on.
     line: Option<(String, String)>,
@@ -325,9 +325,7 @@ impl Traits<'_> {
     }
 
     fn same_package(&self, new: &Self) -> bool {
-        let package = self.package();
-        package == new.package()
-            || (new.old_package.is_some() && package == new.old_package.as_deref())
+        self.package() == new.old_package.as_deref().or_else(|| new.package())
     }
 
     fn same_source(&self, other: &Self) -> bool {
@@ -362,6 +360,7 @@ impl Traits<'_> {
             return false;
         };
         new.moved
+            && new.item().is_some()
             && self.same_package(new)
             && self.path == new.path
             && self.same_rule(new)
@@ -460,6 +459,19 @@ fn renamed_packages(head: &Head<'_>, root: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// True when the dependency of the finding is a workspace member. A package of
+/// a registry can have the name of a member.
+fn names_member(head: &Head<'_>, finding: &Finding) -> bool {
+    let members = head.workspace.members.iter();
+    members
+        .filter(|member| member.manifest_path == finding.location.path)
+        .flat_map(|member| &member.links)
+        .any(|link| {
+            let key = link.rename.as_ref().unwrap_or(&link.package);
+            link.workspace && finding.identity.get(4) == Some(key)
+        })
+}
+
 /// For each finding of `now`, true when it has a base finding. One base finding
 /// pairs with one finding. The surest signs pair first, so a new violation next
 /// to an old one does not take its place.
@@ -480,12 +492,21 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
             let old = |name: &str| renamed.get(name).cloned();
             traits.old_package = traits.package().and_then(old);
             if finding.check == "deps" {
-                // The package of the manifest. A dependency keeps its key,
-                // because the key can name another package.
+                if !names_member(head, finding) {
+                    traits.old_package = None;
+                }
                 if let Some(name) = traits.identity.get_mut(1)
                     && let Some(old) = old(name)
                 {
                     *name = old;
+                }
+                // A key that is not an alias follows the name of its package.
+                let target = finding.owner.as_ref().map(|owner| &owner.package);
+                if let Some(key) = traits.identity.get_mut(4)
+                    && let Some(old) = &traits.old_package
+                    && Some(&*key) == target
+                {
+                    key.clone_from(old);
                 }
             }
             traits

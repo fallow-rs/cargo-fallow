@@ -133,17 +133,19 @@ pub struct Finding {
     /// The parts of [`Draft::identity`], for a match that the id cannot give.
     #[serde(skip)]
     pub identity: Vec<String>,
-    /// The owner of an item whose identity has no path.
+    /// The owner of an item whose identity has no path, or of a dependency.
     #[serde(skip)]
     pub owner: Option<Owner>,
 }
 
-/// The place of an item that its identity does not give.
+/// The place of an item, or the target of a dependency, that the identity does
+/// not give.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Owner {
-    /// The package. Two packages can have libraries with one name.
+    /// The package. Two packages can have libraries with one name, and the key
+    /// of a dependency can name another package.
     pub package: String,
-    /// The item path from the module of its file.
+    /// The item path from the module of its file. Empty for a dependency.
     pub path_in_file: String,
 }
 
@@ -210,7 +212,7 @@ impl Finding {
         }
     }
 
-    /// The finding of an item in this package.
+    /// The finding of an item in this package, or of a dependency on it.
     #[must_use]
     pub fn with_owner(mut self, package: &str, path_in_file: &str) -> Self {
         self.owner = Some(Owner {

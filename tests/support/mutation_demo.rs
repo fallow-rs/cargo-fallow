@@ -24,6 +24,9 @@ pub fn mutation(root: &Path, args: &[&str]) -> (Option<i32>, String) {
         .env("MBX_DISABLE", "1")
         // An outer nextest run names its own profile, and a fixture has no such profile.
         .env_remove("NEXTEST_PROFILE")
+        // The cache of a fixture goes to the target folder. A shared folder of the
+        // outer run gives a journal from an earlier run.
+        .env_remove("CARGO_TARGET_DIR")
         .arg("mutation")
         .args(args)
         .output()

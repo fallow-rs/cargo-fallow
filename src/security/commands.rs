@@ -5,8 +5,9 @@ use ra_ap_syntax::AstNode;
 use ra_ap_syntax::ast;
 
 use crate::security::Rule;
-use crate::security::flow::{Flow, Value, arguments, variable};
-use crate::security::scan::{Candidate, Scan};
+use crate::security::flow::{Flow, arguments, variable};
+use crate::security::scan::{Candidate, DigestUse, Scan};
+use crate::security::value::Value;
 
 /// The way that a shell takes its script.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,7 +188,7 @@ pub fn call(scan: &mut Scan<'_>, flow: &Flow<'_>, call: &ast::CallExpr) {
             subject: last.to_owned(),
             message: format!("`libc::{last}` writes with no limit on the length."),
             origin: None,
-            role: String::new(),
+            digest: DigestUse::default(),
             library: None,
         });
     } else if first == "libloading"
@@ -201,7 +202,7 @@ pub fn call(scan: &mut Scan<'_>, flow: &Flow<'_>, call: &ast::CallExpr) {
             subject: "Library::new".to_owned(),
             message: format!("The code loads a native library from {}.", origin.what),
             origin: Some(origin),
-            role: String::new(),
+            digest: DigestUse::default(),
             library: None,
         });
     }
@@ -236,7 +237,7 @@ fn report(scan: &mut Scan<'_>, value: &Value, arg: &ast::Expr, sink: &str) {
         subject: sink.trim_matches('`').to_owned(),
         message,
         origin: value.taint.clone(),
-        role: String::new(),
+        digest: DigestUse::default(),
         library: None,
     });
 }

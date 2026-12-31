@@ -37,6 +37,16 @@ pub fn is_password(name: &str) -> bool {
     words(name).iter().any(|word| is_password_word(word))
 }
 
+/// True for a name such as `pwd` or `user_pwd`, and not for `pwd_len`. The word
+/// is often the working directory, so it is no secret for the other rules.
+pub fn is_pwd(name: &str) -> bool {
+    let words = words(name);
+    words.iter().any(|word| word == "pwd")
+        && !words
+            .iter()
+            .any(|word| ABOUT_WORDS.contains(&word.as_str()))
+}
+
 /// How sure a name is that its value is a secret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rank {

@@ -70,6 +70,11 @@ run without `--candidates` reports.
 - `samples` gives the number of projects and the role of each sample. Nobody
   tuned a rule on a `held_out` project. After a change of a rule on a sample,
   its role is `tuning` and stays `tuning`.
+  With `held_out_until`, the role `held_out` describes a measurement of the past.
+  The verdicts measure the rule of that commit, which no finding of the sample
+  influenced. The sample is no independent measurement of a later rule. A later
+  rule can stand on it only when it reports a part of the same findings. A rule
+  that reports more needs a new sample.
   `with_server_database_and_hash` is the number of projects that have a server,
   a database and a hash dependency.
 - `rules` gives the verdicts of each category: `real`, `noise` and `unsure`. A
@@ -80,6 +85,9 @@ run without `--candidates` reports.
 - `projects` gives the commit and the verdicts of each project with a finding.
   The `hardcoded-secret` row has no projects, because their code contains
   credentials.
+- `with_candidates` gives the verdicts of all `high` findings of a run with
+  `--candidates`, on its own sample. A default run reports a part of them. Where
+  two reviews differ, the stricter verdict counts.
 
 A category is on by default only with at least 10 judged findings on a
 `held_out` sample, and with at least 90 percent of them real. After a change of

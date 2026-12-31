@@ -6,9 +6,10 @@ use ra_ap_syntax::AstNode;
 use ra_ap_syntax::ast;
 
 use crate::security::Rule;
-use crate::security::flow::{Flow, Text, arguments, placeholders};
+use crate::security::flow::{Flow, arguments, placeholders};
 use crate::security::names::words;
-use crate::security::scan::{Candidate, Scan};
+use crate::security::scan::{Candidate, DigestUse, Scan};
+use crate::security::value::Text;
 use crate::structure::imports::Names;
 
 /// The crates that send HTTP requests.
@@ -134,7 +135,7 @@ fn request(scan: &mut Scan<'_>, flow: &Flow<'_>, url: &ast::Expr) {
         subject: SUBJECT.to_owned(),
         message: "The request to a public host has no encryption.".to_owned(),
         origin: None,
-        role: String::new(),
+        digest: DigestUse::default(),
         library: None,
     });
 }
@@ -152,7 +153,7 @@ pub fn literal(scan: &mut Scan<'_>, text: &Text) {
             subject: SUBJECT.to_owned(),
             message: "The URL of a public host uses `http://`.".to_owned(),
             origin: None,
-            role: String::new(),
+            digest: DigestUse::default(),
             library: None,
         });
     }

@@ -283,7 +283,7 @@ const TEXTS: &[Text] = &[
     },
     Text {
         rule: "weak-crypto",
-        meaning: "MD2, MD4, MD5 or SHA-1 reads a secret, or the code uses DES, Triple DES, RC2 or RC4. `cargo fallow security` reports the hash of an account password in a web service, and `--candidates` reports the rest.",
+        meaning: "MD2, MD4, MD5 or SHA-1 reads a secret, or the code uses DES, Triple DES, RC2 or RC4. `cargo fallow security` reports the hash of an account password in a web service when a name says so, and `--candidates` reports the rest.",
         example: "`md5::compute(password)`.",
         fix: "Use Argon2 or scrypt for a password, SHA-256 for a hash, and an AEAD cipher for data.",
     },

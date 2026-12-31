@@ -1,5 +1,7 @@
 //! Reads the security candidates of one parsed file.
 
+use std::rc::Rc;
+
 use ra_ap_syntax::ast::{self, HasName};
 use ra_ap_syntax::{
     AstNode, AstToken, NodeOrToken, SyntaxKind, SyntaxNode, TextRange, TextSize, WalkEvent,
@@ -9,7 +11,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::attrs::{item_path, plain_name};
 use crate::call::key_at;
 use crate::parse::{Edition, with_parsed};
-use crate::security::flow::{EXPRESSION_MACROS, Flow, Origin, Text, read_into};
+use crate::security::accounts::{Evidence, Uses};
+use crate::security::flow::{EXPRESSION_MACROS, Flow, read_into};
+use crate::security::select::Selectors;
+use crate::security::value::{Origin, Text};
 use crate::security::{Rule, commands, crypto, randomness, secrets, transport, walk};
 use crate::structure::cfg::{Attribute, Condition, is_removed};
 use crate::structure::imports::Names;
@@ -20,7 +25,7 @@ use crate::structure::source::LineIndex;
 pub struct Candidate {
     /// The rule.
     pub rule: Rule,
-    /// True when the evidence is strong enough for a run without `--candidates`.
+    /// True when the evidence in the call of the candidate is strong.
     pub high: bool,
     /// The offset of the sink.
     pub at: TextSize,
@@ -30,11 +35,57 @@ pub struct Candidate {
     pub message: String,
     /// The origin of outside data that reaches the sink.
     pub origin: Option<Origin>,
-    /// The name that gets the result of a hash, or an empty text.
-    pub role: String,
+    /// What the code does with the result of a hash.
+    pub digest: DigestUse,
     /// The library that the code names, or `None` when the rule does not
     /// depend on one.
     pub library: Option<String>,
+}
+
+/// What the code does with the result of a hash.
+#[derive(Debug, Clone, Default)]
+pub struct DigestUse {
+    /// The name that gets the result, or an empty text.
+    pub role: String,
+    /// Where the result goes.
+    pub evidence: Evidence,
+    /// What the data in the call of the candidate proves.
+    pub proof: Proven,
+}
+
+/// What the data in a hash proves about a password.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Proven {
+    /// The evidence is strong. It is not when the data selects the algorithm.
+    pub is_high: bool,
+    /// The data and the use of the digest show the password of an account.
+    pub is_account: bool,
+    /// The data has the name of a password. The name `pwd` is not enough: it is
+    /// often the working directory.
+    pub is_named: bool,
+    /// The data has the name of a password, and the evidence is strong.
+    pub is_named_and_high: bool,
+}
+
+impl Proven {
+    /// What one call proves.
+    pub fn of(is_high: bool, is_account: bool, is_named: bool) -> Self {
+        Self {
+            is_high,
+            is_account,
+            is_named,
+            is_named_and_high: is_named && is_high,
+        }
+    }
+}
+
+/// A later call that makes a candidate sure.
+#[derive(Debug, Clone)]
+pub struct Proof {
+    /// The conditions around the call.
+    pub conditions: Vec<Condition>,
+    /// What the data of the call proves.
+    pub proven: Proven,
 }
 
 /// One candidate as plain data.
@@ -50,9 +101,8 @@ pub struct Hit {
     pub call: String,
     /// The `cfg` conditions around the candidate, in the same file.
     pub conditions: Vec<Condition>,
-    /// The conditions around each later call that makes the candidate sure. The
-    /// list is empty when the candidate itself has the evidence.
-    pub proofs: Vec<Vec<Condition>>,
+    /// Each later call that makes the candidate sure.
+    pub proofs: Vec<Proof>,
     /// The line and the column of the sink.
     pub place: (u32, u32),
     /// The line and the column of the source.
@@ -70,9 +120,15 @@ pub struct Scan<'a> {
     pub hashers: FxHashMap<TextSize, usize>,
     /// The offsets of the later calls that give a password to a hash object, by
     /// the index of the object in `found`.
-    pub proofs: FxHashMap<usize, Vec<TextSize>>,
+    pub proofs: FxHashMap<usize, Vec<(TextSize, Proven)>>,
+    /// The uses of the variables in the last function with a weak hash.
+    pub uses: Option<Uses<'a>>,
+    /// The conditions and patterns that name a weak hash.
+    pub selectors: Rc<Selectors>,
     /// The offsets of the string literals that a request already used.
     pub used_texts: FxHashSet<TextSize>,
+    /// True when `pwd` in the file is the working directory.
+    pub pwd_is_a_folder: bool,
     /// True when the text of the file names a format that fixes a hash.
     pub names_a_format: bool,
     /// True when the file uses an HTTP client.
@@ -168,8 +224,11 @@ fn scan_tree(file: &ast::SourceFile, text: &str) -> Vec<Hit> {
         found: Vec::new(),
         hashers: FxHashMap::default(),
         proofs: FxHashMap::default(),
+        uses: None,
+        selectors: Rc::default(),
         used_texts: FxHashSet::default(),
         names_a_format: crypto::names_a_format(text),
+        pwd_is_a_folder: crypto::pwd_is_a_folder(text),
         has_http_client: transport::has_client(file, &names),
     };
     let mut walk = file.syntax().preorder();
@@ -216,7 +275,7 @@ fn read_literals(scan: &mut Scan<'_>, file: &ast::SourceFile) {
 /// The candidates with their places, sorted by line, rule, subject and column.
 fn hits(
     found: Vec<Candidate>,
-    proofs: &FxHashMap<usize, Vec<TextSize>>,
+    proofs: &FxHashMap<usize, Vec<(TextSize, Proven)>>,
     file: &ast::SourceFile,
     index: &LineIndex<'_>,
 ) -> Vec<Hit> {
@@ -245,7 +304,10 @@ fn hits(
                 .get(&position)
                 .into_iter()
                 .flatten()
-                .map(|&at| conditions(at))
+                .map(|&(at, proven)| Proof {
+                    conditions: conditions(at),
+                    proven,
+                })
                 .collect(),
             place: index.position(candidate.at),
             source: candidate

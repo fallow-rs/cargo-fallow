@@ -10,9 +10,9 @@ use rustc_hash::FxHashMap;
 
 use crate::attrs::plain_name;
 use crate::security::Rule;
-use crate::security::flow::Text;
 use crate::security::names::{Rank, rank, words};
-use crate::security::scan::{Candidate, Scan};
+use crate::security::scan::{Candidate, DigestUse, Scan};
+use crate::security::value::Text;
 
 /// The format of one provider token: the text after `prefix` has at least
 /// `min` and at most `max` characters of `alphabet`.
@@ -155,7 +155,7 @@ pub fn literal(scan: &mut Scan<'_>, token: &SyntaxToken, text: &Text) {
             subject,
             message,
             origin: None,
-            role: String::new(),
+            digest: DigestUse::default(),
             library: None,
         });
     }

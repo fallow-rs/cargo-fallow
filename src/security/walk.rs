@@ -6,8 +6,9 @@ use ra_ap_syntax::ast;
 use ra_ap_syntax::{AstNode, SyntaxKind, SyntaxNode, WalkEvent};
 
 use crate::security::commands;
-use crate::security::flow::{Exit, Flow, Value, assign, leaves, read_into};
+use crate::security::flow::{Exit, Flow, assign, leaves, read_into};
 use crate::security::places::borrowed;
+use crate::security::value::Value;
 use crate::structure::cfg::{Attribute, is_removed};
 
 /// Applies the code in `node` to the variables of `flow`.

@@ -5,9 +5,10 @@ use ra_ap_syntax::{AstNode, SyntaxNode};
 
 use crate::attrs::plain_name;
 use crate::security::Rule;
-use crate::security::flow::{Flow, Generator, Value, arguments, variable};
+use crate::security::flow::{Flow, arguments, variable};
 use crate::security::names::{Rank, rank, words};
-use crate::security::scan::{Candidate, Scan};
+use crate::security::scan::{Candidate, DigestUse, Scan};
+use crate::security::value::{Generator, Value};
 
 /// Checks a node that gives a value to a name, or that a function returns.
 pub fn leave(
@@ -116,7 +117,7 @@ fn report(scan: &mut Scan<'_>, name: &str, rank: Rank, generator: &Generator, pl
             generator.name
         ),
         origin: None,
-        role: String::new(),
+        digest: DigestUse::default(),
         library: None,
     });
 }

@@ -7,9 +7,11 @@ use rustc_hash::FxHashSet;
 
 use crate::attrs::plain_name;
 use crate::security::Rule;
+use crate::security::accounts::{Evidence, Start};
 use crate::security::flow::{Flow, arguments};
 use crate::security::names::{Rank, is_password, is_password_word, rank, words};
-use crate::security::scan::{Candidate, Scan};
+use crate::security::scan::{Candidate, DigestUse, Proven, Scan};
+use crate::security::value::Value;
 
 /// The broken hash that a path names.
 fn weak_hash(full: &[String]) -> Option<&'static str> {
@@ -158,7 +160,7 @@ pub fn keeps_accounts(metadata: &Metadata) -> bool {
 
 /// Texts of a file for a breach lookup, a challenge of a protocol, a request
 /// to another service, or a strong hash next to the old one.
-const FORMAT_TEXTS: [&str; 25] = [
+const FORMAT_TEXTS: [&str; 26] = [
     "advent of code",
     "argon2",
     "backward",
@@ -167,6 +169,7 @@ const FORMAT_TEXTS: [&str; 25] = [
     "compatib",
     "deprecated",
     "evp_bytestokey",
+    "handshake",
     "haveibeenpwned",
     "hibp",
     "legacy",
@@ -192,15 +195,45 @@ pub fn names_a_format(text: &str) -> bool {
     FORMAT_TEXTS.iter().any(|word| lower.contains(word))
 }
 
+/// Texts of a file whose `pwd` is the working directory.
+const FOLDER_TEXTS: [&str; 5] = [
+    "\"PWD\"",
+    "current_dir",
+    "pwd: PathBuf",
+    "pwd: &Path",
+    "pwd: &std::path::Path",
+];
+
+/// True when `pwd` in the text of a file is the working directory.
+pub fn pwd_is_a_folder(text: &str) -> bool {
+    FOLDER_TEXTS.iter().any(|found| text.contains(found))
+}
+
+/// The words of the names around a hash: its file, its function and the name
+/// that gets the hash.
+fn near(path: &str, function: &str, role: &str) -> Vec<String> {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let file = file.strip_suffix(".rs").unwrap_or(file);
+    [file, function, role]
+        .iter()
+        .flat_map(|name| words(name))
+        .collect()
+}
+
+/// True when the names around a hash say that another party fixes it.
+pub fn follows_a_format(path: &str, function: &str, role: &str) -> bool {
+    words(path)
+        .iter()
+        .chain(&near(path, function, role))
+        .any(|word| {
+            FORMAT_WORDS.contains(&word.as_str()) || matches!(word.as_str(), "jks" | "keystore")
+        })
+}
+
 /// True when the names around a hash say that the code stores a password with
 /// it. `role` is the name that gets the hash.
 pub fn stores_a_password(path: &str, function: &str, role: &str) -> bool {
-    let file = path.rsplit('/').next().unwrap_or(path);
-    let file = file.strip_suffix(".rs").unwrap_or(file);
-    let near: Vec<String> = [file, function, role]
-        .iter()
-        .flat_map(|name| words(name))
-        .collect();
+    let near = near(path, function, role);
     let hashes = near.iter().any(|word| {
         matches!(
             word.as_str(),
@@ -226,11 +259,26 @@ pub fn stores_a_password(path: &str, function: &str, role: &str) -> bool {
             .any(|word| FORMAT_WORDS.contains(&word.as_str()))
 }
 
+/// The role without a name that says nothing. Each hash object can have the name
+/// `hasher`, and each result `digest`. In a file about passwords, that is no
+/// password hash yet.
+pub fn own_role<'a>(function: &str, role: &'a str) -> &'a str {
+    if matches!(role, "digest" | "hasher") && !is_password(function) {
+        ""
+    } else {
+        role
+    }
+}
+
 /// What the code around a hash call says about its use.
 #[derive(Default)]
 struct Use {
-    /// The name of the secret that the hash reads.
-    input: Option<String>,
+    /// True when `pwd` in the file is the working directory.
+    pwd_is_a_folder: bool,
+    /// The secret that the hash reads.
+    input: Option<Input>,
+    /// True when the hash reads a value that the function gets.
+    reads_given: bool,
     /// The name of the secret that the hash makes.
     output: Option<String>,
     /// The variable or the field that gets the result.
@@ -306,17 +354,38 @@ pub fn hash(scan: &mut Scan<'_>, flow: &Flow<'_>, function: &str, path: &ast::Pa
     let Some(name) = weak_hash(&full) else {
         return;
     };
-    let mut found = use_of(flow, path, &full);
+    let start = Use {
+        pwd_is_a_folder: scan.pwd_is_a_folder,
+        ..Use::default()
+    };
+    let mut found = use_of(start, flow, path, &full);
     found.is_identifier |= is_identifier(function);
     let is_fixed = scan.names_a_format || scan.has_http_client;
     let weak = !found.fixed_by_protocol && !found.is_identifier && !is_fixed;
-    let high = weak
-        && found
-            .input
-            .as_deref()
-            .is_some_and(|input| is_proof(name, input));
+    let is_open = weak && !scan.selectors.select(path.syntax());
+    let evidence = if is_open && is_measured(name) {
+        let start = Start {
+            path,
+            is_algorithm: is_algorithm(&full),
+        };
+        Evidence::of(
+            &mut scan.uses,
+            scan.names,
+            &scan.selectors,
+            function,
+            &start,
+        )
+    } else {
+        Evidence::default()
+    };
+    let input = found.input.as_ref();
+    let secret = input.map(|input| input.name.as_str());
+    let account = is_open && found.reads_given && evidence.holds(secret);
+    let high = account || (is_open && secret.is_some_and(|secret| is_proof(name, secret)));
+    let proof = Proven::of(high, account, weak && Input::is_named(input, name));
     let secret = found
         .input
+        .map(|input| input.name)
         .or(found.output)
         .or_else(|| names_a_hash(function).then(|| function.to_owned()));
     if let Some(binding) = found.binding
@@ -331,15 +400,24 @@ pub fn hash(scan: &mut Scan<'_>, flow: &Flow<'_>, function: &str, path: &ast::Pa
         subject: name.to_owned(),
         message: hash_message(name, secret.as_deref()),
         origin: None,
-        role: found.role.unwrap_or_default(),
+        digest: DigestUse {
+            role: found.role.unwrap_or_default(),
+            evidence,
+            proof,
+        },
         library: full.into_iter().next(),
     });
 }
 
-/// True when the input of a hash shows a weak password hash. MD2 and MD4 are too
-/// rare in the measured projects to have a precision.
+/// True for a hash with a measured precision. MD2 and MD4 are too rare in the
+/// projects.
+fn is_measured(hash: &str) -> bool {
+    matches!(hash, "MD5" | "SHA-1")
+}
+
+/// True when the input of a hash shows a weak password hash.
 fn is_proof(hash: &str, input: &str) -> bool {
-    matches!(hash, "MD5" | "SHA-1") && is_password(input)
+    is_measured(hash) && is_password(input)
 }
 
 fn hash_message(name: &str, secret: Option<&str>) -> String {
@@ -381,16 +459,19 @@ fn names_a_hash(name: &str) -> bool {
         })
 }
 
-/// Climbs from the hash path through the calls around it.
-fn use_of(flow: &Flow<'_>, path: &ast::PathExpr, full: &[String]) -> Use {
-    let mut found = Use::default();
-    let algorithm = |name: &String| {
+/// True for a path that names an algorithm for a function of its crate.
+fn is_algorithm(full: &[String]) -> bool {
+    full.iter().any(|name| {
         matches!(
             name.as_str(),
             "MessageDigest" | "Md" | "SHA1_FOR_LEGACY_USE_ONLY"
         )
-    };
-    if full.iter().any(algorithm) {
+    })
+}
+
+/// Climbs from the hash path through the calls around it.
+fn use_of(mut found: Use, flow: &Flow<'_>, path: &ast::PathExpr, full: &[String]) -> Use {
+    if is_algorithm(full) {
         found.stage = Stage::Algorithm;
     }
     let mut node = path.syntax().clone();
@@ -518,9 +599,40 @@ fn is_transparent(node: &SyntaxNode) -> bool {
     )
 }
 
+/// The name of a secret in the data of a hash.
+struct Input {
+    name: String,
+    /// True when only the word `pwd` says that it is a password.
+    is_pwd: bool,
+}
+
+impl Input {
+    /// True for the name of a password in a hash with a measured precision.
+    fn is_named(input: Option<&Self>, hash: &str) -> bool {
+        input.is_some_and(|input| !input.is_pwd && is_proof(hash, &input.name))
+    }
+}
+
+/// The secret in the data of a hash, and whether the function gets the data
+/// when it runs.
+fn secret_in(flow: &Flow<'_>, args: &[ast::Expr], pwd_is_a_folder: bool) -> (Option<Input>, bool) {
+    let values: Vec<Value> = args.iter().map(|arg| flow.eval(arg)).collect();
+    let given = values.iter().any(|value| value.at_run_time);
+    let pwd = values.iter().find_map(|value| value.pwd.clone());
+    let secret = values.into_iter().find_map(Value::person_secret);
+    let input = |is_pwd| move |name| Input { name, is_pwd };
+    let secret = secret
+        .map(input(false))
+        .or_else(|| pwd.filter(|_| !pwd_is_a_folder).map(input(true)));
+    (secret, given)
+}
+
 fn read_secret(flow: &Flow<'_>, found: &mut Use, args: &[ast::Expr]) {
-    if found.input.is_none() {
-        found.input = args.iter().find_map(|arg| flow.eval(arg).person_secret());
+    // A later argument can say more than `pwd`.
+    if found.input.as_ref().is_none_or(|input| input.is_pwd) {
+        let (input, given) = secret_in(flow, args, found.pwd_is_a_folder);
+        found.input = input.or_else(|| found.input.take());
+        found.reads_given |= given;
     }
 }
 
@@ -533,22 +645,28 @@ pub fn feed(scan: &mut Scan<'_>, flow: &Flow<'_>, call: &ast::MethodCallExpr) {
     else {
         return;
     };
-    let secret = arguments(call)
-        .iter()
-        .find_map(|arg| flow.eval(arg).person_secret());
-    if let Some(secret) = secret
-        && let Some(candidate) = scan.found.get_mut(index)
-        && (!candidate.high || scan.proofs.contains_key(&index))
-    {
-        let is_sure = is_proof(&candidate.subject, &secret);
-        if is_sure {
-            let at = call.syntax().text_range().start();
-            scan.proofs.entry(index).or_default().push(at);
-        }
-        if !candidate.high {
-            candidate.high = is_sure;
-            candidate.message = hash_message(&candidate.subject, Some(&secret));
-        }
+    let (input, given) = secret_in(flow, &arguments(call), scan.pwd_is_a_folder);
+    // The data can select the algorithm after the code makes the hash object.
+    let is_open = !scan.selectors.select(call.syntax());
+    let Some(candidate) = scan.found.get_mut(index) else {
+        return;
+    };
+    let hash = &candidate.subject;
+    let name = input.as_ref().map(|input| input.name.as_str());
+    let account = is_open && given && candidate.digest.evidence.holds(name);
+    let high = account || (is_open && name.is_some_and(|name| is_proof(hash, name)));
+    let proven = Proven::of(high, account, Input::is_named(input.as_ref(), hash));
+    let proofs = scan.proofs.entry(index).or_default();
+    let was_sure = candidate.high || proofs.iter().any(|(_, proof)| proof.is_high);
+    let was_named =
+        candidate.digest.proof.is_named || proofs.iter().any(|(_, proof)| proof.is_named);
+    if proven.is_high || proven.is_named {
+        proofs.push((call.syntax().text_range().start(), proven));
+    }
+    // The message names the password that proves the most. A password that a name
+    // proves keeps its place, also when the data selects the algorithm.
+    if name.is_some() && !was_named && (proven.is_named || !was_sure) {
+        candidate.message = hash_message(hash, name);
     }
 }
 
@@ -577,7 +695,7 @@ pub fn cipher(scan: &mut Scan<'_>, path: &ast::Path) {
         subject: name.to_owned(),
         message: format!("{name} is a cipher or a mode that does not protect the data."),
         origin: None,
-        role: String::new(),
+        digest: DigestUse::default(),
         library: full.into_iter().next(),
     });
 }

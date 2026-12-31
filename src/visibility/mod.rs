@@ -605,7 +605,14 @@ pub fn refine(graph: &Graph, options: &Options, analysis: &mut Analysis) {
     analysis.findings.sort();
 }
 
+/// Module-indexed item lists built once during [`Surface::new`].
+struct ModuleIndex {
+    pub_items: Vec<Vec<ItemId>>,
+    decls: Vec<Vec<ItemId>>,
+}
+
 /// The exported surface of the libraries.
+#[derive(Default)]
 struct Surface {
     exported_modules: FxHashSet<ModuleId>,
     /// The `use` items that re-export one local item or module.
@@ -648,7 +655,13 @@ struct Surface {
 impl Surface {
     /// Fills [`Self::use_targets`] and [`Self::needed_by_use`]. `wide` gives each item
     /// that a `use` can name in one of the builds.
-    fn add_use_targets(&mut self, graph: &Graph, resolver: &Resolver<'_>, wide: &Resolver<'_>) {
+    fn add_use_targets(
+        &mut self,
+        graph: &Graph,
+        resolver: &Resolver<'_>,
+        wide: &Resolver<'_>,
+        module_items: &[Vec<ItemId>],
+    ) {
         for (index, import) in graph.imports.iter().enumerate() {
             if import.vis == Vis::Private {
                 continue;
@@ -659,8 +672,23 @@ impl Surface {
                 let kind = |item: &&ItemId| graph.items[**item].kind;
                 let targets = items.iter().filter(|item| kind(item) != ItemKind::Use);
                 let library = graph.crates[import.krate].kind.is_library();
-                if !library || import.binding == Binding::Underscore || targets.count() > 1 {
-                    self.needed_by_use.extend(items.iter().copied());
+                let unexported = !self.exported_modules.contains(&import.module);
+                if !library
+                    || unexported
+                    || import.binding == Binding::Underscore
+                    || targets.count() > 1
+                {
+                    let uses = through
+                        .iter()
+                        .copied()
+                        .filter(|&item| graph.items[item].kind == ItemKind::Use);
+                    let mods = wide
+                        .import_items(index)
+                        .1
+                        .into_iter()
+                        .flat_map(|module| module_items[module].iter().copied());
+                    self.needed_by_use
+                        .extend(items.iter().copied().chain(uses).chain(mods));
                 }
             }
             let mut enums = if glob {
@@ -732,24 +760,20 @@ impl Surface {
                 .filter(|entry| entry.kind.is_library())
                 .map(|entry| entry.root_module)
                 .collect(),
-            local_reexports: FxHashSet::default(),
-            reexported: FxHashSet::default(),
-            glob_exported: FxHashSet::default(),
-            reexport_targets: FxHashMap::default(),
-            modules_with_reexports: FxHashSet::default(),
-            use_targets: FxHashSet::default(),
-            needed_by_use: FxHashSet::default(),
             excluded,
             api,
-            types: FxHashMap::default(),
-            exported: Vec::new(),
-            macro_covered: Vec::new(),
-            dead_allowed: Vec::new(),
+            ..Self::default()
         };
-        let mut pub_items_by_module: Vec<Vec<ItemId>> = vec![Vec::new(); graph.modules.len()];
+        let mut modules = ModuleIndex {
+            pub_items: vec![Vec::new(); graph.modules.len()],
+            decls: vec![Vec::new(); graph.modules.len()],
+        };
         for (id, entry) in graph.items.iter().enumerate() {
+            if let Some(child) = entry.child_module {
+                modules.decls[child].push(id);
+            }
             if entry.parent.is_none() && entry.vis == Vis::Public {
-                pub_items_by_module[entry.module].push(id);
+                modules.pub_items[entry.module].push(id);
             }
             let is_type = matches!(
                 entry.kind,
@@ -770,7 +794,7 @@ impl Surface {
             surface.grow(
                 graph,
                 resolver,
-                &pub_items_by_module,
+                &modules,
                 &mut processed_reexports,
                 &mut glob_expanded,
             );
@@ -778,7 +802,7 @@ impl Surface {
                 break;
             }
         }
-        surface.add_use_targets(graph, resolver, wide);
+        surface.add_use_targets(graph, resolver, wide, &modules.decls);
         surface.exported = (0..graph.items.len())
             .map(|item| surface.compute_exported(graph, item))
             .collect();
@@ -792,7 +816,7 @@ impl Surface {
         &mut self,
         graph: &Graph,
         resolver: &Resolver<'_>,
-        pub_items_by_module: &[Vec<ItemId>],
+        modules: &ModuleIndex,
         processed_reexports: &mut [bool],
         glob_expanded: &mut FxHashSet<ModuleId>,
     ) {
@@ -807,9 +831,9 @@ impl Surface {
             }
             processed_reexports[index] = true;
             if import.binding == Binding::Glob {
-                self.add_glob_reexport(resolver, index, pub_items_by_module, glob_expanded);
+                self.add_glob_reexport(resolver, index, &modules.pub_items, glob_expanded);
             } else {
-                self.add_named_reexport(graph, resolver, import, index);
+                self.add_named_reexport(graph, resolver, &modules.decls, import, index);
             }
         }
     }
@@ -856,6 +880,7 @@ impl Surface {
         &mut self,
         graph: &Graph,
         resolver: &Resolver<'_>,
+        module_items: &[Vec<ItemId>],
         import: &Import,
         index: usize,
     ) {
@@ -864,16 +889,17 @@ impl Surface {
         let Some(own) = import.item else {
             return;
         };
-        let targets: Vec<ItemId> = items
-            .iter()
-            .copied()
-            .chain(
-                modules
-                    .iter()
-                    .filter_map(|&module| graph.modules[module].item),
-            )
-            .collect();
-        let local = !targets.is_empty()
+        let all_modules_have_items = modules.iter().all(|&m| !module_items[m].is_empty());
+        let mut targets = items;
+        targets.extend(
+            modules
+                .iter()
+                .flat_map(|&m| module_items[m].iter().copied()),
+        );
+        targets.sort_unstable();
+        targets.dedup();
+        let local = all_modules_have_items
+            && !targets.is_empty()
             && targets
                 .iter()
                 .all(|item| graph.items[*item].krate == import.krate);

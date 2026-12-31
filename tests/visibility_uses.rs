@@ -333,6 +333,22 @@ fn an_item_that_a_use_of_another_target_needs_stays_available() {
     }
 }
 
+/// A `pub use` of a module at the crate root holds the module, and the report
+/// first gives the `use`.
+#[test]
+fn a_module_reexport_at_the_crate_root_keeps_the_module_public() {
+    let found = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "pub mod api { pub fn f() {} }\npub use api as service;\n\
+             pub fn g() { service::f(); }\n",
+        ),
+        ("tool/examples/e.rs", "fn main() { tool::g(); }\n"),
+    ]);
+    assert_eq!(found, ["api::f: pub(crate)", "service: pub(crate)"]);
+}
+
 /// Cargo builds a library without `cfg(test)` for an example and for a test of another
 /// crate, and it builds the modules of an example without it too.
 #[test]

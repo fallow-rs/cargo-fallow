@@ -608,13 +608,15 @@ pub fn refine(graph: &Graph, options: &Options, analysis: &mut Analysis) {
 /// The exported surface of the libraries.
 struct Surface {
     exported_modules: FxHashSet<ModuleId>,
-    /// The `use` items that re-export one local item that is not a module.
+    /// The `use` items that re-export one local item or module.
     local_reexports: FxHashSet<ItemId>,
     /// The items that a `pub use` in an exported module names. The re-export
     /// is the candidate for the item, but the members of the item are
     /// candidates too.
     reexported: FxHashSet<ItemId>,
     glob_exported: FxHashSet<ItemId>,
+    /// The items and modules that a named `pub use` re-exports. A module target
+    /// is its `mod` item.
     reexport_targets: FxHashMap<ItemId, Vec<ItemId>>,
     modules_with_reexports: FxHashSet<ModuleId>,
     /// The items that a `use` with a written visibility re-exports by name, and the
@@ -862,15 +864,23 @@ impl Surface {
         let Some(own) = import.item else {
             return;
         };
-        let local = !items.is_empty()
-            && modules.is_empty()
-            && items
+        let targets: Vec<ItemId> = items
+            .iter()
+            .copied()
+            .chain(
+                modules
+                    .iter()
+                    .filter_map(|&module| graph.modules[module].item),
+            )
+            .collect();
+        let local = !targets.is_empty()
+            && targets
                 .iter()
                 .all(|item| graph.items[*item].krate == import.krate);
         if local {
             self.local_reexports.insert(own);
         }
-        self.reexport_targets.insert(own, items);
+        self.reexport_targets.insert(own, targets);
     }
 
     /// True when another crate can name the item.

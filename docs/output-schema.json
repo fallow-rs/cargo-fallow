@@ -32,10 +32,22 @@
       "$ref": "#/$defs/document-inspect"
     },
     {
+      "$ref": "#/$defs/document-impact-closure"
+    },
+    {
+      "$ref": "#/$defs/document-graph-query"
+    },
+    {
       "$ref": "#/$defs/document-guard"
     },
     {
       "$ref": "#/$defs/document-path-trace"
+    },
+    {
+      "$ref": "#/$defs/document-trace-chain"
+    },
+    {
+      "$ref": "#/$defs/document-trace-error"
     },
     {
       "$ref": "#/$defs/document-visibility-trace"
@@ -1644,6 +1656,43 @@
         "message"
       ],
       "description": "A rule that checks each path of the code in a set of `cfg` builds."
+    },
+    "ChainHop": {
+      "type": "object",
+      "properties": {
+        "symbol": {
+          "type": "string",
+          "description": "Canonical symbol path (`crate::path::item`)."
+        },
+        "file": {
+          "type": "string",
+          "description": "File containing the call site or symbol declaration, relative to workspace root."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "One-based line of the call site."
+        },
+        "depth": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Hop distance from the target symbol."
+        },
+        "via": {
+          "type": "string",
+          "description": "Adjacent symbol at `depth - 1`."
+        }
+      },
+      "required": [
+        "symbol",
+        "file",
+        "line",
+        "depth",
+        "via"
+      ],
+      "description": "One resolved caller or callee hop."
     },
     "ChangedFiles": {
       "type": "object",
@@ -3885,6 +3934,90 @@
       ],
       "description": "One compiler error, without its spans."
     },
+    "ErrorTrace": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Always `trace-error`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the document shape."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "source": {
+          "type": "string",
+          "description": "Input path or `stdin`."
+        },
+        "summary": {
+          "$ref": "#/$defs/ErrorTraceSummary",
+          "description": "Aggregate frame resolution counts."
+        },
+        "frames": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResolvedFrame"
+          },
+          "description": "Extracted frames in trace order."
+        }
+      },
+      "required": [
+        "kind",
+        "language",
+        "schema_version",
+        "version",
+        "source",
+        "summary",
+        "frames"
+      ],
+      "description": "Output document for `cargo fallow trace --error`."
+    },
+    "ErrorTraceSummary": {
+      "type": "object",
+      "properties": {
+        "total_frames": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Total extracted frames."
+        },
+        "resolved_frames": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Frames mapped to a workspace source file in the module graph."
+        },
+        "external_frames": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Frames pointing to stdlib, rustc, cargo registry, or paths outside the workspace."
+        },
+        "unresolved_frames": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Workspace-relative frames not found in the module graph."
+        }
+      },
+      "required": [
+        "total_frames",
+        "resolved_frames",
+        "external_frames",
+        "unresolved_frames"
+      ],
+      "description": "Counts of resolved, external, and unresolved frames."
+    },
     "Exceeded": {
       "oneOf": [
         {
@@ -5126,6 +5259,68 @@
       ],
       "description": "`pass`, `warn`, `fail` or `skipped`."
     },
+    "GraphQueryReport": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Always `graph-query`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the document shape."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphQueryResult"
+          },
+          "description": "One result entry per requested query operation, in input order."
+        }
+      },
+      "required": [
+        "kind",
+        "language",
+        "schema_version",
+        "version",
+        "results"
+      ],
+      "description": "Output document for `cargo fallow inspect --query`."
+    },
+    "GraphQueryResult": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "type": "string",
+          "description": "Operation name, such as `graph.modules`."
+        },
+        "count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Number of returned records."
+        },
+        "data": {
+          "description": "Structured query records."
+        }
+      },
+      "required": [
+        "op",
+        "count",
+        "data"
+      ],
+      "description": "Output of one graph query operation."
+    },
     "GraphSummary": {
       "type": "object",
       "properties": {
@@ -6144,6 +6339,114 @@
         "coordination_gap_omitted"
       ],
       "description": "The files that the diff does not show but that use a changed file."
+    },
+    "ImpactClosureReport": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Always `impact-closure`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the document shape."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "target": {
+          "type": "string",
+          "description": "Target source file relative to the workspace root."
+        },
+        "package": {
+          "type": "string",
+          "description": "Workspace package that owns the target file."
+        },
+        "direct_importers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImpactEntry"
+          },
+          "description": "Files that import the target directly (depth 1)."
+        },
+        "transitive_importers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImpactEntry"
+          },
+          "description": "Files that reach the target through one or more intermediate files (depth > 1)."
+        },
+        "affected_packages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Sorted unique packages of all affected files."
+        },
+        "total_affected_files": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Total number of direct and transitive affected files."
+        },
+        "max_depth": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Maximum hop depth reached in the reverse import graph."
+        }
+      },
+      "required": [
+        "kind",
+        "language",
+        "schema_version",
+        "version",
+        "target",
+        "package",
+        "direct_importers",
+        "transitive_importers",
+        "affected_packages",
+        "total_affected_files",
+        "max_depth"
+      ],
+      "description": "Direct and transitive importers of one workspace source file."
+    },
+    "ImpactEntry": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "Affected file path relative to the workspace root."
+        },
+        "package": {
+          "type": "string",
+          "description": "Package that owns the affected file."
+        },
+        "depth": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Shortest reverse-import hop distance from the target (1 for direct)."
+        },
+        "via": {
+          "type": "string",
+          "description": "File at `depth - 1` that this file directly imports."
+        }
+      },
+      "required": [
+        "file",
+        "package",
+        "depth",
+        "via"
+      ],
+      "description": "One file affected by edits to the target file."
     },
     "ImportHop": {
       "type": "object",
@@ -9497,6 +9800,93 @@
       ],
       "description": "The report of one structure check. The field order is the wire order."
     },
+    "ResolvedFrame": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "One-based frame position in the extracted list."
+        },
+        "raw_path": {
+          "type": "string",
+          "description": "File path as written in the trace text."
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Workspace-relative path when resolved."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "One-based line number."
+        },
+        "column": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "One-based column number when present."
+        },
+        "status": {
+          "type": "string",
+          "description": "Resolution outcome: `resolved`, `external`, or `unresolved`.",
+          "enum": [
+            "resolved",
+            "external",
+            "unresolved"
+          ]
+        },
+        "package": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Owning workspace package when resolved."
+        },
+        "module": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Full Rust module path when resolved."
+        },
+        "function": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Enclosing function or method when resolved and found."
+        },
+        "direct_importers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Files that directly import the resolved file."
+        }
+      },
+      "required": [
+        "index",
+        "raw_path",
+        "file",
+        "line",
+        "column",
+        "status",
+        "package",
+        "module",
+        "function",
+        "direct_importers"
+      ],
+      "description": "One extracted stack or diagnostic frame."
+    },
     "ReviewComment": {
       "type": "object",
       "properties": {
@@ -11692,6 +12082,85 @@
       ],
       "description": "The state of one hook surface."
     },
+    "SymbolChainTrace": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Always `trace-chain`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the document shape."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "target": {
+          "type": "string",
+          "description": "Canonical target symbol name."
+        },
+        "depth": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Maximum traversal depth requested."
+        },
+        "callers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChainHop"
+          },
+          "description": "Multi-hop callers of the target symbol."
+        },
+        "unresolved_callers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UnresolvedCall"
+          },
+          "description": "Potential callers that cannot be resolved as direct function-to-function edges."
+        },
+        "callees": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChainHop"
+          },
+          "description": "Multi-hop resolved workspace callees of the target symbol."
+        },
+        "unresolved_callees": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UnresolvedCall"
+          },
+          "description": "Calls inside visited bodies that cannot resolve to a unique workspace item."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "True when more callers or callees exist beyond `depth` or the output cap."
+        }
+      },
+      "required": [
+        "kind",
+        "language",
+        "schema_version",
+        "version",
+        "target",
+        "depth",
+        "callers",
+        "unresolved_callers",
+        "callees",
+        "unresolved_callees",
+        "truncated"
+      ],
+      "description": "Multi-hop caller and callee trace for one workspace symbol."
+    },
     "Target": {
       "type": "object",
       "properties": {
@@ -12419,6 +12888,45 @@
         }
       ],
       "description": "The schema mutants that `--typecheck` compiles alone."
+    },
+    "UnresolvedCall": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Written callee expression, method name, or enclosing non-function owner."
+        },
+        "file": {
+          "type": "string",
+          "description": "File containing the site, relative to workspace root."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "One-based line of the site."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Reason the edge is unresolved.",
+          "enum": [
+            "method-call",
+            "macro-call",
+            "macro-token",
+            "external-call",
+            "dynamic-call",
+            "unresolved-call",
+            "non-function-owner"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "file",
+        "line",
+        "reason"
+      ],
+      "description": "One unresolved call site or non-function caller site."
     },
     "Via": {
       "oneOf": [
@@ -13585,6 +14093,38 @@
         }
       ]
     },
+    "document-graph-query": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/GraphQueryReport"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "graph-query"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
     "document-guard": {
       "allOf": [
         {
@@ -13669,6 +14209,38 @@
       "allOf": [
         {
           "$ref": "#/$defs/HooksStatus"
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-impact-closure": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/ImpactClosureReport"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "impact-closure"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
         },
         {
           "$ref": "#/$defs/ReportHeader"
@@ -14317,6 +14889,70 @@
       "allOf": [
         {
           "$ref": "#/$defs/SelectReport"
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-trace-chain": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/SymbolChainTrace"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "trace-chain"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-trace-error": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/ErrorTrace"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "trace-error"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
         },
         {
           "$ref": "#/$defs/ReportHeader"

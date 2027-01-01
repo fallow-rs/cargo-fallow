@@ -281,14 +281,18 @@ fn audit_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
     }
 }
 
-/// The schema of a lookup, a setup command or the error document.
+/// The schema of a lookup or trace command.
 fn utility_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
     match name {
         "inspect" => generator.subschema_for::<crate::check::lookup::inspect::InspectReport>(),
+        "impact-closure" => generator.subschema_for::<crate::trace::impact::ImpactClosureReport>(),
+        "graph-query" => generator.subschema_for::<crate::trace::query::GraphQueryReport>(),
         "guard" => {
             generator.subschema_for::<crate::structure::boundaries::guard::GuardReport<'_>>()
         }
         "path-trace" => generator.subschema_for::<crate::trace::path::PathTrace>(),
+        "trace-chain" => generator.subschema_for::<crate::trace::chain::SymbolChainTrace>(),
+        "trace-error" => generator.subschema_for::<crate::trace::error::ErrorTrace>(),
         "visibility-trace" => {
             generator.subschema_for::<crate::visibility::trace::VisibilityTrace>()
         }
@@ -300,9 +304,6 @@ fn utility_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
         "similar-code-inspect" => {
             generator.subschema_for::<crate::structure::similar::inspect::InspectReport>()
         }
-        "explain" => generator.subschema_for::<crate::rule_texts::Explanation>(),
-        "init" => generator.subschema_for::<crate::init::InitReport>(),
-        "doctor" => generator.subschema_for::<crate::doctor::DoctorReport>(),
         _ => setup_and_project_subschema(generator, name),
     }
 }
@@ -310,6 +311,9 @@ fn utility_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
 /// The schema of project, config, setup, tests, or error documents.
 fn setup_and_project_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
     match name {
+        "explain" => generator.subschema_for::<crate::rule_texts::Explanation>(),
+        "init" => generator.subschema_for::<crate::init::InitReport>(),
+        "doctor" => generator.subschema_for::<crate::doctor::DoctorReport>(),
         "project-info" => generator.subschema_for::<crate::project::ProjectInfoReport>(),
         "project-boundaries" => {
             generator.subschema_for::<crate::project::ProjectBoundariesReport>()

@@ -20,11 +20,11 @@ for each command.
 | [API changes](api.md) | `api --base <REF>` |
 | [Security candidates](security.md) | `security`: opt-in candidates for security defects, with measured precision |
 | [Flags](flags.md) | `flags`: Cargo features and environment toggles that are undeclared, unused, always on or dead |
-| [Inspect and guard](lookup.md) | References, complexity, hotspots, findings and rules for proposed files |
+| [Inspect and guard](lookup.md) | References, impact closure, graph queries, hotspots, findings and rules for proposed files |
 | [Project inspection](project.md) | `project info`, `project boundaries`, and `project suppressions` |
 | [Configuration and baselines](config.md) | `config show` and `config baselines prune` |
 | [Doctor](doctor.md) | `doctor`: workspace configuration, hooks, agent setup, and CI invocation checks |
-| [Trace](trace.md) | Shortest import paths and traces of symbols, dependencies and clone groups |
+| [Trace](trace.md) | Shortest import paths, multi-hop call chains, error trace resolution, and symbol, dependency and clone traces |
 | [Watch](watch.md) | `watch`: the combined analysis again after each change |
 | [Editors](editors.md) | `lsp`: the setup for VS Code, Neovim, Zed and JetBrains IDEs |
 | [MCP server](mcp.md) | `mcp`: the tools, their parameters and their results |

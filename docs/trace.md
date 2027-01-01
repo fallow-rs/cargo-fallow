@@ -23,6 +23,34 @@ The JSON report has the `kind` `path-trace`. Each hop in `path` gives
 A target reaches itself in zero hops. If no path exists, `reachable` is
 false and `path` is empty. Both cases exit 0. An unknown target exits 2.
 
+## Trace multi-hop symbol call chains
+
+```bash
+cargo fallow trace --symbol my_crate::module::run --callers --callees --depth 3
+cargo fallow trace --symbol src/module.rs:run --callers --format json --quiet
+```
+
+Pass `--callers`, `--callees`, or `--depth` with a symbol target to walk the syntactic call graph.
+`--depth` accepts values from 1 through 8 and defaults to 2.
+Without these flags, `trace --symbol` keeps the visibility trace output (`kind: "visibility-trace"`).
+The JSON report has the `kind` `trace-chain` with `callers`, `unresolved_callers`, `callees`, `unresolved_callees`, and `truncated`.
+Method calls, macro calls, external calls, and dynamic calls inside visited bodies appear in `unresolved_callees` with a `reason`.
+Same-name method calls, macro-token uses, and non-function owners such as `const` or `static` appear in `unresolved_callers`.
+
+## Resolve Rust panic and compiler error traces
+
+```bash
+cargo fallow trace --error target/panic.log --format json --quiet
+cargo fallow trace --error - --format json --quiet
+```
+
+Pass a log file path or `-` to read standard input up to 256 KiB.
+The command parses Rust panic backtraces (`at <file>:<line>:<col>`, `panicked at <file>:<line>:<col>`) and rustc diagnostics (`--> <file>:<line>:<col>`).
+Each frame is classified as `resolved`, `external`, or `unresolved`.
+Resolved workspace frames include `package`, `module`, enclosing `function`, and `direct_importers`.
+The JSON report has the `kind` `trace-error` and exits 0 even when zero workspace frames resolve.
+Unreadable, oversized, or non-UTF-8 input exits 2.
+
 ## Trace a symbol, dependency or clone group
 
 ```bash

@@ -59,11 +59,21 @@ impl PathTrace {
     }
 }
 
-#[derive(Clone, Copy)]
-enum View {
+/// View granularity for directed import edges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
     Files,
     Crates,
     Modules,
+}
+
+/// One directed resolved import or path edge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectedEdge {
+    pub from: String,
+    pub to: String,
+    pub file: String,
+    pub line: u32,
 }
 
 /// Files can share a module under different cfg conditions. Conversely,
@@ -81,28 +91,12 @@ impl<'g> Nodes<'g> {
     fn new(graph: &'g Graph, view: View) -> Self {
         let count = graph.modules.len();
         let mut modules: Vec<_> = (0..count).collect();
-        let mut labels = vec![String::new(); count];
-        let mut files = vec![Vec::new(); count];
-        for &(file, _, module) in &graph.file_modules {
-            files[module].push(file);
-        }
-        for krate in &graph.crates {
-            labels[krate.root_module].clone_from(&krate.name);
-        }
+        let (mut labels, files) = super::module_labels_and_files(graph);
         for (id, module) in graph.modules.iter().enumerate() {
-            if let Some(parent) = module.parent {
-                if files[id].is_empty() {
-                    let file = module.item.map(|item| graph.items[item].file);
-                    files[id] = file.map_or_else(|| files[parent].clone(), |file| vec![file]);
-                }
-                if matches!(view, View::Crates) {
-                    modules[id] = modules[parent];
-                }
-                labels[id] = format!(
-                    "{}::{}",
-                    labels[parent],
-                    module.path.last().map_or("", String::as_str)
-                );
+            if let Some(parent) = module.parent
+                && matches!(view, View::Crates)
+            {
+                modules[id] = modules[parent];
             }
         }
         let mut by_path = BTreeMap::new();
@@ -229,7 +223,11 @@ fn imports(graph: &Graph, nodes: &Nodes<'_>) -> Edges {
         let Some(path) = reference.path() else {
             continue;
         };
-        if !matches!(reference.origin, Origin::Body | Origin::Signature) || !path.qualified() {
+        if !matches!(
+            reference.origin,
+            Origin::Body | Origin::Signature | Origin::Macro
+        ) || !path.qualified()
+        {
             continue;
         }
         let resolved = resolver.resolve_ref_path(reference.krate, reference.module, path);
@@ -242,6 +240,25 @@ fn imports(graph: &Graph, nodes: &Nodes<'_>) -> Edges {
         );
     }
     edges
+}
+
+/// All directed resolved import and path edges in `view`, sorted deterministically.
+pub fn directed_edges(graph: &Graph, view: View) -> Vec<DirectedEdge> {
+    let nodes = Nodes::new(graph, view);
+    let mut out = Vec::new();
+    for (from, targets) in imports(graph, &nodes).into_iter().enumerate() {
+        for (to, (file, line)) in targets {
+            out.push(DirectedEdge {
+                from: nodes.labels[from].clone(),
+                to: nodes.labels[to].clone(),
+                file,
+                line,
+            });
+        }
+    }
+    out.sort_by(|a, b| (&a.from, &a.to, &a.file, a.line).cmp(&(&b.from, &b.to, &b.file, b.line)));
+    out.dedup();
+    out
 }
 
 /// The files that each file imports from or names in a qualified path, with

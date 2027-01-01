@@ -161,7 +161,9 @@ pub fn run(args: &DoctorOptions) -> Result<u8, CliError> {
         &mut warnings,
     )?;
     let agent_status = crate::agent::status_report(&root.root);
-    check_hooks_status(&agent_status.gate, &mut checks, &mut warnings);
+    if let Some(gate) = &agent_status.gate {
+        check_hooks_status(gate, &mut checks, &mut warnings);
+    }
     check_agent_status(&agent_status, &mut checks, &mut warnings);
     scan::check_sequential_invocations(&root.root, workspace_root, &mut checks, &mut warnings);
 
@@ -446,18 +448,23 @@ fn check_agent_status(
     warnings: &mut Vec<DoctorWarning>,
 ) {
     let mut warned = false;
-    let mut any_current = status.guide.state == "current";
-    let mut any_edited = status.guide.state == "edited";
-    if status.guide.state == "outdated" {
+    let mut any_current = status
+        .guide
+        .as_ref()
+        .is_some_and(|guide| guide.state == "current");
+    let mut any_edited = status
+        .guide
+        .as_ref()
+        .is_some_and(|guide| guide.state == "edited");
+    if let Some(guide) = &status.guide
+        && guide.state == "outdated"
+    {
         warned = true;
         warnings.push(simple_warning(
             "outdated-agent",
-            status.guide.path.to_owned(),
+            guide.path.to_owned(),
             None,
-            format!(
-                "managed cargo-fallow block in `{}` is outdated",
-                status.guide.path
-            ),
+            format!("managed cargo-fallow block in `{}` is outdated", guide.path),
             "Run `cargo fallow setup agent install` to refresh the guide block.".to_owned(),
         ));
     }
@@ -478,25 +485,42 @@ fn check_agent_status(
             _ => {}
         }
     }
+    for entry in &status.mcp {
+        match entry.state {
+            "current" => any_current = true,
+            "edited" => any_edited = true,
+            "outdated" => {
+                warned = true;
+                warnings.push(simple_warning(
+                    "outdated-agent",
+                    entry.path.clone(),
+                    Some(format!("harness: {}", entry.harness)),
+                    format!("installed MCP entry in `{}` is outdated", entry.path),
+                    "Run `cargo fallow setup agent install` to refresh the MCP entry.".to_owned(),
+                ));
+            }
+            _ => {}
+        }
+    }
     let (check_status, message) = if warned {
         (
             DoctorCheckStatus::Warn,
-            "one or more agent guide or skill files are outdated",
+            "one or more agent guide, skill, or MCP files are outdated",
         )
     } else if any_current {
         (
             DoctorCheckStatus::Ok,
-            "installed agent guide and skill files are up to date",
+            "installed agent guide, skill, and MCP files are up to date",
         )
     } else if any_edited {
         (
             DoctorCheckStatus::Info,
-            "agent guide or skill files are customized",
+            "agent guide, skill, or MCP files are customized",
         )
     } else {
         (
             DoctorCheckStatus::Info,
-            "no agent guide or skill files installed",
+            "no agent guide, skill, or MCP files installed",
         )
     };
     checks.push(DoctorCheck {

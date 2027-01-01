@@ -1250,12 +1250,28 @@ fn build_setup(
         }
         SetupCommand::Agent(cmd) => {
             require_human_or_json(format, "setup agent")?;
+            let user = match &cmd {
+                crate::agent::Command::Install(args) | crate::agent::Command::Uninstall(args) => {
+                    args.user
+                }
+                crate::agent::Command::Status(args) => args.user,
+            };
+            if user && manifest_path.is_some() {
+                return Err(CliError::new(
+                    ErrorCode::InvalidArgument,
+                    "`--user` cannot be combined with `--manifest-path`",
+                )
+                .with_help(
+                    "Remove `--manifest-path` for user-level setup, or remove `--user` for a workspace.",
+                ));
+            }
             let action = match cmd {
                 crate::agent::Command::Install(args) => {
                     crate::agent::Action::Install(crate::agent::InstallArgs {
                         harness: args.harness,
                         without: args.without,
                         manifest_path,
+                        user: args.user,
                         dry_run: args.dry_run,
                         force: args.force,
                         format,
@@ -1266,14 +1282,16 @@ fn build_setup(
                         harness: args.harness,
                         without: args.without,
                         manifest_path,
+                        user: args.user,
                         dry_run: args.dry_run,
                         force: args.force,
                         format,
                     })
                 }
-                crate::agent::Command::Status => {
+                crate::agent::Command::Status(args) => {
                     crate::agent::Action::Status(crate::agent::StatusArgs {
                         manifest_path,
+                        user: args.user,
                         format,
                     })
                 }

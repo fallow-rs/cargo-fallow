@@ -16,6 +16,7 @@
 pub mod check;
 pub mod deps;
 mod guard;
+pub mod plan;
 pub mod visibility;
 
 use std::fmt::Write as _;
@@ -71,6 +72,13 @@ pub struct FixArgs {
         value_delimiter = ','
     )]
     pub skip_rules: Vec<FixCheck>,
+    /// Apply a verified fix plan from `fix --dry-run --format json`.
+    #[arg(
+        long,
+        value_name = "PATH",
+        conflicts_with_all = ["dry_run", "only_rules", "skip_rules"]
+    )]
+    pub plan: Option<PathBuf>,
 }
 
 /// Resolved options for running `fix`.
@@ -98,6 +106,8 @@ pub struct FixOptions {
     pub only_rules: Vec<FixCheck>,
     /// Skip edits for these fix groups.
     pub skip_rules: Vec<FixCheck>,
+    /// Apply a saved fix plan instead of running analysis.
+    pub plan: Option<PathBuf>,
 }
 
 /// A check that has edits: the values of `--only-rules` and `--skip-rules`.
@@ -215,6 +225,12 @@ pub struct FixReport {
     /// for them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub skipped_packages: Vec<crate::deps::report::SkippedPackage>,
+    /// The xxh3-128 hex digest of `plan`, present on `--dry-run`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan_digest: Option<String>,
+    /// The self-contained fix plan for `fix --plan <PATH>`, present on `--dry-run`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan: Option<plan::FixPlan>,
 }
 
 /// The planned edits of one run.
@@ -229,6 +245,9 @@ struct Plan {
 
 /// Runs `fix` and returns the process exit code.
 pub fn run(args: &FixOptions) -> Result<u8, CliError> {
+    if let Some(plan_path) = &args.plan {
+        return run_plan(args, plan_path);
+    }
     if !args.selects(FixCheck::Deps) && !args.selects(FixCheck::Visibility) {
         return Err(CliError::new(
             ErrorCode::InvalidArgument,
@@ -248,37 +267,123 @@ pub fn run(args: &FixOptions) -> Result<u8, CliError> {
     let progress = Progress::new(args.quiet);
     let spec = args.spec();
     let run = runner::resolve(&spec, progress)?;
-    let plan = plan(args, &run, progress)?;
-    let mut fixes: Vec<Fix> = plan
+    let planned = plan(args, &run, progress)?;
+    let mut fixes: Vec<Fix> = planned
         .deps
         .iter()
         .cloned()
         .map(Fix::Dependency)
-        .chain(plan.visibility.iter().cloned().map(Fix::Visibility))
+        .chain(planned.visibility.iter().cloned().map(Fix::Visibility))
         .collect();
-    let mut skipped = plan.skipped;
-    if !args.dry_run && !fixes.is_empty() {
-        let applied = apply_all(args, &run.workspace, &plan, progress)?;
-        mark(&mut fixes, &applied);
-        skipped += plan.visibility.len() - applied.kept.len();
-        skipped += plan.deps.len() - applied.deps_kept.len();
+    let mut skipped = planned.skipped;
+    let (plan_digest, fix_plan) = if args.dry_run {
+        let built = plan::build(
+            run.workspace.root.as_std_path(),
+            &planned.deps,
+            &planned.visibility,
+            planned.skipped,
+            &planned.skipped_packages,
+        )?;
+        let digest = built.digest.clone();
+        (Some(digest), Some(built))
+    } else {
+        if !fixes.is_empty() {
+            let applied = apply_all(args, &run.workspace, &planned, progress)?;
+            mark(&mut fixes, &applied);
+            skipped += planned.visibility.len() - applied.kept.len();
+            skipped += planned.deps.len() - applied.deps_kept.len();
+        }
+        (None, None)
+    };
+    let report = build_report(
+        args.dry_run,
+        fixes,
+        skipped,
+        planned.skipped_packages,
+        plan_digest,
+        fix_plan,
+    );
+    emit_report(&report, args.format)
+}
+
+/// Applies a verified fix plan from `--plan <PATH>` without re-running analysis.
+fn run_plan(args: &FixOptions, plan_path: &Path) -> Result<u8, CliError> {
+    if !args.packages.is_empty() {
+        return Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            "`--plan` cannot be used with `--package` because the plan pins the exact scope",
+        )
+        .with_help("Remove `--package`, or create a new plan with `--dry-run --package`."));
     }
+    let progress = Progress::new(args.quiet);
+    let workspace = if args.locked || args.frozen {
+        workspace::load_resolved(args.manifest_path.as_deref(), &args.cargo_flags(true))?.0
+    } else {
+        workspace::load(args.manifest_path.as_deref(), &args.cargo_flags(true))?
+    };
+    let replay = plan::load_and_verify(plan_path, workspace.root.as_std_path())?;
+    let consumers = if replay.visibility.is_empty() {
+        Vec::new()
+    } else {
+        let vis_options =
+            crate::visibility::config::resolve(&workspace, &VisibilityOptions::table_only())?;
+        crate::visibility::consumers::extend(&workspace, &vis_options)?
+            .map_or_default(|ext| ext.manifests)
+    };
+    let planned = Plan {
+        deps: replay.deps,
+        visibility: replay.visibility,
+        consumers,
+        skipped: replay.skipped,
+        skipped_packages: replay.skipped_packages,
+    };
+    let mut fixes: Vec<Fix> = planned
+        .deps
+        .iter()
+        .cloned()
+        .map(Fix::Dependency)
+        .chain(planned.visibility.iter().cloned().map(Fix::Visibility))
+        .collect();
+    let mut skipped = planned.skipped;
+    if !fixes.is_empty() {
+        let applied = apply_all(args, &workspace, &planned, progress)?;
+        mark(&mut fixes, &applied);
+        skipped += planned.visibility.len() - applied.kept.len();
+        skipped += planned.deps.len() - applied.deps_kept.len();
+    }
+    let report = build_report(false, fixes, skipped, planned.skipped_packages, None, None);
+    emit_report(&report, args.format)
+}
+
+fn build_report(
+    dry_run: bool,
+    fixes: Vec<Fix>,
+    skipped: usize,
+    skipped_packages: Vec<crate::deps::report::SkippedPackage>,
+    plan_digest: Option<String>,
+    plan: Option<plan::FixPlan>,
+) -> FixReport {
     let total_fixed = fixes.iter().filter(|fix| fix.applied()).count();
-    let report = FixReport {
+    FixReport {
         protocol_version: PROTOCOL_VERSION,
         schema_version: SCHEMA_VERSION,
         version: TOOL_VERSION,
         kind: "fix",
         language: "rust",
-        dry_run: args.dry_run,
+        dry_run,
         fixes,
         total_fixed,
         skipped,
-        skipped_packages: plan.skipped_packages,
-    };
-    let text = match args.format {
-        Format::Json => report_text(&report)?,
-        _ => human(&report),
+        skipped_packages,
+        plan_digest,
+        plan,
+    }
+}
+
+fn emit_report(report: &FixReport, format: Format) -> Result<u8, CliError> {
+    let text = match format {
+        Format::Json => report_text(report)?,
+        _ => human(report),
     };
     console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
     Ok(EXIT_OK)
@@ -1353,6 +1458,8 @@ mod tests {
             total_fixed: 1,
             skipped: 1,
             skipped_packages: Vec::new(),
+            plan_digest: None,
+            plan: None,
         };
         let header = |report: &FixReport| human(report).lines().next().map(str::to_owned);
         assert_eq!(

@@ -32,6 +32,9 @@ pub(super) fn validate(
             format,
         } => {
             check_flags(matches, &["from", "mutation_report", "Report"])?;
+            if output.summary {
+                return Err(invalid("`--summary` requires an analysis command"));
+            }
             if *format == Format::Badge {
                 return Err(invalid("Use bare `cargo fallow` for the badge"));
             }
@@ -76,8 +79,22 @@ pub(super) fn validate(
             ));
         }
     };
+    validate_summary_conflicts(output, matches)?;
     output.validate(format, &input_paths(&parsed, matches))?;
     Ok(parsed)
+}
+
+fn validate_summary_conflicts(output: &Output, matches: &ArgMatches) -> Result<(), CliError> {
+    if !output.summary {
+        return Ok(());
+    }
+    if matches.get_one::<PathBuf>("save_baseline").is_some() {
+        return Err(invalid("`--summary` cannot be used with `--save-baseline`"));
+    }
+    if matches.get_flag("explain") {
+        return Err(invalid("`--summary` cannot be used with `--explain`"));
+    }
+    Ok(())
 }
 
 /// The files that the command writes. The read of the workspace checks them.
@@ -124,6 +141,9 @@ fn input_paths<'a>(parsed: &'a Parsed, matches: &'a ArgMatches) -> Vec<&'a Path>
 
 fn check_viz(output: &Output, matches: &ArgMatches) -> Result<(), CliError> {
     check_flags(matches, &["manifest_path", "offline", "locked", "frozen"])?;
+    if output.summary {
+        return Err(invalid("`--summary` requires an analysis command"));
+    }
     if output.json_file.is_some()
         || output.sarif_file.is_some()
         || matches.get_one::<Format>("format") != Some(&Format::Human)
@@ -138,6 +158,11 @@ fn check_viz(output: &Output, matches: &ArgMatches) -> Result<(), CliError> {
 fn audit_format(options: &Options, output: &Output) -> Result<Format, CliError> {
     if output.lean {
         return Err(invalid("`audit` has no `--lean` output"));
+    }
+    if output.summary && options.view != View::Verdict {
+        return Err(invalid(
+            "`--summary` cannot be used with `--brief` or `--decisions`",
+        ));
     }
     if output.sarif_file.is_some() && options.view != View::Verdict {
         return Err(invalid(
@@ -163,6 +188,7 @@ pub(super) fn check_flags(matches: &ArgMatches, extra: &[&str]) -> Result<(), Cl
                         | "json_file"
                         | "pretty"
                         | "lean"
+                        | "summary"
                         | "Output"
                         | "GlobalArgs"
                         | "Cli"

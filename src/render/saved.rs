@@ -92,9 +92,11 @@ fn read(path: &Path) -> Result<Value, CliError> {
         || value["protocol_version"] != PROTOCOL_VERSION
         || value["schema_version"] != SCHEMA_VERSION
         || value["profile"] == "lean"
+        || value["profile"] == "summary"
     {
         return Err(fail(
-            "Expected a full Rust report from `--format json` without `--lean`".into(),
+            "Expected a full Rust report from `--format json` without `--lean` or `--summary`"
+                .into(),
         ));
     }
     Ok(value)

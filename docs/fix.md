@@ -5,7 +5,8 @@
 
 ```bash
 cargo fallow fix --dry-run                      # show the edits, write nothing
-cargo fallow fix --dry-run --format json        # the edits as a list
+cargo fallow fix --dry-run --format json        # the edits and sealed plan as JSON
+cargo fallow fix --plan plan.json               # apply a verified preview plan
 cargo fallow fix --yes                          # apply the edits
 cargo fallow fix --dry-run -p my-crate          # only the edits in one member
 cargo fallow fix --yes --only-rules visibility  # only the visibility edits
@@ -168,10 +169,17 @@ cargo fallow fix --yes --only-rules visibility  # only the visibility edits
   `cargo metadata`. If the load fails and no guarded edit remains, the
   command restores the original bytes of each file. It then exits 2 with
   the code `CARGO_FALLOW_FIX_FAILED`.
+- `--plan <PATH>` applies a sealed fix plan from `cargo fallow fix --dry-run --format json`.
+  It accepts either the full `--dry-run` JSON report or a bare `plan` object.
+  The command verifies the plan digest, rejects paths outside the workspace root, and checks every target file hash before writing.
+  If a target file changed since preview, the command exits 2 and writes nothing.
+  Passing `--plan <PATH>` confirms the edits without `--yes`.
+  The command rejects `--plan` together with `--dry-run`, `--only-rules`,
+  `--skip-rules` or `--package`.
 - When stdin is not a terminal, the command needs `--yes`. Without `--yes`,
-  the command changes nothing and exits 2. A run with `--dry-run` does not
-  need `--yes`. In a terminal, the command applies the edits also without
-  `--yes`, the same as the JavaScript CLI.
+  the command changes nothing and exits 2. A run with `--dry-run` or `--plan`
+  does not need `--yes`. In a terminal, the command applies the edits also
+  without `--yes`, the same as the JavaScript CLI.
 - The command writes each file to a new file, and then renames the new file
   to the old name. When the process stops, the disk has the old file or the
   new file, and never a partly written file.
@@ -180,7 +188,9 @@ cargo fallow fix --yes --only-rules visibility  # only the visibility edits
   it writes back the old `Cargo.lock`.
 
 The JSON report has `dry_run`, `fixes`, `total_fixed` and `skipped` (the
-findings that `fix` does not change). A dependency entry of `fixes` has
+findings that `fix` does not change). A `--dry-run` report also includes
+`plan_digest` and `plan` (with `schema_version`, `digest`, `files` and `edits`)
+for replay with `--plan <PATH>`. A dependency entry of `fixes` has
 `type` (`remove-dependency` or `move-to-dev-dependencies`), `rule`,
 `package`, `manifest_path`, `section`, `platform`, `dependency`, `line`,
 `applied`, and for a guarded edit `guarded`, `skip_reason` and `diagnostic`. A `change-visibility` entry has `type`, `rule` (the finding kind),

@@ -11,6 +11,9 @@
       "$ref": "#/$defs/document-lean"
     },
     {
+      "$ref": "#/$defs/document-summary"
+    },
+    {
       "$ref": "#/$defs/document-dead-code"
     },
     {
@@ -3932,6 +3935,58 @@
       ],
       "description": "One edit of the report."
     },
+    "FixPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the fix plan format."
+        },
+        "digest": {
+          "type": "string",
+          "description": "The xxh3-128 hex digest over the plan version, target files, and edits."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlanFile"
+          },
+          "description": "Each target file with its pre-edit content digest."
+        },
+        "edits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlanEdit"
+          },
+          "description": "The ordered edits to apply."
+        },
+        "skipped": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The number of preview findings left for a person.",
+          "default": 0
+        },
+        "skipped_packages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DepsSkippedPackage"
+          },
+          "description": "The packages that the `deps` check did not judge during preview."
+        }
+      },
+      "required": [
+        "schema_version",
+        "digest",
+        "files",
+        "edits",
+        "skipped"
+      ],
+      "description": "A self-contained, tamper-evident fix plan produced by `fix --dry-run` and\nreplayed by `fix --plan <PATH>`."
+    },
     "FixReport": {
       "type": "object",
       "properties": {
@@ -3988,6 +4043,24 @@
             "$ref": "#/$defs/DepsSkippedPackage"
           },
           "description": "The packages that the `deps` check did not judge, so `fix` has no edit\nfor them."
+        },
+        "plan_digest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The xxh3-128 hex digest of `plan`, present on `--dry-run`."
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FixPlan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The self-contained fix plan for `fix --plan <PATH>`, present on `--dry-run`."
         }
       },
       "required": [
@@ -7053,6 +7126,195 @@
         }
       },
       "description": "The points that each penalty subtracts. A penalty is `None` when its check\ndid not run."
+    },
+    "PlanEdit": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "group": {
+              "type": "string",
+              "const": "dependency"
+            },
+            "kind": {
+              "type": "string",
+              "description": "Action type: `remove-dependency` or `move-to-dev-dependencies`."
+            },
+            "rule": {
+              "$ref": "#/$defs/Rule",
+              "description": "The `deps` rule that produced the edit."
+            },
+            "package": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The package name. A workspace entry has none."
+            },
+            "path": {
+              "type": "string",
+              "description": "Path to `Cargo.toml`, relative to the workspace root."
+            },
+            "section": {
+              "type": "string",
+              "description": "The dependency table name."
+            },
+            "platform": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The platform of a `[target.<platform>.*]` table."
+            },
+            "dependency": {
+              "type": "string",
+              "description": "The dependency key in `Cargo.toml`."
+            },
+            "line": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0,
+              "description": "The one-based line of the entry before the edit."
+            },
+            "guarded": {
+              "type": "boolean",
+              "description": "True when the edit requires `cargo check` before and after."
+            },
+            "code_name": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Crate name in Rust source for guarded edits."
+            },
+            "description": {
+              "type": "string",
+              "description": "Human-readable description of the edit."
+            }
+          },
+          "required": [
+            "group",
+            "kind",
+            "rule",
+            "path",
+            "section",
+            "dependency",
+            "description"
+          ],
+          "description": "A `Cargo.toml` dependency edit."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "group": {
+              "type": "string",
+              "const": "visibility"
+            },
+            "kind": {
+              "type": "string",
+              "description": "Always `change-visibility`."
+            },
+            "rule": {
+              "type": "string",
+              "description": "The visibility rule label."
+            },
+            "package": {
+              "type": "string",
+              "description": "The package of the item."
+            },
+            "item": {
+              "type": "string",
+              "description": "The item path."
+            },
+            "path": {
+              "type": "string",
+              "description": "Path to the `.rs` file, relative to the workspace root."
+            },
+            "line": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "description": "One-based start line of the visibility keyword."
+            },
+            "column": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "description": "One-based start column of the visibility keyword, in characters."
+            },
+            "end_line": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "description": "One-based end line of the visibility keyword."
+            },
+            "end_column": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0,
+              "description": "One-based end column of the visibility keyword, in characters."
+            },
+            "from": {
+              "type": "string",
+              "description": "The written keyword before the edit."
+            },
+            "to": {
+              "type": "string",
+              "description": "The replacement keyword. Empty removes the keyword."
+            },
+            "item_kind": {
+              "type": "string",
+              "description": "The item kind label."
+            },
+            "description": {
+              "type": "string",
+              "description": "Human-readable description of the edit."
+            }
+          },
+          "required": [
+            "group",
+            "kind",
+            "rule",
+            "package",
+            "item",
+            "path",
+            "line",
+            "column",
+            "end_line",
+            "end_column",
+            "from",
+            "to",
+            "item_kind",
+            "description"
+          ],
+          "description": "A visibility keyword edit in a Rust source file."
+        }
+      ],
+      "description": "One planned edit stored inside a [`FixPlan`]."
+    },
+    "PlanFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path relative to the workspace root, with `/` separators."
+        },
+        "xxh3": {
+          "type": "string",
+          "description": "The xxh3-128 hex digest of the file bytes at preview time."
+        }
+      },
+      "required": [
+        "path",
+        "xxh3"
+      ],
+      "description": "One target file pinned by a fix plan."
     },
     "PreciseSummary": {
       "type": "object",
@@ -12451,6 +12713,90 @@
                   "path",
                   "line",
                   "kinds"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-summary": {
+      "allOf": [
+        {
+          "description": "The counts-only summary JSON profile of an analysis report.",
+          "type": "object",
+          "required": [
+            "profile",
+            "kind",
+            "language",
+            "version",
+            "total_issues",
+            "gate_outcomes"
+          ],
+          "properties": {
+            "profile": {
+              "const": "summary"
+            },
+            "kind": {
+              "enum": [
+                "combined",
+                "dead-code",
+                "health",
+                "architecture",
+                "duplication",
+                "api",
+                "mutation",
+                "security",
+                "flags",
+                "audit"
+              ]
+            },
+            "language": {
+              "const": "rust"
+            },
+            "version": {
+              "type": "string"
+            },
+            "total_issues": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "suppressed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "summary": {
+              "type": "object"
+            },
+            "gate_outcomes": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/GateOutcome"
+              },
+              "propertyNames": {
+                "enum": [
+                  "api-removals",
+                  "audit-verdict",
+                  "boundary-violations",
+                  "duplication-findings",
+                  "duplication-threshold",
+                  "error-severity-findings",
+                  "file-growth",
+                  "flag-findings",
+                  "health-coverage-gaps",
+                  "health-findings",
+                  "parse-error",
+                  "security-findings",
+                  "stale-baseline",
+                  "surviving-mutants",
+                  "test-integrity-findings",
+                  "timed-out-mutants",
+                  "uncovered-mutants",
+                  "unused-files",
+                  "visibility-findings"
                 ]
               }
             }

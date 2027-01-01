@@ -1408,7 +1408,7 @@ impl<'g> Resolver<'g> {
                 entry.name == member
                     && entry.parent.is_some_and(|parent| {
                         let block = &self.graph.items[parent];
-                        block.kind == ItemKind::Impl && !block.impl_trait
+                        block.kind == ItemKind::Impl && block.impl_trait.is_none()
                     })
             })
             .map(|&item| Target::Item(item))

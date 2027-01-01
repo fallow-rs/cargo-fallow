@@ -23,6 +23,8 @@ pub(super) struct Live {
     needed: FxHashSet<ItemId>,
     /// The items that the header of an `impl` block outside `cfg(test)` reaches.
     in_headers: FxHashSet<ItemId>,
+    /// The implemented traits of `impl` blocks outside `cfg(test)`.
+    header_traits: FxHashSet<ItemId>,
 }
 
 impl Live {
@@ -46,6 +48,18 @@ impl Live {
     /// `cfg(test)` needs it.
     pub(super) fn test_only_in_header(&self, item: ItemId) -> bool {
         self.test_only(item) && self.in_headers.contains(&item)
+    }
+
+    /// True when the header of an `impl` block outside `cfg(test)` names the
+    /// item, including as the implemented trait.
+    pub(super) fn in_any_header(&self, item: ItemId) -> bool {
+        self.in_headers.contains(&item) || self.header_traits.contains(&item)
+    }
+
+    /// The items named in the header of an `impl` block outside `cfg(test)`,
+    /// including implemented traits.
+    pub(super) fn all_headers(&self) -> impl Iterator<Item = ItemId> + '_ {
+        self.in_headers.iter().chain(&self.header_traits).copied()
     }
 }
 
@@ -105,20 +119,25 @@ pub(super) fn live_items(
     any.retain(|&node| node < graph.items.len());
     let holders = needed_holders(graph, credits, &production);
     production.extend(holders.into_iter().filter(|holder| any.contains(holder)));
-    let headers = impl_header_items(graph, all);
+    let (mut headers, mut header_traits) = impl_header_items(graph, all);
+    headers.extend(impl_holders(graph));
     let mut in_headers = reach(&walk.edges, headers.into_iter(), false);
     in_headers.retain(|&node| node < graph.items.len());
     add_copies(graph, &mut in_headers);
+    add_copies(graph, &mut header_traits);
     let mut needed: FxHashSet<ItemId> = production.union(&in_headers).copied().collect();
+    needed.extend(header_traits.iter().copied());
     needed.extend(import_aliases(graph, all));
     add_copies(graph, &mut needed);
     add_copies(graph, &mut named);
+    add_copies(graph, &mut any);
     Live {
         production,
         any,
         named,
         needed,
         in_headers,
+        header_traits,
     }
 }
 
@@ -166,44 +185,110 @@ fn add_copies(graph: &Graph, items: &mut FxHashSet<ItemId>) {
     items.extend((0..graph.items.len()).filter(|&item| places.contains(&place(graph, item))));
 }
 
-/// The items that the headers of the `impl` blocks outside `cfg(test)` name. It reads each
-/// credit, also when the walk has only the credits with a type: `--precise` mode does not
-/// judge the step.
-fn impl_header_items(graph: &Graph, all: &Credits) -> FxHashSet<ItemId> {
-    let direct = all.direct.iter();
-    let mut items: FxHashSet<ItemId> = direct
-        .filter(|credit| in_impl_header(graph, credit, &[credit.item]))
-        .map(|credit| credit.item)
-        .collect();
-    let sites = all.sites.iter();
-    let groups: FxHashSet<usize> = sites
-        .filter(|site| in_impl_header(graph, &site.credit, all.targets(site)))
-        .map(|site| site.group)
-        .collect();
-    items.extend(groups.into_iter().flat_map(|group| &all.groups[group]));
-    items
+/// How an item appears in the header of an `impl` block outside `cfg(test)`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeaderRole {
+    /// A type argument, trait argument, bound, const argument, or alias self type.
+    Header,
+    /// The implemented trait of an `impl Trait for Type` block.
+    Trait,
 }
 
-/// True when the header of an `impl` block outside `cfg(test)` names `items`, but not as
-/// the self type. Production code can use the block and not name the item, and the
-/// check does not see that. An alias or a `use .. as ..` as the self type is such a name
-/// too: the block belongs to another type.
-fn in_impl_header(graph: &Graph, credit: &Credit, items: &[ItemId]) -> bool {
+/// The items that the headers of the `impl` blocks outside `cfg(test)` name,
+/// split into non-trait-head header items and implemented traits. It reads each
+/// credit, also when the walk has only the credits with a type: `--precise` mode
+/// does not judge the step.
+fn impl_header_items(graph: &Graph, all: &Credits) -> (FxHashSet<ItemId>, FxHashSet<ItemId>) {
+    let mut items = FxHashSet::default();
+    let mut traits = FxHashSet::default();
+    for credit in &all.direct {
+        match impl_header_role(graph, credit, &[credit.item]) {
+            Some(HeaderRole::Header) => {
+                items.insert(credit.item);
+            }
+            Some(HeaderRole::Trait) => {
+                traits.insert(credit.item);
+            }
+            None => {}
+        }
+    }
+    let mut header_groups = FxHashSet::default();
+    let mut trait_groups = FxHashSet::default();
+    for site in &all.sites {
+        match impl_header_role(graph, &site.credit, all.targets(site)) {
+            Some(HeaderRole::Header) => {
+                header_groups.insert(site.group);
+            }
+            Some(HeaderRole::Trait) => {
+                trait_groups.insert(site.group);
+            }
+            None => {}
+        }
+    }
+    items.extend(
+        header_groups
+            .into_iter()
+            .flat_map(|group| &all.groups[group]),
+    );
+    traits.extend(
+        trait_groups
+            .into_iter()
+            .flat_map(|group| &all.groups[group]),
+    );
+    (items, traits)
+}
+
+/// The role of `items` when the header of an `impl` block outside `cfg(test)`
+/// names them. The self type is excluded unless it is an alias. The implemented
+/// trait is separated from a trait in a generic argument or bound.
+fn impl_header_role(graph: &Graph, credit: &Credit, items: &[ItemId]) -> Option<HeaderRole> {
     let (Some(owner), Source::Ref(index)) = (credit.owner, credit.source) else {
-        return false;
+        return None;
     };
     let block = &graph.items[owner];
     if block.kind != ItemKind::Impl || !names_outside_tests(graph, credit) {
-        return false;
+        return None;
     }
     let path = graph.reference(index).path();
-    let self_type = block
-        .impl_self
-        .as_ref()
-        .is_some_and(|self_path| path.is_some_and(|path| path.names().eq(self_path)));
+    let matches_path = |target: Option<&Vec<String>>| {
+        target.is_some_and(|want| path.is_some_and(|p| p.names().eq(want)))
+    };
     let alias =
         |&item: &ItemId| matches!(graph.items[item].kind, ItemKind::TypeAlias | ItemKind::Use);
-    !self_type || items.iter().any(alias)
+    if matches_path(block.impl_self.as_ref()) {
+        return items.iter().any(alias).then_some(HeaderRole::Header);
+    }
+    if matches_path(block.impl_trait.as_ref()) {
+        let role = if items.iter().any(alias) {
+            HeaderRole::Header
+        } else {
+            HeaderRole::Trait
+        };
+        return Some(role);
+    }
+    Some(HeaderRole::Header)
+}
+
+/// The enclosing items of `impl` blocks outside `cfg(test)`, for example a
+/// `const` whose body declares a trait impl. Putting `#[cfg(test)]` on the
+/// holder removes the `impl` block from production builds.
+fn impl_holders(graph: &Graph) -> Vec<ItemId> {
+    let mut holders = Vec::new();
+    for entry in &graph.items {
+        if entry.kind != ItemKind::Impl
+            || entry.test_only
+            || is_test_target(graph, entry.krate)
+            || is_test_module(graph, entry.module)
+        {
+            continue;
+        }
+        let mut current = entry.parent;
+        while let Some(parent) = current {
+            holders.push(parent);
+            current = graph.items[parent].parent;
+        }
+    }
+    holders
 }
 
 /// The items that an example, a documentation test or a test of another crate needs.

@@ -662,3 +662,499 @@ fn block_local_module_does_not_hide_enclosing_glob_import() {
         "{found:?}"
     );
 }
+
+/// Runs `visibility` and returns `(item, kind, auto_fixable)` for each finding.
+fn finding_details(files: &[(&str, &str)]) -> Vec<(String, String, bool)> {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    for (path, text) in MANIFESTS.iter().chain(files) {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().expect("a folder")).expect("create a folder");
+        fs::write(path, text).expect("write a file");
+    }
+    let output = Command::cargo_bin("cargo-fallow")
+        .expect("find the binary")
+        .args(["dead-code", "--only-rules", "visibility"])
+        .args(["--format", "json", "--report-only", "--offline"])
+        .current_dir(dir.path())
+        .output()
+        .expect("run the command");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("the output is JSON");
+    report["sections"]["visibility"]["findings"]
+        .as_array()
+        .expect("a list of findings")
+        .iter()
+        .map(|row| {
+            let item = row["item"].as_str().expect("an item").to_owned();
+            let kind = row["kind"].as_str().expect("a kind").to_owned();
+            let auto_fixable = row["actions"][0]["auto_fixable"]
+                .as_bool()
+                .expect("auto_fixable");
+            (item, kind, auto_fixable)
+        })
+        .collect()
+}
+
+/// An item named by an `impl` header or used by an example in a shared file is
+/// `unnecessary-public`, not `dead-public`.
+#[test]
+fn impl_header_and_shared_example_uses_are_not_dead_public() {
+    let found = finding_details(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        ("app/build.rs", "fn main() { tool::g(); }\n"),
+        (
+            "tool/src/lib.rs",
+            "pub struct S;\n\
+             pub struct Dead;\n\
+             struct R;\n\
+             trait P<T> { fn m(&self) {} }\n\
+             impl P<S> for R {}\n\
+             pub fn g() { R.m(); }\n\
+             pub mod p;\n",
+        ),
+        ("tool/src/p.rs", "pub fn deep() {}\npub fn unused() {}\n"),
+        (
+            "tool/examples/e.rs",
+            "#[path = \"../src/p.rs\"] mod p;\nfn main() { p::deep(); }\n",
+        ),
+    ]);
+    assert!(
+        found
+            .iter()
+            .any(|(item, kind, _)| item == "S" && kind == "unnecessary-public"),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|(item, kind, _)| item == "Dead" && kind == "dead-public"),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|(item, kind, _)| item == "p::deep" && kind == "unnecessary-public"),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|(item, kind, _)| item == "p::unused" && kind == "dead-public"),
+        "{found:?}"
+    );
+}
+
+/// A shared file keeps an item `pub` when an example exposes it in a public
+/// signature or trait impl.
+#[test]
+fn shared_file_keeps_item_pub_when_example_exposes_it_in_public_signature() {
+    let found = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "pub mod p;\n#[test] fn t() { let _ = (p::S, p::Plain); }\n",
+        ),
+        ("tool/src/p.rs", "pub struct S;\npub struct Plain;\n"),
+        (
+            "tool/examples/e.rs",
+            "#[path = \"../src/p.rs\"] mod p;\n\
+             pub trait P { type T; }\n\
+             impl P for u8 { type T = p::S; }\n\
+             fn main() { let _ = p::Plain; }\n",
+        ),
+    ]);
+    assert!(
+        !found.iter().any(|row| row.starts_with("p::S:")),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|row| row.starts_with("p::Plain:")),
+        "{found:?}"
+    );
+}
+
+/// An `impl` for a `use .. as ..` alias or a `type` alias keeps header items
+/// `pub` without reading bounds, default arguments, or doc links of the alias.
+#[test]
+fn impl_for_use_and_type_alias_keeps_header_items_pub() {
+    let found = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "#![deny(private_bounds)]\n\
+             pub struct SUse;\n\
+             pub struct SType;\n\
+             pub struct Plain;\n\
+             pub struct Bound;\n\
+             pub struct DefaultArg;\n\
+             pub struct R<T>(pub T);\n\
+             pub use R as AUse;\n\
+             impl<T: Into<SUse>> AUse<T> {}\n\
+             /// [Plain]\n\
+             type AType<T: Into<Bound> = DefaultArg> = R<T>;\n\
+             impl<T: Into<SType>> AType<T> {}\n\
+             pub fn g() { let _ = (SUse, SType, Plain, Bound, DefaultArg); }\n",
+        ),
+        (
+            "tool/examples/e.rs",
+            "fn main() { tool::g(); let _: Option<tool::R<u8>> = None; }\n",
+        ),
+    ]);
+    assert!(
+        !found.iter().any(|row| row.starts_with("SUse:")),
+        "{found:?}"
+    );
+    assert!(
+        !found.iter().any(|row| row.starts_with("SType:")),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|row| row == "Plain: pub(crate)"),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|row| row == "Bound: pub(crate)"),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|row| row == "DefaultArg: pub(crate)"),
+        "{found:?}"
+    );
+}
+
+/// Items referenced in `impl` headers (restricted items, `const`-held impls,
+/// `pub` trait impls for primitive types, and trait generic arguments) keep
+/// their required visibility.
+#[test]
+fn impl_header_items_keep_needed_visibility_in_all_four_forms() {
+    // Form 1: restricted `pub(super)` item in an `impl` header.
+    let form1 = steps(&[(
+        "app/src/main.rs",
+        "mod p {\n\
+             pub(super) struct S;\n\
+             pub(super) struct Plain;\n\
+             pub(super) struct R;\n\
+             pub(super) trait P<T> { fn m(&self) {} }\n\
+             impl P<S> for R {}\n\
+             pub(super) fn g() { let _ = (S, Plain); }\n\
+         }\n\
+         fn main() { use p::P; p::R.m(); p::g(); }\n",
+    )]);
+    assert!(
+        !form1.iter().any(|row| row.starts_with("p::S:")),
+        "form1: {form1:?}"
+    );
+    assert!(
+        form1.iter().any(|row| row == "p::Plain: private"),
+        "form1: {form1:?}"
+    );
+
+    // Form 2: `impl` inside a named constant.
+    let form2 = steps(&[(
+        "app/src/main.rs",
+        "mod p {\n\
+             pub(super) struct S;\n\
+             pub(super) struct Plain;\n\
+             struct R;\n\
+             trait P<T> { fn m(&self) {} }\n\
+             pub(super) const HOLDER: () = { impl P<S> for R {} };\n\
+             pub(super) fn g() { R.m(); }\n\
+             #[cfg(test)] mod t {\n\
+                 #[test] fn t() { let _ = (super::HOLDER, super::S, super::Plain); }\n\
+             }\n\
+         }\n\
+         fn main() { p::g(); }\n",
+    )]);
+    assert!(
+        !form2.iter().any(|row| row.starts_with("p::HOLDER:")),
+        "form2: {form2:?}"
+    );
+    assert!(
+        !form2.iter().any(|row| row.starts_with("p::S:")),
+        "form2: {form2:?}"
+    );
+    assert!(
+        form2.iter().any(|row| row == "p::Plain: cfg(test)"),
+        "form2: {form2:?}"
+    );
+
+    // Form 3: `pub` item in an `impl` header for a primitive self type.
+    let form3 = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "pub struct S;\n\
+             pub struct Plain;\n\
+             pub trait P<T> { fn m(&self) {} }\n\
+             impl P<S> for u8 {}\n\
+             pub fn g() { let _ = (S, Plain); }\n",
+        ),
+        (
+            "tool/examples/e.rs",
+            "use tool::P;\nfn main() { 0u8.m(); tool::g(); }\n",
+        ),
+    ]);
+    assert!(
+        !form3.iter().any(|row| row.starts_with("S:")),
+        "form3: {form3:?}"
+    );
+    assert!(
+        form3.iter().any(|row| row == "Plain: pub(crate)"),
+        "form3: {form3:?}"
+    );
+
+    // Form 4: trait as a generic argument in an `impl` header.
+    let form4 = steps(&[(
+        "app/src/main.rs",
+        "mod p {\n\
+             pub(super) trait Q {}\n\
+             pub(super) trait UnusedTrait {}\n\
+             pub(super) struct R;\n\
+             pub(super) trait P<T: ?Sized> { fn m(&self) {} }\n\
+             impl P<dyn Q> for R {}\n\
+             pub(super) fn g() { R.m(); }\n\
+             #[cfg(test)] mod t {\n\
+                 #[test] fn t() {\n\
+                     fn takes_q(_: &dyn super::Q) {}\n\
+                     fn takes_u(_: &dyn super::UnusedTrait) {}\n\
+                     let _ = (takes_q as fn(&dyn super::Q), takes_u as fn(&dyn super::UnusedTrait));\n\
+                 }\n\
+             }\n\
+         }\n\
+         fn main() { p::g(); }\n",
+    )]);
+    assert!(
+        !form4.iter().any(|row| row.starts_with("p::Q:")),
+        "form4: {form4:?}"
+    );
+    assert!(
+        form4.iter().any(|row| row.starts_with("p::UnusedTrait:")),
+        "form4: {form4:?}"
+    );
+}
+
+/// A field with a manual step holds the types in its signature so an automatic
+/// step does not make a referenced type more private than the field.
+#[test]
+fn manual_field_step_holds_referenced_type_from_automatic_step() {
+    let found = finding_details(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "#![deny(private_interfaces)]\n\
+             pub struct F;\n\
+             pub struct Plain;\n\
+             pub struct S(pub F);\n\
+             pub trait P<T> { fn m(&self) {} }\n\
+             pub struct R;\n\
+             impl P<S> for R {}\n\
+             pub fn g() { R.m(); let _ = (F, Plain); }\n\
+             #[test] fn t() { let _ = S(F); }\n",
+        ),
+        ("tool/examples/e.rs", "fn main() { tool::g(); }\n"),
+    ]);
+    assert!(
+        !found.iter().any(|(item, _, auto)| item == "F" && *auto),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|(item, kind, auto)| item == "S::0" && kind == "unnecessary-public" && !*auto),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|(item, kind, auto)| item == "Plain" && kind == "unnecessary-public" && *auto),
+        "{found:?}"
+    );
+}
+
+/// Private type alias RHS types stay `pub` when a public signature names the
+/// alias, and parenthesized alias RHS types still resolve on `impl` blocks.
+#[test]
+fn private_type_alias_rhs_and_paren_alias_impl_keep_targets_pub() {
+    let found = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "#![deny(private_interfaces, private_bounds)]\n\
+             pub struct S;\n\
+             pub struct SParen;\n\
+             pub struct Plain;\n\
+             pub struct R<T>(pub T);\n\
+             type A = S;\n\
+             type AParen<T> = (R<T>);\n\
+             impl<T: Into<SParen>> AParen<T> {}\n\
+             pub fn f() -> A { S }\n\
+             pub fn g() { let _ = (SParen, Plain); }\n",
+        ),
+        (
+            "tool/examples/e.rs",
+            "fn main() { let _ = tool::f(); tool::g(); let _: Option<tool::R<u8>> = None; }\n",
+        ),
+    ]);
+    assert!(!found.iter().any(|row| row.starts_with("S:")), "{found:?}");
+    assert!(
+        !found.iter().any(|row| row.starts_with("SParen:")),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|row| row == "Plain: pub(crate)"),
+        "{found:?}"
+    );
+}
+
+/// A `#[cfg(test)]` `impl` on an exposed type keeps its header bounds `pub`,
+/// while a required trait does not force its implementing self type to stay `pub`.
+#[test]
+fn cfg_test_impl_bounds_stay_pub_and_trait_does_not_hold_self_type() {
+    let found = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "#![deny(private_bounds)]\n\
+             pub struct S;\n\
+             pub struct R<T>(pub T);\n\
+             #[cfg(test)] impl<T: Into<S>> R<T> {}\n\
+             pub trait P {}\n\
+             pub struct ImplSelf;\n\
+             impl P for ImplSelf {}\n\
+             pub fn g() -> Box<dyn P> { let _ = S; Box::new(ImplSelf) }\n",
+        ),
+        (
+            "tool/examples/e.rs",
+            "fn main() { let _ = tool::g(); let _: Option<tool::R<u8>> = None; }\n",
+        ),
+    ]);
+    assert!(!found.iter().any(|row| row.starts_with("S:")), "{found:?}");
+    assert!(
+        found.iter().any(|row| row == "ImplSelf: pub(crate)"),
+        "{found:?}"
+    );
+}
+
+/// A shared-file trait and type stay `pub` when an example implements the
+/// shared trait with the type as an associated type.
+#[test]
+fn shared_file_trait_impl_in_example_keeps_associated_type_pub() {
+    let found = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "pub mod p;\n#[test] fn t() { let _ = (p::S, p::Plain); }\n",
+        ),
+        (
+            "tool/src/p.rs",
+            "pub trait P { type T; }\npub struct S;\npub struct Plain;\n",
+        ),
+        (
+            "tool/examples/e.rs",
+            "#[path = \"../src/p.rs\"] mod p;\n\
+             impl p::P for u8 { type T = p::S; }\n\
+             fn main() { let _ = p::Plain; }\n",
+        ),
+    ]);
+    assert!(
+        !found.iter().any(|row| row.starts_with("p::S:")),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|row| row.starts_with("p::Plain:")),
+        "{found:?}"
+    );
+}
+
+/// An implemented trait is `unnecessary-public`, not `dead-public`, and an
+/// alias in a restricted `impl` header keeps its target type visible.
+#[test]
+fn implemented_trait_is_not_dead_public_and_restricted_alias_header_holds_target() {
+    let traits = finding_details(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        ("app/build.rs", "fn main() { tool::g(); }\n"),
+        (
+            "tool/src/lib.rs",
+            "pub trait P {}\npub trait Dead {}\npub struct S;\nimpl P for S {}\npub fn g() { let _ = S; }\n",
+        ),
+    ]);
+    assert!(
+        traits
+            .iter()
+            .any(|(item, kind, _)| item == "P" && kind == "unnecessary-public"),
+        "{traits:?}"
+    );
+    assert!(
+        traits
+            .iter()
+            .any(|(item, kind, _)| item == "Dead" && kind == "dead-public"),
+        "{traits:?}"
+    );
+
+    let restricted = steps(&[(
+        "app/src/main.rs",
+        "mod p {\n\
+             pub(super) struct S;\n\
+             pub(super) struct Plain;\n\
+             type A = S;\n\
+             pub(super) struct R;\n\
+             pub(super) trait P<T> { fn m(&self) {} }\n\
+             impl P<A> for R {}\n\
+             pub(super) fn g() { let _ = (S, Plain); }\n\
+         }\n\
+         fn main() { use p::P; p::R.m(); p::g(); }\n",
+    )]);
+    assert!(
+        !restricted.iter().any(|row| row.starts_with("p::S:")),
+        "{restricted:?}"
+    );
+    assert!(
+        restricted.iter().any(|row| row == "p::Plain: private"),
+        "{restricted:?}"
+    );
+}
+
+/// A manual public finding holds both the enclosing module of its signature
+/// type and the target of its intra-doc link from automatic narrowing.
+#[test]
+fn manual_step_holds_enclosing_module_and_doc_link_target() {
+    let found = finding_details(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "#![deny(private_interfaces, unnameable_types)]\n\
+             pub mod d { pub struct F; }\n\
+             pub struct DocTarget;\n\
+             pub struct Plain;\n\
+             use d::F;\n\
+             pub struct S(pub F);\n\
+             pub trait P<T> { fn m(&self) {} }\n\
+             pub struct R;\n\
+             impl P<S> for R {}\n\
+             /// Links [`DocTarget`].\n\
+             pub fn test_helper() {}\n\
+             pub fn g() { R.m(); let _ = (F, DocTarget, Plain); }\n\
+             #[test] fn t() { let _ = S(F); test_helper(); }\n",
+        ),
+        ("tool/examples/e.rs", "fn main() { tool::g(); }\n"),
+    ]);
+    assert!(
+        !found.iter().any(|(item, _, auto)| item == "d::F" && *auto),
+        "{found:?}"
+    );
+    assert!(
+        !found.iter().any(|(item, _, auto)| item == "d" && *auto),
+        "{found:?}"
+    );
+    assert!(
+        !found
+            .iter()
+            .any(|(item, _, auto)| item == "DocTarget" && *auto),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|(item, kind, auto)| item == "Plain" && kind == "unnecessary-public" && *auto),
+        "{found:?}"
+    );
+}

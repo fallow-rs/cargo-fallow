@@ -229,8 +229,12 @@ pub struct Item {
     pub parent: Option<ItemId>,
     /// The self type path of an `impl` block.
     pub impl_self: Option<Vec<String>>,
-    /// True for an `impl Trait for Type` block.
-    pub impl_trait: bool,
+    /// The trait path of an `impl Trait for Type` block.
+    pub impl_trait: Option<Vec<String>>,
+    /// The right-hand type path of a `type` alias.
+    pub alias_target: Option<Vec<String>>,
+    /// Every type path inside the right-hand type of a `type` alias.
+    pub alias_rhs: Vec<Vec<String>>,
     /// The module of a `mod` item.
     pub child_module: Option<ModuleId>,
     /// True when the item exists only in test builds.
@@ -1155,7 +1159,9 @@ fn add_raw_items(
             in_use_group: raw.in_use_group,
             parent: None,
             impl_self: raw.impl_self.clone(),
-            impl_trait: raw.impl_trait.is_some(),
+            impl_trait: raw.impl_trait.clone(),
+            alias_target: raw.alias_target.clone(),
+            alias_rhs: raw.alias_rhs.clone(),
             child_module,
             test_only,
             under_cfg: raw.under_cfg || scope.under_cfg,

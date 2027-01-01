@@ -44,7 +44,9 @@ impl Twins {
             let item = &graph.items[id];
             let krate = &graph.crates[item.krate];
             let names = (krate.package.as_str(), krate.name.as_str());
-            let of_trait = item.parent.is_some_and(|id| graph.items[id].impl_trait);
+            let of_trait = item
+                .parent
+                .is_some_and(|id| graph.items[id].impl_trait.is_some());
             let place = (graph.item_file(item), of_trait);
             (names, place, item.kind, item.name.as_str())
         };

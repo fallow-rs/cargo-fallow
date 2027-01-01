@@ -173,7 +173,12 @@ impl Walk<'_> {
                 Some(lhs) => {
                     let left = range_of(lhs.syntax());
                     let inner = self.text.get(left.clone()).unwrap_or_default();
-                    (left.start..operator.end, format!("({inner}) {replacement}"))
+                    let between = self.text.get(left.end..operator.start).unwrap_or_default();
+                    let between = if between.is_empty() { " " } else { between };
+                    (
+                        left.start..operator.end,
+                        format!("({inner}){between}{replacement}"),
+                    )
                 }
                 None => (operator, replacement.to_owned()),
             };

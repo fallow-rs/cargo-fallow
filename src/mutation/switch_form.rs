@@ -15,9 +15,10 @@ use crate::mutation::operand_types::{Types, is_macro_call};
 use crate::mutation::sites::range_of;
 use crate::parse::Edition;
 
-/// The names that hold the operands in a switch.
+/// The names that hold the operands or condition in a switch.
 pub const LEFT: &str = "__fallow_left";
 pub const RIGHT: &str = "__fallow_right";
+pub const COND: &str = "__fallow_cond";
 
 /// How a switch keeps the code around it the same.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,10 +30,14 @@ pub enum SwitchForm {
     /// can have different result types. The compiler does not convert a tuple. The
     /// build fails when the types differ, and the mutant gets a rebuild.
     Tuple,
-    /// A comparison with a temporary value that must live longer than an arm. The
-    /// switch borrows the operands before it selects an arm, as the comparison does.
-    /// Each replacement uses the trait of the original operator, so it cannot select
-    /// another type for an operand.
+    /// A condition evaluated once before the switch, so a multiline literal or
+    /// macro call inside it keeps its line numbers.
+    Condition,
+    /// A comparison with a temporary value that must live longer than an arm, or
+    /// with a multiline literal or macro call. The switch borrows the operands
+    /// before it selects an arm, as the comparison does. Each replacement uses the
+    /// trait of the original operator, so it cannot select another type for an
+    /// operand.
     Operands {
         /// The range of the left operand.
         left: Range<usize>,
@@ -41,9 +46,17 @@ pub enum SwitchForm {
         /// The range of the right operand.
         right: Range<usize>,
     },
+    /// A site that cannot keep its line count in a schema switch and runs as a
+    /// rebuild instead.
+    Rebuild,
 }
 
 impl SwitchForm {
+    /// True when the site can compile inside the schema build.
+    pub const fn in_schema(&self) -> bool {
+        !matches!(self, Self::Rebuild)
+    }
+
     /// The same form with each offset changed by `at`.
     pub fn map_offsets(self, at: impl Fn(usize) -> usize) -> Self {
         let map = |range: Range<usize>| at(range.start)..at(range.end);
@@ -67,16 +80,26 @@ impl SwitchForm {
 pub fn binary(expr: &ast::BinExpr, types: &Types, edition: Edition) -> Option<SwitchForm> {
     let (left, right) = (expr.lhs()?, expr.rhs()?);
     let kind = expr.op_kind()?;
+    let single_eval = needs_single_eval(expr.syntax());
     let (form, reads_place) = match kind {
         // Rust drops the temporary values of each operand at the end of the operand.
-        ast::BinaryOp::LogicOp(_) => return Some(SwitchForm::Plain),
+        // Short-circuiting prevents evaluating the right operand before the switch,
+        // so a logical operator that cannot flatten safely runs as a rebuild.
+        ast::BinaryOp::LogicOp(_) => {
+            return Some(if single_eval {
+                SwitchForm::Rebuild
+            } else {
+                SwitchForm::Plain
+            });
+        }
         ast::BinaryOp::ArithOp(_) => (SwitchForm::Tuple, false),
         ast::BinaryOp::CmpOp(_) | ast::BinaryOp::Assignment { .. } => (SwitchForm::Plain, true),
     };
     let is_comparison = matches!(kind, ast::BinaryOp::CmpOp(_));
-    if ends_temporaries(expr.syntax(), form == SwitchForm::Tuple, types, edition)
-        || !(has_temporary(&left, reads_place, types)
-            || has_temporary(&right, is_comparison, types))
+    if !single_eval
+        && (ends_temporaries(expr.syntax(), form == SwitchForm::Tuple, types, edition)
+            || !(has_temporary(&left, reads_place, types)
+                || has_temporary(&right, is_comparison, types)))
     {
         return Some(form);
     }
@@ -93,9 +116,21 @@ pub fn binary(expr: &ast::BinExpr, types: &Types, edition: Edition) -> Option<Sw
     })
 }
 
+/// The form of the switch around a condition expression.
+pub fn condition(expr: &ast::Expr) -> SwitchForm {
+    if needs_single_eval(expr.syntax()) {
+        SwitchForm::Condition
+    } else {
+        SwitchForm::Plain
+    }
+}
+
 /// The form of the switch around a unary operator, or `None` when no switch gives the
 /// same code as a rebuild.
 pub fn prefix(expr: &ast::PrefixExpr, types: &Types, edition: Edition) -> Option<SwitchForm> {
+    if needs_single_eval(expr.syntax()) {
+        return None;
+    }
     let operand = expr.expr()?;
     // Without the operator, the code around it uses the operand in its place. An arm
     // moves or copies the operand out of that place.
@@ -103,6 +138,42 @@ pub fn prefix(expr: &ast::PrefixExpr, types: &Types, edition: Edition) -> Option
     let keeps_temporaries = ends_temporaries(expr.syntax(), true, types, edition)
         || !has_temporary(&operand, false, types);
     (keeps_temporaries && !leaves_place).then_some(SwitchForm::Tuple)
+}
+
+/// True when `node` cannot be flattened into a single-line mutant arm without
+/// changing string values, macro line numbers, or line doc comment syntax.
+fn needs_single_eval(node: &SyntaxNode) -> bool {
+    has_multiline_literal(node) || has_multiline_macro(node) || has_line_doc_comment(node)
+}
+
+/// True when any non-trivia token inside `node` spans more than one line, such as
+/// a multiline string or raw string literal.
+fn has_multiline_literal(node: &SyntaxNode) -> bool {
+    node.descendants_with_tokens()
+        .filter_map(ra_ap_syntax::NodeOrToken::into_token)
+        .any(|token| !token.kind().is_trivia() && token.text().contains('\n'))
+}
+
+/// True when `node` spans more than one line and contains a macro call, such as
+/// `line!()`, whose value can depend on its line in each arm.
+fn has_multiline_macro(node: &SyntaxNode) -> bool {
+    node.text().contains_char('\n')
+        && node
+            .descendants()
+            .any(|child| child.kind() == SyntaxKind::MACRO_CALL)
+}
+
+/// True when `node` contains a line doc comment (`///` or `//!`), which needs a
+/// trailing line break to avoid commenting out the rest of a switch arm.
+fn has_line_doc_comment(node: &SyntaxNode) -> bool {
+    node.descendants_with_tokens()
+        .filter_map(ra_ap_syntax::NodeOrToken::into_token)
+        .any(|token| is_line_doc_comment(token.text()))
+}
+
+/// True for a Rust outer (`///`) or inner (`//!`) line doc comment.
+pub fn is_line_doc_comment(text: &str) -> bool {
+    (text.starts_with("///") && !text.starts_with("////")) || text.starts_with("//!")
 }
 
 /// True when `expr` can make a temporary value with a `drop`. `is_borrowed` tells
@@ -301,8 +372,9 @@ mod tests {
             .map(|rewrite| rewrite.schema.as_ref().map(|schema| &schema.form));
         match site.or(rewrite) {
             Some(Some(SwitchForm::Operands { .. })) => "operands",
+            Some(Some(SwitchForm::Condition)) => "condition",
+            Some(Some(SwitchForm::Rebuild) | None) => "rebuild",
             Some(Some(_)) => "switch",
-            Some(None) => "rebuild",
             None => panic!("no operator: {source}"),
         }
     }
@@ -375,6 +447,34 @@ mod tests {
         ] {
             assert_eq!(form_of(body, Edition::Edition2021), before, "{body}");
             assert_eq!(form_of(body, Edition::Edition2024), since, "{body}");
+        }
+    }
+
+    #[test]
+    fn multiline_literals_and_macros_select_line_preserving_forms() {
+        for (body, form) in [
+            ("let _ = a == r\"x\ny\";", "operands"),
+            ("let _ = a +\n    1 > line!();", "operands"),
+            ("let _ = a + \"x\ny\";", "rebuild"),
+            ("let _ = a +\n    line!();", "rebuild"),
+            ("let _ = !f(\"x\ny\");", "rebuild"),
+            ("let _ = -\n    line!();", "rebuild"),
+            ("let _ = a && f(\"x\ny\");", "rebuild"),
+            ("let _ = a &&\n    line!() == 3;", "rebuild"),
+            ("if f(r\"x\ny\") {}", "condition"),
+            ("if a\n    && line!() > 0 {}", "condition"),
+            (
+                "let _ = {\n    /// doc\n    struct S;\n    a\n} == 1;",
+                "operands",
+            ),
+            (
+                "let _ = {\n    /// doc\n    struct S;\n    a\n} + 1;",
+                "rebuild",
+            ),
+            ("let _ = {\n    //! inner\n    a\n} && b;", "rebuild"),
+            ("if {\n    /// doc\n    struct S;\n    a\n} {}", "condition"),
+        ] {
+            assert_eq!(form_of(body, Edition::Edition2021), form, "{body}");
         }
     }
 }

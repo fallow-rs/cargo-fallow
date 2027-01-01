@@ -834,10 +834,14 @@ impl Engine<'_> {
     }
 
     /// True when a tier of this run has a mutant.
-    fn has_mutant(&self, rewrites: &[FileRewrites]) -> bool {
-        rewrites.iter().any(|file| !file.rewrites.is_empty())
-            || (self.options.tier.has_schema()
-                && self.files.iter().any(|file| !file.found.sites.is_empty()))
+    pub(in crate::mutation) fn has_mutant(&self, rewrites: &[FileRewrites]) -> bool {
+        (self.options.tier.has_rebuild() && rewrites.iter().any(|file| !file.rewrites.is_empty()))
+            || self.files.iter().any(|file| {
+                file.found
+                    .sites
+                    .iter()
+                    .any(|site| self.options.tier.includes_site(site))
+            })
     }
 
     /// True when the flags of a narrow run keep a mutant in this file.

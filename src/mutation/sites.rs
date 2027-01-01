@@ -33,6 +33,8 @@ pub enum Shape {
         lhs_end: usize,
         /// The original offset where the operator starts.
         operator_start: usize,
+        /// The original offset where the operator ends.
+        operator_end: usize,
         /// The original offset where the right operand starts.
         rhs_start: usize,
     },
@@ -331,6 +333,7 @@ impl Walk<'_> {
             shape: Shape::Binary {
                 lhs_end: original(lhs.syntax().text_range().end()),
                 operator_start: original(token.text_range().start()),
+                operator_end: original(token.text_range().end()),
                 rhs_start: original(rhs.syntax().text_range().start()),
             },
             form: form.map_offsets(|offset| self.offsets.original(offset)),
@@ -363,7 +366,7 @@ impl Walk<'_> {
         self.pending.push(Pending {
             range: range_of(condition.syntax()),
             shape: Shape::Condition,
-            form: SwitchForm::default(),
+            form: switch_form::condition(condition),
             replacements: &[NEGATE],
             equivalent: Vec::new(),
             group: None,

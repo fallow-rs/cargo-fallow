@@ -253,3 +253,90 @@ pub mod m7 { pub use crate::a::helper; }
         assert_eq!(kinds, ["unnecessary-public"], "{case}: {findings:#}");
     }
 }
+
+/// When a glob chain exceeds the glob depth limit, visibility holds the enum
+/// of a re-exported variant instead of emitting a breaking `pub(crate)` step.
+#[test]
+fn long_glob_chain_beyond_depth_limit_holds_reexported_enum() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let root = dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\", \"facade\"]\nresolver = \"3\"\n",
+    );
+    write(
+        root,
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nfacade = { path = \"../facade\" }\n",
+    );
+    write(root, "app/src/main.rs", "fn main() { facade::g(); }\n");
+    write(
+        root,
+        "facade/Cargo.toml",
+        "[package]\nname = \"facade\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+    );
+    let mut lib = String::from(
+        "pub mod types { pub enum Deep { A } pub enum Aliased { A } pub enum Plain { B } }\n\
+         mod m1 { pub use crate::types::*; }\n",
+    );
+    for index in 2..=17 {
+        writeln!(lib, "mod m{index} {{ pub use crate::m{}::*; }}", index - 1)
+            .expect("write to a string");
+    }
+    lib.push_str(
+        "use m17::Aliased as Alias;\n\
+         pub use m17::Deep::A;\n\
+         pub use crate::Alias::A as AliasedA;\n\
+         pub fn g() { let _ = (types::Deep::A, types::Aliased::A, types::Plain::B); }\n",
+    );
+    write(root, "facade/src/lib.rs", &lib);
+
+    let text = visibility_findings(root);
+    assert!(!text.contains("\"item\":\"types::Deep\""), "{text}");
+    assert!(!text.contains("\"item\":\"types::Aliased\""), "{text}");
+    assert!(text.contains("\"item\":\"types::Plain\""), "{text}");
+}
+
+/// In edition 2015, when a root glob probe hits the depth limit, a child module
+/// with a same-named local module still holds the re-exported enum.
+#[test]
+fn edition_2015_root_glob_beyond_depth_limit_holds_reexported_enum() {
+    let dir = tempfile::tempdir().expect("create a temporary directory");
+    let root = dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\", \"facade\"]\nresolver = \"3\"\n",
+    );
+    write(
+        root,
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nfacade = { path = \"../facade\" }\n",
+    );
+    write(root, "app/src/main.rs", "fn main() { facade::g(); }\n");
+    write(
+        root,
+        "facade/Cargo.toml",
+        "[package]\nname = \"facade\"\nversion = \"0.1.0\"\nedition = \"2015\"\npublish = false\n",
+    );
+    let mut lib = String::from(
+        "pub mod types { pub enum Deep { A } pub enum Plain { B } }\n\
+         mod m1 { pub use types::*; }\n",
+    );
+    for index in 2..=17 {
+        writeln!(lib, "mod m{index} {{ pub use m{}::*; }}", index - 1).expect("write to a string");
+    }
+    lib.push_str(
+        "use m17::*;\n\
+         pub mod view { mod Deep {} pub use Deep::A; }\n\
+         pub fn g() { let _ = (types::Deep::A, types::Plain::B, view::A); }\n",
+    );
+    write(root, "facade/src/lib.rs", &lib);
+
+    let text = visibility_findings(root);
+    assert!(!text.contains("\"item\":\"types::Deep\""), "{text}");
+    assert!(text.contains("\"item\":\"types::Plain\""), "{text}");
+}

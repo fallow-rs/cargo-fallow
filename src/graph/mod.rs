@@ -287,6 +287,10 @@ pub struct Import {
     pub cfg: SharedList,
     /// True for `#[macro_use] extern crate`.
     pub macro_use: bool,
+    /// True for an `extern crate` declaration.
+    pub extern_crate: bool,
+    /// True when the import exists only in test builds.
+    pub test_only: bool,
     /// Where the name is in scope.
     pub scope: ImportScope,
 }
@@ -914,6 +918,7 @@ fn add_file(
         std::mem::take(&mut facts.uses),
         &ids,
         file_id,
+        base_flags.test_only,
         &site_cfg,
     );
     if extra.reads {
@@ -1002,6 +1007,7 @@ fn add_included_file(
         std::mem::take(&mut included.facts.uses),
         &ids,
         file_id,
+        inc_flags.test_only,
         &included.site.cfg,
     );
     add_refs(
@@ -1024,12 +1030,14 @@ fn add_uses(
     uses: Vec<crate::graph::extract::RawUse>,
     ids: &[ItemId],
     file_id: FileId,
+    test_only: bool,
     site_cfg: &SharedList,
 ) {
     for mut raw in uses {
         if !site_cfg.is_empty() {
             raw.cfg = site_cfg.joined(&raw.cfg);
         }
+        raw.test_only |= test_only;
         let module = modules.inline(graph, &raw.inline);
         graph
             .imports
@@ -1112,14 +1120,18 @@ fn add_raw_items(
         let module = modules.inline(graph, &raw.inline);
         let id = graph.items.len();
         ids.push(id);
+        let test_only = raw.test_only || scope.test_only || module_is_test(graph, module);
         let child_module = (raw.kind == ItemKind::Module).then(|| {
             let mut child = modules.base.clone();
             child.extend(raw.inline.iter().cloned());
-            child.push(raw.name.clone());
+            match raw.block_module {
+                Some(block_id) => child.push(format!("{}#{block_id}", raw.name)),
+                None => child.push(raw.name.clone()),
+            }
             let child_id = module_id(graph, modules.by_path, &child);
             // A test build can declare the module a second time, with a mock
             // file. The module is then not test code.
-            let mock = raw.test_only
+            let mock = test_only
                 && graph.modules[child_id]
                     .item
                     .is_some_and(|known| !graph.items[known].test_only);
@@ -1145,7 +1157,7 @@ fn add_raw_items(
             impl_self: raw.impl_self.clone(),
             impl_trait: raw.impl_trait.is_some(),
             child_module,
-            test_only: raw.test_only || scope.test_only || module_is_test(graph, module),
+            test_only,
             under_cfg: raw.under_cfg || scope.under_cfg,
             cfg: scope.cfg.joined(&raw.cfg),
             flags: raw.flags,
@@ -1293,6 +1305,8 @@ fn import_of(
         line: raw.line,
         cfg: raw.cfg,
         macro_use: raw.macro_use,
+        extern_crate: raw.extern_crate,
+        test_only: raw.test_only,
         scope: raw.scope,
     }
 }
@@ -1331,7 +1345,14 @@ fn module_id(
     let id = graph.modules.len();
     graph.modules.push(Module {
         parent: Some(parent),
-        path: path.to_vec(),
+        path: path
+            .iter()
+            .map(|segment| {
+                segment
+                    .split_once('#')
+                    .map_or_else(|| segment.clone(), |(name, _)| name.to_owned())
+            })
+            .collect(),
         item: None,
         allow_dead: false,
     });
@@ -1424,10 +1445,17 @@ fn declared_files(
     facts: &FileFacts,
 ) -> Vec<Result<CodeFile, SkippedFile>> {
     let mut inaccessible = FxHashSet::default();
-    macro_declarations(context.defined, facts)
+    let macro_decls = macro_declarations(context.defined, facts)
         .into_iter()
-        .chain(facts.block_modules.iter().cloned())
-        .filter_map(|(decl, mut place)| {
+        .map(|(decl, place)| (decl, place, false));
+    let block_decls = facts
+        .block_modules
+        .iter()
+        .cloned()
+        .map(|(decl, place)| (decl, place, true));
+    macro_decls
+        .chain(block_decls)
+        .filter_map(|(decl, mut place, include_items)| {
             let guessed = matches!(place.kind, RefKind::Path { .. })
                 && matches!(place.origin, Origin::Macro | Origin::PublicMacro);
             if guessed && inaccessible.contains(&decl.inline_path) {
@@ -1436,13 +1464,21 @@ fn declared_files(
             if decl.cfg_off && !place.cfg.iter().any(|cond| cond == UNKNOWN_CFG) {
                 place.cfg = place.cfg.extended(&[UNKNOWN_CFG.to_owned()]);
             }
+            let inline = if include_items {
+                place.inline
+            } else {
+                decl.module_path().into()
+            };
             let site = RawRef {
-                inline: decl.module_path().into(),
+                inline,
                 test_only: place.test_only || decl.test_only,
                 under_cfg: place.under_cfg || decl.cfg_off,
                 ..place
             };
             let mut file = module_file(context, path, is_mod_rs, &decl, site)?;
+            if let Ok(code) = &mut file {
+                code.include_items = include_items;
+            }
             // Each name in the macro input can be a module. Report a folder
             // that blocks all of those probes once, without a guessed name.
             if guessed && let Err(error) = &mut file {

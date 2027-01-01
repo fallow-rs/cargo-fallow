@@ -271,3 +271,49 @@ fn bare_ident_pattern_is_a_pattern_ref_and_bindings_are_not() {
         assert!(!patterns.contains(&binding.to_owned()), "{patterns:?}");
     }
 }
+
+#[test]
+fn edition_2015_block_extern_crate_does_not_resolve_to_local_module() -> std::io::Result<()> {
+    use std::fs;
+
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let manifest = root.join("Cargo.toml");
+    fs::create_dir_all(root.join("src"))?;
+    fs::write(
+        &manifest,
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2015\"\npublish = false\n",
+    )?;
+    fs::write(
+        root.join("src/lib.rs"),
+        "mod core {}\n\
+         pub fn f() {\n\
+             extern crate core as real;\n\
+             use ::core as local;\n\
+         }\n",
+    )?;
+
+    let (workspace, _) = crate::workspace::load_resolved(Some(&manifest), &["--offline".into()])
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let graph = super::build(&workspace, &super::Production::default());
+    let resolver = super::resolve::Resolver::new(&graph);
+
+    let extern_idx = graph
+        .imports
+        .iter()
+        .position(|import| import.binding == Binding::Name("real".to_owned()))
+        .ok_or_else(|| std::io::Error::other("missing extern crate import"))?;
+    let extern_res = resolver.resolve_import(extern_idx);
+    assert!(extern_res.outside, "{extern_res:?}");
+    assert!(extern_res.items.is_empty(), "{extern_res:?}");
+
+    let local_idx = graph
+        .imports
+        .iter()
+        .position(|import| import.binding == Binding::Name("local".to_owned()))
+        .ok_or_else(|| std::io::Error::other("missing local use import"))?;
+    let local_res = resolver.resolve_import(local_idx);
+    assert!(!local_res.outside, "{local_res:?}");
+    assert_eq!(local_res.items.len(), 1, "{local_res:?}");
+    Ok(())
+}

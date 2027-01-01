@@ -1,9 +1,58 @@
 //! What the path of one import names.
 
-use super::{Resolver, Target, Trail};
-use crate::graph::{ItemId, ModuleId};
+use std::rc::Rc;
+
+use super::{Class, PathResolution, Resolver, Target, Trail, names};
+use crate::graph::{Import, ItemId, ModuleId};
+use crate::parse::Edition;
 
 impl Resolver<'_> {
+    /// Keep a re-export as a separate step, even when the path continues
+    /// into a type or module. Item order does not give the import order.
+    pub(super) fn import_of(&self, module: ModuleId, name: &str) -> Option<usize> {
+        if self.declared[module].contains_key(name) || matches!(name, "crate" | "self" | "super") {
+            return None;
+        }
+        if let Some(imports) = self.named.get(&(module, name)) {
+            return imports.first().copied();
+        }
+        self.globs[module].iter().copied().find(|&index| {
+            self.glob_targets(index).iter().any(|target| {
+                self.module_of(*target)
+                    .is_some_and(|source| !self.lookup(source, name).is_empty())
+            })
+        })
+    }
+
+    /// Resolves the path of the import at `index`, with the path rule of its
+    /// edition.
+    pub fn resolve_import(&self, index: usize) -> PathResolution {
+        let import = &self.graph.imports[index];
+        let (path, global, _) = self.edition_path(import);
+        self.resolve_names(import.krate, import.module, &path, global)
+    }
+
+    /// Resolves the path of a named import once.
+    pub(super) fn resolve_named(&self, index: usize) -> Rc<[Target]> {
+        let import = &self.graph.imports[index];
+        let (path, global, root_limited) = self.edition_path(import);
+        let (mut targets, class, _) =
+            self.resolve_path(import.krate, import.module, &path, global, false);
+        if root_limited {
+            self.glob_limit_hit.set(true);
+        }
+        if class != Class::Exact {
+            targets.clear();
+        }
+        if let Some(item) = import.item {
+            targets.push(Target::Item(item));
+        }
+        // In a cycle, the path of the import can lead to its own item.
+        targets.sort_unstable();
+        targets.dedup();
+        Rc::from(targets)
+    }
+
     /// The modules and the enums that a glob import reads.
     pub fn glob_sources(&self, index: usize) -> (Vec<ModuleId>, Vec<ItemId>) {
         let mut modules = Vec::new();
@@ -18,22 +67,98 @@ impl Resolver<'_> {
         (modules, items)
     }
 
-    /// The items that the import at `index` can name, and the items that its path goes
-    /// through.
-    pub fn import_trail(&self, index: usize) -> (Vec<ItemId>, Vec<ItemId>) {
+    /// The items that the import at `index` can name, the items that its path goes
+    /// through, and whether a glob lookup hit the depth limit.
+    pub fn import_trail(&self, index: usize) -> (Vec<ItemId>, Vec<ItemId>, bool) {
         let (targets, trail) = self.import_path(index);
-        let items = targets.into_iter().filter_map(|target| match target {
-            Target::Item(item) => Some(item),
-            _ => None,
-        });
-        (items.collect(), trail.items)
+        let mut items: Vec<ItemId> = targets
+            .into_iter()
+            .filter_map(|target| match target {
+                Target::Item(item) => Some(item),
+                _ => None,
+            })
+            .collect();
+        let mut through = trail.items;
+        if trail.glob_limited {
+            let import = &self.graph.imports[index];
+            let visible = self.visible(import.krate, false);
+            if let Some((last, prefix)) = import.path.split_last() {
+                for real in self.real_names(last) {
+                    if let Some(found) = self.by_name.get(real) {
+                        items.extend(
+                            found
+                                .iter()
+                                .copied()
+                                .filter(|&id| visible.contains(self.graph.items[id].krate)),
+                        );
+                    }
+                }
+                for segment in prefix {
+                    for real in self.real_names(segment) {
+                        if let Some(found) = self.by_name.get(real) {
+                            through.extend(
+                                found
+                                    .iter()
+                                    .copied()
+                                    .filter(|&id| visible.contains(self.graph.items[id].krate)),
+                            );
+                        }
+                    }
+                }
+            }
+            items.sort_unstable();
+            items.dedup();
+            through.sort_unstable();
+            through.dedup();
+        }
+        (items, through, trail.glob_limited)
+    }
+
+    /// In edition 2015 an import path starts at the crate root. Returns the
+    /// path segments, whether the path remains global, and whether a root glob
+    /// probe hit the glob depth limit.
+    pub(super) fn edition_path<'a>(&self, import: &'a Import) -> (Vec<&'a str>, bool, bool) {
+        let entry = &self.graph.crates[import.krate];
+        let root = entry.root_module;
+        let mut full = names(&import.path);
+        if import.extern_crate {
+            return (full, import.global, false);
+        }
+        let mut root_limited = false;
+        if let Some(&first) = full.first()
+            && entry.edition == Edition::Edition2015
+            && !matches!(first, "crate" | "self" | "super")
+            && self.graph.modules[root].parent.is_none()
+        {
+            let in_root = if self.declared[root].contains_key(first)
+                || self.named.contains_key(&(root, first))
+            {
+                true
+            } else if !self.globs[root].is_empty() {
+                let outer = self.glob_limit_hit.replace(false);
+                let found = !self.lookup(root, first).is_empty();
+                root_limited = self.glob_limit_hit.replace(outer);
+                if root_limited {
+                    self.glob_limit_hit.set(true);
+                }
+                found
+            } else {
+                false
+            };
+            if in_root {
+                full.insert(0, "crate");
+                return (full, false, root_limited);
+            }
+        }
+        (full, import.global, root_limited)
     }
 
     fn import_path(&self, index: usize) -> (Vec<Target>, Trail<'_>) {
         let import = &self.graph.imports[index];
-        let path = self.edition_path(import.krate, import.global, &import.path);
-        let (targets, _, trail) =
-            self.resolve_path(import.krate, import.module, &path, import.global, false);
+        let (path, global, root_limited) = self.edition_path(import);
+        let (targets, _, mut trail) =
+            self.resolve_path(import.krate, import.module, &path, global, false);
+        trail.glob_limited |= root_limited;
         (targets, trail)
     }
 }

@@ -49,9 +49,9 @@ impl Resolver<'_> {
     /// is the name after the path.
     fn import_origins(&self, index: usize, name: Option<&str>) -> Vec<String> {
         let import = &self.graph.imports[index];
-        let mut path = self.edition_path(import.krate, import.global, &import.path);
+        let (mut path, global, _) = self.edition_path(import);
         path.extend(name);
-        self.path_origins(import.krate, import.module, &path, import.global)
+        self.path_origins(import.krate, import.module, &path, global)
     }
 
     /// The outside crates that the last segment of `path` can come from. The

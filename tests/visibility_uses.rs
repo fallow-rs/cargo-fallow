@@ -512,3 +512,153 @@ fn a_write_macro_uses_the_method_write_fmt() {
         );
     }
 }
+
+/// In edition 2015, a `use` path starting with `::` or a name from a root glob
+/// import resolves from the crate root and holds the enum of a re-exported variant.
+#[test]
+fn edition_2015_global_and_root_glob_imports_hold_reexported_enums() {
+    let found = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        ("app/build.rs", "fn main() { tool::g(); }\n"),
+        (
+            "tool/Cargo.toml",
+            "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2015\"\npublish = false\n",
+        ),
+        (
+            "tool/src/lib.rs",
+            "pub enum Global { A }\n\
+             use ::Global as New;\n\
+             pub use New::A;\n\
+             pub mod types { pub enum Status { Good } }\n\
+             use types::*;\n\
+             pub mod view { pub struct Status; pub use Status::Good as Item; }\n\
+             pub enum Unused { B }\n\
+             pub fn g() { let _ = (Global::A, types::Status::Good, view::Item, Unused::B); }\n",
+        ),
+    ]);
+    assert!(
+        !found.iter().any(|row| row.starts_with("Global:")),
+        "{found:?}"
+    );
+    assert!(
+        !found.iter().any(|row| row.starts_with("types::Status:")),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|row| row == "Unused: pub(crate)"),
+        "{found:?}"
+    );
+}
+
+/// A module declared inside a function resolves `super` to the enclosing module,
+/// preserves public imports, and keeps shared files out of `#[cfg(test)]`.
+#[test]
+fn function_declared_inline_and_file_modules_hold_reexports_and_shared_items() {
+    let found = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        ("app/build.rs", "fn main() { tool::g(); }\n"),
+        (
+            "tool/src/lib.rs",
+            "pub enum Inline { A }\n\
+             pub enum FileMod { A }\n\
+             pub enum Plain { A }\n\
+             pub mod p;\n\
+             pub fn g() {\n\
+                 mod view { pub use super::Inline::A; }\n\
+                 #[path = \"file_view.rs\"] mod file_view;\n\
+                 let _ = (view::A, Inline::A, file_view::A, FileMod::A, Plain::A);\n\
+             }\n\
+             #[test] fn unit() { p::part(); p::only_unit(); }\n",
+        ),
+        ("tool/src/file_view.rs", "pub use crate::FileMod::A;\n"),
+        ("tool/src/p.rs", "pub fn part() {}\npub fn only_unit() {}\n"),
+        (
+            "tool/examples/e.rs",
+            "fn main() {\n    #[path = \"../src/p.rs\"] mod util;\n    util::part();\n}\n",
+        ),
+    ]);
+    assert!(
+        !found.iter().any(|row| row.starts_with("Inline:")),
+        "{found:?}"
+    );
+    assert!(
+        !found.iter().any(|row| row.starts_with("FileMod:")),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|row| row == "Plain: pub(crate)"),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|row| row == "p::part: 'pub(crate)' or cfg(test)"),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|row| row == "p::only_unit: cfg(test)"),
+        "{found:?}"
+    );
+}
+
+/// An inline module in a `#[cfg(test)]` mock file does not mark the matching
+/// inline module in the production file as test code.
+#[test]
+fn mock_file_inline_module_keeps_production_impl_out_of_cfg_test() {
+    let found = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        ("app/build.rs", "fn main() { tool::g(); }\n"),
+        (
+            "tool/src/lib.rs",
+            "pub struct Prod;\n\
+             pub struct TestOnly;\n\
+             struct R;\n\
+             trait P<T> { fn m(&self) {} }\n\
+             #[cfg(not(test))] mod backend;\n\
+             #[cfg(test)] #[path = \"mock.rs\"] mod backend;\n\
+             pub fn g() { R.m(); }\n\
+             #[test] fn t() { let _ = (Prod, TestOnly); }\n",
+        ),
+        (
+            "tool/src/backend.rs",
+            "mod sub { impl crate::P<crate::Prod> for crate::R {} }\n",
+        ),
+        (
+            "tool/src/mock.rs",
+            "mod sub { impl crate::P<()> for crate::R {} }\n",
+        ),
+    ]);
+    assert!(
+        !found.iter().any(|row| row.starts_with("Prod:")),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|row| row == "TestOnly: cfg(test)"),
+        "{found:?}"
+    );
+}
+
+/// A function-local `mod E {}` does not hide an enum `E` imported by a glob
+/// in the enclosing module.
+#[test]
+fn block_local_module_does_not_hide_enclosing_glob_import() {
+    let found = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        ("app/build.rs", "fn main() { tool::g(); }\n"),
+        (
+            "tool/src/lib.rs",
+            "pub mod types { pub enum E { A } pub enum Plain { B } }\n\
+             use types::*;\n\
+             pub use E::A;\n\
+             pub fn g() { mod E {} let _ = (types::E::A, types::Plain::B); }\n",
+        ),
+    ]);
+    assert!(
+        !found.iter().any(|row| row.starts_with("types::E:")),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|row| row == "types::Plain: pub(crate)"),
+        "{found:?}"
+    );
+}

@@ -5,6 +5,8 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use super::cache::{self, BaseData};
+use super::complexity::extract_complexity;
 use super::{Head, PARSE};
 use crate::baseline::{Entry, File, Loaded};
 use crate::check::{self, report::CheckReport};
@@ -225,17 +227,40 @@ pub(super) fn places(finding: &Finding) -> impl Iterator<Item = &Location> {
     std::iter::once(&finding.location).chain(&finding.related_locations)
 }
 
-/// Runs the checks on the base commit. For each finding of `findings`, true
-/// when the base commit does not have it.
-pub(super) fn compare(
-    head: &Head<'_>,
-    export: &Export,
-    clones: &Clones,
-    findings: &[Finding],
-) -> Result<Vec<Option<bool>>, CliError> {
+/// Loads the base-commit data, reading from the content-addressed cache when
+/// enabled and available, or exporting and analyzing the base commit on a miss.
+pub(super) fn load_base(head: &Head<'_>) -> Result<(BaseData, Option<Export>), CliError> {
+    let target_dir = head.workspace.target_dir.as_std_path();
+    let base_sha = &head.changed.base;
+    let use_cache = !cache::disabled(head.options.no_cache);
+    let key = use_cache.then(|| cache::cache_key(head));
+    if let Some(key) = &key
+        && let Some(cached) = cache::read(target_dir, key, base_sha)
+    {
+        return Ok((cached, None));
+    }
+
+    let export = head.export()?;
+    let data = compute_base(head, &export)?;
+    if let Some(key) = &key {
+        cache::write(target_dir, key, base_sha, &data);
+    }
+    Ok((data, Some(export)))
+}
+
+/// Runs the checks on the exported base tree and collects all data needed for
+/// finding pairing and cleared-complexity detection.
+fn compute_base(head: &Head<'_>, export: &Export) -> Result<BaseData, CliError> {
     let root = export.workspace();
     if !root.join("Cargo.toml").is_file() {
-        return Ok(vec![Some(true); findings.len()]);
+        return Ok(BaseData {
+            has_workspace: false,
+            findings: Vec::new(),
+            baseline_entries: Vec::new(),
+            finding_lines: BTreeMap::new(),
+            manifest_packages: BTreeMap::new(),
+            complexity: Vec::new(),
+        });
     }
     let temp = folder()?;
     let saved = temp.path().join("base.json");
@@ -249,16 +274,76 @@ pub(super) fn compare(
         )
         .with_help(HELP)
     })?;
-    let absorbed = clones.absorbed(&Loaded::read(&saved)?, findings);
-    let paired = paired(head, root, &report.findings, findings);
-    Ok(findings
+    let baseline_text = std::fs::read_to_string(&saved).map_err(|err| CliError::output(&err))?;
+    let baseline_file: File = serde_json::from_str(&baseline_text)
+        .map_err(|err| CliError::output(&std::io::Error::other(err)))?;
+    let complexity = extract_complexity(&report);
+    let finding_lines = collect_finding_lines(root, &report.findings);
+    let manifest_packages = report
+        .workspace
+        .members
+        .iter()
+        .map(|member| (member.manifest_path.clone(), member.name.clone()))
+        .collect();
+    Ok(BaseData {
+        has_workspace: true,
+        findings: report.findings,
+        baseline_entries: baseline_file.findings,
+        finding_lines,
+        manifest_packages,
+        complexity,
+    })
+}
+
+/// Collects the source line text for each finding location in `root`.
+fn collect_finding_lines(root: &Path, findings: &[Finding]) -> BTreeMap<(String, u32), String> {
+    let mut by_file: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
+    for (_, copy) in copies(findings) {
+        if let Some(line) = copy.location.line {
+            by_file
+                .entry(copy.location.path.as_str())
+                .or_default()
+                .insert(line);
+        }
+    }
+    let mut out = BTreeMap::new();
+    for (path, lines) in by_file {
+        let Ok(bytes) = std::fs::read(root.join(path)) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        for (idx, content) in text.lines().enumerate() {
+            let one_based = u32::try_from(idx + 1).unwrap_or(u32::MAX);
+            if lines.contains(&one_based) {
+                out.insert((path.to_owned(), one_based), content.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// Compares `findings` against the base-commit data. For each finding, returns
+/// `Some(true)` when the base commit does not have it.
+pub(super) fn compare(
+    head: &Head<'_>,
+    base: &BaseData,
+    clones: &Clones,
+    findings: &[Finding],
+) -> Vec<Option<bool>> {
+    if !base.has_workspace {
+        return vec![Some(true); findings.len()];
+    }
+    let loaded = Loaded::from_entries("base.json".to_owned(), base.baseline_entries.clone());
+    let absorbed = clones.absorbed(&loaded, findings);
+    let paired = paired(head, base, findings);
+    findings
         .iter()
         .zip(absorbed.into_iter().zip(paired))
         .map(|(finding, (absorbed, paired))| {
             let inherited = if is_clone(finding) { absorbed } else { paired };
             Some(!inherited)
         })
-        .collect())
+        .collect()
 }
 
 /// The Cargo flags for the base commit. Its lock file can be missing or old,
@@ -438,18 +523,8 @@ impl<'a> Sources<'a> {
     /// The line of a place.
     fn line(&mut self, place: &Location) -> Option<Line> {
         let index = usize::try_from(place.line?).ok()?.checked_sub(1)?;
-        let skipped = usize::try_from(place.column.unwrap_or(1))
-            .ok()?
-            .checked_sub(1)?;
         let line = self.text(&place.path).lines().nth(index)?;
-        let column = line.char_indices().nth(skipped);
-        let (before, after) = line.split_at(column.map_or(line.len(), |(column, _)| column));
-        let line = Line {
-            before: before.trim_start().to_owned(),
-            after: after.trim_end().to_owned(),
-        };
-        let blank = line.before.is_empty() && line.after.is_empty();
-        (!blank).then_some(line)
+        split_line(line, place.column)
     }
 
     fn traits<'f>(
@@ -457,54 +532,75 @@ impl<'a> Sources<'a> {
         finding: &'f Finding,
         renames: &'f BTreeMap<String, String>,
     ) -> Traits<'f> {
-        let mut identity = finding.identity.clone();
-        // The manifest names the package of a dependency. An empty part stays
-        // for the workspace table.
-        if finding.check == "deps"
-            && finding.rule != STALE_RULE
-            && let Some(package) = identity.get_mut(1).filter(|name| !name.is_empty())
-        {
-            "package".clone_into(package);
-        }
-        // The third part of a boundary violation is the text of the rule.
-        let pattern = (finding.check == "boundaries").then_some(2);
-        for place in places(finding) {
-            if let Some(old) = renames.get(&place.path) {
-                let parts = identity.iter_mut().enumerate();
-                for (_, part) in parts.filter(|(index, _)| Some(*index) != pattern) {
-                    *part = part.replace(&place.path, old);
-                }
+        let line = self.line(&finding.location);
+        build_traits(finding, renames, line)
+    }
+}
+
+fn split_line(line: &str, column: Option<u32>) -> Option<Line> {
+    let skipped = usize::try_from(column.unwrap_or(1)).ok()?.checked_sub(1)?;
+    let column = line.char_indices().nth(skipped);
+    let (before, after) = line.split_at(column.map_or(line.len(), |(column, _)| column));
+    let line = Line {
+        before: before.trim_start().to_owned(),
+        after: after.trim_end().to_owned(),
+    };
+    let blank = line.before.is_empty() && line.after.is_empty();
+    (!blank).then_some(line)
+}
+
+fn build_traits<'f>(
+    finding: &'f Finding,
+    renames: &'f BTreeMap<String, String>,
+    line: Option<Line>,
+) -> Traits<'f> {
+    let mut identity = finding.identity.clone();
+    // The manifest names the package of a dependency. An empty part stays
+    // for the workspace table.
+    if finding.check == "deps"
+        && finding.rule != STALE_RULE
+        && let Some(package) = identity.get_mut(1).filter(|name| !name.is_empty())
+    {
+        "package".clone_into(package);
+    }
+    // The third part of a boundary violation is the text of the rule.
+    let pattern = (finding.check == "boundaries").then_some(2);
+    for place in places(finding) {
+        if let Some(old) = renames.get(&place.path) {
+            let parts = identity.iter_mut().enumerate();
+            for (_, part) in parts.filter(|(index, _)| Some(*index) != pattern) {
+                *part = part.replace(&place.path, old);
             }
         }
-        let place = &finding.location;
-        let old = renames.get(&place.path);
-        let line = self.line(place);
-        Traits {
-            finding,
-            identity,
-            path: old.unwrap_or(&place.path),
-            moved: old.is_some(),
-            added: false,
-            old_package: None,
-            line,
-            call: finding.call.as_ref(),
-        }
+    }
+    let place = &finding.location;
+    let old = renames.get(&place.path);
+    Traits {
+        finding,
+        identity,
+        path: old.unwrap_or(&place.path),
+        moved: old.is_some(),
+        added: false,
+        old_package: None,
+        line,
+        call: finding.call.as_ref(),
     }
 }
 
 /// The old name of each package that has another name in the same manifest.
-fn renamed_packages(head: &Head<'_>, root: &Path) -> BTreeMap<String, String> {
+fn renamed_packages(
+    head: &Head<'_>,
+    manifest_packages: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
     let members = &head.workspace.members;
     members
         .iter()
         .filter_map(|member| {
             let path = &member.manifest_path;
             let path = head.diff.renames.get(path).unwrap_or(path);
-            let text = std::fs::read_to_string(root.join(path)).ok()?;
-            let manifest: toml_edit::DocumentMut = text.parse().ok()?;
-            let old = manifest.get("package")?.get("name")?.as_str()?;
-            let gone = members.iter().all(|member| member.name != old);
-            gone.then(|| (member.name.clone(), old.to_owned()))
+            let old = manifest_packages.get(path)?;
+            let gone = members.iter().all(|member| member.name != *old);
+            gone.then(|| (member.name.clone(), old.clone()))
         })
         .collect()
 }
@@ -518,7 +614,7 @@ fn renamed_packages(head: &Head<'_>, root: &Path) -> BTreeMap<String, String> {
 /// own file, the copies of one base finding pair with two findings. When one file
 /// replaces two files, two base findings pair with one finding. But two findings in
 /// one module are two items, so they never pair with the same finding.
-fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Vec<bool> {
+fn paired(head: &Head<'_>, base: &BaseData, now: &[Finding]) -> Vec<bool> {
     type Test = fn(&Traits<'_>, &Traits<'_>) -> bool;
     const TESTS: [Test; 6] = [
         // A line that the change does not touch goes before each added line.
@@ -531,8 +627,8 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
     ];
     let unchanged = BTreeMap::new();
     let mut sources = Sources::new(head.workspace.root.as_std_path());
-    let renamed = renamed_packages(head, root);
-    let (old_findings, new_findings) = (base, now);
+    let renamed = renamed_packages(head, &base.manifest_packages);
+    let (old_findings, new_findings) = (base.findings.as_slice(), now);
     let now: Vec<(usize, Traits<'_>)> = copies(new_findings)
         .map(|(index, finding)| {
             let mut traits = sources.traits(finding, &head.diff.renames);
@@ -549,7 +645,6 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
     let paths: BTreeSet<&str> = all().map(|new| new.path).collect();
     let ids: BTreeSet<&str> = all().map(|new| new.finding.id.as_str()).collect();
     let items: BTreeSet<&str> = all().filter_map(Traits::item).map(|i| i.1).collect();
-    let mut sources = Sources::new(root);
     let mut open: Vec<(usize, Traits<'_>)> = copies(old_findings)
         .filter(|(_, finding)| !is_clone(finding))
         // An item can move to another file and keep its name.
@@ -561,7 +656,15 @@ fn paired(head: &Head<'_>, root: &Path, base: &[Finding], now: &[Finding]) -> Ve
                     .get(1)
                     .is_some_and(|item| items.contains(item.as_str()))
         })
-        .map(|(index, finding)| (index, sources.traits(finding, &unchanged)))
+        .map(|(index, finding)| {
+            let line = finding.location.line.and_then(|line_no| {
+                let text = base
+                    .finding_lines
+                    .get(&(finding.location.path.clone(), line_no))?;
+                split_line(text, finding.location.column)
+            });
+            (index, build_traits(finding, &unchanged, line))
+        })
         .collect();
     // For each base finding the findings that it pairs with, and the other way round.
     let mut news: Vec<Vec<usize>> = vec![Vec::new(); old_findings.len()];

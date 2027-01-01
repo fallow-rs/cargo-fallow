@@ -45,6 +45,7 @@ mod mutation;
 mod parse;
 mod part;
 mod policy;
+mod project;
 mod registry;
 mod render;
 mod report;
@@ -136,6 +137,7 @@ fn run_command(args: Vec<OsString>) -> u8 {
             quiet,
             cargo_flags,
             target,
+            sites,
         } => exit_code(
             deps_trace(
                 manifest_path.as_deref(),
@@ -143,6 +145,7 @@ fn run_command(args: Vec<OsString>) -> u8 {
                 quiet,
                 &cargo_flags,
                 &target,
+                sites,
             ),
             format,
         ),
@@ -198,6 +201,7 @@ fn run_utility(parsed: Parsed) -> u8 {
         Parsed::PreciseWorker(args) => visibility::precise::run_worker_command(&args),
         Parsed::Init(args) => exit_code(init::run(&args), args.format),
         Parsed::Doctor(args) => exit_code(doctor::run(&args), args.format),
+        Parsed::Project(args) => exit_code(project::run(&args), args.format),
         Parsed::Explain { rule, format } => exit_code(explain::run(&rule, format), format),
         Parsed::Fix(args) => exit_code(fix::run(&args), args.format()),
         Parsed::Hooks(action) => hooks::run(&action),
@@ -273,6 +277,7 @@ fn refuse_badge(parsed: &Parsed) -> Option<u8> {
         Parsed::Fix(args) => args.format(),
         Parsed::Init(args) => args.format,
         Parsed::Doctor(args) => args.format,
+        Parsed::Project(args) => args.format,
         Parsed::Tests(action) => action.format(),
         _ => return None,
     };
@@ -479,6 +484,7 @@ fn deps_trace(
     quiet: bool,
     cargo_flags: &[String],
     target: &str,
+    sites: bool,
 ) -> Result<u8, CliError> {
     trace::check_format(format, "dead-code")?;
     let progress = console::Progress::new(quiet);
@@ -494,7 +500,7 @@ fn deps_trace(
     let session = Session::new(&workspace, &no_flags, progress, &files);
     let module_graph = session.graph();
     progress.step("Tracing the dependency");
-    let traced = deps::trace::trace(&workspace, &metadata, module_graph, target)?;
+    let traced = deps::trace::trace(&workspace, &metadata, module_graph, target, sites)?;
     trace::write(format, &traced.human(), &traced)
 }
 

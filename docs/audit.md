@@ -109,6 +109,7 @@ The verdict is the `audit-verdict` gate in `gate_outcomes`.
 | `--fail-on-parse-error` | A changed target root file that does not parse gives the verdict `fail`, unless the base commit has the same error. |
 | `--no-findings-gate` | The verdict does not change the exit code. `--fail-on-parse-error` still does. |
 | `--report-only` | The run exits 0 with each verdict. The verdict stays the same. |
+| `--no-cache` | Bypass the base-commit cache for this run. Setting `FALLOW_NO_CACHE=1` has the same effect. |
 
 The `duplication-threshold` gate judges the whole workspace, so an audit does
 not have it.
@@ -129,6 +130,25 @@ The command leaves out the findings of the `baseline` file in
 `[workspace.metadata.fallow]`. `--no-baseline` ignores the file. `--baseline`,
 `--save-baseline` and `--fail-on-stale-baseline` exit 2, because the base commit
 takes the place of a baseline.
+
+## Base-commit cache
+
+`audit` caches the base-commit analysis under `<target_dir>/fallow/audit/`.
+The cache key hashes the tool version, base commit SHA, selected analyses, and
+package filters. It also hashes the production override, baseline mode, and base
+`Cargo.toml` and `Cargo.lock`. Pass `--no-cache` or set `FALLOW_NO_CACHE=1` to
+bypass the cache.
+
+## Cleared complexity and security suppressions
+
+When a function drops below the cognitive complexity limit, `audit` reports
+`cleared_complexity`. Each entry gives `expanded_cognitive`, which adds the
+cognitive complexity of single-use private helpers in the same file. When
+`expanded_cognitive` still exceeds the limit, `exceeds_limit` is `true`. Human
+and markdown output then include a warning note.
+
+When changed files contain a `security` suppression comment without
+`-- <reason>`, `audit` lists it in `security_suppressions_without_reason`.
 
 ## Review brief
 

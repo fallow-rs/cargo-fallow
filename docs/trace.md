@@ -29,6 +29,7 @@ false and `path` is empty. Both cases exit 0. An unknown target exits 2.
 cargo fallow trace my_crate::module::Type::method
 cargo fallow trace --symbol src/module.rs:Type::method
 cargo fallow trace --dependency serde --format json --quiet
+cargo fallow trace --dependency serde --sites --format json --quiet
 cargo fallow trace --clone dup:1a2b3c4d --min-tokens 30
 ```
 
@@ -104,6 +105,10 @@ field of a declaration is `true` when the code of its package uses the
 dependency. `findings` lists the `deps` findings of the dependency, except
 `feature-unification-drift`. `skipped` lists the declaring packages that the
 check skipped.
+
+Pass `--sites` with `trace --dependency <NAME>` to populate `sites` with each
+concrete reference site (`package`, `path`, `line`, `col`, `context`, `via`,
+`imported_names`, and trimmed source `text`).
 
 For `duplication --trace <FINGERPRINT>`, give the `fingerprint` of a clone group.
 Use the same `--mode`, `--min-tokens` and `--min-lines` as the run that

@@ -33,6 +33,10 @@ pub(super) struct TraceArgs {
     /// Show declarations and uses of a Cargo dependency.
     #[arg(long, value_name = "NAME")]
     dependency: Option<String>,
+    /// With `--dependency`: list every concrete reference site with column,
+    /// imported names, and source text.
+    #[arg(long)]
+    sites: bool,
     /// Show each copy in a clone group.
     #[arg(long, value_name = "FINGERPRINT")]
     clone: Option<String>,
@@ -73,6 +77,12 @@ pub(super) fn build(request: Request, resolved: ResolvedGlobal) -> Result<Parsed
 
 pub(super) fn trace(args: TraceArgs, resolved: ResolvedGlobal) -> Result<Parsed, CliError> {
     require_human_or_json(resolved.format, "trace")?;
+    if args.sites && args.dependency.is_none() {
+        return Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            "`--sites` requires `--dependency <NAME>`.",
+        ));
+    }
     if let Some(fingerprint) = args.clone {
         return duplication::build_duplication(
             DuplicationArgs {
@@ -108,6 +118,7 @@ pub(super) fn trace(args: TraceArgs, resolved: ResolvedGlobal) -> Result<Parsed,
             quiet,
             cargo_flags,
             target,
+            sites: args.sites,
         });
     }
     Ok(Parsed::DeadCodeTrace {

@@ -118,6 +118,8 @@ fn human(report: &AuditReport) -> String {
             let _ = writeln!(text, "  {}", printable(line));
         }
     }
+    append_cleared_complexity(&mut text, report);
+    append_security_suppressions(&mut text, report);
     text.push('\n');
     text.push_str(&render::human::gates_block(&report.gate_outcomes));
     if report.total_issues > 0 {
@@ -126,11 +128,86 @@ fn human(report: &AuditReport) -> String {
     text
 }
 
+fn append_cleared_complexity(text: &mut String, report: &AuditReport) {
+    if report.cleared_complexity.is_empty() {
+        return;
+    }
+    text.push_str("\nCleared complexity\n");
+    for entry in &report.cleared_complexity {
+        let helpers = if entry.inlined_helpers.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " (expanded {} via single-use helpers: {})",
+                entry.expanded_cognitive,
+                entry.inlined_helpers.join(", ")
+            )
+        };
+        let note = if entry.exceeds_limit {
+            " [warning: extracting single-use helpers did not reduce control-flow complexity below the limit]"
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            text,
+            "  {}:{} {} cognitive {} -> {}{}{}",
+            printable(&entry.path),
+            entry.line,
+            printable(&entry.name),
+            entry.base_cognitive,
+            entry.head_cognitive,
+            printable(&helpers),
+            note
+        );
+    }
+}
+
+fn append_security_suppressions(text: &mut String, report: &AuditReport) {
+    if report.security_suppressions_without_reason.is_empty() {
+        return;
+    }
+    let _ = writeln!(
+        text,
+        "\nSecurity suppressions without reason ({})",
+        report.security_suppressions_without_reason.len()
+    );
+    for entry in &report.security_suppressions_without_reason {
+        let _ = writeln!(
+            text,
+            "  {}:{} {} (add `-- <reason>`)",
+            printable(&entry.path),
+            entry.line,
+            printable(&entry.kinds.join(", "))
+        );
+    }
+}
+
 fn markdown_text(report: &AuditReport) -> String {
     let groups = groups(report);
+    let mut notes = vec![verdict_line(report), base_line(report)];
+    for entry in &report.cleared_complexity {
+        if entry.exceeds_limit {
+            notes.push(format!(
+                "Warning: `{}:{}` (`{}`) dropped from cognitive {} to {}, but expanded cognitive complexity is {} across single-use helpers ({}). Extracting single-use helpers did not reduce control-flow complexity below the limit.",
+                printable(&entry.path),
+                entry.line,
+                printable(&entry.name),
+                entry.base_cognitive,
+                entry.head_cognitive,
+                entry.expanded_cognitive,
+                printable(&entry.inlined_helpers.join(", "))
+            ));
+        }
+    }
+    if !report.security_suppressions_without_reason.is_empty() {
+        notes.push(format!(
+            "Security suppressions without `-- <reason>` in changed files: {}.",
+            report.security_suppressions_without_reason.len()
+        ));
+    }
     markdown::render(&markdown::Document {
         command: "audit",
-        notes: vec![verdict_line(report), base_line(report)],
+        notes,
         gates: &report.gate_outcomes,
         groups: groups
             .iter()

@@ -107,6 +107,15 @@
       "$ref": "#/$defs/document-doctor"
     },
     {
+      "$ref": "#/$defs/document-project-info"
+    },
+    {
+      "$ref": "#/$defs/document-project-boundaries"
+    },
+    {
+      "$ref": "#/$defs/document-project-suppressions"
+    },
+    {
       "$ref": "#/$defs/document-hooks"
     },
     {
@@ -867,6 +876,20 @@
           },
           "description": "The findings, in check order."
         },
+        "cleared_complexity": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ClearedComplexity"
+          },
+          "description": "Complexity findings cleared between base and head, with expanded\ncognitive scores across single-use private helpers."
+        },
+        "security_suppressions_without_reason": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SuppressionEntry"
+          },
+          "description": "Security suppression comments in changed files without a `-- <reason>`\nexplanation."
+        },
         "gate_outcomes": {
           "type": "object",
           "additionalProperties": {
@@ -1454,6 +1477,40 @@
       ],
       "description": "The CodeClimate category of a finding."
     },
+    "CfgRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "The rule name in the findings."
+        },
+        "builds": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": "The builds. A build is the list of the `cfg` options that are on, for\nexample `[\"test\", \"miri\"]` or `[\"feature = \\\"x\\\"\"]`. An option that\na build of the rule names, but that this build does not name, is off.\nEach other option is unknown."
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The message, with `{path}`, `{item}` and `{build}` as placeholders.",
+          "default": null
+        }
+      },
+      "required": [
+        "rule",
+        "builds",
+        "message"
+      ],
+      "description": "A rule that checks each path of the code in a set of `cfg` builds."
+    },
     "ChangedFiles": {
       "type": "object",
       "properties": {
@@ -1830,6 +1887,65 @@
         }
       },
       "description": "The schema of the `sections` member: the report of each check that ran.\nThe report writes the map, so the type only describes it."
+    },
+    "ClearedComplexity": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Workspace-relative file path in the working tree."
+        },
+        "name": {
+          "type": "string",
+          "description": "Function or method name."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "One-based line of the function name in the working tree."
+        },
+        "base_cognitive": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Cognitive complexity in the base commit."
+        },
+        "head_cognitive": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Cognitive complexity of the function alone in the working tree."
+        },
+        "expanded_cognitive": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Cognitive complexity including transitive single-use private helpers."
+        },
+        "inlined_helpers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Names of single-use private helpers counted in `expanded_cognitive`."
+        },
+        "exceeds_limit": {
+          "type": "boolean",
+          "description": "True when `expanded_cognitive` still exceeds the configured cognitive limit."
+        }
+      },
+      "required": [
+        "path",
+        "name",
+        "line",
+        "base_cognitive",
+        "head_cognitive",
+        "expanded_cognitive",
+        "inlined_helpers",
+        "exceeds_limit"
+      ],
+      "description": "A complexity finding cleared between the base commit and the working tree."
     },
     "CloneFamily": {
       "type": "object",
@@ -2386,6 +2502,66 @@
       ],
       "description": "One crate of the graph."
     },
+    "CrateRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "The rule name in the findings."
+        },
+        "from": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The packages that the rule checks: names, `@group` or `*`."
+        },
+        "deny": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The workspace packages that they must not depend on: names, `@group` or\n`*` for each workspace package."
+        },
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The packages that `deny` names but that stay allowed.",
+          "default": []
+        },
+        "kinds": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/DependencyKind"
+          },
+          "description": "The sections that the rule checks. The default is all three.",
+          "default": null
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The message, with `{from}` and `{to}` as placeholders.",
+          "default": null
+        }
+      },
+      "required": [
+        "rule",
+        "from",
+        "deny",
+        "allow",
+        "kinds",
+        "message"
+      ],
+      "description": "A rule on the dependencies between workspace packages."
+    },
     "Decision": {
       "type": "object",
       "properties": {
@@ -2588,6 +2764,60 @@
         }
       ],
       "description": "The section of `Cargo.toml` that a crate rule checks."
+    },
+    "DependencySite": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string",
+          "description": "The workspace package containing the reference."
+        },
+        "path": {
+          "type": "string",
+          "description": "The workspace-relative file path."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based line number."
+        },
+        "col": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based column number on `line`."
+        },
+        "context": {
+          "type": "string",
+          "description": "The part of the package (`lib`, `bin`, `test`, etc.)."
+        },
+        "via": {
+          "type": "string",
+          "description": "How the code uses the dependency (`import`, `path`, etc.)."
+        },
+        "imported_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Imported names or path tails referenced at this site."
+        },
+        "text": {
+          "type": "string",
+          "description": "Trimmed source line at `line`."
+        }
+      },
+      "required": [
+        "package",
+        "path",
+        "line",
+        "col",
+        "context",
+        "via",
+        "text"
+      ],
+      "description": "One concrete reference site of a dependency, emitted with `--sites`."
     },
     "DepsAction": {
       "type": "object",
@@ -2892,6 +3122,13 @@
             "$ref": "#/$defs/TracedSite"
           },
           "description": "Each place in code that uses the dependency, sorted by package, file\nand line."
+        },
+        "sites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DependencySite"
+          },
+          "description": "Concrete reference sites with column, imported names, and source text.\nPopulated when `--sites` is passed to `trace --dependency`."
         },
         "findings": {
           "type": "array",
@@ -5960,6 +6197,54 @@
       ],
       "description": "One place of a clone."
     },
+    "ItemRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "The rule name in the findings."
+        },
+        "from": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The packages that the rule checks: names, `@group` or `*`."
+        },
+        "deny": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The items that they must not use, as `crate_name::module::item`. A\nmodule or a type includes its items."
+        },
+        "allow-via": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The modules or items that a use can go through to stay allowed, for\nexample a session module that re-exports a denied function.",
+          "default": []
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The message, with `{from}` and `{to}` as placeholders.",
+          "default": null
+        }
+      },
+      "required": [
+        "rule",
+        "from",
+        "deny",
+        "allow-via",
+        "message"
+      ],
+      "description": "A rule on the workspace items that the code of some packages must not use."
+    },
     "KillMatrix": {
       "type": "object",
       "properties": {
@@ -6495,6 +6780,59 @@
         "total_files"
       ],
       "description": "What the checks of one run measured. A field is `None` when its check did\nnot run."
+    },
+    "ModuleRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "The rule name in the findings."
+        },
+        "package": {
+          "type": "string",
+          "description": "The package. The rule checks each target of the package."
+        },
+        "from": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The modules that the rule checks, as `crate::a::b`. A module includes\nits child modules."
+        },
+        "deny": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The modules that they must not use, as `crate::a::b`."
+        },
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The modules that `deny` names but that stay allowed.",
+          "default": []
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The message, with `{from}` and `{to}` as placeholders.",
+          "default": null
+        }
+      },
+      "required": [
+        "rule",
+        "package",
+        "from",
+        "deny",
+        "allow",
+        "message"
+      ],
+      "description": "A rule on the paths between the modules of one package."
     },
     "MutantAction": {
       "type": "object",
@@ -7420,6 +7758,272 @@
       ],
       "description": "The result of the mode in the report."
     },
+    "ProjectBoundariesReport": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "Version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Always `project-boundaries`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "total_rules": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Total number of boundary rules across all rule kinds."
+        },
+        "groups": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": "Named package groups (`@group`)."
+        },
+        "crates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CrateRule"
+          },
+          "description": "Crate dependency boundary rules."
+        },
+        "modules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModuleRule"
+          },
+          "description": "Module import boundary rules."
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceRule"
+          },
+          "description": "Source pattern boundary rules."
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ItemRule"
+          },
+          "description": "Item use boundary rules."
+        },
+        "reexports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReexportRule"
+          },
+          "description": "Glob re-export boundary rules."
+        },
+        "cfg": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CfgRule"
+          },
+          "description": "`cfg` build boundary rules."
+        }
+      },
+      "required": [
+        "version",
+        "kind",
+        "language",
+        "total_rules",
+        "groups",
+        "crates",
+        "modules",
+        "sources",
+        "items",
+        "reexports",
+        "cfg"
+      ],
+      "description": "Output document for `cargo fallow project boundaries`."
+    },
+    "ProjectInfoReport": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "Version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Always `project-info`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "manifest_path": {
+          "type": "string",
+          "description": "Workspace root manifest path, relative to the workspace root."
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProjectMember"
+          },
+          "description": "Workspace members, sorted by name."
+        },
+        "configured_sections": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Keys configured under `[workspace.metadata.fallow]`, sorted."
+        },
+        "baseline": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Configured baseline path under `[workspace.metadata.fallow]`, if any."
+        }
+      },
+      "required": [
+        "version",
+        "kind",
+        "language",
+        "manifest_path",
+        "members",
+        "configured_sections"
+      ],
+      "description": "Output document for `cargo fallow project info`."
+    },
+    "ProjectMember": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Package name."
+        },
+        "version": {
+          "type": "string",
+          "description": "Package version."
+        },
+        "manifest_path": {
+          "type": "string",
+          "description": "Manifest path relative to the workspace root."
+        },
+        "edition": {
+          "type": "string",
+          "description": "Primary Rust edition of the package targets."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "True when the package is publishable (`publish` is not `false`)."
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Target"
+          },
+          "description": "Targets declared by the package."
+        },
+        "workspace_dependencies": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Direct workspace member dependencies, sorted."
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "manifest_path",
+        "edition",
+        "published",
+        "targets",
+        "workspace_dependencies"
+      ],
+      "description": "Summary of one workspace member in `project info`."
+    },
+    "ProjectSuppressionsReport": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "Version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Always `project-suppressions`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "summary": {
+          "$ref": "#/$defs/ProjectSuppressionsSummary",
+          "description": "Summary counts."
+        },
+        "suppressions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SuppressionEntry"
+          },
+          "description": "Active suppression comments, sorted by path and line."
+        }
+      },
+      "required": [
+        "version",
+        "kind",
+        "language",
+        "summary",
+        "suppressions"
+      ],
+      "description": "Output document for `cargo fallow project suppressions`."
+    },
+    "ProjectSuppressionsSummary": {
+      "type": "object",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Number of listed suppression comments."
+        },
+        "files": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Number of distinct files containing listed suppression comments."
+        },
+        "without_reason": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Number of listed suppression comments without a `-- <reason>` explanation."
+        },
+        "security_without_reason": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Number of listed suppression comments targeting `security` without a reason."
+        },
+        "filtered_missing_reason": {
+          "type": "boolean",
+          "description": "True when `--missing-reason` filtered the list."
+        }
+      },
+      "required": [
+        "total",
+        "files",
+        "without_reason",
+        "security_without_reason",
+        "filtered_missing_reason"
+      ],
+      "description": "Totals for `cargo fallow project suppressions`."
+    },
     "Proposal": {
       "type": "object",
       "properties": {
@@ -7536,6 +8140,45 @@
         "probe_verified"
       ],
       "description": "The rebuild part of the report."
+    },
+    "ReexportRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "The rule name in the findings."
+        },
+        "from": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The packages that the rule checks: names, `@group` or `*`."
+        },
+        "deny": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The crates or modules that a `pub use <path>::*` must not read, as\n`crate_name` or `crate_name::module`. A module includes its child\nmodules."
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The message, with `{from}` and `{to}` as placeholders.",
+          "default": null
+        }
+      },
+      "required": [
+        "rule",
+        "from",
+        "deny",
+        "message"
+      ],
+      "description": "A rule on the glob re-exports of some packages."
     },
     "Removal": {
       "type": "object",
@@ -10094,6 +10737,84 @@
       ],
       "description": "A file or symbol with its references, measurements and active findings."
     },
+    "SourceRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "The rule name in the findings."
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The folders and files that the rule checks, relative to the workspace root."
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The folders and files that the rule does not check.",
+          "default": []
+        },
+        "deny": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The patterns. A pattern is Rust code. It matches the same token sequence;\nwhitespace and comments do not count."
+        },
+        "match": {
+          "$ref": "#/$defs/Matching",
+          "description": "How a pattern matches. The default is `tokens`.",
+          "default": "tokens"
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The package that owns the code, for the message.",
+          "default": null
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The message, with `{path}`, `{pattern}` and `{owner}` as placeholders.",
+          "default": null
+        },
+        "scope": {
+          "$ref": "#/$defs/SourceScope",
+          "description": "The code that the rule reads. The default is `all`.",
+          "default": "all"
+        },
+        "allow": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AllowedFile"
+          },
+          "description": "The files that can hold matches, each up to its count.",
+          "default": []
+        }
+      },
+      "required": [
+        "rule",
+        "paths",
+        "exclude",
+        "deny",
+        "match",
+        "owner",
+        "message",
+        "scope",
+        "allow"
+      ],
+      "description": "A rule that keeps code patterns out of source folders."
+    },
     "SourceScope": {
       "oneOf": [
         {
@@ -10355,6 +11076,71 @@
         }
       ],
       "description": "How a test suite ended."
+    },
+    "SuppressionEntry": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The file path relative to the workspace root."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The one-based line number of the comment."
+        },
+        "scope": {
+          "$ref": "#/$defs/SuppressionScope",
+          "description": "Whether the comment covers the next line or the whole file."
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The normalized kinds. Empty means a blanket suppression."
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The explanation after `--`, when present."
+        },
+        "reason_present": {
+          "type": "boolean",
+          "description": "True when the comment includes a non-empty reason after `--`."
+        },
+        "security_without_reason": {
+          "type": "boolean",
+          "description": "True when the comment targets `security` or a security rule without a reason."
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "scope",
+        "kinds",
+        "reason_present",
+        "security_without_reason"
+      ],
+      "description": "One suppression comment in a workspace file."
+    },
+    "SuppressionScope": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "line",
+          "description": "`fallow-ignore-next-line`."
+        },
+        {
+          "type": "string",
+          "const": "file",
+          "description": "`fallow-ignore-file`."
+        }
+      ],
+      "description": "The scope of a suppression comment."
     },
     "SurfaceStatus": {
       "type": "object",
@@ -12508,6 +13294,102 @@
           "properties": {
             "kind": {
               "const": "path-trace"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-project-boundaries": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/ProjectBoundariesReport"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "project-boundaries"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-project-info": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/ProjectInfoReport"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "project-info"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-project-suppressions": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/ProjectSuppressionsReport"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "project-suppressions"
             },
             "language": {
               "const": "rust"

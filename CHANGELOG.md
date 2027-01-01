@@ -11,6 +11,168 @@ it.
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-01
+
+### Breaking
+
+- The ids of boundary, complexity, `code-duplication`, `stale-suppression`,
+  `security`, `flags`, coverage gap and test integrity findings changed. A saved
+  baseline does not match these findings, so its old entries are stale and the
+  findings count as new. Save the baseline again with `--save-baseline <PATH>`.
+  Clone group entries still match. The ids of dependency, file and size
+  findings did not change. A review or pull request comment on an old
+  finding can appear one more time, because its fingerprint changed.
+
+- The ids of the visibility findings changed: they now have the package, the
+  file and the number of the item. A baseline entry does not follow an item to
+  another file. Save the baseline again with `--save-baseline <PATH>`.
+
+### Added
+
+- `cargo fallow security` reports candidates for security defects. The check
+  runs only as its own command. By default it reports an account password with
+  a weak hash in a web service. This category had 92 percent precision (11 of
+  12 findings) on public projects that no rule was tuned on. `--candidates`
+  adds the other categories: hardcoded secrets, broken ciphers, predictable
+  random secrets, requests over `http://`, outside data in a shell script and
+  C functions with no bounds check.
+- `cargo fallow flags` lists the Cargo features and the environment toggles,
+  and finds the flags that are undeclared, unused, always on or behind a guard
+  that no build meets.
+
+- The GitHub Action accepts `command: audit`. An empty `base` input uses the
+  base commit of the pull request. A push uses the default branch, and a push to
+  the default branch uses the commit before the push. The job summary, the
+  annotations and the SARIF log mark the inherited findings. On a pull request,
+  the new outputs `pr-comment` and `review` give the paths of a comment and a
+  review. The action does not post them.
+
+### Changed
+
+- `cargo fallow security --candidates` gives `confidence: high` to a weak password
+  hash that no name describes: a login that compares the digest with the stored
+  password, a new account that keeps the digest as its password, and a
+  `verify_password` function whose input has another name. A run without
+  `--candidates` does not report these, because the measurement has too few
+  judged findings (5 real, 0 noise, 6 unsure).
+- `cargo fallow security` no longer reports by default a digest that the code looks
+  for in a list of refused passwords with `contains`, `iter().any(..)`, a `for`
+  loop or a `while let` loop. It can still report another search. It also no
+  longer reports a hash that the data selects, a digest that another hash function
+  protects, a digest that the code compares with a token or a value from the
+  request, or a file that names a handshake.
+
+### Fixed
+
+- An output file can no longer replace an input of the run. Each command exits 2
+  before its first write when the path is the configured baseline, a manifest,
+  the lock file or a source file, also through a link or another spelling. This
+  applies to `--output-file`, `--json-file`, `--sarif-file`, `--save-baseline`,
+  `--save-snapshot` and `tests map --out`. `--save-baseline` can still replace
+  the configured baseline. `report --from` checks the workspace of the current
+  folder and of each output file, when Cargo can read one.
+- `--save-baseline` can no longer replace the file of `--trend-from`.
+- A workspace folder with a name that starts with a space now gets the correct
+  base commit in the pre-commit hook and in `audit`. The GitHub annotations also
+  name the correct path.
+
+- `cargo fallow dead-code` finds the line of a dependency in a `cfg` table with
+  a trailing comma, for example `cfg(any(unix, windows,))`. `cargo fallow fix`
+  then edits the entry of the finding when the manifest has two spellings of
+  one `cfg`. It stops and changes nothing when one line has two different
+  entries for that `cfg`.
+- `cargo fallow audit` finds the call in the guard of a `matches!` with a
+  trailing comma, a comma in generic arguments or a struct literal, so the
+  `inherited` mark goes to the old call.
+
+- `cargo fallow dead-code` no longer tells you to put `#[cfg(test)]` on a module, an enum or a trait when it sees only tests that use it. Other code can need one of its items, and the attribute then broke the build. The step is now the smaller keyword, and `#[cfg(test)]` is a second choice with its condition. An item that an example, a documentation test or a test of another crate needs no longer gets the `#[cfg(test)]` step either. An enum keeps its keyword when a `pub(crate) use` gives its variants to other modules.
+
+- `cargo fallow security` no longer reports a weak password hash when the code
+  hashes only a replacement text: after `if other && password.is_empty()`, after
+  `mem::take` or `mem::replace` through a named `&mut`, and in a closure that
+  uses the same variable name in another branch.
+- `cargo fallow security` reports a weak password hash after a read or an append
+  through a named `&mut`, and after a long chain of `map` calls.
+
+- `cargo fallow dead-code` reports one visibility finding for an item in a file
+  that more than one target holds, for example `tests/common/mod.rs`. Before, each
+  target got its own finding, and two of them could give different steps for one
+  keyword. A saved baseline has the id of each target, and each of them hides the
+  finding.
+  `cargo fallow audit` keeps the finding `inherited` when a target is added, removed
+  or renamed.
+
+- The schema build of `cargo fallow mutation` no longer changes the code around an
+  operator. A `RefCell` borrow or a lock guard in an operand now lives as long as in
+  the source. A replacement operator with another result type now gets a rebuild.
+  Before, such a mutant could get another status than with `--no-schema`. About 2
+  percent more mutants are rebuilds, for example the `+` in `f(x.len() + 1)`.
+
+- A new denied call no longer changes the id of the other boundary findings in
+  the file. The id comes from the function and the text of the call and not from
+  its number in the file, so a baseline entry and a review comment stay with
+  their own call. Two different boundary findings no longer share an id (#461).
+- The id of a `code-duplication` or a `stale-suppression` finding no longer uses
+  its line.
+- The text that this change adds to the ids has no contents of strings, because
+  an id can go to a public comment. The id of a boundary finding is the
+  exception: it uses the strings of its call. Do not put a secret in a call that
+  a boundary rule denies.
+- A saved boundary finding that is gone is now a stale baseline entry. Before,
+  `--fail-on-stale-baseline` did not report it. A boundary rule that is `off` has
+  no stale entry.
+
+- A saved baseline no longer hides a new visibility finding on an item that has
+  the crate name, path and kind of an old one. Examples are two functions with
+  opposite `cfg` conditions, and two packages with a test target of one name
+  (#484).
+
+- `cargo fallow dead-code` no longer gives a visibility step that breaks the build in three rare cases. An enum stays `pub` when a `pub use` re-exports one of its variants. An item that only tests use gets no finding when the header of an `impl` names it, for example `S` in `impl P<S> for R`. An item in a file that a library and an example share gets the smaller keyword as its step when the example needs the item, with `#[cfg(test)]` as a second choice.
+
+- `cargo fallow dead-code` no longer gives a `pub(crate)` step for a module
+  that a `pub use` re-exports. The report first gives the re-export.
+
+- Edition 2015 `use` paths starting with `::` or with a name from a root glob import now resolve from the crate root (#498, #510).
+- Glob lookups that reach the depth limit now record the truncation so visibility checks do not emit a breaking `pub(crate)` step (#510).
+- Inline and file modules declared inside a function now keep their own module scope, imports, and items (#505, #508). `super` paths, public re-exports, and shared files now resolve accurately.
+- Inline modules in `#[cfg(test)]` mock files no longer mark matching production inline modules as test code (#507). Imports in test files now keep their test-only flag for dependency and visibility checks.
+
+- `cargo fallow mutation` now keeps line breaks and comments between operands when
+  rebuilding a comparison or shift mutant (#492).
+- `cargo fallow mutation` now keeps source line numbers in schema builds for
+  operators that span more than one line (#500).
+- `cargo fallow mutation` now uses the oldest target edition for a file that
+  targets with different editions share (#501).
+
+- `cargo fallow dead-code` now reports `unnecessary-public` instead of
+  `dead-public` when an `impl` header or a shared-file example uses the item
+  (#487).
+- `cargo fallow dead-code` now keeps a shared-file item `pub` when a
+  non-library target exposes it in a public signature or trait `impl` (#490).
+- `cargo fallow dead-code` now resolves `use` and `type` aliases on `impl`
+  blocks so header bounds stay `pub`, and ignores alias bounds and doc links
+  (#497).
+- `cargo fallow dead-code` now preserves restricted items, constant-held
+  `impl` blocks, primitive-type trait `impl` headers, and trait generic
+  arguments in `impl` headers (#499).
+- `cargo fallow dead-code` now holds signature and doc-link targets of manual
+  public findings so automatic `pub(crate)` edits stay valid (#504).
+
+- `cargo fallow dead-code` now keeps items `pub` when a macro call passes them to a macro that writes `pub use` (#495).
+- `cargo fallow dead-code` now treats visible `use` items in glob-imported modules as live and needed outside tests (#509).
+- `cargo fallow dead-code` now ignores standard prelude fallback matches in import paths so local enums with the same name keep their findings (#511).
+- `cargo fallow dead-code --precise` now preserves non-test uses from macro tokens and shared-file copies when choosing `#[cfg(test)]` (#494, #503).
+
+### Performance
+
+- `cargo fallow mutation` no longer rebuilds a `return-value` mutant when the
+  schema build shows that the return type has no `Default`. The mutant gets
+  `compile_error` at once.
+
+- `cargo fallow security` no longer reads the rest of a block again for each
+  `let name = &mut place`. A block with 1,000 of these statements took more
+  than a second.
+
 ## [0.9.0] - 2026-12-30
 
 ### Breaking

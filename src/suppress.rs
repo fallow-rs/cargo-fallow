@@ -20,9 +20,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use ra_ap_parser::LexedStr;
 use ra_ap_syntax::SyntaxKind;
+use serde::Serialize;
 
 use crate::call::{self, Place};
 use crate::parse::Edition;
+use crate::workspace::Workspace;
 
 /// The text that each marker starts with.
 const MARKER_TEXT: &str = "fallow-ignore-";
@@ -48,6 +50,50 @@ pub struct Marker {
     pub covers: Option<u32>,
     /// The kinds, normalized. Empty means each kind.
     pub kinds: Vec<String>,
+    /// The explanation after `--`, trimmed, when present and non-empty.
+    pub reason: Option<String>,
+}
+
+impl Marker {
+    /// True when the marker carries a non-empty reason after `--`.
+    pub fn reason_present(&self) -> bool {
+        self.reason.as_deref().is_some_and(|text| !text.is_empty())
+    }
+
+    /// True when any kind targets the `security` check or one of its rules.
+    pub fn targets_security(&self) -> bool {
+        self.kinds.iter().any(|kind| is_security_kind(kind))
+    }
+}
+
+/// The scope of a suppression comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum SuppressionScope {
+    /// `fallow-ignore-next-line`.
+    Line,
+    /// `fallow-ignore-file`.
+    File,
+}
+
+/// One suppression comment in a workspace file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct SuppressionEntry {
+    /// The file path relative to the workspace root.
+    pub path: String,
+    /// The one-based line number of the comment.
+    pub line: u32,
+    /// Whether the comment covers the next line or the whole file.
+    pub scope: SuppressionScope,
+    /// The normalized kinds. Empty means a blanket suppression.
+    pub kinds: Vec<String>,
+    /// The explanation after `--`, when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// True when the comment includes a non-empty reason after `--`.
+    pub reason_present: bool,
+    /// True when the comment targets `security` or a security rule without a reason.
+    pub security_without_reason: bool,
 }
 
 /// The markers of one file.
@@ -120,17 +166,155 @@ fn marker(body: &str, line: u32, next: &dyn Fn(u32) -> Option<u32>) -> Option<Ma
         return None;
     }
     // A `--` token starts the reason.
-    let kinds = rest
+    let (kinds_part, reason_part) = split_reason(rest);
+    let kinds = kinds_part
         .split(|c: char| c == ',' || c.is_whitespace())
         .filter(|kind| !kind.is_empty())
-        .take_while(|kind| *kind != "--")
         .map(normalize)
         .collect();
+    let reason = reason_part
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
     Some(Marker {
         line,
         covers,
         kinds,
+        reason,
     })
+}
+
+/// Splits `rest` at the first standalone `--` token.
+fn split_reason(rest: &str) -> (&str, Option<&str>) {
+    let mut index = 0;
+    let bytes = rest.as_bytes();
+    while index < bytes.len() {
+        while index < bytes.len() && is_separator(rest[index..].chars().next()) {
+            index += rest[index..].chars().next().map_or(1, char::len_utf8);
+        }
+        let start = index;
+        while index < bytes.len() && !is_separator(rest[index..].chars().next()) {
+            index += rest[index..].chars().next().map_or(1, char::len_utf8);
+        }
+        if &rest[start..index] == "--" {
+            return (&rest[..start], Some(&rest[index..]));
+        }
+    }
+    (rest, None)
+}
+
+fn is_separator(ch: Option<char>) -> bool {
+    ch.is_some_and(|c| c == ',' || c.is_whitespace())
+}
+
+/// True when `kind` is `security` or a rule of the `security` check.
+pub fn is_security_kind(kind: &str) -> bool {
+    kind == "security"
+        || crate::registry::RULES
+            .iter()
+            .any(|rule| rule.check == "security" && rule.id == kind)
+}
+
+/// True when `path` is a file that can carry suppression comments: a Rust
+/// source file (`.rs`) or a Cargo manifest (`Cargo.toml`).
+pub fn is_suppressible_path(path: &str) -> bool {
+    let file_name = Path::new(path).file_name().and_then(|name| name.to_str());
+    file_name == Some("Cargo.toml") || crate::modules::is_rust_file(path)
+}
+
+/// Lists every suppression comment in `paths` under `root`, sorted by path and line.
+/// Non-Rust and non-`Cargo.toml` files are skipped.
+pub fn list_paths<'a>(
+    root: &Path,
+    paths: impl IntoIterator<Item = &'a str>,
+) -> Vec<SuppressionEntry> {
+    let mut unique: BTreeSet<&str> = BTreeSet::new();
+    unique.extend(paths.into_iter().filter(|path| is_suppressible_path(path)));
+    let mut entries = Vec::new();
+    for path in unique {
+        let Ok(text) = fs::read_to_string(root.join(path)) else {
+            continue;
+        };
+        let toml = Path::new(path).file_name().and_then(|name| name.to_str()) == Some("Cargo.toml");
+        let parsed = if toml {
+            Markers::of_toml(&text)
+        } else {
+            Markers::of_rust(&text)
+        };
+        for marker in parsed.markers {
+            let reason_present = marker.reason_present();
+            let security_without_reason = marker.targets_security() && !reason_present;
+            let scope = if marker.covers.is_some() {
+                SuppressionScope::Line
+            } else {
+                SuppressionScope::File
+            };
+            entries.push(SuppressionEntry {
+                path: path.to_owned(),
+                line: marker.line,
+                scope,
+                kinds: marker.kinds,
+                reason: marker.reason,
+                reason_present,
+                security_without_reason,
+            });
+        }
+    }
+    entries.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
+    entries
+}
+
+/// Lists every suppression comment across workspace Rust files (including
+/// package target roots such as `build.rs`) and manifests, excluding gitignored
+/// files.
+pub fn list_workspace(workspace: &Workspace) -> Vec<SuppressionEntry> {
+    let root = workspace.root.as_std_path();
+    let active_members: BTreeSet<&str> = workspace
+        .members
+        .iter()
+        .filter(|member| !member.consumer)
+        .map(|member| member.name.as_str())
+        .collect();
+    let mut paths: BTreeSet<String> = crate::modules::target_files(root, workspace)
+        .into_iter()
+        .filter(|(_, package)| active_members.contains(package.as_str()))
+        .map(|(path, _)| path)
+        .collect();
+    if root.join("Cargo.toml").is_file() {
+        paths.insert("Cargo.toml".to_owned());
+    }
+    for member in workspace.members.iter().filter(|member| !member.consumer) {
+        paths.insert(member.manifest_path.clone());
+        for target in &member.targets {
+            paths.insert(target.src_path.clone());
+        }
+    }
+    filter_gitignored(root, &mut paths);
+    list_paths(root, paths.iter().map(String::as_str))
+}
+
+/// Removes paths that git ignores in `root`. When `root` is not inside a git
+/// repository, `paths` stays unchanged.
+fn filter_gitignored(root: &Path, paths: &mut BTreeSet<String>) {
+    let list: Vec<String> = paths.iter().cloned().collect();
+    for chunk in list.chunks(128) {
+        let mut args = vec!["-c", "core.quotepath=false", "check-ignore", "--"];
+        args.extend(chunk.iter().map(String::as_str));
+        let Ok(output) = crate::diff::run_git(root, &args) else {
+            return;
+        };
+        if output.status.code() != Some(0) {
+            continue;
+        }
+        if let Ok(text) = std::str::from_utf8(&output.stdout) {
+            for line in text.lines() {
+                let ignored = line.trim_end_matches('\r');
+                if !ignored.is_empty() {
+                    paths.remove(ignored);
+                }
+            }
+        }
+    }
 }
 
 /// A kind in lower case, with `-` for `_`.
@@ -602,5 +786,34 @@ mod tests {
         let stale = registry.stale("size", ["lib.rs"]);
         assert_eq!(stale.len(), 1);
         assert_eq!(stale[0].line, 3);
+    }
+
+    #[test]
+    fn marker_preserves_reason_and_flags_security_without_reason() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("a temporary directory");
+        };
+        let text = "// fallow-ignore-file security\n\
+                    // fallow-ignore-next-line security -- audited input\n\
+                    fn a() {}\n\
+                    // fallow-ignore-next-line size\n\
+                    fn b() {}\n\
+                    // fallow-ignore-next-line command-injection --\n\
+                    fn c() {}\n";
+        let Ok(()) = fs::write(dir.path().join("lib.rs"), text) else {
+            panic!("write a file");
+        };
+        let entries = list_paths(dir.path(), ["lib.rs"]);
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[0].scope, SuppressionScope::File);
+        assert!(!entries[0].reason_present);
+        assert!(entries[0].security_without_reason);
+        assert_eq!(entries[1].reason.as_deref(), Some("audited input"));
+        assert!(entries[1].reason_present);
+        assert!(!entries[1].security_without_reason);
+        assert!(!entries[2].reason_present);
+        assert!(!entries[2].security_without_reason);
+        assert!(!entries[3].reason_present);
+        assert!(entries[3].security_without_reason);
     }
 }

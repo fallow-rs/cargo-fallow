@@ -21,6 +21,7 @@ for each command.
 | [Security candidates](security.md) | `security`: opt-in candidates for security defects, with measured precision |
 | [Flags](flags.md) | `flags`: Cargo features and environment toggles that are undeclared, unused, always on or dead |
 | [Inspect and guard](lookup.md) | References, complexity, hotspots, findings and rules for proposed files |
+| [Project inspection](project.md) | `project info`, `project boundaries`, and `project suppressions` |
 | [Trace](trace.md) | Shortest import paths and traces of symbols, dependencies and clone groups |
 | [Watch](watch.md) | `watch`: the combined analysis again after each change |
 | [Editors](editors.md) | `lsp`: the setup for VS Code, Neovim, Zed and JetBrains IDEs |

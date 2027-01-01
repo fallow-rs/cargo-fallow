@@ -300,6 +300,13 @@ fn utility_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
         "explain" => generator.subschema_for::<crate::rule_texts::Explanation>(),
         "init" => generator.subschema_for::<crate::init::InitReport>(),
         "doctor" => generator.subschema_for::<crate::doctor::DoctorReport>(),
+        "project-info" => generator.subschema_for::<crate::project::ProjectInfoReport>(),
+        "project-boundaries" => {
+            generator.subschema_for::<crate::project::ProjectBoundariesReport>()
+        }
+        "project-suppressions" => {
+            generator.subschema_for::<crate::project::ProjectSuppressionsReport>()
+        }
         "hooks" => generator.subschema_for::<crate::hooks::install::HooksReport>(),
         "hooks-status" => generator.subschema_for::<crate::hooks::install::HooksStatus>(),
         "agent" => generator.subschema_for::<crate::agent::AgentReport>(),

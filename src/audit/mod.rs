@@ -19,7 +19,9 @@
 
 mod base;
 pub mod brief;
+mod cache;
 mod changes;
+pub mod complexity;
 mod output;
 pub mod report;
 pub mod review;
@@ -108,6 +110,8 @@ pub struct Options {
     pub analyses: Vec<AnalysisKind>,
     /// Optional `--production` / `--no-production` override for duplication.
     pub production: Option<bool>,
+    /// True when the run bypasses the base-commit cache.
+    pub no_cache: bool,
     /// The document to write.
     pub view: View,
 }
@@ -185,6 +189,23 @@ struct Judged {
     export: Option<Export>,
 }
 
+/// The result of comparing head findings and complexity against the base commit.
+struct BaseComparison {
+    marks: Vec<Option<bool>>,
+    export: Option<Export>,
+    cleared_complexity: Vec<complexity::ClearedComplexity>,
+}
+
+impl BaseComparison {
+    fn skipped(finding_count: usize) -> Self {
+        Self {
+            marks: vec![None; finding_count],
+            export: None,
+            cleared_complexity: Vec::new(),
+        }
+    }
+}
+
 impl<'a> Head<'a> {
     fn load(options: &'a Options) -> Result<Self, CliError> {
         let workspace = workspace::load(options.manifest_path.as_deref(), &options.cargo_flags)?;
@@ -247,16 +268,12 @@ impl<'a> Head<'a> {
         findings.retain(|finding| {
             self.touches(finding) || (compares && self.can_break_elsewhere(finding))
         });
-        let mut export = None;
-        let marks = if compares && !findings.is_empty() {
-            progress.step("Checking the base commit");
-            let tree = self.export()?;
-            let marks = base::compare(self, &tree, &side.clones, &findings)?;
-            export = Some(tree);
-            marks
-        } else {
-            vec![None; findings.len()]
-        };
+        let BaseComparison {
+            marks,
+            export,
+            cleared_complexity,
+        } = self.compare_against_base(progress, &side, &findings, compares)?;
+        let security_suppressions_without_reason = self.security_suppressions_without_reason();
         let mut demoted = BTreeSet::new();
         let mut kept = Vec::new();
         for (finding, mark) in findings.into_iter().zip(marks) {
@@ -276,7 +293,81 @@ impl<'a> Head<'a> {
         let parse = self.parse_gate(&side.report, &kept);
         let mut report = AuditReport::new(self, kept, demoted.len(), parse)?;
         report.baseline = baseline;
+        report.cleared_complexity = cleared_complexity;
+        report.security_suppressions_without_reason = security_suppressions_without_reason;
         Ok(Judged { report, export })
+    }
+
+    /// Loads the base commit when needed, compares findings against it, and
+    /// computes cleared-complexity metrics.
+    fn compare_against_base(
+        &self,
+        progress: Progress,
+        side: &Side,
+        findings: &[Finding],
+        compares: bool,
+    ) -> Result<BaseComparison, CliError> {
+        let selected_changed: BTreeSet<String> = self
+            .changed
+            .files
+            .iter()
+            .filter(|path| self.selects(path))
+            .cloned()
+            .collect();
+        let needs_for_findings = compares && !findings.is_empty();
+        let needs_for_complexity = compares
+            && self.options.analyses.contains(&AnalysisKind::Health)
+            && !selected_changed.is_empty();
+        if !needs_for_findings && !needs_for_complexity {
+            return Ok(BaseComparison::skipped(findings.len()));
+        }
+        progress.step("Checking the base commit");
+        let loaded = match base::load_base(self) {
+            Ok(pair) => pair,
+            Err(err) if needs_for_findings => return Err(err),
+            Err(_) => return Ok(BaseComparison::skipped(findings.len())),
+        };
+        let (base_data, export) = loaded;
+        let cleared_complexity = if needs_for_complexity {
+            let head_complexity = complexity::extract_complexity(&side.report);
+            let max_cognitive = crate::structure::config::health_section(&self.workspace)
+                .map_or(15, |cfg| cfg.max_cognitive);
+            complexity::analyze(
+                &base_data.complexity,
+                &head_complexity,
+                self.workspace.root.as_std_path(),
+                &self.diff.renames,
+                &selected_changed,
+                max_cognitive,
+            )
+        } else {
+            Vec::new()
+        };
+        let marks = if findings.is_empty() {
+            Vec::new()
+        } else {
+            base::compare(self, &base_data, &side.clones, findings)
+        };
+        Ok(BaseComparison {
+            marks,
+            export,
+            cleared_complexity,
+        })
+    }
+
+    /// Security suppression comments in changed files that lack a reason.
+    fn security_suppressions_without_reason(&self) -> Vec<crate::suppress::SuppressionEntry> {
+        crate::suppress::list_paths(
+            self.workspace.root.as_std_path(),
+            self.changed
+                .files
+                .iter()
+                .filter(|path| self.selects(path))
+                .map(String::as_str),
+        )
+        .into_iter()
+        .filter(|entry| entry.security_without_reason)
+        .collect()
     }
 
     /// Runs the checks on the working tree.

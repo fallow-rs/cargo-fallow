@@ -6,6 +6,8 @@ use std::fmt::Write as _;
 use std::fs;
 
 use cargo_metadata::DependencyKind;
+use ra_ap_parser::LexedStr;
+use ra_ap_syntax::SyntaxKind;
 use serde::Serialize;
 
 use super::analyze;
@@ -15,6 +17,7 @@ use super::usage::{self, Context, Site};
 use crate::console::printable;
 use crate::error::{CliError, ErrorCode};
 use crate::graph::{Graph, crate_name};
+use crate::parse::Edition;
 use crate::workspace::{self, Workspace};
 
 /// The `kind` of the trace document.
@@ -44,6 +47,10 @@ pub struct DepsTrace {
     /// Each place in code that uses the dependency, sorted by package, file
     /// and line.
     pub uses: Vec<TracedSite>,
+    /// Concrete reference sites with column, imported names, and source text.
+    /// Populated when `--sites` is passed to `trace --dependency`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sites: Vec<DependencySite>,
     /// The findings of the `deps` check for the dependency.
     pub findings: Vec<Finding>,
     /// The declaring packages that the `deps` check does not judge, with the
@@ -107,12 +114,35 @@ pub struct TracedSite {
     pub name: String,
 }
 
+/// One concrete reference site of a dependency, emitted with `--sites`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
+pub struct DependencySite {
+    /// The workspace package containing the reference.
+    pub package: String,
+    /// The workspace-relative file path.
+    pub path: String,
+    /// The one-based line number.
+    pub line: u32,
+    /// The one-based column number on `line`.
+    pub col: u32,
+    /// The part of the package (`lib`, `bin`, `test`, etc.).
+    pub context: &'static str,
+    /// How the code uses the dependency (`import`, `path`, etc.).
+    pub via: &'static str,
+    /// Imported names or path tails referenced at this site.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub imported_names: Vec<String>,
+    /// Trimmed source line at `line`.
+    pub text: String,
+}
+
 /// Traces the dependency `target`: a key in Cargo.toml or a package name.
 pub fn trace(
     workspace: &Workspace,
     metadata: &cargo_metadata::Metadata,
     module_graph: &Graph,
     target: &str,
+    include_sites: bool,
 ) -> Result<DepsTrace, CliError> {
     let mut usage = usage::collect(module_graph, workspace.root.as_std_path());
     analyze::add_codegen_names(metadata, &mut usage);
@@ -192,6 +222,11 @@ pub fn trace(
     findings.sort_by(|a, b| {
         (&a.manifest_path, a.line, a.rule).cmp(&(&b.manifest_path, b.line, b.rule))
     });
+    let sites = if include_sites {
+        collect_dependency_sites(workspace, module_graph, &uses)
+    } else {
+        Vec::new()
+    };
     Ok(DepsTrace {
         protocol_version: crate::report::PROTOCOL_VERSION,
         schema_version: crate::trace::SCHEMA_VERSION,
@@ -202,9 +237,229 @@ pub fn trace(
         is_used: !uses.is_empty(),
         declarations,
         uses,
+        sites,
         findings,
         skipped,
     })
+}
+
+/// Enriches each traced use site with 1-based column, imported/referenced names,
+/// and the trimmed source line.
+fn collect_dependency_sites(
+    workspace: &Workspace,
+    module_graph: &Graph,
+    uses: &[TracedSite],
+) -> Vec<DependencySite> {
+    let root = workspace.root.as_std_path();
+    let mut file_lines: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let names_by_site = collect_site_names(module_graph);
+
+    let mut sites = Vec::new();
+    for site in uses {
+        let Some(line_no) = site.line else {
+            continue;
+        };
+        let lines = file_lines.entry(site.file.clone()).or_insert_with(|| {
+            fs::read_to_string(root.join(&site.file))
+                .map_or_default(|text| text.lines().map(str::to_owned).collect())
+        });
+        let raw_line = usize::try_from(line_no)
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|idx| lines.get(idx))
+            .map_or_default(String::as_str);
+        let graph_names: Vec<String> = names_by_site
+            .get(&(
+                site.package.as_str(),
+                site.file.as_str(),
+                line_no,
+                site.name.as_str(),
+            ))
+            .map_or_default(|set| set.iter().cloned().collect());
+        let occurrences = token_occurrences(raw_line, &site.name);
+        if occurrences.is_empty() {
+            sites.push(DependencySite {
+                package: site.package.clone(),
+                path: site.file.clone(),
+                line: line_no,
+                col: first_non_space_col(raw_line),
+                context: site.context,
+                via: site.via,
+                imported_names: graph_names,
+                text: raw_line.trim().to_owned(),
+            });
+            continue;
+        }
+        let multi = occurrences.len() > 1;
+        for (col, tail) in occurrences {
+            let imported_names = match tail {
+                Some(name) if multi || graph_names.is_empty() => vec![name],
+                _ => graph_names.clone(),
+            };
+            sites.push(DependencySite {
+                package: site.package.clone(),
+                path: site.file.clone(),
+                line: line_no,
+                col,
+                context: site.context,
+                via: site.via,
+                imported_names,
+                text: raw_line.trim().to_owned(),
+            });
+        }
+    }
+    sites.sort();
+    sites.dedup();
+    sites
+}
+
+type SiteNameKey<'a> = (&'a str, &'a str, u32, &'a str);
+
+fn collect_site_names(module_graph: &Graph) -> BTreeMap<SiteNameKey<'_>, BTreeSet<String>> {
+    let mut names_by_site: BTreeMap<SiteNameKey<'_>, BTreeSet<String>> = BTreeMap::new();
+    collect_import_site_names(module_graph, &mut names_by_site);
+    collect_ref_site_names(module_graph, &mut names_by_site);
+    names_by_site
+}
+
+fn collect_import_site_names<'a>(
+    module_graph: &'a Graph,
+    names_by_site: &mut BTreeMap<SiteNameKey<'a>, BTreeSet<String>>,
+) {
+    for import in &module_graph.imports {
+        let Some(first) = import.path.first() else {
+            continue;
+        };
+        let first = first.strip_prefix("r#").unwrap_or(first);
+        let Some(file) = usize::try_from(import.file)
+            .ok()
+            .and_then(|idx| module_graph.paths.get(idx))
+        else {
+            continue;
+        };
+        let package = module_graph.crates[import.krate].package.as_str();
+        let entry = names_by_site
+            .entry((package, file.as_str(), import.line, first))
+            .or_default();
+        if import.path.len() > 1 {
+            entry.insert(import.path[1..].join("::"));
+        } else {
+            entry.insert(first.to_owned());
+        }
+    }
+}
+
+fn collect_ref_site_names<'a>(
+    module_graph: &'a Graph,
+    names_by_site: &mut BTreeMap<SiteNameKey<'a>, BTreeSet<String>>,
+) {
+    for reference in module_graph.refs() {
+        let Some(path) = reference.written_path() else {
+            continue;
+        };
+        let Some(first) = path.first() else {
+            continue;
+        };
+        let first = first.strip_prefix("r#").unwrap_or(first);
+        let Some(file) = usize::try_from(reference.file)
+            .ok()
+            .and_then(|idx| module_graph.paths.get(idx))
+        else {
+            continue;
+        };
+        let package = module_graph.crates[reference.krate].package.as_str();
+        let entry = names_by_site
+            .entry((package, file.as_str(), reference.line, first))
+            .or_default();
+        if let Some(last) = path.last()
+            && last != first
+        {
+            entry.insert(last.to_owned());
+        }
+    }
+}
+
+/// Finds every exact `IDENT` token occurrence of `name` on `line` that can
+/// start a crate path (not preceded by `.` or `<ident>::`), returning
+/// `(one_based_col, optional_following_path_tail)`.
+fn token_occurrences(line: &str, name: &str) -> Vec<(u32, Option<String>)> {
+    let lexed = LexedStr::new(Edition::CURRENT, line);
+    let mut found = Vec::new();
+    let mut solid_kinds: Vec<SyntaxKind> = Vec::new();
+    for index in 0..lexed.len() {
+        let kind = lexed.kind(index);
+        if matches!(
+            kind,
+            SyntaxKind::WHITESPACE | SyntaxKind::COMMENT | SyntaxKind::EOF
+        ) {
+            continue;
+        }
+        let raw = lexed.text(index);
+        let plain = raw.strip_prefix("r#").unwrap_or(raw);
+        let n = solid_kinds.len();
+        let after_dot = n >= 1 && solid_kinds[n - 1] == SyntaxKind::DOT;
+        let after_ident_colon2 = n >= 3
+            && solid_kinds[n - 1] == SyntaxKind::COLON
+            && solid_kinds[n - 2] == SyntaxKind::COLON
+            && solid_kinds[n - 3] == SyntaxKind::IDENT;
+        if kind == SyntaxKind::IDENT && plain == name && !after_dot && !after_ident_colon2 {
+            let offset = lexed.text_range(index).start;
+            let col = col_of_offset(line, offset);
+            let tail = path_tail_after(&lexed, index);
+            found.push((col, tail));
+        }
+        solid_kinds.push(kind);
+    }
+    found
+}
+
+/// Reads the `::seg1::seg2` identifier tail right after token `index`, if any.
+fn path_tail_after(lexed: &LexedStr<'_>, mut index: usize) -> Option<String> {
+    let mut segments = Vec::new();
+    loop {
+        let colon1 = next_solid(lexed, index + 1)?;
+        if lexed.kind(colon1) != SyntaxKind::COLON {
+            break;
+        }
+        let colon2 = next_solid(lexed, colon1 + 1)?;
+        if lexed.kind(colon2) != SyntaxKind::COLON {
+            break;
+        }
+        let seg = next_solid(lexed, colon2 + 1)?;
+        if lexed.kind(seg) != SyntaxKind::IDENT {
+            break;
+        }
+        let text = lexed.text(seg);
+        segments.push(text.strip_prefix("r#").unwrap_or(text).to_owned());
+        index = seg;
+    }
+    (!segments.is_empty()).then(|| segments.join("::"))
+}
+
+fn next_solid(lexed: &LexedStr<'_>, mut index: usize) -> Option<usize> {
+    while index < lexed.len() {
+        let kind = lexed.kind(index);
+        if !matches!(
+            kind,
+            SyntaxKind::WHITESPACE | SyntaxKind::COMMENT | SyntaxKind::EOF
+        ) {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+fn first_non_space_col(line: &str) -> u32 {
+    let byte_offset = line.find(|ch: char| !ch.is_whitespace()).unwrap_or(0);
+    col_of_offset(line, byte_offset)
+}
+
+fn col_of_offset(line: &str, byte_offset: usize) -> u32 {
+    let chars = line
+        .get(..byte_offset)
+        .map_or(0, |prefix| prefix.chars().count());
+    u32::try_from(chars + 1).unwrap_or(u32::MAX)
 }
 
 /// The `[workspace.dependencies]` entries of the root manifest whose key
@@ -356,6 +611,27 @@ impl DepsTrace {
                 site.context,
                 printable(&site.package)
             );
+        }
+        if !self.sites.is_empty() {
+            let _ = writeln!(text, "\nsites ({}):", self.sites.len());
+            for site in &self.sites {
+                let names = if site.imported_names.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [{}]", site.imported_names.join(", "))
+                };
+                let _ = writeln!(
+                    text,
+                    "  {}:{}:{} ({}) {}{}  {}",
+                    printable(&site.path),
+                    site.line,
+                    site.col,
+                    printable(&site.package),
+                    site.via,
+                    printable(&names),
+                    printable(&site.text)
+                );
+            }
         }
         for skipped in &self.skipped {
             let _ = writeln!(

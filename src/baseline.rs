@@ -279,13 +279,18 @@ impl Loaded {
             )
             .with_help("Write the file again with `--save-baseline`."));
         }
-        Ok(Self {
-            path: display,
-            ids: saved_ids(&file.findings),
-            entries: file.findings,
+        Ok(Self::from_entries(display, file.findings))
+    }
+
+    /// Builds a loaded baseline directly from entries in memory.
+    pub fn from_entries(path: String, entries: Vec<Entry>) -> Self {
+        Self {
+            path,
+            ids: saved_ids(&entries),
+            entries,
             matched: Mutex::default(),
             edited: Mutex::default(),
-        })
+        }
     }
 
     /// True when the baseline holds `id`, without marking it as matched.

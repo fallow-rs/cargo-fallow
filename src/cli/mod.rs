@@ -6,6 +6,7 @@ mod duplication;
 mod health;
 mod lookup;
 mod mutation;
+mod project;
 mod reporting;
 pub mod session;
 mod similar_code;
@@ -76,6 +77,8 @@ pub enum Parsed {
         cargo_flags: Vec<String>,
         /// Target dependency name.
         target: String,
+        /// Include concrete reference sites with column, names, and source line.
+        sites: bool,
     },
     /// Run `dead-code --precise`.
     DeadCodePrecise(Box<crate::check::Options>),
@@ -130,6 +133,8 @@ pub enum Parsed {
     Init(crate::init::InitOptions),
     /// Run `doctor`.
     Doctor(crate::doctor::DoctorOptions),
+    /// Run `project` inspection subcommands.
+    Project(crate::project::Options),
     /// Run `explain`.
     Explain {
         /// Rule name.
@@ -458,6 +463,9 @@ enum Command {
     /// Check workspace setup, hook and agent installation health, and
     /// sequential `cargo fallow` invocations in scripts and CI workflows.
     Doctor(crate::doctor::DoctorArgs),
+    /// Inspect workspace metadata, boundary rules, and active suppressions.
+    #[command(subcommand)]
+    Project(project::ProjectCommand),
     /// Print the JSON Schema of each JSON document that the tool writes.
     Schema,
     /// Set up hooks, coding agents, and CI templates.
@@ -889,6 +897,17 @@ fn build_utility(
                 fail_on_warnings: args.fail_on_warnings || resolved.gate_policy.promotes_warnings(),
             }))
         }
+        other => build_tool_command(other, resolved, explicit_format),
+    }
+}
+
+fn build_tool_command(
+    command: Command,
+    resolved: ResolvedGlobal,
+    explicit_format: bool,
+) -> Result<Parsed, CliError> {
+    match command {
+        Command::Project(command) => project::build(command, resolved),
         Command::Schema => Ok(Parsed::Schema),
         Command::Setup(setup) => build_setup(setup, resolved.global.manifest_path, resolved.format),
         Command::Tests(command) => build_tests(
@@ -914,15 +933,7 @@ fn build_utility(
             extra_sweep: sweep_only,
             remove,
         }),
-        Command::DeadCode(_)
-        | Command::Duplication(_)
-        | Command::Architecture(_)
-        | Command::Health(_)
-        | Command::Mutation(_)
-        | Command::Api(_)
-        | Command::Audit(_)
-        | Command::Security(_)
-        | Command::Flags(_) => unreachable!("analysis commands are dispatched in build_parsed"),
+        _ => unreachable!("handled in build_parsed or build_utility"),
     }
 }
 
@@ -1029,6 +1040,7 @@ fn build_dead_code(args: DeadCodeArgs, resolved: ResolvedGlobal) -> Parsed {
             quiet,
             cargo_flags,
             target,
+            sites: false,
         };
     }
     let visibility = VisibilityOptions {

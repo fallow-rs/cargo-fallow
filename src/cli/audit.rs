@@ -45,6 +45,9 @@ pub(super) struct AuditArgs {
     /// Values: `dead-code`, `architecture`, `duplication`, `health`.
     #[arg(long, value_name = "LIST", value_delimiter = ',')]
     skip_analyses: Vec<String>,
+    /// Bypass the base-commit cache for this run.
+    #[arg(long)]
+    no_cache: bool,
 }
 
 fn invalid(message: impl Into<String>, help: &str) -> CliError {
@@ -153,6 +156,7 @@ pub(super) fn build(
         fail_on_parse_error: global.fail_on_parse_error,
         analyses,
         production,
+        no_cache: args.no_cache,
         view,
     })))
 }

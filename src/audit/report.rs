@@ -7,6 +7,7 @@ use fallow_report_protocol::{GateOutcome, GateStatus};
 use serde::Serialize;
 use serde_json::Value;
 
+use super::complexity::ClearedComplexity;
 use super::{Gate, Head, Options, PARSE, View};
 use crate::baseline;
 use crate::diff::git;
@@ -14,6 +15,7 @@ use crate::error::CliError;
 use crate::finding::{Finding, Severity};
 use crate::report::{RustGateName, TOOL_VERSION};
 use crate::runner::AnalysisKind;
+use crate::suppress::SuppressionEntry;
 
 /// The result of an audit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
@@ -142,6 +144,14 @@ pub struct AuditReport {
     pub attribution: AuditAttribution,
     /// The findings, in check order.
     pub findings: Vec<AuditFinding>,
+    /// Complexity findings cleared between base and head, with expanded
+    /// cognitive scores across single-use private helpers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cleared_complexity: Vec<ClearedComplexity>,
+    /// Security suppression comments in changed files without a `-- <reason>`
+    /// explanation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub security_suppressions_without_reason: Vec<SuppressionEntry>,
     /// The gate outcomes, keyed by gate name.
     pub gate_outcomes: BTreeMap<RustGateName, GateOutcome>,
     /// The members of `--package`, sorted.
@@ -279,6 +289,8 @@ impl AuditReport {
             summary,
             attribution,
             findings,
+            cleared_complexity: Vec::new(),
+            security_suppressions_without_reason: Vec::new(),
             gate_outcomes: BTreeMap::new(),
             packages: (!options.packages.is_empty()).then(|| {
                 let mut names = options.packages.clone();

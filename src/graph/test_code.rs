@@ -2,9 +2,11 @@
 
 use crate::graph::{Graph, Import, ModuleId};
 
-/// True when `import` is inside a test module or gated by a test-only `cfg`.
+/// True when `import` is in a test file, in a test module, or gated by a test-only `cfg`.
 pub fn import_is_test(graph: &Graph, import: &Import) -> bool {
-    is_test_module(graph, import.module) || import.cfg.iter().any(|cfg| requires_test(cfg))
+    import.test_only
+        || is_test_module(graph, import.module)
+        || import.cfg.iter().any(|cfg| requires_test(cfg))
 }
 
 /// True when the module or a parent module exists only in test builds.

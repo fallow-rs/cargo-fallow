@@ -666,7 +666,7 @@ impl Surface {
             if import.vis == Vis::Private {
                 continue;
             }
-            let (items, through) = wide.import_trail(index);
+            let (items, through, limited) = wide.import_trail(index);
             let glob = import.binding == Binding::Glob;
             if import.vis == Vis::Public && !glob {
                 let kind = |item: &&ItemId| graph.items[**item].kind;
@@ -677,6 +677,7 @@ impl Surface {
                     || unexported
                     || import.binding == Binding::Underscore
                     || targets.count() > 1
+                    || limited
                 {
                     let uses = through
                         .iter()

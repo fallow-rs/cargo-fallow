@@ -14,21 +14,21 @@ use rustc_hash::FxHashMap;
 use super::Target;
 use crate::graph::ModuleId;
 
-type Targets = Rc<[Target]>;
+pub(super) type CachedTargets = (Rc<[Target]>, bool);
 /// A module and a name in it.
 type LookupKey = (ModuleId, String);
 /// A result, and the lowest place in the stack that it read.
-type Kept = (Targets, usize);
+type Kept = (CachedTargets, usize);
 
 /// The results of one round, by import and by lookup.
-type Round = (Vec<(usize, Targets)>, Vec<(LookupKey, Targets)>);
+type Round = (Vec<(usize, CachedTargets)>, Vec<(LookupKey, CachedTargets)>);
 
 #[derive(Debug, Default)]
 pub struct Cycles {
     /// The place in the stack of each import in progress.
     active: RefCell<FxHashMap<usize, usize>>,
     /// The targets of each import of a running cycle in its last round.
-    values: RefCell<FxHashMap<usize, Targets>>,
+    values: RefCell<FxHashMap<usize, CachedTargets>>,
     /// The results of the current round.
     imports: RefCell<FxHashMap<usize, Kept>>,
     lookups: RefCell<FxHashMap<LookupKey, Kept>>,
@@ -68,10 +68,10 @@ impl Cycles {
 
     /// The result of an import in this round, or its last value when the import is
     /// in progress.
-    pub fn import(&self, index: usize) -> Option<Targets> {
-        if let Some((found, place)) = self.imports.borrow().get(&index) {
+    pub fn import(&self, index: usize) -> Option<CachedTargets> {
+        if let Some(((found, limited), place)) = self.imports.borrow().get(&index) {
             self.add_read(*place);
-            return Some(Rc::clone(found));
+            return Some((Rc::clone(found), *limited));
         }
         let place = *self.active.borrow().get(&index)?;
         self.add_read(place);
@@ -79,14 +79,14 @@ impl Cycles {
     }
 
     /// The result of a lookup in this round.
-    pub fn lookup(&self, module: ModuleId, name: &str) -> Option<Targets> {
+    pub fn lookup(&self, module: ModuleId, name: &str) -> Option<CachedTargets> {
         let lookups = self.lookups.borrow();
         if lookups.is_empty() {
             return None;
         }
-        let (found, place) = lookups.get(&(module, name.to_owned()))?;
+        let ((found, limited), place) = lookups.get(&(module, name.to_owned()))?;
         self.add_read(*place);
-        Some(Rc::clone(found))
+        Some((Rc::clone(found), *limited))
     }
 
     /// Puts an import on the stack and returns its place.
@@ -109,7 +109,7 @@ impl Cycles {
 
     /// Keeps the result of the import at `place` for the round of the cycle at
     /// `head`. A result that read the import depends on that cycle too.
-    pub fn keep_import(&self, index: usize, found: &Targets, place: usize, head: usize) {
+    pub fn keep_import(&self, index: usize, found: &CachedTargets, place: usize, head: usize) {
         self.set_value(index, found);
         let mut imports = self.imports.borrow_mut();
         let mut lookups = self.lookups.borrow_mut();
@@ -120,29 +120,32 @@ impl Cycles {
         for read in reads.filter(|read| **read >= place) {
             *read = head;
         }
-        imports.insert(index, (Rc::clone(found), head));
+        imports.insert(index, ((Rc::clone(&found.0), found.1), head));
     }
 
     /// Keeps the result of a lookup for the round of the cycle at `place`.
-    pub fn keep_lookup(&self, module: ModuleId, name: &str, found: &Targets, place: usize) {
-        self.lookups
-            .borrow_mut()
-            .insert((module, name.to_owned()), (Rc::clone(found), place));
+    pub fn keep_lookup(&self, module: ModuleId, name: &str, found: &CachedTargets, place: usize) {
+        self.lookups.borrow_mut().insert(
+            (module, name.to_owned()),
+            ((Rc::clone(&found.0), found.1), place),
+        );
     }
 
     /// The targets of an import in its last round. The first round has none.
-    pub fn value(&self, index: usize) -> Targets {
-        self.values
-            .borrow()
-            .get(&index)
-            .map_or_else(|| Rc::from([]), Rc::clone)
+    pub fn value(&self, index: usize) -> CachedTargets {
+        self.values.borrow().get(&index).map_or_else(
+            || (Rc::from([]), false),
+            |(found, lim)| (Rc::clone(found), *lim),
+        )
     }
 
-    fn set_value(&self, index: usize, found: &Targets) {
+    fn set_value(&self, index: usize, found: &CachedTargets) {
         if self.value(index) != *found {
             self.changes.set(self.changes.get() + 1);
         }
-        self.values.borrow_mut().insert(index, Rc::clone(found));
+        self.values
+            .borrow_mut()
+            .insert(index, (Rc::clone(&found.0), found.1));
     }
 
     /// The count of changes, for [`Self::settled`].
@@ -154,7 +157,13 @@ impl Cycles {
     /// no import has other targets than in the last round. If one has, the results
     /// of the round are dropped. `before` is the count of changes at the start of
     /// the round.
-    pub fn settled(&self, index: usize, found: &Targets, place: usize, before: usize) -> bool {
+    pub fn settled(
+        &self,
+        index: usize,
+        found: &CachedTargets,
+        place: usize,
+        before: usize,
+    ) -> bool {
         self.set_value(index, found);
         if self.changes.get() == before {
             return true;

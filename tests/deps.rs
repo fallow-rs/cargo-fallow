@@ -1629,3 +1629,32 @@ fn cfg_test_include_import_is_reported_as_misplaced_dependency() {
         "{report}"
     );
 }
+
+#[test]
+fn mock_file_inline_module_import_is_reported_as_misplaced_dependency() {
+    let deps = format!("[dependencies]\n{}{}", path_dep("alpha"), path_dep("beta"));
+    let dir = workspace(
+        &deps,
+        &[
+            (
+                "app/src/lib.rs",
+                "#[cfg(not(test))] mod backend;\n\
+                 #[cfg(test)] #[path = \"mock.rs\"] mod backend;\n",
+            ),
+            (
+                "app/src/backend.rs",
+                "mod sub { use beta::f; pub fn real() { f(); } }\n",
+            ),
+            (
+                "app/src/mock.rs",
+                "mod sub { use alpha::f; pub fn real() { f(); } }\n",
+            ),
+        ],
+    );
+    let (_, report) = run(&dir, &[]);
+    assert_eq!(
+        findings(&report),
+        set(&["misplaced-dependency app dependencies alpha"]),
+        "{report}"
+    );
+}

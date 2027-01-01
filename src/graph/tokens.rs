@@ -14,6 +14,37 @@ use rustc_hash::FxHashMap;
 
 use crate::parse::{Edition, with_parsed};
 
+/// True when the tokens have `mod #name`, a module with the name of a variable.
+pub fn writes_named_module(tree: &SyntaxNode) -> bool {
+    let mut last = SyntaxKind::WHITESPACE;
+    tree.descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .map(|token| token.kind())
+        .filter(|kind| !kind.is_trivia())
+        .any(|kind| {
+            std::mem::replace(&mut last, kind) == SyntaxKind::MOD_KW && kind == SyntaxKind::POUND
+        })
+}
+
+/// True when macro tokens can write a `pub` item: they hold the `pub`
+/// keyword or a `$name:vis` fragment.
+pub fn writes_pub(tree: &SyntaxNode) -> bool {
+    let mut after_colon = false;
+    for token in tree
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+    {
+        match token.kind() {
+            SyntaxKind::PUB_KW => return true,
+            SyntaxKind::COLON => after_colon = true,
+            SyntaxKind::IDENT if after_colon && token.text() == "vis" => return true,
+            SyntaxKind::WHITESPACE | SyntaxKind::COMMENT => {}
+            _ => after_colon = false,
+        }
+    }
+    false
+}
+
 /// The value of a token tree with one string literal and an optional trailing
 /// comma, for example `("inc.rs")`, `("inc.rs",)` or `{"inc.rs"}`.
 pub fn single_string(tree: &ast::TokenTree) -> Option<String> {

@@ -17,7 +17,8 @@ use crate::graph::item_attrs::{UnknownAttrs, allows_dead, is_builtin_attribute, 
 use crate::graph::shared_list::SharedList;
 use crate::graph::tokens::{
     OUTPUT_MACROS, TokenPath, WRITE_METHOD, calls_write_fmt, paths_in_attribute_strings,
-    paths_in_code, paths_in_tree, rust_code_blocks_at, single_string,
+    paths_in_code, paths_in_tree, rust_code_blocks_at, single_string, writes_named_module,
+    writes_pub,
 };
 use crate::graph::use_tree::{flatten_use, leaf_name_offset, path_conditions};
 use crate::macro_modules::{
@@ -150,6 +151,8 @@ pub struct ItemFlags {
     /// The item is a `const fn`. The compiler can run it, and coverage data does
     /// not count such a run.
     pub const_fn: bool,
+    /// The item is a `mod` declared inside a block.
+    pub block_module: bool,
 }
 
 /// A range of text, with one-based lines and columns in characters. The end
@@ -207,6 +210,8 @@ pub struct RawItem {
     pub cfg: SharedList,
     /// The root facts.
     pub flags: ItemFlags,
+    /// The unique id of a module declared inside a block.
+    pub block_module: Option<u32>,
 }
 
 /// The name that a `use` item binds.
@@ -244,6 +249,10 @@ pub struct RawUse {
     /// True for `#[macro_use] extern crate`, which brings the macros of the
     /// crate into scope by one name.
     pub macro_use: bool,
+    /// True for an `extern crate` declaration.
+    pub extern_crate: bool,
+    /// True when the `use` item exists only in test builds.
+    pub test_only: bool,
     /// Where the name is in scope.
     pub scope: ImportScope,
 }
@@ -303,18 +312,6 @@ pub enum Origin {
     /// In an intra-doc link, for example `` [`path`] ``. rustdoc resolves it
     /// from the module of the doc comment.
     DocLink,
-}
-
-/// True when the tokens have `mod #name`, a module with the name of a variable.
-fn writes_named_module(tree: &SyntaxNode) -> bool {
-    let mut last = SyntaxKind::WHITESPACE;
-    tree.descendants_with_tokens()
-        .filter_map(|element| element.into_token())
-        .map(|token| token.kind())
-        .filter(|kind| !kind.is_trivia())
-        .any(|kind| {
-            std::mem::replace(&mut last, kind) == SyntaxKind::MOD_KW && kind == SyntaxKind::POUND
-        })
 }
 
 /// True when a macro call is in the place of an item: in a file, a module,
@@ -621,6 +618,7 @@ struct Walker<'a> {
     conditions: SharedList,
     /// The start offset of the node that the walk is in.
     cursor: usize,
+    next_block_module: u32,
 }
 
 impl<'a> Walker<'a> {
@@ -636,6 +634,7 @@ impl<'a> Walker<'a> {
             inline: SharedList::default(),
             conditions: SharedList::default(),
             cursor: 0,
+            next_block_module: 0,
         }
     }
 
@@ -986,6 +985,7 @@ impl<'a> Walker<'a> {
             under_cfg: self.under_cfg(),
             cfg: self.conditions.clone(),
             flags,
+            block_module: None,
         });
         index
     }
@@ -1090,32 +1090,45 @@ impl<'a> Walker<'a> {
         let Some(module) = ast::Module::cast(node.clone()) else {
             return;
         };
-        let Some(name) = module.name() else {
+        let Some(name) = module.name().map(|name| plain_name(&name)) else {
             return;
         };
-        let name = plain_name(&name);
-        if self.in_local_scope() {
-            if module.item_list().is_none() {
-                self.block_module(name, &module);
-            }
-            return;
-        }
-        self.add_item(node, name.clone(), ItemKind::Module, vis_of(node));
+        let local = self.in_local_scope();
+        let vis = if local { Vis::Private } else { vis_of(node) };
+        let index = self.add_item(node, name.clone(), ItemKind::Module, vis);
+        let key = if local {
+            let block_id = self.next_block_module;
+            self.next_block_module += 1;
+            self.facts.items[index].parent = None;
+            self.facts.items[index].block_module = Some(block_id);
+            self.facts.items[index].flags.block_module = true;
+            format!("{name}#{block_id}")
+        } else {
+            name.clone()
+        };
         if module.item_list().is_some() {
-            let inside = self.inline.extended(&[name]);
+            let inside = self.inline.extended(&[key]);
             let outer = std::mem::replace(&mut self.inline, inside);
             self.push(node, Frame::Module(outer));
-            return;
+        } else if local {
+            self.block_module(name, key, &module);
+        } else {
+            self.facts
+                .modules
+                .extend(self.declaration(name).for_module(&module));
         }
-        let decl = self.declaration(name);
-        self.facts.modules.extend(decl.for_module(&module));
     }
 
     /// A module declaration in the current context.
     fn declaration(&self, name: String) -> ModuleDecl {
+        let strip = |seg: &String| {
+            seg.split_once('#')
+                .map_or(seg.as_str(), |(n, _)| n)
+                .to_owned()
+        };
         ModuleDecl {
             name,
-            inline_path: self.inline.to_vec(),
+            inline_path: self.inline.iter().map(strip).collect(),
             inline_folder: None,
             path_attr: None,
             under_cfg: self.under_cfg(),
@@ -1124,16 +1137,21 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Adds the files of a `mod name;` item in a block. The place is a
-    /// reference in the item that holds the block.
-    fn block_module(&mut self, name: String, module: &ast::Module) {
+    /// Adds the files of a `mod name;` item in a block.
+    fn block_module(&mut self, name: String, key: String, module: &ast::Module) {
         let decls = self.declaration(name.clone()).for_module(module);
-        let segments = vec![name];
-        let global = false;
-        self.add_ref(RefKind::Path { segments, global }, Origin::Body);
-        if let Some(place) = self.facts.refs.pop() {
-            let files = decls.into_iter().map(|decl| (decl, place.clone()));
-            self.facts.block_modules.extend(files);
+        self.add_ref(
+            RefKind::Path {
+                segments: vec![name],
+                global: false,
+            },
+            Origin::Body,
+        );
+        if let Some(mut place) = self.facts.refs.pop() {
+            place.inline = self.inline.extended(&[key]);
+            self.facts
+                .block_modules
+                .extend(decls.into_iter().map(|decl| (decl, place.clone())));
         }
     }
 
@@ -1219,6 +1237,8 @@ impl<'a> Walker<'a> {
                 line: self.line_at(self.cursor),
                 cfg,
                 macro_use: false,
+                extern_crate: false,
+                test_only: self.test_only(),
                 scope: if local {
                     ImportScope::Block
                 } else {
@@ -1261,6 +1281,8 @@ impl<'a> Walker<'a> {
             line: self.line_at(self.cursor),
             cfg: self.conditions.clone(),
             macro_use: item.attrs().any(|attr| loads_macros(&attr_body(&attr))),
+            extern_crate: true,
+            test_only: self.test_only(),
             scope: if self.in_local_scope() {
                 ImportScope::Block
             } else {
@@ -1579,6 +1601,7 @@ impl<'a> Walker<'a> {
                 item: None,
                 line: self.line_at(self.cursor),
                 cfg: conditions.joined(&import.cfg),
+                test_only: self.test_only() || import.test_only,
                 scope: ImportScope::Macro,
                 ..import
             })
@@ -1908,25 +1931,6 @@ fn doc_include(call: &ast::MacroExpr) -> Option<DocPath> {
         .filter(|part| !(from_package && part == "CARGO_MANIFEST_DIR"))
         .collect();
     (!path.is_empty()).then_some(DocPath { path, from_package })
-}
-
-/// True when macro tokens can write a `pub` item: they hold the `pub`
-/// keyword or a `$name:vis` fragment.
-fn writes_pub(tree: &SyntaxNode) -> bool {
-    let mut after_colon = false;
-    for token in tree
-        .descendants_with_tokens()
-        .filter_map(ra_ap_syntax::NodeOrToken::into_token)
-    {
-        match token.kind() {
-            SyntaxKind::PUB_KW => return true,
-            SyntaxKind::COLON => after_colon = true,
-            SyntaxKind::IDENT if after_colon && token.text() == "vis" => return true,
-            SyntaxKind::WHITESPACE | SyntaxKind::COMMENT => {}
-            _ => after_colon = false,
-        }
-    }
-    false
 }
 
 pub fn vis_of(node: &SyntaxNode) -> Vis {

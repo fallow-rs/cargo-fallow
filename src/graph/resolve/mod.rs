@@ -31,9 +31,8 @@ use crate::graph::credits::{Credits, NameFilter, Scope, Site};
 use crate::graph::expansion::{Expansion, expansions, exported_macros};
 use crate::graph::extract::{ALL_FIELDS, Binding, ItemKind, Origin, UNKNOWN_CFG};
 use crate::graph::{CrateId, Extern, Graph, ImportScope, Item, ItemId, ModuleId};
-use crate::parse::Edition;
 
-use self::cycles::Cycles;
+use self::cycles::{CachedTargets, Cycles};
 
 /// The names that resolve outside the workspace when no item has them.
 const OUTSIDE_ROOTS: [&str; 5] = ["std", "core", "alloc", "proc_macro", "test"];
@@ -187,6 +186,8 @@ struct Trail<'a> {
     /// True when a steppable branch of a wide lookup failed to resolve a
     /// segment.
     missed: bool,
+    /// True when a glob lookup hit [`MAX_GLOB_DEPTH`].
+    glob_limited: bool,
 }
 
 /// The items that a name gives through imports, each with the module of the
@@ -199,6 +200,7 @@ pub struct Resolver<'g> {
     /// True for [`Resolver::wide`].
     wide: bool,
     declared: Vec<FxHashMap<&'g str, Vec<ItemId>>>,
+    block_modules: FxHashMap<(ModuleId, &'g str), Vec<ItemId>>,
     members: FxHashMap<(CrateId, &'g str), Vec<ItemId>>,
     /// The type names that have at least one entry in [`Self::members`].
     member_owners: FxHashSet<&'g str>,
@@ -231,9 +233,9 @@ pub struct Resolver<'g> {
     exported_macros: FxHashMap<CrateId, Expansion>,
     caller_crates: FxHashMap<CrateId, CrateSet>,
     empty_crates: CrateSet,
-    memo: RefCell<FxHashMap<usize, Rc<[Target]>>>,
+    memo: RefCell<FxHashMap<usize, CachedTargets>>,
     glob_memo: RefCell<FxHashMap<usize, Rc<[Target]>>>,
-    lookup_memo: RefCell<Vec<FxHashMap<String, Rc<[Target]>>>>,
+    lookup_memo: RefCell<Vec<FxHashMap<String, CachedTargets>>>,
     /// The results of [`Resolver::seen_through`] by module and name.
     seen_memo: RefCell<Vec<FxHashMap<String, Seen>>>,
     cycles: Cycles,
@@ -247,12 +249,15 @@ pub struct Resolver<'g> {
     origin_active: RefCell<FxHashSet<(ModuleId, String)>>,
     /// True when a cycle cut an origin walk that runs now short.
     origin_cut: Cell<bool>,
+    /// True when the active path or lookup hit [`MAX_GLOB_DEPTH`].
+    glob_limit_hit: Cell<bool>,
 }
 
-/// The declared items of each module, the members of each type name and the
-/// items of each name.
+/// The declared items of each module, the block-local modules, the members of
+/// each type name and the items of each name.
 type ItemIndexes<'g> = (
     Vec<FxHashMap<&'g str, Vec<ItemId>>>,
+    FxHashMap<(ModuleId, &'g str), Vec<ItemId>>,
     FxHashMap<(CrateId, &'g str), Vec<ItemId>>,
     FxHashMap<&'g str, Vec<ItemId>>,
 );
@@ -261,6 +266,7 @@ type ItemIndexes<'g> = (
 fn item_indexes(graph: &Graph) -> ItemIndexes<'_> {
     let mut declared: Vec<FxHashMap<&str, Vec<ItemId>>> =
         vec![FxHashMap::default(); graph.modules.len()];
+    let mut block_modules: FxHashMap<(ModuleId, &str), Vec<ItemId>> = FxHashMap::default();
     let mut members: FxHashMap<(CrateId, &str), Vec<ItemId>> = FxHashMap::default();
     let mut by_name: FxHashMap<&str, Vec<ItemId>> = FxHashMap::default();
     for (id, item) in graph.items.iter().enumerate() {
@@ -269,6 +275,10 @@ fn item_indexes(graph: &Graph) -> ItemIndexes<'_> {
         }
         by_name.entry(item.name.as_str()).or_default().push(id);
         match item.parent.map(|parent| &graph.items[parent]) {
+            None if item.flags.block_module => block_modules
+                .entry((item.module, item.name.as_str()))
+                .or_default()
+                .push(id),
             None if item.kind != ItemKind::Use => declared[item.module]
                 .entry(item.name.as_str())
                 .or_default()
@@ -284,7 +294,7 @@ fn item_indexes(graph: &Graph) -> ItemIndexes<'_> {
             }
         }
     }
-    (declared, members, by_name)
+    (declared, block_modules, members, by_name)
 }
 
 /// Indexes the traits by the names of their members.
@@ -389,7 +399,7 @@ impl<'g> Resolver<'g> {
     }
 
     fn build(graph: &'g Graph, wide: bool) -> Self {
-        let (declared, members, by_name) = item_indexes(graph);
+        let (declared, block_modules, members, by_name) = item_indexes(graph);
         let member_owners = members.keys().map(|&(_, name)| name).collect();
         let (named, globs) = import_indexes(graph);
         let visible_code = (0..graph.crates.len())
@@ -423,6 +433,7 @@ impl<'g> Resolver<'g> {
             graph,
             wide,
             declared,
+            block_modules,
             members,
             member_owners,
             by_name,
@@ -456,6 +467,7 @@ impl<'g> Resolver<'g> {
             origin_memo: RefCell::new(FxHashMap::default()),
             origin_active: RefCell::new(FxHashSet::default()),
             origin_cut: Cell::new(false),
+            glob_limit_hit: Cell::new(false),
         };
         resolver.settle_globs();
         resolver
@@ -479,13 +491,9 @@ impl<'g> Resolver<'g> {
             let mut next = FxHashMap::default();
             for &index in &globs {
                 let import = &self.graph.imports[index];
-                let (sources, _, _) = self.resolve_path(
-                    import.krate,
-                    import.module,
-                    &names(&import.path),
-                    import.global,
-                    false,
-                );
+                let (path, global, _) = self.edition_path(import);
+                let (sources, _, _) =
+                    self.resolve_path(import.krate, import.module, &path, global, false);
                 next.insert(index, Rc::from(sources));
             }
             self.memo.borrow_mut().clear();
@@ -528,7 +536,7 @@ impl<'g> Resolver<'g> {
 
     fn credit_import(&self, credits: &mut Credits, index: usize) {
         let import = &self.graph.imports[index];
-        let path = names(&import.path);
+        let (path, global, _) = self.edition_path(import);
         let base = Credit {
             item: 0,
             krate: import.krate,
@@ -537,14 +545,14 @@ impl<'g> Resolver<'g> {
             class: Class::Exact,
             origin: Origin::Body,
             import: true,
-            test_only: false,
+            test_only: import.test_only,
             under_cfg: false,
             source: Source::Import(index),
             outside: false,
         };
         if import.binding == Binding::Glob {
             let (targets, class, trail) =
-                self.resolve_path(import.krate, import.module, &path, import.global, false);
+                self.resolve_path(import.krate, import.module, &path, global, false);
             self.push_targets(&mut credits.direct, base, class, &targets, &trail);
             if class != Class::Exact || trail.missed {
                 self.credit_import_name(credits, base, &path);
@@ -553,7 +561,7 @@ impl<'g> Resolver<'g> {
         }
         let targets = self.import_targets(index);
         let (_, class, trail) =
-            self.resolve_path(import.krate, import.module, &path, import.global, false);
+            self.resolve_path(import.krate, import.module, &path, global, false);
         self.push_targets(&mut credits.direct, base, class, &targets, &trail);
         let own = import.item.map(Target::Item);
         if targets.iter().all(|target| Some(*target) == own) || trail.missed {
@@ -633,31 +641,6 @@ impl<'g> Resolver<'g> {
             }
         }
         found
-    }
-
-    /// Keep a re-export as a separate step, even when the path continues
-    /// into a type or module. Item order does not give the import order.
-    fn import_of(&self, module: ModuleId, name: &str) -> Option<usize> {
-        if self.declared[module].contains_key(name) || matches!(name, "crate" | "self" | "super") {
-            return None;
-        }
-        if let Some(imports) = self.named.get(&(module, name)) {
-            return imports.first().copied();
-        }
-        self.globs[module].iter().copied().find(|&index| {
-            self.glob_targets(index).iter().any(|target| {
-                self.module_of(*target)
-                    .is_some_and(|source| !self.lookup(source, name).is_empty())
-            })
-        })
-    }
-
-    /// Resolves the path of the import at `index`, with the path rule of its
-    /// edition.
-    pub fn resolve_import(&self, index: usize) -> PathResolution {
-        let import = &self.graph.imports[index];
-        let path = self.edition_path(import.krate, import.global, &import.path);
-        self.resolve_names(import.krate, import.module, &path, import.global)
     }
 
     /// The type that an `impl` block is for, when its self path resolves to
@@ -1213,11 +1196,12 @@ impl<'g> Resolver<'g> {
         let Some((first, rest)) = segments.split_first() else {
             return (Vec::new(), Class::Fallback, trail);
         };
+        let outer_limit = self.glob_limit_hit.replace(false);
         if !global && !doc {
             trail.lookups.push((module, first));
         }
         let start = self.start(krate, module, first, global, doc);
-        let (mut current, class, rest) = if start.is_empty() {
+        let (mut current, mut class, rest) = if start.is_empty() {
             self.guess(krate, first, rest, doc)
         } else {
             (start, Class::Exact, rest)
@@ -1225,15 +1209,23 @@ impl<'g> Resolver<'g> {
         for segment in rest {
             if current.iter().all(|target| *target == Target::Outside) {
                 self.add_hidden_macro_members(krate, segments, doc, &trail, &mut current);
-                return (current, Class::Exact, trail);
+                break;
             }
             let next = self.step_all(&current, segment, &mut trail);
             if next.is_empty() {
-                return (current, Class::Fallback, trail);
+                class = Class::Fallback;
+                break;
             }
             current = next;
         }
-        self.add_hidden_macro_members(krate, segments, doc, &trail, &mut current);
+        if class == Class::Exact {
+            self.add_hidden_macro_members(krate, segments, doc, &trail, &mut current);
+        }
+        let hit = self.glob_limit_hit.replace(outer_limit);
+        if hit {
+            self.glob_limit_hit.set(true);
+            trail.glob_limited = true;
+        }
         (current, class, trail)
     }
 
@@ -1583,6 +1575,9 @@ impl<'g> Resolver<'g> {
                 combined.dedup();
                 return combined;
             }
+            if let Some(items) = self.block_modules.get(&(module, first)) {
+                return items.iter().map(|&id| Target::Item(id)).collect();
+            }
         }
         self.extern_targets(krate, first, doc)
     }
@@ -1670,19 +1665,30 @@ impl<'g> Resolver<'g> {
     /// a cycle of imports runs, a result that reads the cycle is kept only for
     /// the current round of the cycle.
     fn lookup(&self, module: ModuleId, name: &str) -> Rc<[Target]> {
-        if let Some(found) = self.lookup_memo.borrow()[module].get(name) {
+        if let Some((found, limited)) = self.lookup_memo.borrow()[module].get(name) {
+            if *limited {
+                self.glob_limit_hit.set(true);
+            }
             return Rc::clone(found);
         }
-        if let Some(found) = self.cycles.lookup(module, name) {
+        if let Some((found, limited)) = self.cycles.lookup(module, name) {
+            if limited {
+                self.glob_limit_hit.set(true);
+            }
             return found;
         }
         let start = self.cycles.depth();
         let outer = self.cycles.enter();
+        let outer_limit = self.glob_limit_hit.replace(false);
         let mut walks: Vec<Vec<Target>> = Vec::new();
         for space in self.namespaces(name) {
             self.expanded.borrow_mut().push(FxHashMap::default());
             walks.push(self.lookup_in(module, name, space, 0));
             self.expanded.borrow_mut().pop();
+        }
+        let hit = self.glob_limit_hit.replace(outer_limit);
+        if hit {
+            self.glob_limit_hit.set(true);
         }
         // A re-export or a name outside the workspace counts in each namespace.
         // When a walk finds only such targets and another walk finds an item,
@@ -1695,11 +1701,12 @@ impl<'g> Resolver<'g> {
         found.sort_unstable();
         found.dedup();
         let found: Rc<[Target]> = Rc::from(found);
+        let cached = (Rc::clone(&found), hit);
         match self.cycles.leave(outer, start) {
             None => {
-                self.lookup_memo.borrow_mut()[module].insert(name.to_owned(), Rc::clone(&found));
+                self.lookup_memo.borrow_mut()[module].insert(name.to_owned(), cached);
             }
-            Some(head) => self.cycles.keep_lookup(module, name, &found, head),
+            Some(head) => self.cycles.keep_lookup(module, name, &cached, head),
         }
         found
     }
@@ -1755,7 +1762,10 @@ impl<'g> Resolver<'g> {
         space: Namespace,
         depth: usize,
     ) -> Vec<Target> {
-        if let Some(found) = self.lookup_memo.borrow()[module].get(name) {
+        if let Some((found, limited)) = self.lookup_memo.borrow()[module].get(name) {
+            if *limited {
+                self.glob_limit_hit.set(true);
+            }
             let mut found = found.to_vec();
             self.keep_namespace(&mut found, space);
             return found;
@@ -1858,6 +1868,12 @@ impl<'g> Resolver<'g> {
                     found.extend(self.glob_step(source, name, space, depth + 1));
                 }
             }
+        } else if self.globs[module].iter().any(|&index| {
+            !names
+                .iter()
+                .any(|(name, targets)| is_real(targets) && self.hides(*name, index))
+        }) {
+            self.glob_limit_hit.set(true);
         }
         found.extend(names.into_iter().flat_map(|(_, targets)| targets));
         // Two glob paths can reach one item. Without the dedup, each memo
@@ -1901,79 +1917,55 @@ impl<'g> Resolver<'g> {
     /// resolves each import of the cycle once, so the time does not grow with the
     /// number of paths through the cycle.
     fn import_targets(&self, index: usize) -> Rc<[Target]> {
-        if let Some(found) = self.memo.borrow().get(&index) {
+        if let Some((found, limited)) = self.memo.borrow().get(&index) {
+            self.record_glob_limit(*limited);
             return Rc::clone(found);
         }
-        if let Some(found) = self.cycles.import(index) {
+        if let Some((found, limited)) = self.cycles.import(index) {
+            self.record_glob_limit(limited);
             return found;
         }
         let place = self.cycles.start(index);
         for _ in 0..MAX_CYCLE_ROUNDS {
             let changes = self.cycles.changes();
             let outer = self.cycles.enter();
+            let outer_limit = self.glob_limit_hit.replace(false);
             let targets = self.resolve_named(index);
+            let hit = self.glob_limit_hit.replace(outer_limit);
+            self.record_glob_limit(hit);
+            let cached = (Rc::clone(&targets), hit);
             let head = self.cycles.leave(outer, place);
             match head {
                 None => {
                     self.cycles.finish(index);
-                    self.memo.borrow_mut().insert(index, Rc::clone(&targets));
+                    self.memo.borrow_mut().insert(index, cached);
                     return targets;
                 }
                 Some(head) if head < place => {
-                    self.cycles.keep_import(index, &targets, place, head);
+                    self.cycles.keep_import(index, &cached, place, head);
                     self.cycles.finish(index);
                     return targets;
                 }
-                Some(_) => {
-                    if self.cycles.settled(index, &targets, place, changes) {
-                        break;
-                    }
-                }
+                Some(_) if self.cycles.settled(index, &cached, place, changes) => break,
+                Some(_) => {}
             }
         }
-        let targets = self.cycles.value(index);
+        let cached = self.cycles.value(index);
+        self.record_glob_limit(cached.1);
         self.cycles.finish(index);
         let (imports, lookups) = self.cycles.take(place);
         self.memo.borrow_mut().extend(imports);
         for ((module, name), found) in lookups {
             self.lookup_memo.borrow_mut()[module].insert(name, found);
         }
-        self.memo.borrow_mut().insert(index, Rc::clone(&targets));
+        let targets = Rc::clone(&cached.0);
+        self.memo.borrow_mut().insert(index, cached);
         targets
     }
 
-    /// Resolves the path of a named import once.
-    fn resolve_named(&self, index: usize) -> Rc<[Target]> {
-        let import = &self.graph.imports[index];
-        let path = self.edition_path(import.krate, import.global, &import.path);
-        let (mut targets, class, _) =
-            self.resolve_path(import.krate, import.module, &path, import.global, false);
-        if class != Class::Exact {
-            targets.clear();
+    fn record_glob_limit(&self, hit: bool) {
+        if hit {
+            self.glob_limit_hit.set(true);
         }
-        if let Some(item) = import.item {
-            targets.push(Target::Item(item));
-        }
-        // In a cycle, the path of the import can lead to its own item.
-        targets.sort_unstable();
-        targets.dedup();
-        Rc::from(targets)
-    }
-
-    /// In edition 2015 an import path starts at the crate root.
-    fn edition_path<'a>(&self, krate: CrateId, global: bool, path: &'a [String]) -> Vec<&'a str> {
-        let entry = &self.graph.crates[krate];
-        let root = entry.root_module;
-        let mut full = names(path);
-        if let Some(&first) = full.first()
-            && entry.edition == Edition::Edition2015
-            && !global
-            && !matches!(first, "crate" | "self" | "super")
-            && self.graph.modules[root].parent.is_none()
-            && (self.declared[root].contains_key(first) || self.named.contains_key(&(root, first)))
-        {
-            full.insert(0, "crate");
-        }
-        full
     }
 }

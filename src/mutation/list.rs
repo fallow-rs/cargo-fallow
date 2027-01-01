@@ -42,7 +42,9 @@ impl Engine<'_> {
                 mutant.row.tier = Tier::Rebuild;
             }
         }
-        planned.extend(rebuild_mutants(self.files, rewrites));
+        if self.options.tier.has_rebuild() {
+            planned.extend(rebuild_mutants(self.files, rewrites));
+        }
         planned
     }
 
@@ -244,6 +246,65 @@ mod tests {
         assert_eq!(
             full.own_lines,
             [("p::p one".to_owned(), 3), ("p::p two".to_owned(), 0)].into()
+        );
+    }
+
+    #[test]
+    fn rebuild_only_logical_site_follows_tier_selection() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("a temporary directory");
+        };
+        let Ok(dirs) = WorkDirs::create(None, None, false, dir.path()) else {
+            panic!("create work dirs");
+        };
+        let source = "pub fn f(x: bool, s: &str) -> bool {\n    x && s.contains(\"a\nb\")\n}\n";
+        let files = [crate_file("src/lib.rs", source)];
+        let guard = Guard::disabled();
+        let check = |tier: TierChoice| {
+            let mut opts = options_of_one_file("src/lib.rs");
+            opts.tier = tier;
+            opts.cache = false;
+            let engine = Engine {
+                options: &opts,
+                guard: &guard,
+                dirs: &dirs,
+                package_dir: PathBuf::new(),
+                files: &files,
+                start: Instant::now(),
+                target_dir: dir.path().to_path_buf(),
+                package: "p".to_owned(),
+                changed: None,
+                select: Vec::new(),
+                target_state: crate::mutation::target_cache::TargetState::new(
+                    &dirs,
+                    &opts.cargo_flags,
+                    &guard,
+                    crate::mutation::target_cache::WorkspaceTarget {
+                        root: dir.path().to_path_buf(),
+                        members: vec!["p".to_owned()],
+                        dependents: Vec::new(),
+                        package: "p".to_owned(),
+                    },
+                ),
+            };
+            let found = engine.find_rewrites();
+            let has = engine.has_mutant(&found.files);
+            let Ok((rows, _)) = engine.list() else {
+                panic!("list succeeds");
+            };
+            (has, rows)
+        };
+        let (schema_has, schema_rows) = check(TierChoice::Schema);
+        assert!(!schema_has);
+        assert!(schema_rows.is_empty(), "{schema_rows:?}");
+
+        let (rebuild_has, rebuild_rows) = check(TierChoice::Rebuild);
+        assert!(rebuild_has);
+        assert!(
+            rebuild_rows
+                .iter()
+                .any(|row| row.operator == "logical-operator" && row.tier == super::Tier::Rebuild),
+            "{rebuild_rows:?}"
         );
     }
 }

@@ -160,4 +160,52 @@ mod tests {
         assert!(!to.join(".git").exists());
         assert!(!to.join("src/.git").exists());
     }
+
+    #[test]
+    fn shared_file_uses_oldest_target_edition_for_switch_form() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("a temporary directory");
+        };
+        let Ok(()) = fs::create_dir_all(dir.path().join("src")) else {
+            panic!("create src folder");
+        };
+        let shared = "pub fn f(x: &std::cell::RefCell<u8>) -> bool {\n    ({ *x.borrow() == 0 }) & x.try_borrow_mut().is_ok()\n}\n";
+        for (path, content) in [
+            ("src/lib.rs", "pub mod shared;\n"),
+            ("src/main.rs", "mod shared;\nfn main() {}\n"),
+            ("src/shared.rs", shared),
+        ] {
+            let Ok(()) = fs::write(dir.path().join(path), content) else {
+                panic!("write {path}");
+            };
+        }
+        let target_2024 = TargetRoot {
+            path: "src/lib.rs".to_owned(),
+            edition: Edition::Edition2024,
+            test_only: false,
+        };
+        let target_2021 = TargetRoot {
+            path: "src/main.rs".to_owned(),
+            edition: Edition::Edition2021,
+            test_only: false,
+        };
+        for targets in [
+            [target_2024.clone(), target_2021.clone()],
+            [target_2021, target_2024],
+        ] {
+            let collected = collect(dir.path(), &targets);
+            let Some(file) = collected
+                .files
+                .iter()
+                .find(|file| file.path == "src/shared.rs")
+            else {
+                panic!("shared file is collected");
+            };
+            assert_eq!(file.edition, Edition::Edition2021);
+            assert!(matches!(
+                file.found.sites.first().map(|site| &site.form),
+                Some(crate::mutation::switch_form::SwitchForm::Operands { .. })
+            ));
+        }
+    }
 }

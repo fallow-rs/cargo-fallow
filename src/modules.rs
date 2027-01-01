@@ -13,7 +13,7 @@
 //! `imp/inner.rs`. [`ModuleDecl::for_module`] gives one declaration for each
 //! combination of folder and file.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
@@ -357,13 +357,52 @@ pub fn walk<T>(
 /// Reads the module declarations of one file for [`walk_modules`].
 type Load<'a> = dyn FnMut(&Visit, &mut Vec<SkippedFile>) -> Result<Vec<ModuleDecl>, String> + 'a;
 
+/// Records `next` in `seen` and returns the merged visit when the file must be loaded.
+fn record_visit(seen: &mut BTreeMap<String, Visit>, next: Visit) -> Option<Visit> {
+    match seen.get_mut(&next.path) {
+        None => {
+            seen.insert(next.path.clone(), next.clone());
+            Some(next)
+        }
+        Some(existing) if next.edition < existing.edition => {
+            existing.edition = next.edition;
+            existing.is_root |= next.is_root;
+            Some(existing.clone())
+        }
+        Some(existing) if next.is_root && !existing.is_root => {
+            existing.is_root = true;
+            Some(existing.clone())
+        }
+        Some(_) => None,
+    }
+}
+
+/// Pushes resolved children onto the production or test queue and collects unread files.
+fn enqueue_children(
+    workspace: &Path,
+    visit: &Visit,
+    modules: &[ModuleDecl],
+    queue: &mut VecDeque<Visit>,
+    tests: &mut VecDeque<Visit>,
+    unread: &mut Vec<SkippedFile>,
+) {
+    for child in children(workspace, visit, modules) {
+        match child {
+            Ok(child_visit) if child_visit.test_only => tests.push_back(child_visit),
+            Ok(child_visit) => queue.push_back(child_visit),
+            Err(file) => unread.push(file),
+        }
+    }
+}
+
 /// The steps of [`walk`] that do not depend on the type of a loaded file. The
 /// loader is a trait object, so the binary has one copy of these steps.
 fn walk_modules(workspace: &Path, roots: &[TargetRoot], load: &mut Load<'_>) -> Walk<()> {
     let mut skipped = Vec::new();
-    let mut seen = BTreeSet::new();
+    let mut skipped_paths = BTreeSet::new();
+    let mut seen: BTreeMap<String, Visit> = BTreeMap::new();
     let mut folders = BTreeSet::new();
-    let (mut tests, mut queue): (Vec<Visit>, Vec<Visit>) = roots
+    let (mut tests, mut queue): (VecDeque<Visit>, VecDeque<Visit>) = roots
         .iter()
         .map(|root| {
             if let Some(parent) = Path::new(&root.path).parent() {
@@ -381,34 +420,42 @@ fn walk_modules(workspace: &Path, roots: &[TargetRoot], load: &mut Load<'_>) -> 
             }
         })
         .partition(|visit| visit.test_only);
-    // The walk visits test code only after all other code. A file that test
-    // code and other code both reach then does not count as test code.
-    while let Some(next) = queue.pop().or_else(|| tests.pop()) {
-        if !seen.insert(next.path.clone()) {
+    // The walk visits all non-test roots before their children, and test code
+    // only after all other code. A file that targets with different editions
+    // share is re-loaded when a later target reaches it with an older edition,
+    // keeping its root and non-test flags intact.
+    while let Some(next) = queue.pop_front().or_else(|| tests.pop_front()) {
+        let Some(visit) = record_visit(&mut seen, next) else {
             continue;
-        }
+        };
         let mut unread = Vec::new();
-        match load(&next, &mut unread) {
+        match load(&visit, &mut unread) {
             Ok(modules) => {
-                for child in children(workspace, &next, &modules) {
-                    match child {
-                        Ok(visit) if visit.test_only => tests.push(visit),
-                        Ok(visit) => queue.push(visit),
-                        Err(file) => unread.push(file),
-                    }
+                enqueue_children(
+                    workspace,
+                    &visit,
+                    &modules,
+                    &mut queue,
+                    &mut tests,
+                    &mut unread,
+                );
+            }
+            Err(reason) => {
+                if skipped_paths.insert(visit.path.clone()) {
+                    skipped.push(SkippedFile {
+                        path: visit.path,
+                        reason,
+                    });
                 }
             }
-            Err(reason) => skipped.push(SkippedFile {
-                path: next.path,
-                reason,
-            }),
         }
-        skipped.extend(
-            unread
-                .into_iter()
-                .filter(|file| seen.insert(file.path.clone())),
-        );
+        for file in unread {
+            if !seen.contains_key(&file.path) && skipped_paths.insert(file.path.clone()) {
+                skipped.push(file);
+            }
+        }
     }
+    let seen = seen.into_keys().chain(skipped_paths).collect();
     Walk {
         files: Vec::new(),
         skipped,
@@ -1017,5 +1064,102 @@ mod tests {
             ]
         );
         assert_eq!(walked.unreached(&FolderLists::new(dir.path())), 1);
+    }
+
+    #[test]
+    fn walk_uses_the_oldest_edition_for_a_shared_file() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("a temporary directory");
+        };
+        write_files(dir.path(), &["src/lib.rs", "src/main.rs", "src/shared.rs"]);
+        let root_2024 = TargetRoot {
+            path: "src/lib.rs".to_owned(),
+            edition: Edition::Edition2024,
+            test_only: false,
+        };
+        let root_2021 = TargetRoot {
+            path: "src/main.rs".to_owned(),
+            edition: Edition::Edition2021,
+            test_only: false,
+        };
+        for roots in [
+            [root_2024.clone(), root_2021.clone()],
+            [root_2021, root_2024],
+        ] {
+            let walked = walk(dir.path(), &roots, |visit, _| {
+                let modules = if visit.is_root {
+                    vec![decl("shared", &[], None)]
+                } else {
+                    Vec::new()
+                };
+                Ok(((visit.path.clone(), visit.edition), modules))
+            });
+            let shared = walked
+                .files
+                .iter()
+                .find(|(path, _)| path == "src/shared.rs")
+                .map(|(_, edition)| *edition);
+            assert_eq!(shared, Some(Edition::Edition2021));
+        }
+    }
+
+    #[test]
+    fn walk_keeps_root_and_non_test_flags_when_an_older_target_shares_the_file() {
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("a temporary directory");
+        };
+        write_files(
+            dir.path(),
+            &["src/lib.rs", "src/main.rs", "src/shared.rs", "tests/it.rs"],
+        );
+        let lib_2024 = TargetRoot {
+            path: "src/lib.rs".to_owned(),
+            edition: Edition::Edition2024,
+            test_only: false,
+        };
+        let bin_2021 = TargetRoot {
+            path: "src/main.rs".to_owned(),
+            edition: Edition::Edition2021,
+            test_only: false,
+        };
+        let test_2021 = TargetRoot {
+            path: "tests/it.rs".to_owned(),
+            edition: Edition::Edition2021,
+            test_only: true,
+        };
+        for roots in [
+            [bin_2021.clone(), lib_2024.clone(), test_2021.clone()],
+            [lib_2024, bin_2021, test_2021],
+        ] {
+            let walked = walk(dir.path(), &roots, |visit, _| {
+                let modules = match visit.path.as_str() {
+                    "src/main.rs" => vec![decl("lib_mod", &[], Some("lib.rs"))],
+                    "src/lib.rs" => vec![decl("shared", &[], None)],
+                    "tests/it.rs" => vec![decl("shared", &[], Some("../src/shared.rs"))],
+                    _ => Vec::new(),
+                };
+                Ok((
+                    (
+                        visit.path.clone(),
+                        visit.edition,
+                        visit.is_root,
+                        visit.test_only,
+                    ),
+                    modules,
+                ))
+            });
+            let lib = walked
+                .files
+                .iter()
+                .find(|(path, ..)| path == "src/lib.rs")
+                .map(|(_, edition, is_root, test_only)| (*edition, *is_root, *test_only));
+            assert_eq!(lib, Some((Edition::Edition2021, true, false)));
+            let shared = walked
+                .files
+                .iter()
+                .find(|(path, ..)| path == "src/shared.rs")
+                .map(|(_, edition, is_root, test_only)| (*edition, *is_root, *test_only));
+            assert_eq!(shared, Some((Edition::Edition2021, false, false)));
+        }
     }
 }

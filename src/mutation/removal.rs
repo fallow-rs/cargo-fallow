@@ -252,7 +252,14 @@ fn render_files(
         .iter()
         .map(|file| {
             let is_root = file.is_root && helper;
-            render(&file.original, &file.found.sites, enabled, is_root, mode)
+            render(
+                &file.original,
+                &file.found.sites,
+                enabled,
+                is_root,
+                mode,
+                file.edition,
+            )
         })
         .collect()
 }
@@ -270,11 +277,12 @@ pub fn probed_mutants(build: &Build) -> BTreeSet<u64> {
         .collect()
 }
 
-/// The mutants of all sites, in the order of the source.
+/// The mutants of all schema sites, in the order of the source.
 pub fn site_mutants(files: &[CrateFile]) -> impl Iterator<Item = u64> {
     files
         .iter()
         .flat_map(|file| &file.found.sites)
+        .filter(|site| site.form.in_schema())
         .flat_map(|site| &site.mutants)
         .map(|mutant| mutant.id)
 }

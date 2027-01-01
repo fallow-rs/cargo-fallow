@@ -67,6 +67,15 @@ impl TierChoice {
     pub const fn has_rebuild(self) -> bool {
         matches!(self, Self::Rebuild | Self::All)
     }
+
+    /// True when `site` belongs to a tier that this selection runs.
+    pub const fn includes_site(self, site: &crate::mutation::sites::Site) -> bool {
+        if site.form.in_schema() {
+            self.has_schema()
+        } else {
+            self.has_rebuild()
+        }
+    }
 }
 
 impl Options {

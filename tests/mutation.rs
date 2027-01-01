@@ -864,9 +864,9 @@ mod tests {
 
 #[test]
 fn a_test_that_breaks_with_the_schema_does_not_kill() {
-    // The arm holds a copy of the multi-line operand. That moves the code under
-    // it, so `line!()` differs in the schema build.
-    let lib = "pub fn f(x: u8) -> bool {\n    x\n    .max(1)\n    == 1\n}\n\npub fn line() -> u32 {\n    line!()\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn line_is_stable() {\n        assert_eq!(super::line(), 8);\n    }\n\n    #[test]\n    fn other() {\n        assert!(super::f(1));\n    }\n}\n";
+    // The switch adds text before the rest of its last line, so `column!()`
+    // on that line differs in the schema build.
+    let lib = "pub fn f(x: u8) -> bool {\n    x\n    .max(1)\n    == 1 } pub fn col() -> u32 { column!() }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn col_is_stable() {\n        assert_eq!(super::col(), 34);\n    }\n\n    #[test]\n    fn other() {\n        assert!(super::f(1));\n    }\n}\n";
     let run = run(&[("src/lib.rs", lib)], &["--tier", "schema"]);
     let report = &run.report;
     assert_eq!(run.code, Some(0), "{}", run.stderr);

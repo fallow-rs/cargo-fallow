@@ -85,9 +85,24 @@ pub fn rewrites_of(files: &[CrateFile]) -> Vec<FileRewrites> {
 
 /// The mutants of the schema tier, by file and offset.
 pub fn schema_mutants(files: &[CrateFile]) -> Vec<Planned> {
+    site_planned(files, Tier::Schema, |site| site.form.in_schema())
+}
+
+/// The mutants of the rebuild tier, by file and offset.
+pub fn rebuild_mutants(files: &[CrateFile], rewrites: &[FileRewrites]) -> Vec<Planned> {
+    let mut planned = site_planned(files, Tier::Rebuild, |site| !site.form.in_schema());
+    for (index, file) in files.iter().enumerate() {
+        for rewrite in &rewrites[index].rewrites {
+            planned.push(rebuild_mutant(file, index, rewrite));
+        }
+    }
+    planned
+}
+
+fn site_planned(files: &[CrateFile], tier: Tier, keep: impl Fn(&Site) -> bool) -> Vec<Planned> {
     let mut planned = Vec::new();
     for (index, file) in files.iter().enumerate() {
-        for site in &file.found.sites {
+        for site in file.found.sites.iter().filter(|site| keep(site)) {
             for mutant in &site.mutants {
                 // A mutant of a rebuild operator keeps the range and the text of its
                 // rewrite, so its row is the same in each tier, and a rebuild of it
@@ -110,7 +125,7 @@ pub fn schema_mutants(files: &[CrateFile]) -> Vec<Planned> {
                     row: row(
                         file,
                         &RowInput {
-                            tier: Tier::Schema,
+                            tier,
                             id: mutant.id,
                             operator: mutant.operator,
                             range: &report_range,
@@ -131,17 +146,6 @@ pub fn schema_mutants(files: &[CrateFile]) -> Vec<Planned> {
                     position,
                 });
             }
-        }
-    }
-    planned
-}
-
-/// The mutants of the rebuild tier, by file and offset.
-pub fn rebuild_mutants(files: &[CrateFile], rewrites: &[FileRewrites]) -> Vec<Planned> {
-    let mut planned = Vec::new();
-    for (index, file) in files.iter().enumerate() {
-        for rewrite in &rewrites[index].rewrites {
-            planned.push(rebuild_mutant(file, index, rewrite));
         }
     }
     planned
@@ -376,7 +380,7 @@ mod tests {
         else {
             panic!("the shift is planned");
         };
-        assert_eq!(shift.text, "(x\n        as u32) <<");
+        assert_eq!(shift.text, "(x\n        as u32)\n        <<");
         assert_eq!(shift.row.replacement, "(x as u32) <<");
     }
 

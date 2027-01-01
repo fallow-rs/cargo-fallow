@@ -24,8 +24,11 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::ops::Range;
 
+use ra_ap_parser::{LexedStr, SyntaxKind};
+
 use crate::mutation::sites::{Group, Mutant, Shape, Site};
-use crate::mutation::switch_form::{LEFT, RIGHT, SwitchForm};
+use crate::mutation::switch_form::{COND, LEFT, RIGHT, SwitchForm, is_line_doc_comment};
+use crate::parse::Edition;
 
 /// A byte range of the generated text that belongs to one site.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -241,10 +244,12 @@ pub fn render(
     enabled: &BTreeSet<u64>,
     is_root: bool,
     mode: Mode,
+    edition: Edition,
 ) -> Rendered {
     let tree = build_tree(sites, enabled);
     let mut writer = Writer {
         mode,
+        edition,
         original,
         sites,
         enabled,
@@ -297,6 +302,7 @@ fn close_top(open: &mut Vec<Node>, roots: &mut Vec<Node>) {
 
 struct Writer<'a> {
     mode: Mode,
+    edition: Edition,
     original: &'a str,
     sites: &'a [Site],
     enabled: &'a BTreeSet<u64>,
@@ -334,9 +340,20 @@ impl Writer<'_> {
         let (open, close) = match &site.form {
             SwitchForm::Plain => ("(", " })"),
             SwitchForm::Tuple => ("((", " }).0)"),
+            SwitchForm::Condition => {
+                self.out.text.push_str("(match (");
+                self.range(site.range.clone(), &node.children);
+                // A write to a `String` cannot fail.
+                let _ = write!(self.out.text, ") {{ {COND} => ");
+                ("", " } })")
+            }
             SwitchForm::Operands { left, right, .. } => {
                 self.operands(&site.range, left, right, &node.children);
                 ("", " } })")
+            }
+            SwitchForm::Rebuild => {
+                self.range(site.range.clone(), &node.children);
+                return;
             }
         };
         self.out.text.push_str(open);
@@ -349,11 +366,17 @@ impl Writer<'_> {
         // An arm that starts with a block ends after that block, so `unsafe { x }
         // == 1` needs parentheses. Each arm gets them, so no rule can miss one.
         self.out.text.push_str("_ => (");
-        if let SwitchForm::Operands { operator, .. } = &site.form {
-            let operator = &self.original[operator.clone()];
-            self.out.text.push_str(&comparison(operator));
-        } else {
-            self.range(site.range.clone(), &node.children);
+        match &site.form {
+            SwitchForm::Operands { operator, .. } => {
+                let operator = &self.original[operator.clone()];
+                self.out.text.push_str(&comparison(operator));
+            }
+            SwitchForm::Condition => {
+                self.out.text.push_str(COND);
+            }
+            SwitchForm::Plain | SwitchForm::Tuple | SwitchForm::Rebuild => {
+                self.range(site.range.clone(), &node.children);
+            }
         }
         self.out.text.push_str(arm_end(site));
         self.out.text.push_str(close);
@@ -427,7 +450,11 @@ impl Writer<'_> {
                     .iter()
                     .filter(|child| self.sites[child.site].range.start < guard_end)
                     .collect();
+                let lines = self.original[pattern_end..guard_start]
+                    .matches('\n')
+                    .count();
                 self.out.text.push_str(" && (");
+                self.out.text.push_str(&"\n".repeat(lines));
                 self.range_of_nodes(guard_start..guard_end, &inside);
                 self.out.text.push(')');
                 guard_end
@@ -469,10 +496,13 @@ impl Writer<'_> {
                 let _ = write!(self.out.text, "{PROBE_PREFIX}{:x}", mutant.id);
             }
             Mode::Schema => {
-                let text = if matches!(site.form, SwitchForm::Operands { .. }) {
-                    comparison(mutant.replacement)
-                } else {
-                    mutated_text(self.original, site, mutant)
+                let text = match site.form {
+                    SwitchForm::Operands { .. } => comparison(mutant.replacement),
+                    SwitchForm::Condition => format!("!{COND}"),
+                    SwitchForm::Plain | SwitchForm::Tuple | SwitchForm::Rebuild => {
+                        let text = mutated_text(self.original, site, mutant);
+                        flatten_arm(&text, self.edition).unwrap_or(text)
+                    }
                 };
                 self.out.text.push_str(&text);
             }
@@ -519,19 +549,63 @@ pub fn mutated_text(original: &str, site: &Site, mutant: &Mutant) -> String {
         Shape::ArmGuard { .. } => String::new(),
         Shape::Condition => format!("!({})", &original[site.range.clone()]),
         Shape::Binary {
-            lhs_end, rhs_start, ..
+            lhs_end,
+            operator_start,
+            operator_end,
+            rhs_start,
         } => {
             let lhs = &original[site.range.start..lhs_end];
+            let before = if lhs_end == operator_start {
+                " "
+            } else {
+                &original[lhs_end..operator_start]
+            };
+            let after = if operator_end == rhs_start {
+                " "
+            } else {
+                &original[operator_end..rhs_start]
+            };
             let rhs = &original[rhs_start..site.range.end];
             // `x as usize < y` is a syntax error: the parser reads `<` as the
             // start of generic arguments.
             if mutant.replacement == "<" {
-                format!("({lhs}) < {rhs}")
+                format!("({lhs}){before}<{after}{rhs}")
             } else {
-                format!("{lhs} {} {rhs}", mutant.replacement)
+                format!("{lhs}{before}{}{after}{rhs}", mutant.replacement)
             }
         }
     }
+}
+
+/// Removes line breaks and comments from a mutant arm so the arm stays on one line.
+/// Returns `None` when a line doc comment or a non-trivia token such as a multiline
+/// string literal holds a line break.
+fn flatten_arm(text: &str, edition: Edition) -> Option<String> {
+    if !text.contains('\n') {
+        return Some(text.to_owned());
+    }
+    let lexed = LexedStr::new(edition, text);
+    let mut out = String::with_capacity(text.len());
+    for index in 0..lexed.len() {
+        let kind = lexed.kind(index);
+        let slice = lexed.text(index);
+        if kind == SyntaxKind::WHITESPACE {
+            if slice.contains('\n') {
+                out.push(' ');
+            } else {
+                out.push_str(slice);
+            }
+        } else if is_line_doc_comment(slice) {
+            return None;
+        } else if kind == SyntaxKind::COMMENT {
+            out.push(' ');
+        } else if slice.contains('\n') {
+            return None;
+        } else {
+            out.push_str(slice);
+        }
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -558,7 +632,14 @@ mod tests {
         let found = parse(source);
         let enabled = all_ids(&found.sites);
         (
-            render(source, &found.sites, &enabled, false, Mode::Schema),
+            render(
+                source,
+                &found.sites,
+                &enabled,
+                false,
+                Mode::Schema,
+                Edition::Edition2021,
+            ),
             found.sites,
         )
     }
@@ -583,7 +664,14 @@ mod tests {
         };
         let sites = crate::mutation::rewrites::schema_sites(&found.rewrites);
         let enabled = all_ids(&sites);
-        let out = render(source, &sites, &enabled, false, Mode::Schema);
+        let out = render(
+            source,
+            &sites,
+            &enabled,
+            false,
+            Mode::Schema,
+            Edition::Edition2021,
+        );
         (readable(&out.text, &sites), sites)
     }
 
@@ -729,6 +817,7 @@ mod tests {
             &all_ids(&found.sites),
             false,
             Mode::Probe,
+            Edition::Edition2021,
         );
         assert!(
             out.text.contains(&format!("{PROBE_PREFIX}{id:x}")),
@@ -742,7 +831,14 @@ mod tests {
     fn disabled_site_stays_plain_text() {
         let source = "fn f() -> bool { 1 == 2 }";
         let found = parse(source);
-        let out = render(source, &found.sites, &BTreeSet::new(), false, Mode::Schema);
+        let out = render(
+            source,
+            &found.sites,
+            &BTreeSet::new(),
+            false,
+            Mode::Schema,
+            Edition::Edition2021,
+        );
         assert_eq!(out.text, source);
         assert!(out.regions.is_empty());
     }
@@ -752,7 +848,14 @@ mod tests {
         let source = "fn f(a: bool) -> bool { a == a && a }";
         let found = parse(source);
         let inner: BTreeSet<u64> = [found.sites[1].mutants[0].id].into();
-        let out = render(source, &found.sites, &inner, false, Mode::Schema);
+        let out = render(
+            source,
+            &found.sites,
+            &inner,
+            false,
+            Mode::Schema,
+            Edition::Edition2021,
+        );
         assert_eq!(
             readable(&out.text, &found.sites),
             "fn f(a: bool) -> bool { (match ID { M1 => (a != a), _ => (a == a) }) && a }"
@@ -776,6 +879,7 @@ mod tests {
             &all_ids(&found.sites),
             true,
             Mode::Schema,
+            Edition::Edition2021,
         );
         assert!(
             out.text
@@ -841,6 +945,125 @@ mod tests {
         assert_eq!(
             readable(&out.text, &sites),
             "fn f() -> bool {\r\n    (match ID { M0 => (1 != 2), _ => (1 == 2) })\r\n}\r\n"
+        );
+    }
+
+    #[test]
+    fn comparison_mutated_text_keeps_line_breaks_between_operands() {
+        let source = "pub fn line(x: u8) -> u32 {\n    let a = (x.count_ones()\n        == 1, 0); if a.0 { 0 } else { line!() }\n}\n";
+        let found = parse(source);
+        let site = &found.sites[0];
+        let text = mutated_text(source, site, &site.mutants[0]);
+        assert_eq!(text, "x.count_ones()\n        != 1");
+    }
+
+    #[test]
+    fn multiline_switch_keeps_line_numbers_for_code_below() {
+        let source =
+            "pub fn f(x: u32) -> (bool,) {\n    let y = x +\n        1;\n    (y > line!(),)\n}\n";
+        let (text, _) = render_rewrites(source);
+        assert_eq!(
+            text.matches('\n').count(),
+            source.matches('\n').count(),
+            "{text}"
+        );
+        let line_of = |s: &str| {
+            let pos = s.find("line!()").unwrap_or(0);
+            s[..pos].matches('\n').count() + 1
+        };
+        assert_eq!(line_of(&text), line_of(source), "{text}");
+    }
+
+    #[test]
+    fn multiline_switch_inside_comparison_keeps_line_number_and_strips_comments() {
+        let source = "pub fn f(x: u32) -> (bool,) {\n    (x // left\n        + 1 > line!(),)\n}\n";
+        let mut found = parse(source);
+        let Ok(rewrites) =
+            crate::mutation::rewrites::find_rewrites(source, Edition::Edition2021, "src/lib.rs")
+        else {
+            panic!("the source parses");
+        };
+        found
+            .sites
+            .extend(crate::mutation::rewrites::schema_sites(&rewrites.rewrites));
+        found.sites.sort_by_key(|site| {
+            (
+                site.range.start,
+                std::cmp::Reverse(site.range.end),
+                site.origin.is_none(),
+            )
+        });
+        let enabled = all_ids(&found.sites);
+        let out = render(
+            source,
+            &found.sites,
+            &enabled,
+            false,
+            Mode::Schema,
+            Edition::Edition2021,
+        );
+        assert_eq!(
+            out.text.matches('\n').count(),
+            source.matches('\n').count(),
+            "{}",
+            out.text
+        );
+        let line_of = |s: &str| {
+            let pos = s.find("line!()").unwrap_or(0);
+            s[..pos].matches('\n').count() + 1
+        };
+        assert_eq!(line_of(&out.text), line_of(source), "{}", out.text);
+        assert!(
+            crate::parse::with_parsed(&out.text, Edition::Edition2021, |_, _| ()).is_ok(),
+            "rendered schema must parse:\n{}",
+            out.text
+        );
+    }
+
+    #[test]
+    fn multiline_raw_string_in_condition_keeps_line_count() {
+        let source = "pub fn f(s: &str) -> u32 {\n    if s.contains(r\"a\nb\") {\n        return 0;\n    }\n    line!()\n}\n";
+        let (out, _) = render_all(source);
+        assert_eq!(
+            out.text.matches('\n').count(),
+            source.matches('\n').count(),
+            "{}",
+            out.text
+        );
+        assert!(
+            crate::parse::with_parsed(&out.text, Edition::Edition2021, |_, _| ()).is_ok(),
+            "rendered schema must parse:\n{}",
+            out.text
+        );
+    }
+
+    #[test]
+    fn flatten_arm_uses_file_edition_and_refuses_line_doc_comments() {
+        assert_eq!(
+            flatten_arm("p!(#\"/*x*/\")\n    + 1", Edition::Edition2021).as_deref(),
+            Some("p!(#\"/*x*/\") + 1")
+        );
+        assert_eq!(
+            flatten_arm(
+                "{\n    /// doc\n    struct S;\n    a\n} + 1",
+                Edition::Edition2021
+            ),
+            None
+        );
+        assert_eq!(
+            flatten_arm("{\n    //! inner\n    a\n} + 1", Edition::Edition2021),
+            None
+        );
+    }
+
+    #[test]
+    fn deleted_arm_guard_keeps_line_break_between_pattern_and_if() {
+        let source = "fn f(a: u8) -> u8 {\n    match a {\n        x\n            if x > 3 => 4,\n        _ => 5,\n    }\n}\n";
+        let (text, _) = render_rewrites(source);
+        assert_eq!(
+            text.matches('\n').count(),
+            source.matches('\n').count(),
+            "{text}"
         );
     }
 }

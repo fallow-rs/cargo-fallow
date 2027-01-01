@@ -137,7 +137,9 @@ pub fn take_from_sites(files: &mut [CrateFile]) -> Vec<SkippedMutant> {
     let skipped = records(files, schema_mutants(files));
     for file in files {
         file.found.sites.retain_mut(|site| {
-            site.mutants.retain(|mutant| mutant.equivalent.is_none());
+            if site.form.in_schema() {
+                site.mutants.retain(|mutant| mutant.equivalent.is_none());
+            }
             !site.mutants.is_empty()
         });
     }

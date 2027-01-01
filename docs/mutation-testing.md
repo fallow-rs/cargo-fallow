@@ -931,3 +931,7 @@ The `gaps` part of the report counts the code that a run does not test:
   select another type when an overloaded operator accepts more than one. Also, a glob
   import or a macro call can bring a constant or a unit struct with a lowercase name.
   The syntax does not show it, and a switch can drop its value too early. To check such a result, run with `--no-schema`.
+- When an operator spans more than one line, the schema build flattens its mutant
+  arms. Code below the switch then keeps its line numbers. An arithmetic, unary, or
+  logical operator with a multiline literal, macro call, or line doc comment runs
+  as a rebuild.

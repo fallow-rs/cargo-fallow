@@ -24,8 +24,9 @@ pub enum Session {
 pub(super) enum SessionCommand {
     /// Run the combined analysis again after each change in the workspace.
     Watch(WatchArgs),
-    /// Serve the read-only commands as tools of the Model Context Protocol on
-    /// stdin and stdout.
+    /// Serve read-only analysis tools, compile-time resources, and verified
+    /// fix-plan replay (`fix_apply`) over the Model Context Protocol on stdin
+    /// and stdout.
     Mcp,
     /// Serve findings and quick fixes to an editor with the Language Server
     /// Protocol on stdin and stdout.

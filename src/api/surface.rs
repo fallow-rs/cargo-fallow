@@ -461,7 +461,7 @@ impl<'g> Walker<'g> {
                 None => declared.entry(item.module).or_default().push(id),
             }
             if item.kind == ItemKind::Impl
-                && !item.impl_trait
+                && item.impl_trait.is_none()
                 && let Some(owner) = resolver.impl_self(id)
             {
                 impls.entry(owner).or_default().push(id);

@@ -4,7 +4,7 @@ use ra_ap_syntax::ast::{self, HasName};
 use ra_ap_syntax::{AstNode, SyntaxKind, SyntaxNode};
 
 use crate::attrs::plain_name;
-use crate::graph::extract::{Binding, UNKNOWN_CFG, path_segments};
+use crate::graph::extract::{Binding, ItemKind, UNKNOWN_CFG, path_segments};
 use crate::graph::shared_list::SharedList;
 
 /// The offset of the name that a leaf of a use tree binds: the name after
@@ -88,5 +88,49 @@ pub fn path_conditions(conditions: &SharedList, node: &SyntaxNode, path: &[Strin
         conditions.extended(&[UNKNOWN_CFG.to_owned()])
     } else {
         conditions.clone()
+    }
+}
+
+/// The right-hand path of a `type` alias, unwrapping parenthesized types.
+pub fn alias_target_of(kind: ItemKind, node: &SyntaxNode) -> Option<Vec<String>> {
+    (kind == ItemKind::TypeAlias)
+        .then(|| ast::TypeAlias::cast(node.clone()))
+        .flatten()
+        .and_then(|alias| alias.ty())
+        .and_then(|ty| type_path(&ty))
+}
+
+/// Every type path inside the right-hand type of a `type` alias.
+pub fn alias_rhs_of(kind: ItemKind, node: &SyntaxNode) -> Vec<Vec<String>> {
+    let Some(ty) = (kind == ItemKind::TypeAlias)
+        .then(|| ast::TypeAlias::cast(node.clone()))
+        .flatten()
+        .and_then(|alias| alias.ty())
+    else {
+        return Vec::new();
+    };
+    let mut paths = Vec::new();
+    for descendant in ty.syntax().descendants() {
+        if let Some(path_ty) = ast::PathType::cast(descendant)
+            && let Some(path) = path_ty.path()
+        {
+            let (segments, _) = path_segments(&path);
+            if !segments.is_empty() {
+                paths.push(segments);
+            }
+        }
+    }
+    paths
+}
+
+/// The path of a type node, unwrapping parenthesized types.
+pub fn type_path(ty: &ast::Type) -> Option<Vec<String>> {
+    match ty {
+        ast::Type::ParenType(paren) => paren.ty().and_then(|inner| type_path(&inner)),
+        ast::Type::PathType(path) => {
+            let (segments, _) = path_segments(&path.path()?);
+            (!segments.is_empty()).then_some(segments)
+        }
+        _ => None,
     }
 }

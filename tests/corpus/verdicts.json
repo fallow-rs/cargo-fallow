@@ -1385,6 +1385,13 @@
           "line": 1903,
           "verdict": "baseline"
         },
+        "394bd18d036325f3": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/engine/src/dead_code.rs",
+          "line": 18,
+          "verdict": "true-positive"
+        },
         "3a7f47ecde740591": {
           "check": "visibility",
           "rule": "unnecessary-public",
@@ -1412,6 +1419,13 @@
           "path": "crates/output/src/lib.rs",
           "line": 416,
           "verdict": "baseline"
+        },
+        "3d39b7aa246b241c": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/core/src/discover/mod.rs",
+          "line": 231,
+          "verdict": "true-positive"
         },
         "3d9d9f7cb4aa56db": {
           "check": "visibility",
@@ -1938,13 +1952,6 @@
           "line": 123,
           "verdict": "baseline"
         },
-        "710207ef3d31043a": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "crates/config/src/config/rules.rs",
-          "line": 1046,
-          "verdict": "baseline"
-        },
         "729f9306a82b7a70": {
           "check": "visibility",
           "rule": "unnecessary-public",
@@ -2111,13 +2118,6 @@
           "rule": "unnecessary-public",
           "path": "crates/output/src/security.rs",
           "line": 595,
-          "verdict": "baseline"
-        },
-        "8463953addd0ea66": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "crates/config/src/config/rules.rs",
-          "line": 1043,
           "verdict": "baseline"
         },
         "84bb3cb7f83a69a3": {
@@ -2545,13 +2545,6 @@
           "rule": "unnecessary-public",
           "path": "crates/graph/src/cache/mod.rs",
           "line": 711,
-          "verdict": "baseline"
-        },
-        "b93045e24d9a0f28": {
-          "check": "visibility",
-          "rule": "unnecessary-public",
-          "path": "crates/config/src/config/rules.rs",
-          "line": 1040,
           "verdict": "baseline"
         },
         "b9c281160197d52e": {
@@ -3204,6 +3197,20 @@
           "path": "crates/engine/src/flag_vendor.rs",
           "line": 254,
           "verdict": "baseline"
+        },
+        "f9216f63ead5e505": {
+          "check": "visibility",
+          "rule": "dead-public",
+          "path": "crates/core/src/discover/mod.rs",
+          "line": 46,
+          "verdict": "true-positive"
+        },
+        "f962bee7ae7f545e": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/engine/src/health/scoring.rs",
+          "line": 109,
+          "verdict": "true-positive"
         },
         "fae2798ddb772d78": {
           "check": "visibility",
@@ -5785,6 +5792,13 @@
           "line": 109,
           "verdict": "baseline"
         },
+        "0998f1459e0e0bf7": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/taplo-lsp/src/lsp_ext/request.rs",
+          "line": 10,
+          "verdict": "true-positive"
+        },
         "09e05d2435b5d349": {
           "check": "visibility",
           "rule": "unnecessary-public",
@@ -5932,6 +5946,20 @@
           "line": 453,
           "verdict": "baseline"
         },
+        "1a99b2a8974d7e54": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/taplo-lsp/src/lsp_ext/request.rs",
+          "line": 59,
+          "verdict": "true-positive"
+        },
+        "1b539cada85847b0": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/taplo-lsp/src/lsp_ext/request.rs",
+          "line": 90,
+          "verdict": "true-positive"
+        },
         "1bb9e73780f7ddd9": {
           "check": "visibility",
           "rule": "unnecessary-public",
@@ -5994,6 +6022,13 @@
           "path": "crates/taplo-lsp/src/lsp_ext/notification.rs",
           "line": 42,
           "verdict": "baseline"
+        },
+        "26b798013ae8084c": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/taplo-lsp/src/lsp_ext/request.rs",
+          "line": 63,
+          "verdict": "true-positive"
         },
         "2791e62ead3e4bf3": {
           "check": "visibility",
@@ -6303,6 +6338,13 @@
           "line": 556,
           "verdict": "baseline"
         },
+        "50f4b4c45e9bffd3": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/taplo-lsp/src/lsp_ext/request.rs",
+          "line": 86,
+          "verdict": "true-positive"
+        },
         "519088175fa77de6": {
           "check": "visibility",
           "rule": "dead-public",
@@ -6400,6 +6442,13 @@
           "path": "crates/lsp-async-stub/src/lib.rs",
           "line": 196,
           "verdict": "baseline"
+        },
+        "5bc6ddbca7d6c998": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/taplo/src/util/mod.rs",
+          "line": 106,
+          "verdict": "true-positive"
         },
         "5d2162b406486784": {
           "check": "visibility",
@@ -6506,6 +6555,13 @@
           "line": 297,
           "verdict": "baseline"
         },
+        "6b08b16b9c5c54be": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/taplo-common/src/lib.rs",
+          "line": 31,
+          "verdict": "true-positive"
+        },
         "6b1bc28f353bd704": {
           "check": "visibility",
           "rule": "unnecessary-public",
@@ -6541,12 +6597,26 @@
           "line": 27,
           "verdict": "baseline"
         },
+        "7186edebbf60f329": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/taplo-lsp/src/lsp_ext/request.rs",
+          "line": 33,
+          "verdict": "true-positive"
+        },
         "721b97935c5010a1": {
           "check": "visibility",
           "rule": "unnecessary-public",
           "path": "crates/taplo-lsp/src/lsp_ext/notification.rs",
           "line": 41,
           "verdict": "baseline"
+        },
+        "740b6c81cb7ee638": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/taplo-lsp/src/lsp_ext/request.rs",
+          "line": 37,
+          "verdict": "true-positive"
         },
         "775f39d1ff50aaac": {
           "check": "visibility",
@@ -6926,6 +6996,13 @@
           "line": 209,
           "verdict": "baseline"
         },
+        "b0a9e1fcd94a8794": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/taplo-lsp/src/lsp_ext/request.rs",
+          "line": 6,
+          "verdict": "true-positive"
+        },
         "b0e33f3a5456bb6f": {
           "check": "visibility",
           "rule": "unnecessary-public",
@@ -7127,13 +7204,6 @@
           "rule": "unnecessary-public",
           "path": "crates/lsp-async-stub/src/rpc.rs",
           "line": 85,
-          "verdict": "baseline"
-        },
-        "c8469d3981607c06": {
-          "check": "visibility",
-          "rule": "dead-public",
-          "path": "crates/taplo/src/util/mod.rs",
-          "line": 106,
           "verdict": "baseline"
         },
         "c9b4db8ba2212459": {
@@ -7627,6 +7697,13 @@
           "line": 14,
           "verdict": "baseline"
         },
+        "84f86746d9f9790e": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/mdbook-driver/src/builtin_preprocessors/mod.rs",
+          "line": 4,
+          "verdict": "true-positive"
+        },
         "873fb8607f42c4b1": {
           "check": "visibility",
           "rule": "unnecessary-public",
@@ -7640,6 +7717,13 @@
           "path": "crates/mdbook-renderer/src/lib.rs",
           "line": 44,
           "verdict": "baseline"
+        },
+        "8921fd620a596464": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/mdbook-driver/src/builtin_preprocessors/mod.rs",
+          "line": 5,
+          "verdict": "true-positive"
         },
         "a3d3f769ec7f2fd6": {
           "check": "visibility",
@@ -7696,6 +7780,13 @@
           "path": "crates/mdbook-driver/src/mdbook.rs",
           "line": 173,
           "verdict": "baseline"
+        },
+        "e46a7fe28912800b": {
+          "check": "visibility",
+          "rule": "unnecessary-public",
+          "path": "crates/mdbook-driver/src/builtin_renderers/mod.rs",
+          "line": 11,
+          "verdict": "true-positive"
         },
         "f152f99dbdc91a05": {
           "check": "visibility",

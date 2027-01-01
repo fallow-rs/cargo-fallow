@@ -101,7 +101,7 @@ impl<'g> Walk<'g> {
             if let Some(own_type) = own_type {
                 impl_types.insert(id, own_type);
             }
-            if item.impl_trait {
+            if item.impl_trait.is_some() {
                 match own_type {
                     Some(own_type) => trait_impls.entry(own_type).or_default().push(id),
                     // A blanket or foreign type: the graph does not tell which
@@ -225,8 +225,8 @@ impl<'g> Walk<'g> {
             self.reach(block);
         }
         let entry = &self.graph.items[item];
-        let holds_code =
-            entry.kind == ItemKind::Trait || (entry.kind == ItemKind::Impl && entry.impl_trait);
+        let holds_code = entry.kind == ItemKind::Trait
+            || (entry.kind == ItemKind::Impl && entry.impl_trait.is_some());
         if holds_code {
             for child in self.children.remove(&item).unwrap_or_default() {
                 self.reach(child);

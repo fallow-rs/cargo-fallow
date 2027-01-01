@@ -20,7 +20,9 @@ use crate::graph::tokens::{
     paths_in_code, paths_in_tree, rust_code_blocks_at, single_string, writes_named_module,
     writes_pub,
 };
-use crate::graph::use_tree::{flatten_use, leaf_name_offset, path_conditions};
+use crate::graph::use_tree::{
+    alias_rhs_of, alias_target_of, flatten_use, leaf_name_offset, path_conditions, type_path,
+};
 use crate::macro_modules::{
     DefinedModules, automod_visibility, folders, token_declarations, token_modules, token_uses,
 };
@@ -187,6 +189,10 @@ pub struct RawItem {
     pub impl_self: Option<Vec<String>>,
     /// The trait path of an `impl Trait for Type` block.
     pub impl_trait: Option<Vec<String>>,
+    /// The right-hand type path of a `type` alias.
+    pub alias_target: Option<Vec<String>>,
+    /// Every type path inside the right-hand type of a `type` alias.
+    pub alias_rhs: Vec<Vec<String>>,
     /// The one-based line of the name.
     pub line: u32,
     /// The one-based column of the name.
@@ -973,6 +979,8 @@ impl<'a> Walker<'a> {
             parent,
             impl_self: None,
             impl_trait: None,
+            alias_target: None,
+            alias_rhs: Vec::new(),
             line,
             column,
             end_line,
@@ -1083,6 +1091,8 @@ impl<'a> Walker<'a> {
         };
         let vis = vis_of(node);
         let index = self.add_item(node, plain_name(&name), kind, vis);
+        self.facts.items[index].alias_target = alias_target_of(kind, node);
+        self.facts.items[index].alias_rhs = alias_rhs_of(kind, node);
         self.push(node, Frame::Owner(index));
     }
 
@@ -1161,10 +1171,6 @@ impl<'a> Walker<'a> {
         };
         let self_ty = block.self_ty().and_then(|ty| type_path(&ty));
         let trait_ty = block.trait_().and_then(|ty| type_path(&ty));
-        if self.in_local_scope() {
-            self.push(node, Frame::Impl(self_ty));
-            return;
-        }
         let index = self.add_item(node, String::new(), ItemKind::Impl, Vis::Private);
         self.facts.items[index].impl_self.clone_from(&self_ty);
         self.facts.items[index].impl_trait = trait_ty;
@@ -1975,15 +1981,4 @@ pub fn path_segments(path: &ast::Path) -> (Vec<String>, bool) {
     }
     segments.shrink_to_fit();
     (segments, global)
-}
-
-/// The path of a type, when the type is a plain path: `a::B<T>` gives `a::B`.
-fn type_path(ty: &ast::Type) -> Option<Vec<String>> {
-    match ty {
-        ast::Type::PathType(path) => {
-            let (segments, _) = path_segments(&path.path()?);
-            (!segments.is_empty()).then_some(segments)
-        }
-        _ => None,
-    }
 }

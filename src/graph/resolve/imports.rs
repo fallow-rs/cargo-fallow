@@ -83,27 +83,9 @@ impl Resolver<'_> {
             let import = &self.graph.imports[index];
             let visible = self.visible(import.krate, false);
             if let Some((last, prefix)) = import.path.split_last() {
-                for real in self.real_names(last) {
-                    if let Some(found) = self.by_name.get(real) {
-                        items.extend(
-                            found
-                                .iter()
-                                .copied()
-                                .filter(|&id| visible.contains(self.graph.items[id].krate)),
-                        );
-                    }
-                }
+                self.extend_visible_by_name(visible, last, &mut items);
                 for segment in prefix {
-                    for real in self.real_names(segment) {
-                        if let Some(found) = self.by_name.get(real) {
-                            through.extend(
-                                found
-                                    .iter()
-                                    .copied()
-                                    .filter(|&id| visible.contains(self.graph.items[id].krate)),
-                            );
-                        }
-                    }
+                    self.extend_visible_by_name(visible, segment, &mut through);
                 }
             }
             items.sort_unstable();
@@ -112,6 +94,16 @@ impl Resolver<'_> {
             through.dedup();
         }
         (items, through, trail.glob_limited)
+    }
+
+    fn extend_visible_by_name(&self, visible: &super::CrateSet, name: &str, out: &mut Vec<ItemId>) {
+        for real in self.real_names(name) {
+            for &id in self.by_name.get(real).into_iter().flatten() {
+                if visible.contains(self.graph.items[id].krate) {
+                    out.push(id);
+                }
+            }
+        }
     }
 
     /// In edition 2015 an import path starts at the crate root. Returns the

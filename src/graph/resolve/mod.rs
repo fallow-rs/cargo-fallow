@@ -1918,15 +1918,11 @@ impl<'g> Resolver<'g> {
     /// number of paths through the cycle.
     fn import_targets(&self, index: usize) -> Rc<[Target]> {
         if let Some((found, limited)) = self.memo.borrow().get(&index) {
-            if *limited {
-                self.glob_limit_hit.set(true);
-            }
+            self.record_glob_limit(*limited);
             return Rc::clone(found);
         }
         if let Some((found, limited)) = self.cycles.import(index) {
-            if limited {
-                self.glob_limit_hit.set(true);
-            }
+            self.record_glob_limit(limited);
             return found;
         }
         let place = self.cycles.start(index);
@@ -1936,9 +1932,7 @@ impl<'g> Resolver<'g> {
             let outer_limit = self.glob_limit_hit.replace(false);
             let targets = self.resolve_named(index);
             let hit = self.glob_limit_hit.replace(outer_limit);
-            if hit {
-                self.glob_limit_hit.set(true);
-            }
+            self.record_glob_limit(hit);
             let cached = (Rc::clone(&targets), hit);
             let head = self.cycles.leave(outer, place);
             match head {
@@ -1952,17 +1946,12 @@ impl<'g> Resolver<'g> {
                     self.cycles.finish(index);
                     return targets;
                 }
-                Some(_) => {
-                    if self.cycles.settled(index, &cached, place, changes) {
-                        break;
-                    }
-                }
+                Some(_) if self.cycles.settled(index, &cached, place, changes) => break,
+                Some(_) => {}
             }
         }
         let cached = self.cycles.value(index);
-        if cached.1 {
-            self.glob_limit_hit.set(true);
-        }
+        self.record_glob_limit(cached.1);
         self.cycles.finish(index);
         let (imports, lookups) = self.cycles.take(place);
         self.memo.borrow_mut().extend(imports);
@@ -1972,5 +1961,11 @@ impl<'g> Resolver<'g> {
         let targets = Rc::clone(&cached.0);
         self.memo.borrow_mut().insert(index, cached);
         targets
+    }
+
+    fn record_glob_limit(&self, hit: bool) {
+        if hit {
+            self.glob_limit_hit.set(true);
+        }
     }
 }

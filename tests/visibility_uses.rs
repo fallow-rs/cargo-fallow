@@ -333,6 +333,95 @@ fn an_item_that_a_use_of_another_target_needs_stays_available() {
     }
 }
 
+/// A `pub use` of a module at the crate root holds the module, and the report
+/// first gives the `use`. When another crate uses the re-exported module, both
+/// keep `pub`. A `pub use` of an external crate root is not a local re-export.
+#[test]
+fn a_module_reexport_at_the_crate_root_keeps_the_module_public() {
+    let found = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "pub mod api { pub fn f() {} }\npub use api as service;\n\
+             pub fn g() { service::f(); }\n",
+        ),
+        ("tool/examples/e.rs", "fn main() { tool::g(); }\n"),
+    ]);
+    assert_eq!(found, ["api::f: pub(crate)", "service: pub(crate)"]);
+
+    let used = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "pub mod api { pub fn f() {} }\npub use api as service;\n",
+        ),
+        ("tool/examples/e.rs", "fn main() { tool::service::f(); }\n"),
+    ]);
+    assert_eq!(used, Vec::<String>::new());
+
+    let external_crate_root = steps(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"app\", \"tool\", \"dep\"]\nresolver = \"3\"\n",
+        ),
+        (
+            "dep/Cargo.toml",
+            "[package]\nname = \"dep\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
+        ),
+        ("dep/src/lib.rs", "pub fn d() {}\n"),
+        (
+            "tool/Cargo.toml",
+            "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+             [dependencies]\ndep = { path = \"../dep\" }\n",
+        ),
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "pub use dep as alias;\npub fn g() { alias::d(); }\n",
+        ),
+        ("tool/examples/e.rs", "fn main() { tool::g(); }\n"),
+    ]);
+    assert!(
+        external_crate_root
+            .iter()
+            .all(|row| !row.starts_with("alias: ")),
+        "{external_crate_root:?}"
+    );
+
+    let private_reexport_chain = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "mod impls { pub mod api { pub fn f() {} } }\n\
+             pub use impls::api as service;\n\
+             mod internal { pub use crate::service as hidden; }\n\
+             pub fn g() { internal::hidden::f(); }\n",
+        ),
+        ("tool/examples/e.rs", "fn main() { tool::g(); }\n"),
+    ]);
+    assert!(
+        private_reexport_chain
+            .iter()
+            .all(|row| !row.starts_with("service: ")),
+        "{private_reexport_chain:?}"
+    );
+
+    let cfg_twin_super = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "#[cfg(unix)]\npub mod api { pub mod paths { pub use super as service; } pub fn f() {} }\n\
+             #[cfg(not(unix))]\npub mod api { pub mod paths { pub use super as service; } pub fn f() {} }\n\
+             pub fn g() { api::paths::service::f(); }\n",
+        ),
+        ("tool/examples/e.rs", "fn main() { tool::g(); }\n"),
+    ]);
+    assert!(
+        cfg_twin_super.iter().all(|row| !row.starts_with("api: ")),
+        "{cfg_twin_super:?}"
+    );
+}
+
 /// Cargo builds a library without `cfg(test)` for an example and for a test of another
 /// crate, and it builds the modules of an example without it too.
 #[test]

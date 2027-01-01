@@ -9,11 +9,12 @@ use serde::Serialize;
 
 use super::{Finding, Options, Surface, analyze_with_context, skip_generated};
 use crate::console::printable;
-use crate::error::{CliError, ErrorCode};
+use crate::error::CliError;
 use crate::graph::extract::{Binding, ItemKind, Origin};
 use crate::graph::refs::RefForm;
 use crate::graph::resolve::{Class, Credit, Source};
-use crate::graph::{CrateKind, Graph, ItemId, crate_name};
+use crate::graph::{CrateKind, Graph, ItemId};
+use crate::trace::matching_items;
 
 /// The `kind` of the trace document.
 pub const KIND: &str = "visibility-trace";
@@ -173,56 +174,6 @@ pub fn trace(
         trace: target.to_owned(),
         items,
     })
-}
-
-/// The items that `target` names, or an input error when it names none.
-fn matching_items(
-    graph: &Graph,
-    root: &std::path::Path,
-    target: &str,
-) -> Result<Vec<ItemId>, CliError> {
-    let not_found = || {
-        CliError::new(
-            ErrorCode::InvalidArgument,
-            format!("`{target}` names no item of the workspace"),
-        )
-        .with_help(
-            "Give the crate name, `::` and the item path, for example \
-             `my_crate::module::Type::method`. The `crate` and `item` fields of a \
-             finding give them.",
-        )
-    };
-    let (file, krate, path) = if let Some((base, name)) = target.split_once(".rs:") {
-        (
-            Some(crate::trace::relative(root, &format!("{base}.rs"))?),
-            None,
-            name,
-        )
-    } else if let Some((krate, path)) = target.split_once("::") {
-        (None, Some(crate_name(krate)), path)
-    } else {
-        return Err(not_found());
-    };
-    let items: Vec<ItemId> = (0..graph.items.len())
-        .filter(|&item| {
-            let entry = &graph.items[item];
-            if entry.kind == ItemKind::Impl {
-                return false;
-            }
-            if let Some(file) = &file {
-                if graph.item_file(entry) != file {
-                    return false;
-                }
-                let full = graph.item_path(item);
-                return full == path || full.strip_suffix(path).is_some_and(|p| p.ends_with("::"));
-            }
-            Some(&graph.crates[entry.krate].name) == krate.as_ref() && graph.item_path(item) == path
-        })
-        .collect();
-    if items.is_empty() {
-        return Err(not_found());
-    }
-    Ok(items)
 }
 
 /// The places that give `item` a credit, without duplicates.

@@ -16,7 +16,7 @@ const SCHEMA_ID: &str =
 
 /// The JSON documents, keyed by the name of their definition: the `kind` of a
 /// report, or a name for a document with no `kind`.
-const DOCUMENTS: [&str; 47] = [
+const DOCUMENTS: [&str; 51] = [
     "combined",
     "lean",
     "summary",
@@ -26,8 +26,12 @@ const DOCUMENTS: [&str; 47] = [
     "fix",
     "visibility",
     "inspect",
+    "impact-closure",
+    "graph-query",
     "guard",
     "path-trace",
+    "trace-chain",
+    "trace-error",
     "visibility-trace",
     "deps-trace",
     "duplication-trace",

@@ -229,6 +229,37 @@ fn assert_profiles(schema: &Value, root: &Path) {
     }
 }
 
+fn assert_graph_lookups(schema: &Value, root: &Path) {
+    fs::write(
+        root.join("panic.log"),
+        "thread 'main' panicked at crates/core/src/lib.rs:1:1:\n",
+    )
+    .expect("write");
+    for (kind, args) in [
+        (
+            "impact-closure",
+            &["inspect", "--impact-closure", "crates/core/src/lib.rs"][..],
+        ),
+        ("graph-query", &["inspect", "--query", "graph.packages"][..]),
+        (
+            "trace-chain",
+            &[
+                "trace",
+                "--symbol",
+                "core::branchy",
+                "--callers",
+                "--callees",
+            ][..],
+        ),
+        ("trace-error", &["trace", "--error", "panic.log"][..]),
+    ] {
+        let doc = json_run(root, args);
+        assert_header(&doc);
+        assert_eq!(doc["kind"], kind, "{args:?}: {doc:#}");
+        assert_valid(schema, kind, &doc);
+    }
+}
+
 #[test]
 fn each_report_of_the_structure_fixture_validates() {
     let schema = schema();
@@ -309,6 +340,7 @@ fn each_report_of_the_structure_fixture_validates() {
     }
     assert_reviews(&schema, root);
     assert_profiles(&schema, root);
+    assert_graph_lookups(&schema, root);
     let dupes = json_run(root, &["duplication", "--min-tokens", "30"]);
     let fingerprint = dupes["findings"][0]["fingerprint"]
         .as_str()

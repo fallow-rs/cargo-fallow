@@ -39,6 +39,33 @@ The JSON report has the `kind` `inspect`. It includes these fields.
 A file outside the module tree can have an unused file finding.
 The module graph has no items or references for that file.
 
+## Compute pre-edit impact closure
+
+```bash
+cargo fallow inspect --impact-closure src/store.rs
+cargo fallow inspect --impact-closure crates/core/src/lib.rs --format json --quiet
+```
+
+The command walks reverse import and path edges from the target file.
+A `mod` declaration without references produces no import edge.
+It reports direct importers at depth 1 and transitive importers at deeper hops.
+The JSON report has the `kind` `impact-closure`.
+It lists `direct_importers`, `transitive_importers`, `affected_packages`, `total_affected_files`, and `max_depth`.
+An unknown file exits 2.
+
+## Run structured graph queries
+
+```bash
+cargo fallow inspect --query graph.packages --format json --quiet
+cargo fallow inspect --query '{"op":"graph.modules","params":{"package":"core"}}' --format json --quiet
+cargo fallow inspect --query '[{"op":"graph.importers","params":{"file":"crates/core/src/lib.rs"}}]' --format json --quiet
+```
+
+Pass one JSON query object, a JSON array of query objects, or a bare operation name.
+Supported read-only operations are `graph.packages`, `graph.modules`, `graph.edges`, `graph.importers`, `graph.imports`, and `graph.items`.
+The JSON report has the `kind` `graph-query` with one entry per operation in `results`.
+An unknown operation or invalid parameter exits 2.
+
 ## Check the rules for file paths
 
 ```bash

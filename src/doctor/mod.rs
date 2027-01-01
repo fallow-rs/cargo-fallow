@@ -85,6 +85,31 @@ impl DoctorCheckStatus {
     }
 }
 
+/// Structured remediation command for a doctor check or warning.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct DoctorRemediation {
+    /// Suggested command to inspect or fix the issue.
+    pub command: String,
+    /// True when the command writes files on disk.
+    pub mutating: bool,
+}
+
+impl DoctorRemediation {
+    fn read_only(command: impl Into<String>) -> Self {
+        Self {
+            command: command.into(),
+            mutating: false,
+        }
+    }
+
+    fn mutating(command: impl Into<String>) -> Self {
+        Self {
+            command: command.into(),
+            mutating: true,
+        }
+    }
+}
+
 /// One summary check in the doctor report.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct DoctorCheck {
@@ -94,6 +119,9 @@ pub struct DoctorCheck {
     pub status: DoctorCheckStatus,
     /// A short summary of the check result.
     pub message: String,
+    /// Structured remediation command for this check, when applicable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remediation: Option<DoctorRemediation>,
 }
 
 /// One actionable warning in the doctor report.
@@ -116,6 +144,9 @@ pub struct DoctorWarning {
     pub message: String,
     /// Recommended fix.
     pub suggestion: String,
+    /// Structured remediation command for this warning, when applicable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remediation: Option<DoctorRemediation>,
 }
 
 /// The report of `doctor`.
@@ -220,6 +251,7 @@ fn check_manifest(
             message: format!(
                 "no [workspace.metadata.fallow] table in {manifest_rel} (using defaults)"
             ),
+            remediation: Some(DoctorRemediation::mutating("cargo fallow init --write")),
         });
         return Ok(());
     };
@@ -230,11 +262,17 @@ fn check_manifest(
             None,
             "`[workspace.metadata.fallow]` is not a table".to_owned(),
             "Define `[workspace.metadata.fallow]` as a TOML table.".to_owned(),
+            Some(DoctorRemediation::read_only(
+                "cargo fallow config show --resolved --format json --quiet",
+            )),
         ));
         checks.push(DoctorCheck {
             name: "manifest",
             status: DoctorCheckStatus::Warn,
             message: format!("invalid [workspace.metadata.fallow] in {manifest_rel}"),
+            remediation: Some(DoctorRemediation::read_only(
+                "cargo fallow config show --resolved --format json --quiet",
+            )),
         });
         return Ok(());
     };
@@ -250,6 +288,15 @@ fn check_manifest(
     validate_workspace_sections(workspace, manifest_rel, warnings);
 
     let ok = warnings.len() == before;
+    let remediation = if ok {
+        None
+    } else if warnings.len() == before + 1 && warnings[before].code == "missing-baseline" {
+        warnings[before].remediation.clone()
+    } else {
+        Some(DoctorRemediation::read_only(
+            "cargo fallow config show --resolved --format json --quiet",
+        ))
+    };
     checks.push(DoctorCheck {
         name: "manifest",
         status: if ok {
@@ -262,6 +309,7 @@ fn check_manifest(
         } else {
             format!("[workspace.metadata.fallow] in {manifest_rel} has configuration warnings")
         },
+        remediation,
     });
     Ok(())
 }
@@ -282,6 +330,9 @@ fn check_unknown_fallow_keys(
                     "Remove `{key}` or use a supported key: {}.",
                     KNOWN_FALLOW_KEYS.join(", ")
                 ),
+                Some(DoctorRemediation::read_only(
+                    "cargo fallow config show --resolved --format json --quiet",
+                )),
             ));
         }
     }
@@ -329,6 +380,9 @@ fn push_config_error(manifest_rel: &str, err: &CliError, warnings: &mut Vec<Doct
         None,
         err.message.clone(),
         suggestion,
+        Some(DoctorRemediation::read_only(
+            "cargo fallow config show --resolved --format json --quiet",
+        )),
     ));
 }
 
@@ -349,6 +403,9 @@ fn check_manifest_baseline(
             None,
             "`workspace.metadata.fallow.baseline` is not a string".to_owned(),
             "Set `baseline` to a relative path such as `\"fallow-baseline.json\"`.".to_owned(),
+            Some(DoctorRemediation::read_only(
+                "cargo fallow config show --resolved --format json --quiet",
+            )),
         ));
         return;
     };
@@ -364,19 +421,30 @@ fn check_manifest_baseline(
         .and_then(|meta| crate::fsio::check_regular_file(&meta))
     {
         Ok(()) => {}
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => warnings.push(simple_warning(
-            "missing-baseline",
-            path.replace('\\', "/"),
-            None,
-            format!("configured baseline `{path}` does not exist"),
-            format!("Run `cargo fallow --save-baseline {path}` or `cargo fallow init --write`."),
-        )),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let quoted = shell_quote(path);
+            warnings.push(simple_warning(
+                "missing-baseline",
+                path.replace('\\', "/"),
+                None,
+                format!("configured baseline `{path}` does not exist"),
+                format!(
+                    "Run `cargo fallow --save-baseline {quoted}` or `cargo fallow init --write`."
+                ),
+                Some(DoctorRemediation::mutating(format!(
+                    "cargo fallow --save-baseline {quoted}"
+                ))),
+            ));
+        }
         Err(err) => warnings.push(simple_warning(
             "invalid-config",
             path.replace('\\', "/"),
             None,
             format!("cannot use the configured baseline `{path}`: {err}"),
             "Set `baseline` to a regular file inside the workspace.".to_owned(),
+            Some(DoctorRemediation::read_only(
+                "cargo fallow config show --resolved --format json --quiet",
+            )),
         )),
     }
 }
@@ -388,6 +456,7 @@ fn check_hooks_status(
     warnings: &mut Vec<DoctorWarning>,
 ) {
     let mut warned = false;
+    let mut partial_target: Option<&'static str> = None;
     let mut any_installed = false;
     let mut any_other = false;
     for surface in &gate.surfaces {
@@ -401,6 +470,9 @@ fn check_hooks_status(
                 } else {
                     "agent"
                 };
+                if partial_target.is_none() {
+                    partial_target = Some(target);
+                }
                 let path = surface
                     .script
                     .clone()
@@ -414,30 +486,47 @@ fn check_hooks_status(
                         surface.surface
                     ),
                     format!("Run `cargo fallow setup hooks install --target {target}`."),
+                    Some(DoctorRemediation::mutating(format!(
+                        "cargo fallow setup hooks install --target {target}"
+                    ))),
                 ));
             }
             _ => any_other = true,
         }
     }
-    let (status, message) = if warned {
+    let (status, message, remediation) = if warned {
+        let target = partial_target.unwrap_or("agent");
         (
             DoctorCheckStatus::Warn,
             "one or more hook surfaces are partially installed",
+            Some(DoctorRemediation::read_only(format!(
+                "cargo fallow setup hooks install --target {target} --dry-run --format json --quiet"
+            ))),
         )
     } else if any_installed {
-        (DoctorCheckStatus::Ok, "installed hook surfaces are healthy")
+        (
+            DoctorCheckStatus::Ok,
+            "installed hook surfaces are healthy",
+            None,
+        )
     } else if any_other {
         (
             DoctorCheckStatus::Info,
             "git hooks are managed or customized outside cargo-fallow",
+            None,
         )
     } else {
-        (DoctorCheckStatus::Info, "no cargo-fallow hooks installed")
+        (
+            DoctorCheckStatus::Info,
+            "no cargo-fallow hooks installed",
+            None,
+        )
     };
     checks.push(DoctorCheck {
         name: "hooks",
         status,
         message: message.to_owned(),
+        remediation,
     });
 }
 
@@ -447,6 +536,9 @@ fn check_agent_status(
     checks: &mut Vec<DoctorCheck>,
     warnings: &mut Vec<DoctorWarning>,
 ) {
+    let agent_preview = DoctorRemediation::read_only(
+        "cargo fallow setup agent install --dry-run --format json --quiet",
+    );
     let mut warned = false;
     let mut any_current = status
         .guide
@@ -466,6 +558,7 @@ fn check_agent_status(
             None,
             format!("managed cargo-fallow block in `{}` is outdated", guide.path),
             "Run `cargo fallow setup agent install` to refresh the guide block.".to_owned(),
+            Some(agent_preview.clone()),
         ));
     }
     for skill in &status.skills {
@@ -480,6 +573,7 @@ fn check_agent_status(
                     Some(format!("harness: {}", skill.harness)),
                     format!("installed skill `{}` is outdated", skill.path),
                     "Run `cargo fallow setup agent install` to refresh the skill.".to_owned(),
+                    Some(agent_preview.clone()),
                 ));
             }
             _ => {}
@@ -497,37 +591,55 @@ fn check_agent_status(
                     Some(format!("harness: {}", entry.harness)),
                     format!("installed MCP entry in `{}` is outdated", entry.path),
                     "Run `cargo fallow setup agent install` to refresh the MCP entry.".to_owned(),
+                    Some(agent_preview.clone()),
                 ));
             }
             _ => {}
         }
     }
-    let (check_status, message) = if warned {
+    let (check_status, message, remediation) = if warned {
         (
             DoctorCheckStatus::Warn,
             "one or more agent guide, skill, or MCP files are outdated",
+            Some(agent_preview),
         )
     } else if any_current {
         (
             DoctorCheckStatus::Ok,
             "installed agent guide, skill, and MCP files are up to date",
+            None,
         )
     } else if any_edited {
         (
             DoctorCheckStatus::Info,
             "agent guide, skill, or MCP files are customized",
+            None,
         )
     } else {
         (
             DoctorCheckStatus::Info,
             "no agent guide, skill, or MCP files installed",
+            Some(agent_preview),
         )
     };
     checks.push(DoctorCheck {
         name: "agent",
         status: check_status,
         message: message.to_owned(),
+        remediation,
     });
+}
+
+fn shell_quote(arg: &str) -> String {
+    let safe = !arg.is_empty()
+        && arg.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'-' | b'_' | b':' | b'@')
+        });
+    if safe {
+        arg.to_owned()
+    } else {
+        format!("'{}'", arg.replace('\'', "'\\''"))
+    }
 }
 
 fn simple_warning(
@@ -536,6 +648,7 @@ fn simple_warning(
     scope: Option<String>,
     message: String,
     suggestion: String,
+    remediation: Option<DoctorRemediation>,
 ) -> DoctorWarning {
     DoctorWarning {
         code,
@@ -545,6 +658,7 @@ fn simple_warning(
         commands: Vec::new(),
         message,
         suggestion,
+        remediation,
     }
 }
 

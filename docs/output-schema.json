@@ -65,6 +65,9 @@
       "$ref": "#/$defs/document-similar-code"
     },
     {
+      "$ref": "#/$defs/document-similar-code-inspect"
+    },
+    {
       "$ref": "#/$defs/document-api"
     },
     {
@@ -95,6 +98,9 @@
       "$ref": "#/$defs/document-baseline"
     },
     {
+      "$ref": "#/$defs/document-baseline-prune"
+    },
+    {
       "$ref": "#/$defs/document-health-snapshot"
     },
     {
@@ -114,6 +120,9 @@
     },
     {
       "$ref": "#/$defs/document-project-suppressions"
+    },
+    {
+      "$ref": "#/$defs/document-config-show"
     },
     {
       "$ref": "#/$defs/document-hooks"
@@ -1228,6 +1237,68 @@
       ],
       "description": "The baseline file. The field order is the wire order."
     },
+    "BaselinePruneReport": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the document shape."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Always `baseline-prune`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "path": {
+          "type": "string",
+          "description": "Baseline file path relative to the workspace root."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "True when the baseline file on disk was not modified."
+        },
+        "kept": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Number of baseline entries retained."
+        },
+        "pruned": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Number of stale baseline entries removed or planned for removal."
+        },
+        "pruned_entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BaselineEntry"
+          },
+          "description": "Stale entries removed or planned for removal."
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "kind",
+        "language",
+        "path",
+        "dry_run",
+        "kept",
+        "pruned",
+        "pruned_entries"
+      ],
+      "description": "Output document for `cargo fallow config baselines prune`."
+    },
     "BaselineRegion": {
       "type": "object",
       "properties": {
@@ -2310,6 +2381,72 @@
         "skipped_files"
       ],
       "description": "The summary of a complexity run."
+    },
+    "ConfigShowReport": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the document shape."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Always `config-show`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "manifest_path": {
+          "type": "string",
+          "description": "Workspace root manifest path, relative to the workspace root."
+        },
+        "configured": {
+          "type": "boolean",
+          "description": "True when `[workspace.metadata.fallow]` is present in the manifest."
+        },
+        "baseline": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Configured baseline path under `[workspace.metadata.fallow]`, if any."
+        },
+        "resolved": {
+          "type": "boolean",
+          "description": "True when `--resolved` was requested."
+        },
+        "settings": {
+          "description": "Raw or resolved `[workspace.metadata.fallow]` configuration table."
+        },
+        "rules": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Effective severity (`error`, `warn`, or `off`) of each rule when `--resolved` is set."
+        }
+      },
+      "required": [
+        "schema_version",
+        "version",
+        "kind",
+        "language",
+        "manifest_path",
+        "configured",
+        "resolved",
+        "settings"
+      ],
+      "description": "Output document for `cargo fallow config show`."
     },
     "CoordinationGap": {
       "type": "object",
@@ -3395,6 +3532,17 @@
         "message": {
           "type": "string",
           "description": "A short summary of the check result."
+        },
+        "remediation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DoctorRemediation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Structured remediation command for this check, when applicable."
         }
       },
       "required": [
@@ -3423,6 +3571,24 @@
         }
       ],
       "description": "The status of one doctor check."
+    },
+    "DoctorRemediation": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "description": "Suggested command to inspect or fix the issue."
+        },
+        "mutating": {
+          "type": "boolean",
+          "description": "True when the command writes files on disk."
+        }
+      },
+      "required": [
+        "command",
+        "mutating"
+      ],
+      "description": "Structured remediation command for a doctor check or warning."
     },
     "DoctorReport": {
       "type": "object",
@@ -3511,6 +3677,17 @@
         "suggestion": {
           "type": "string",
           "description": "Recommended fix."
+        },
+        "remediation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DoctorRemediation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Structured remediation command for this warning, when applicable."
         }
       },
       "required": [
@@ -10307,6 +10484,31 @@
       ],
       "description": "Severity level of a finding."
     },
+    "SimilarCodeCaller": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Workspace-relative file path of the caller."
+        },
+        "function": {
+          "type": "string",
+          "description": "Enclosing function name, or `<module>` when outside a function."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "One-based line number of the call site."
+        }
+      },
+      "required": [
+        "path",
+        "function",
+        "line"
+      ],
+      "description": "One direct caller of an inspected function."
+    },
     "SimilarCodeCandidate": {
       "type": "object",
       "properties": {
@@ -10393,6 +10595,182 @@
       ],
       "description": "One function of a candidate."
     },
+    "SimilarCodeInspectReport": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the shared report protocol."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the document shape."
+        },
+        "version": {
+          "type": "string",
+          "description": "The version of cargo-fallow."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Always `similar-code-inspect`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "snapshot_digest": {
+          "type": "string",
+          "description": "Verified snapshot digest from the candidate report."
+        },
+        "discovery_only": {
+          "type": "boolean",
+          "description": "Always true: inspection provides context for human review only."
+        },
+        "note": {
+          "type": "string",
+          "description": "Discovery-only disclaimer."
+        },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SimilarCodeInspectedPair"
+          },
+          "description": "Inspected candidate pairs."
+        }
+      },
+      "required": [
+        "protocol_version",
+        "schema_version",
+        "version",
+        "kind",
+        "language",
+        "snapshot_digest",
+        "discovery_only",
+        "note",
+        "pairs"
+      ],
+      "description": "Output document for `cargo fallow similar-code inspect`."
+    },
+    "SimilarCodeInspectedFunction": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string",
+          "description": "Package name."
+        },
+        "name": {
+          "type": "string",
+          "description": "Function name, with its type or trait prefix when applicable."
+        },
+        "path": {
+          "type": "string",
+          "description": "Workspace-relative file path."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "One-based line of the function name."
+        },
+        "end_line": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "One-based last line of the function."
+        },
+        "signature": {
+          "type": "string",
+          "description": "Function signature header up to the opening brace."
+        },
+        "tokens": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Non-whitespace, non-comment token count of the function body."
+        },
+        "source": {
+          "type": "string",
+          "description": "Full source text of the function."
+        },
+        "direct_callers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SimilarCodeCaller"
+          },
+          "description": "Name-based direct caller candidates found in workspace source files."
+        },
+        "direct_callers_truncated": {
+          "type": "boolean",
+          "description": "True when more than 20 direct caller candidates matched and the list was truncated."
+        }
+      },
+      "required": [
+        "package",
+        "name",
+        "path",
+        "line",
+        "end_line",
+        "signature",
+        "tokens",
+        "source",
+        "direct_callers",
+        "direct_callers_truncated"
+      ],
+      "description": "Full inspected details of one function in a candidate pair."
+    },
+    "SimilarCodeInspectedPair": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable candidate pair ID."
+        },
+        "score": {
+          "type": "number",
+          "format": "double",
+          "description": "Combined similarity score, from 0 to 1."
+        },
+        "shape": {
+          "type": "number",
+          "format": "double",
+          "description": "Control-flow and operation similarity score, from 0 to 1."
+        },
+        "names": {
+          "type": "number",
+          "format": "double",
+          "description": "Shared-name similarity score, from 0 to 1."
+        },
+        "shared_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Rarest names used by both functions."
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SimilarCodeInspectedFunction"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "The two inspected functions."
+        }
+      },
+      "required": [
+        "id",
+        "score",
+        "shape",
+        "names",
+        "shared_names",
+        "functions"
+      ],
+      "description": "One inspected candidate pair with source excerpts and caller context."
+    },
     "SimilarCodeReport": {
       "type": "object",
       "properties": {
@@ -10420,6 +10798,10 @@
           "type": "string",
           "description": "Always `rust`."
         },
+        "snapshot": {
+          "$ref": "#/$defs/SimilarCodeSnapshot",
+          "description": "Snapshot digest and file hashes for fail-closed `similar-code inspect`."
+        },
         "summary": {
           "$ref": "#/$defs/SimilarCodeSummary",
           "description": "The counts and the settings of the run."
@@ -10438,10 +10820,39 @@
         "version",
         "kind",
         "language",
+        "snapshot",
         "summary",
         "candidates"
       ],
       "description": "The document of `similar-code`."
+    },
+    "SimilarCodeSnapshot": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The version of the snapshot shape."
+        },
+        "digest": {
+          "type": "string",
+          "description": "Deterministic digest of the snapshot files and candidate entries."
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Workspace-relative file paths referenced by candidates mapped to their `xxh3` content hash."
+        }
+      },
+      "required": [
+        "schema_version",
+        "digest",
+        "files"
+      ],
+      "description": "Snapshot metadata binding candidate pairs to the exact source bytes on disk."
     },
     "SimilarCodeSummary": {
       "type": "object",
@@ -12559,6 +12970,38 @@
     "document-baseline": {
       "$ref": "#/$defs/BaselineFile"
     },
+    "document-baseline-prune": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/BaselinePruneReport"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "baseline-prune"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
     "document-combined": {
       "allOf": [
         {
@@ -12649,6 +13092,38 @@
                   "line",
                   "kinds"
                 ]
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-config-show": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/ConfigShowReport"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "config-show"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -13625,6 +14100,38 @@
           "properties": {
             "kind": {
               "const": "similar-code"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-similar-code-inspect": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/SimilarCodeInspectReport"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "similar-code-inspect"
             },
             "language": {
               "const": "rust"

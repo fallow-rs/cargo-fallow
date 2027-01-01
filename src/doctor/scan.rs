@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashSet;
 
-use super::{DoctorCheck, DoctorCheckStatus, DoctorWarning};
+use super::{DoctorCheck, DoctorCheckStatus, DoctorRemediation, DoctorWarning};
 use crate::diff::git_line;
 use crate::hooks::install::display;
 
@@ -170,6 +170,8 @@ pub fn check_sequential_invocations(
         } else {
             format!("no sequential cargo-fallow invocations found across {scanned} scanned file(s)")
         },
+        remediation: (found > 0)
+            .then(|| DoctorRemediation::read_only("cargo fallow --format json --quiet")),
     });
 }
 
@@ -313,6 +315,9 @@ fn emit_sequential_warning(
                          (or `cargo fallow --changed-since <ref>` for pull requests) \
                          so workspace metadata and source files are parsed once."
                 .to_owned(),
+            remediation: Some(DoctorRemediation::read_only(
+                "cargo fallow --format json --quiet",
+            )),
         });
     }
 }

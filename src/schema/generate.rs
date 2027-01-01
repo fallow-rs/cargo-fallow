@@ -297,9 +297,19 @@ fn utility_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
             generator.subschema_for::<crate::structure::dupes::trace::DupesTrace>()
         }
         "similar-code" => generator.subschema_for::<crate::structure::similar::Report>(),
+        "similar-code-inspect" => {
+            generator.subschema_for::<crate::structure::similar::inspect::InspectReport>()
+        }
         "explain" => generator.subschema_for::<crate::rule_texts::Explanation>(),
         "init" => generator.subschema_for::<crate::init::InitReport>(),
         "doctor" => generator.subschema_for::<crate::doctor::DoctorReport>(),
+        _ => setup_and_project_subschema(generator, name),
+    }
+}
+
+/// The schema of project, config, setup, tests, or error documents.
+fn setup_and_project_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
+    match name {
         "project-info" => generator.subschema_for::<crate::project::ProjectInfoReport>(),
         "project-boundaries" => {
             generator.subschema_for::<crate::project::ProjectBoundariesReport>()
@@ -307,6 +317,8 @@ fn utility_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
         "project-suppressions" => {
             generator.subschema_for::<crate::project::ProjectSuppressionsReport>()
         }
+        "config-show" => generator.subschema_for::<crate::config_cmd::ConfigShowReport>(),
+        "baseline-prune" => generator.subschema_for::<crate::config_cmd::BaselinePruneReport>(),
         "hooks" => generator.subschema_for::<crate::hooks::install::HooksReport>(),
         "hooks-status" => generator.subschema_for::<crate::hooks::install::HooksStatus>(),
         "agent" => generator.subschema_for::<crate::agent::AgentReport>(),
@@ -335,20 +347,29 @@ fn the_embedded_definitions_match_the_report_types() -> Result<(), Box<dyn std::
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let update = std::env::var_os("CARGO_FALLOW_UPDATE_SCHEMA").is_some();
     let defs = definitions();
-    let mut first = Vec::new();
-    let mut second = Vec::new();
+    let mut a_to_f = Vec::new();
+    let mut g_to_l = Vec::new();
+    let mut m_to_r = Vec::new();
+    let mut s_to_z = Vec::new();
     for (name, value) in &defs {
-        let part = if name.as_str() < "M" {
-            &mut first
-        } else {
-            &mut second
+        let first = name
+            .bytes()
+            .next()
+            .map_or(b'z', |byte| byte.to_ascii_lowercase());
+        let part = match first {
+            b'a'..=b'f' => &mut a_to_f,
+            b'g'..=b'l' => &mut g_to_l,
+            b'm'..=b'r' => &mut m_to_r,
+            _ => &mut s_to_z,
         };
         part.push(format!("{}:{value}", serde_json::to_string(name)?));
     }
     let published = format!("{}\n", serde_json::to_string_pretty(&document(defs))?);
     for (name, text) in [
-        ("src/schema/a_to_l.rs", module_text(&first)),
-        ("src/schema/m_to_z.rs", module_text(&second)),
+        ("src/schema/a_to_f.rs", module_text(&a_to_f)),
+        ("src/schema/g_to_l.rs", module_text(&g_to_l)),
+        ("src/schema/m_to_r.rs", module_text(&m_to_r)),
+        ("src/schema/s_to_z.rs", module_text(&s_to_z)),
         ("docs/output-schema.json", published),
     ] {
         let path = root.join(name);

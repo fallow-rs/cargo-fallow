@@ -164,7 +164,7 @@ allow = [
     "crate::runner", "crate::part",
     "crate::render",
     "crate::audit", "crate::check", "crate::config_cmd", "crate::fix", "crate::init", "crate::hooks", "crate::agent", "crate::doctor", "crate::rpc", "crate::watch", "crate::mcp", "crate::lsp", "crate::project",
-    "crate::mutation", "crate::affected",
+    "crate::mutation", "crate::affected", "crate::schema",
 ]
 
 [[workspace.metadata.fallow.boundaries.modules]]

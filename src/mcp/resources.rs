@@ -1,8 +1,8 @@
 //! Compile-time MCP resources and resource templates.
 //!
 //! Every resource is rendered strictly in-process from static metadata
-//! (`tools`, `task_matrix`, `crate::registry`, and `crate::rule_texts`). No
-//! subprocess is spawned and no workspace is loaded.
+//! (`tools`, `task_matrix`, `crate::registry`, `crate::rule_texts`, and
+//! `crate::schema`). No subprocess is spawned and no workspace is loaded.
 
 use serde_json::{Value, json};
 
@@ -12,31 +12,42 @@ use super::validate::did_you_mean;
 use crate::registry;
 use crate::report::TOOL_VERSION;
 use crate::rule_texts;
+use crate::schema;
 
 const MIME_JSON: &str = "application/json";
+const MIME_SCHEMA_JSON: &str = "application/schema+json";
 const TOOLS_URI: &str = "cargo-fallow://tools";
 const TASK_MATRIX_URI: &str = "cargo-fallow://task-matrix";
 const RULES_URI: &str = "cargo-fallow://rules";
 const EXPLAIN_INDEX_URI: &str = "cargo-fallow://explain";
+const SCHEMA_OUTPUT_URI: &str = "cargo-fallow://schema/output";
 const EXPLAIN_PREFIX: &str = "cargo-fallow://explain/";
 const TOOL_GUIDE_PREFIX: &str = "cargo-fallow://tools/";
 
-const STATIC_URIS: [&str; 4] = [TOOLS_URI, TASK_MATRIX_URI, RULES_URI, EXPLAIN_INDEX_URI];
+const STATIC_URIS: [&str; 5] = [
+    TOOLS_URI,
+    TASK_MATRIX_URI,
+    RULES_URI,
+    EXPLAIN_INDEX_URI,
+    SCHEMA_OUTPUT_URI,
+];
 
 struct StaticEntry {
     uri: &'static str,
     name: &'static str,
     title: &'static str,
     description: &'static str,
+    mime_type: &'static str,
     priority: f64,
 }
 
-const STATIC_ENTRIES: [StaticEntry; 4] = [
+const STATIC_ENTRIES: [StaticEntry; 5] = [
     StaticEntry {
         uri: TOOLS_URI,
         name: "tools",
         title: "MCP tool manifest",
         description: "Complete list of cargo-fallow MCP tools, kinds, and parameters.",
+        mime_type: MIME_JSON,
         priority: 0.9,
     },
     StaticEntry {
@@ -44,6 +55,7 @@ const STATIC_ENTRIES: [StaticEntry; 4] = [
         name: "task-matrix",
         title: "Agent task routing matrix",
         description: "Canonical intent-to-MCP and CLI routing table for Rust workspaces.",
+        mime_type: MIME_JSON,
         priority: 0.9,
     },
     StaticEntry {
@@ -51,6 +63,7 @@ const STATIC_ENTRIES: [StaticEntry; 4] = [
         name: "rules",
         title: "Rule registry",
         description: "All cargo-fallow rules with check, default severity, summary, and explain URI.",
+        mime_type: MIME_JSON,
         priority: 0.7,
     },
     StaticEntry {
@@ -58,7 +71,16 @@ const STATIC_ENTRIES: [StaticEntry; 4] = [
         name: "explain",
         title: "Explainable rules index",
         description: "Index of all rules available under cargo-fallow://explain/{rule}.",
+        mime_type: MIME_JSON,
         priority: 0.6,
+    },
+    StaticEntry {
+        uri: SCHEMA_OUTPUT_URI,
+        name: "output-schema",
+        title: "JSON output schema",
+        description: "JSON Schema (draft 2020-12) describing every cargo-fallow JSON output document.",
+        mime_type: MIME_SCHEMA_JSON,
+        priority: 0.4,
     },
 ];
 
@@ -67,14 +89,14 @@ pub fn list() -> Vec<Value> {
     STATIC_ENTRIES
         .iter()
         .map(|entry| {
-            let text = render_static(entry.uri).to_string();
+            let size = render_static_text(entry.uri).map_or(0, |text| text.len());
             json!({
                 "uri": entry.uri,
                 "name": entry.name,
                 "title": entry.title,
                 "description": entry.description,
-                "mimeType": MIME_JSON,
-                "size": text.len(),
+                "mimeType": entry.mime_type,
+                "size": size,
                 "annotations": {
                     "audience": ["assistant"],
                     "priority": entry.priority,
@@ -114,8 +136,9 @@ pub fn templates() -> Vec<Value> {
 
 /// Reads one static or templated resource URI in-process.
 pub fn read(uri: &str) -> Result<Value, String> {
-    if STATIC_URIS.contains(&uri) {
-        return Ok(wrap_json(uri, &render_static(uri)));
+    if let Some(entry) = STATIC_ENTRIES.iter().find(|entry| entry.uri == uri) {
+        let text = render_static_text(entry.uri)?;
+        return Ok(wrap_text(entry.uri, entry.mime_type, &text));
     }
     if let Some(raw_rule) = uri.strip_prefix(EXPLAIN_PREFIX)
         && !raw_rule.is_empty()
@@ -155,11 +178,15 @@ fn read_tool(uri: &str, tool_name: &str) -> Result<Value, String> {
 }
 
 fn wrap_json(uri: &str, payload: &Value) -> Value {
+    wrap_text(uri, MIME_JSON, &payload.to_string())
+}
+
+fn wrap_text(uri: &str, mime_type: &str, text: &str) -> Value {
     json!({
         "contents": [{
             "uri": uri,
-            "mimeType": MIME_JSON,
-            "text": payload.to_string(),
+            "mimeType": mime_type,
+            "text": text,
             "_meta": {
                 "cargo_fallow_version": TOOL_VERSION,
             },
@@ -167,12 +194,15 @@ fn wrap_json(uri: &str, payload: &Value) -> Value {
     })
 }
 
-fn render_static(uri: &str) -> Value {
+fn render_static_text(uri: &str) -> Result<String, String> {
     match uri {
-        TOOLS_URI => tools_payload(),
-        TASK_MATRIX_URI => task_matrix::payload(),
-        RULES_URI => rules_payload(),
-        EXPLAIN_INDEX_URI => explain_index_payload(),
+        TOOLS_URI => Ok(tools_payload().to_string()),
+        TASK_MATRIX_URI => Ok(task_matrix::payload().to_string()),
+        RULES_URI => Ok(rules_payload().to_string()),
+        EXPLAIN_INDEX_URI => Ok(explain_index_payload().to_string()),
+        SCHEMA_OUTPUT_URI => {
+            schema::text().map_err(|err| format!("Failed to serialize output schema: {err}"))
+        }
         other => unreachable!("unhandled static resource URI: {other}"),
     }
 }
@@ -264,7 +294,7 @@ mod tests {
     #[test]
     fn static_resources_and_templates_render_valid_json() {
         let listed = list();
-        assert_eq!(listed.len(), 4);
+        assert_eq!(listed.len(), 5);
         for item in &listed {
             let uri = item["uri"].as_str().expect("uri");
             let read_result = read(uri).expect("read static resource");
@@ -272,6 +302,18 @@ mod tests {
             let parsed: Value = serde_json::from_str(text).expect("valid json");
             assert!(parsed.is_object(), "{uri}");
         }
+        let schema_doc = read(SCHEMA_OUTPUT_URI).expect("schema resource");
+        assert_eq!(
+            schema_doc["contents"][0]["mimeType"],
+            "application/schema+json"
+        );
+        let schema_json: Value = serde_json::from_str(
+            schema_doc["contents"][0]["text"]
+                .as_str()
+                .expect("schema text"),
+        )
+        .expect("valid schema json");
+        assert!(schema_json["$defs"].is_object());
         assert_eq!(templates().len(), 2);
     }
 

@@ -90,10 +90,15 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
     `project`, `fix_preview`, and `fix_apply`. The resources are
     `cargo-fallow://tools`, `cargo-fallow://task-matrix`,
     `cargo-fallow://rules`, `cargo-fallow://explain`,
-    `cargo-fallow://explain/{rule}`, and `cargo-fallow://tools/{name}`.
-    The server reuses parsed syntax trees across calls and returns the same
-    JSON documents. Do not start `watch`, `mcp` or `lsp` in a shell: they do
-    not stop on their own.
+    `cargo-fallow://schema/output`, `cargo-fallow://explain/{rule}`, and
+    `cargo-fallow://tools/{name}`. Pass `max_output_bytes` on read-only
+    analysis tools to cap response size; oversized responses return a valid
+    JSON truncation envelope with `next_steps`. The server reuses parsed
+    syntax trees across calls and returns the same JSON documents. Do not
+    start `watch`, `mcp` or `lsp` in a shell: they do not stop on their own.
+15. Each `cargo fallow doctor --format json --quiet` finding includes a
+    structured `remediation` object. Run `mutating: false` commands directly;
+    ask the user before running any `mutating: true` command.
 
 ## Task cheat sheet
 
@@ -111,7 +116,9 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 | Gate only the changed files | `cargo fallow --changed-since main --format json --quiet` |
 | Check the workspace (report only) | `cargo fallow --report-only --format json --quiet` |
 | Check only the changed files (report only) | `cargo fallow --changed-since main --report-only --format json --quiet` |
-| Check workspace setup and CI scripts | `cargo fallow doctor --format json --quiet` |
+| Check workspace setup, CI scripts, and remediation | `cargo fallow doctor --format json --quiet` |
+| Show workspace config and resolved effective rules | `cargo fallow config show --resolved --format json --quiet` |
+| Preview stale baseline entries without editing | `cargo fallow config baselines prune --dry-run --format json --quiet` |
 | List workspace members and targets | `cargo fallow project info --format json --quiet` |
 | List configured boundary rules | `cargo fallow project boundaries --format json --quiet` |
 | List active suppressions (add `--missing-reason` for unannotated ones) | `cargo fallow project suppressions --format json --quiet` |
@@ -124,12 +131,17 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 | Why an item is reported | `cargo fallow dead-code --trace <CRATE::PATH> --format json --quiet` |
 | Inspect a file | `cargo fallow inspect --file <PATH> --format json --quiet` |
 | Inspect a symbol | `cargo fallow inspect --symbol <CRATE::PATH> --format json --quiet` |
+| Compute direct and transitive importers of a file | `cargo fallow inspect --impact-closure <PATH> --format json --quiet` |
+| Run a read-only workspace graph query | `cargo fallow inspect --query <JSON> --format json --quiet` |
+| Walk multi-hop callers and callees of a symbol | `cargo fallow trace --symbol <CRATE::PATH> --callers --callees --depth <N> --format json --quiet` |
+| Resolve a Rust panic backtrace or compiler error | `cargo fallow trace --error <PATH> --format json --quiet` |
 | Check the rules for a proposed file | `cargo fallow guard <PATH> --format json --quiet` |
 | Find a shortest import path | `cargo fallow trace --path <FROM> <TO> --format json --quiet` |
 | Architecture and boundaries | `cargo fallow architecture --format json --quiet` |
 | Health, complexity and file size | `cargo fallow health --format json --quiet` |
 | Files and public functions with no test | `cargo fallow health --coverage-gaps --format json --quiet` |
 | Functions that do the same work in other words | `cargo fallow similar-code --format json --quiet` |
+| Inspect candidates from a saved similar-code snapshot | `cargo fallow similar-code inspect --candidates <FILE> --format json --quiet` |
 | Duplicated code | `cargo fallow duplication --format json --quiet` |
 | Public API changes | `cargo fallow api --base main --format json --quiet` |
 | Security candidates to verify (`--candidates` adds the uncertain ones) | `cargo fallow security --format json --quiet` |

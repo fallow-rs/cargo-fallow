@@ -47,8 +47,9 @@ fn definitions() -> Map<String, Value> {
 
 /// The documents with no `kind` and no `language` member, or with a `kind`
 /// that the type gives and no `language`.
-const NO_KIND: [&str; 12] = [
+const NO_KIND: [&str; 13] = [
     "lean",
+    "summary",
     "baseline",
     "explain",
     "error",
@@ -229,6 +230,21 @@ fn subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
                 "version":{"type":"string"},
                 "total_issues":{"type":"integer","minimum":0},
                 "findings":{"type":"array","items":{"$ref":"#/$defs/LeanFinding"}},
+                "gate_outcomes":{"type":"object","additionalProperties":{"$ref":"#/$defs/GateOutcome"}}
+            }
+        }),
+        "summary" => schemars::json_schema!({
+            "description":"The counts-only summary JSON profile of an analysis report.",
+            "type":"object",
+            "required":["profile","kind","language","version","total_issues","gate_outcomes"],
+            "properties":{
+                "profile":{"const":"summary"},
+                "kind":{"enum":["combined","dead-code","health","architecture","duplication","api","mutation","security","flags","audit"]},
+                "language":{"const":"rust"},
+                "version":{"type":"string"},
+                "total_issues":{"type":"integer","minimum":0},
+                "suppressed":{"type":"integer","minimum":0},
+                "summary":{"type":"object"},
                 "gate_outcomes":{"type":"object","additionalProperties":{"$ref":"#/$defs/GateOutcome"}}
             }
         }),

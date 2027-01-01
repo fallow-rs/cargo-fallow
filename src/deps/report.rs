@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use fallow_report_protocol::GateOutcome;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::finding::Severity;
 use crate::report::RustGateName;
@@ -30,7 +30,9 @@ pub const fn fixes(rule: Rule) -> bool {
 }
 
 /// The rule of a finding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Rule {
     /// A `[dependencies]` entry that no code uses.
@@ -218,7 +220,7 @@ pub struct Action {
 }
 
 /// A package that the run did not judge.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(rename = "DepsSkippedPackage")]
 pub struct SkippedPackage {
     /// The package name.

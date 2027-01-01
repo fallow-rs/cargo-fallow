@@ -214,6 +214,21 @@ fn assert_reviews(schema: &Value, root: &Path) {
     }
 }
 
+fn assert_profiles(schema: &Value, root: &Path) {
+    for args in [vec!["--lean"], vec!["architecture", "--lean"]] {
+        assert_valid(schema, "lean", &json_run(root, &args));
+    }
+    for args in [
+        vec!["--summary"],
+        vec!["architecture", "--summary"],
+        vec!["audit", "--base", "main", "--summary"],
+    ] {
+        let doc = json_run(root, &args);
+        assert_header(&doc);
+        assert_valid(schema, "summary", &doc);
+    }
+}
+
 #[test]
 fn each_report_of_the_structure_fixture_validates() {
     let schema = schema();
@@ -293,9 +308,7 @@ fn each_report_of_the_structure_fixture_validates() {
         assert_valid(&schema, kind, &document);
     }
     assert_reviews(&schema, root);
-    for args in [vec!["--lean"], vec!["architecture", "--lean"]] {
-        assert_valid(&schema, "lean", &json_run(root, &args));
-    }
+    assert_profiles(&schema, root);
     let dupes = json_run(root, &["duplication", "--min-tokens", "30"]);
     let fingerprint = dupes["findings"][0]["fingerprint"]
         .as_str()

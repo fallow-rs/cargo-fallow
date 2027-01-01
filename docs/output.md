@@ -83,7 +83,8 @@ cargo fallow --format badge --quiet > fallow-badge.svg
 Bare `cargo fallow`, `dead-code`, `health`, `architecture`, `duplication`,
 `api`, `audit`, `security`, `flags`, `mutation` and `report` accept these output
 options. `audit` does not accept `--lean`, and its `--brief` and `--decisions`
-do not accept `--sarif-file`.
+do not accept `--sarif-file` or `--summary`. `report`, `viz`, lookup commands,
+and `similar-code` do not accept `--summary`.
 
 | Option | Effect |
 | --- | --- |
@@ -92,6 +93,7 @@ do not accept `--sarif-file`.
 | `-o <PATH>`, `--output-file <PATH>` | Write the primary output to a file instead of stdout. Errors keep their usual destination. |
 | `--pretty` | Indent JSON. Full reports already have indentation. |
 | `--lean` | With `--format json`, write compact JSON with `profile: "lean"`. Add `--pretty` for indentation. |
+| `--summary` | Show only counts and gate outcomes without individual findings. Works with `human` and `json` (`profile: "summary"`). |
 
 Use separate file names in existing folders. An output file cannot replace an
 input of the run. A path to a `Cargo.toml`, a `Cargo.lock`, an `.rs` file or the
@@ -290,6 +292,7 @@ formats, it writes the error to stderr.
     `audit --decisions` uses `decision-surface`, and the review formats use
     `review-envelope`.
   - `document-lean` describes compact JSON with `--lean`.
+  - `document-summary` describes counts-only JSON with `--summary`.
   - [File and symbol lookups](lookup.md) use `inspect` and `guard`.
   - [Traces](trace.md) use `path-trace`, `visibility-trace`, `deps-trace` and
     `duplication-trace`.

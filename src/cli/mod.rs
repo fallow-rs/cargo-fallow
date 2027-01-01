@@ -1009,6 +1009,7 @@ fn build_fix(args: crate::fix::FixArgs, resolved: ResolvedGlobal) -> Result<Pars
         packages: resolved.global.packages,
         only_rules: args.only_rules,
         skip_rules: args.skip_rules,
+        plan: args.plan,
     }))
 }
 

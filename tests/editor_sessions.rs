@@ -291,11 +291,32 @@ fn mcp_tools_give_the_same_documents_as_the_commands() {
         .iter()
         .map(|tool| {
             assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
-            assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool}");
-            tool["name"].as_str().expect("a name")
+            let name = tool["name"].as_str().expect("a name");
+            let expected_read_only = name != "fix_apply";
+            assert_eq!(
+                tool["annotations"]["readOnlyHint"], expected_read_only,
+                "{tool}"
+            );
+            name
         })
         .collect();
-    assert_eq!(names, ["analyze", "inspect", "guard", "trace", "explain"]);
+    assert_eq!(
+        names,
+        [
+            "analyze",
+            "audit",
+            "inspect",
+            "trace",
+            "guard",
+            "explain",
+            "security",
+            "mutation",
+            "similar_code",
+            "project",
+            "fix_preview",
+            "fix_apply",
+        ]
+    );
 
     let calls: [(&str, Value, &[&str]); 6] = [
         ("analyze", json!({}), &[]),

@@ -1,14 +1,17 @@
-//! The `mcp` command: the read-only commands as tools of the Model Context
-//! Protocol, on stdin and stdout.
+//! The `mcp` command: Model Context Protocol server over stdin and stdout.
 //!
-//! A tool holds no rule logic. Each call becomes the arguments of a normal
-//! command, and the answer is the JSON document of that command.
+//! No rule logic lives here. Each tool maps to existing `cargo-fallow`
+//! commands or compile-time metadata, and returns the structured JSON document.
 
+mod resources;
+mod session;
+mod task_matrix;
 mod tools;
+mod validate;
 
 use std::any::Any;
 use std::ffi::OsString;
-use std::io::{self, BufRead};
+use std::io::{self, BufRead, Write as _};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{Sender, channel};
@@ -21,6 +24,7 @@ use crate::console;
 use crate::error::CliError;
 use crate::report::TOOL_VERSION;
 use crate::rpc::{self, Incoming};
+use tools::ToolAction;
 
 /// Runs one command from its arguments and returns the exit code. `args`
 /// starts with the binary name.
@@ -30,10 +34,15 @@ pub type Runner = fn(Vec<OsString>) -> u8;
 /// is not in the list, because it requires batches.
 const PROTOCOLS: [&str; 3] = ["2025-11-25", "2025-06-18", "2024-11-05"];
 
-const INSTRUCTIONS: &str = "Static analysis of one Rust workspace. Each tool only reads. Use \
-    `inspect` and `guard` before an edit, `analyze` after it, and `explain` for the meaning and \
-    the fix of a rule. A file path is relative to the workspace root. A relative `baseline` \
-    starts at the folder where the server started.";
+/// MCP error code for a resource URI that does not exist.
+const RESOURCE_NOT_FOUND: i32 = -32002;
+
+const INSTRUCTIONS: &str = "Static analysis of one Rust workspace. Every tool except \
+    `fix_apply` is read-only. Read `cargo-fallow://tools` and `cargo-fallow://task-matrix` \
+    for tool selection. Use `inspect` and `guard` before an edit, `analyze` or `audit` after \
+    it, `fix_preview` before `fix_apply`, and `explain` for rule or tool guides. File paths \
+    are relative to the workspace root. A relative `baseline` starts at the folder where the \
+    server started.";
 
 /// The options that each call gives to its command.
 #[derive(Debug)]
@@ -47,7 +56,7 @@ pub struct Options {
 /// One tool call that waits for the worker.
 struct Call {
     id: Value,
-    args: Result<Vec<String>, String>,
+    action: Result<ToolAction, String>,
 }
 
 /// The calls that have no answer yet, and if the client cancelled them.
@@ -77,8 +86,9 @@ impl Pending {
     }
 }
 
-/// Serves the tools until stdin ends. Calls run one at a time on a worker, so
-/// the server still answers a `ping` during a long analysis.
+/// Serves the tools and resources until stdin ends. Tool calls run one at a
+/// time on a worker thread with a warm parse session, so the server still
+/// answers `ping` and resource reads during a long analysis.
 pub fn run(options: &Options, runner: Runner) -> Result<u8, CliError> {
     let mut common: Vec<OsString> = vec![
         "cargo-fallow".into(),
@@ -97,7 +107,7 @@ pub fn run(options: &Options, runner: Runner) -> Result<u8, CliError> {
         move || {
             for call in queue {
                 let result =
-                    (!pending.is_cancelled(&call.id)).then(|| answer(call.args, &common, runner));
+                    (!pending.is_cancelled(&call.id)).then(|| answer(call.action, &common, runner));
                 let cancelled = pending.is_cancelled(&call.id);
                 pending.remove(&call.id);
                 if let Some(result) = result.filter(|_| !cancelled) {
@@ -136,10 +146,10 @@ fn serve(
             }
             Incoming::Request { id, method, params } if method == "tools/call" => {
                 match call(&params.unwrap_or_default()) {
-                    Ok(args) => {
+                    Ok(action) => {
                         pending.lock().push((id.clone(), false));
                         // The worker takes calls until this function returns.
-                        let _ = calls.send(Call { id, args });
+                        let _ = calls.send(Call { id, action });
                         continue;
                     }
                     Err(message) => rpc::error(&id, rpc::INVALID_PARAMS, &message),
@@ -186,7 +196,7 @@ fn request(id: &Value, method: &str, params: &Value) -> Value {
                 id,
                 &json!({
                     "protocolVersion": version,
-                    "capabilities": { "tools": {} },
+                    "capabilities": { "tools": {}, "resources": {} },
                     "serverInfo": { "name": "cargo-fallow", "version": TOOL_VERSION },
                     "instructions": INSTRUCTIONS,
                 }),
@@ -194,6 +204,19 @@ fn request(id: &Value, method: &str, params: &Value) -> Value {
         }
         "ping" => rpc::result(id, &json!({})),
         "tools/list" => rpc::result(id, &json!({ "tools": tools::list() })),
+        "resources/list" => rpc::result(id, &json!({ "resources": resources::list() })),
+        "resources/templates/list" => {
+            rpc::result(id, &json!({ "resourceTemplates": resources::templates() }))
+        }
+        "resources/read" => {
+            let Some(uri) = params["uri"].as_str() else {
+                return rpc::error(id, rpc::INVALID_PARAMS, "`resources/read` needs a `uri`");
+            };
+            match resources::read(uri) {
+                Ok(payload) => rpc::result(id, &payload),
+                Err(message) => rpc::error(id, RESOURCE_NOT_FOUND, &message),
+            }
+        }
         _ => rpc::error(
             id,
             rpc::METHOD_NOT_FOUND,
@@ -202,33 +225,74 @@ fn request(id: &Value, method: &str, params: &Value) -> Value {
     }
 }
 
-/// The command arguments of a `tools/call` request. The outer error is about
-/// the request, and the inner error is about the arguments of the tool.
-fn call(params: &Value) -> Result<Result<Vec<String>, String>, String> {
+/// Resolves a `tools/call` request. The outer error is about the request, and
+/// the inner error is about the arguments of the tool.
+fn call(params: &Value) -> Result<Result<ToolAction, String>, String> {
     let name = params["name"]
         .as_str()
         .ok_or_else(|| "`tools/call` needs the `name` of a tool".to_owned())?;
-    let tool = tools::find(name).ok_or_else(|| format!("The server has no tool `{name}`"))?;
-    Ok(match params.get("arguments") {
-        None => tool.args(&serde_json::Map::new()),
-        Some(Value::Object(arguments)) => tool.args(arguments),
-        _ => Err("`arguments` is not an object".to_owned()),
-    })
+    let tool = tools::find(name).ok_or_else(|| tools::unknown_tool_error(name))?;
+    match params.get("arguments") {
+        None => Ok(tool.resolve(&serde_json::Map::new())),
+        Some(Value::Object(arguments)) => Ok(tool.resolve(arguments)),
+        Some(_) => Err("`arguments` is not an object".to_owned()),
+    }
 }
 
 /// Runs one call and gives its result. A failed gate is a normal result: the
 /// document has the verdict in `gate_outcomes`.
-fn answer(args: Result<Vec<String>, String>, common: &[OsString], runner: Runner) -> Value {
-    let args = match args {
-        Ok(args) => args,
+fn answer(action: Result<ToolAction, String>, common: &[OsString], runner: Runner) -> Value {
+    let action = match action {
+        Ok(action) => action,
         Err(message) => return failure(&message),
     };
-    let full = common
-        .iter()
-        .cloned()
-        .chain(args.into_iter().map(OsString::from))
-        .collect();
-    let (code, text) = console::capture(|| catch_unwind(AssertUnwindSafe(|| runner(full))));
+    match action {
+        ToolAction::ToolGuide(tool_name) => {
+            let Some(tool) = tools::find(tool_name) else {
+                return failure(&tools::unknown_tool_error(tool_name));
+            };
+            let document = tool.guide();
+            json!({
+                "content": [{ "type": "text", "text": document.to_string() }],
+                "structuredContent": document,
+                "isError": false,
+            })
+        }
+        ToolAction::FixApply(plan) => run_fix_apply(&plan, common, runner),
+        ToolAction::Command(args) => {
+            let full = common
+                .iter()
+                .cloned()
+                .chain(args.into_iter().map(OsString::from))
+                .collect();
+            run_command(full, runner)
+        }
+    }
+}
+
+fn run_fix_apply(plan: &Value, common: &[OsString], runner: Runner) -> Value {
+    let mut temp = match tempfile::NamedTempFile::new() {
+        Ok(file) => file,
+        Err(err) => return failure(&format!("Cannot create a temporary plan file: {err}")),
+    };
+    let bytes = match serde_json::to_vec(plan) {
+        Ok(bytes) => bytes,
+        Err(err) => return failure(&format!("Cannot serialize fix plan: {err}")),
+    };
+    if let Err(err) = temp.write_all(&bytes).and_then(|()| temp.flush()) {
+        return failure(&format!("Cannot write temporary plan file: {err}"));
+    }
+    let mut plan_flag = OsString::from("--plan=");
+    plan_flag.push(temp.path().as_os_str());
+    let mut full = common.to_vec();
+    full.push(OsString::from("fix"));
+    full.push(plan_flag);
+    run_command(full, runner)
+}
+
+fn run_command(full: Vec<OsString>, runner: Runner) -> Value {
+    let (code, text) =
+        console::capture(|| session::run(|| catch_unwind(AssertUnwindSafe(|| runner(full)))));
     match code {
         Ok(code) => {
             let text = text.trim_end();
@@ -279,12 +343,14 @@ mod tests {
                 &json!({ "protocolVersion": wanted }),
             );
             assert_eq!(answer["result"]["protocolVersion"], given);
+            assert!(answer["result"]["capabilities"]["tools"].is_object());
+            assert!(answer["result"]["capabilities"]["resources"].is_object());
         }
     }
 
     #[test]
     fn a_panic_is_an_error_of_the_call() {
-        let result = answer(Ok(Vec::new()), &[], |_| {
+        let result = answer(Ok(ToolAction::Command(Vec::new())), &[], |_| {
             // The text before the panic does not become part of a later answer.
             let _ = console::write_stdout("partial");
             std::panic::resume_unwind(Box::new("broken"))
@@ -295,6 +361,15 @@ mod tests {
             "The analysis stopped with a defect: broken"
         );
         assert_eq!(console::capture(|| ()).1, "");
+    }
+
+    #[test]
+    fn explain_tool_runs_in_process_without_calling_runner() {
+        let result = answer(Ok(ToolAction::ToolGuide("analyze")), &[], |_| {
+            panic!("runner must not be called for tool guides")
+        });
+        assert_eq!(result["isError"], false);
+        assert_eq!(result["structuredContent"]["tool"], "analyze");
     }
 
     #[test]

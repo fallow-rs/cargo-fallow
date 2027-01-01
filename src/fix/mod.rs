@@ -519,12 +519,11 @@ fn apply_all(
     let flags = args.cargo_flags(false);
     let mut deps_kept = plan.deps.clone();
     let mut deps_left = Vec::new();
-    // `cargo check` can write `Cargo.lock`, so a failed run writes back its
-    // old bytes too.
-    let lock = Locks::read(root, &plan.consumers);
+    // `cargo check` can write `Cargo.lock`, so a failed or unwinding run writes
+    // back its old bytes too.
+    let mut lock = Locks::read(root, &plan.consumers);
     let (all_features, known, consumers) =
-        check_before(args, plan, root, &mut deps_kept, &mut deps_left, progress)
-            .inspect_err(|_| lock.restore())?;
+        check_before(args, plan, root, &mut deps_kept, &mut deps_left, progress)?;
     let formatted = formatted_files(workspace, &plan.visibility);
     let mut kept = plan.visibility.clone();
     let mut left_out = Vec::new();
@@ -533,6 +532,7 @@ fn apply_all(
         // edit, and the files keep their old bytes.
         if kept.is_empty() && deps_kept.is_empty() {
             lock.restore();
+            lock.disarm();
             return Ok(Applied {
                 kept,
                 left_out,
@@ -540,7 +540,7 @@ fn apply_all(
                 deps_left,
             });
         }
-        let planned = planned_files(root, &deps_kept, &kept).inspect_err(|_| lock.restore())?;
+        let planned = planned_files(root, &deps_kept, &kept)?;
         progress.step("Writing the edits");
         let mut compiler = None;
         let mut load_error = None;
@@ -566,6 +566,7 @@ fn apply_all(
         let error = match outcome {
             Ok(()) => {
                 format_files(workspace, &planned, &formatted);
+                lock.disarm();
                 return Ok(Applied {
                     kept,
                     left_out,
@@ -576,7 +577,6 @@ fn apply_all(
             // A file with other bytes gives wrong old bytes to the next round. A
             // failed write names no edit to leave out. So the run stops.
             Err(Failed::Stuck(error)) => {
-                lock.restore();
                 return Err(error);
             }
             Err(Failed::Restored(error)) => error,
@@ -1106,18 +1106,36 @@ fn format_files(
 }
 
 /// The `Cargo.lock` of the workspace and of each consumer workspace before
-/// the run.
-struct Locks(Vec<LockFile>);
+/// the run. Restores automatically on drop unless disarmed after a verified run.
+struct Locks {
+    files: Vec<LockFile>,
+    armed: bool,
+}
 
 impl Locks {
     fn read(root: &Path, consumers: &[PathBuf]) -> Self {
         let folders = std::iter::once(root).chain(consumers.iter().filter_map(|c| c.parent()));
-        Self(folders.map(LockFile::read).collect())
+        Self {
+            files: folders.map(LockFile::read).collect(),
+            armed: true,
+        }
     }
 
     fn restore(&self) {
-        for lock in &self.0 {
+        for lock in &self.files {
             lock.restore();
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for Locks {
+    fn drop(&mut self) {
+        if self.armed {
+            self.restore();
         }
     }
 }
@@ -1235,18 +1253,36 @@ fn write_back(written: &[&Planned], partial: Option<&Path>) -> Option<String> {
     (!help.is_empty()).then(|| help.join(" "))
 }
 
-/// Writes the files and runs `check`. On a failure, writes back the old bytes
-/// of each file that still has the new text.
+/// RAII guard that writes back pending file edits if `check` unwinds.
+struct WriteGuard<'a> {
+    written: Vec<&'a Planned>,
+    partial: Option<&'a Path>,
+    armed: bool,
+}
+
+impl Drop for WriteGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = write_back(&self.written, self.partial);
+        }
+    }
+}
+
+/// Writes the files and runs `check`. On a failure or panic, writes back the
+/// old bytes of each file that still has the new text.
 fn write_and_check(
     planned: &[Planned],
     check: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), Failed> {
-    let mut written: Vec<&Planned> = Vec::new();
-    let mut partial = None;
+    let mut guard = WriteGuard {
+        written: Vec::new(),
+        partial: None,
+        armed: true,
+    };
     let mut outcome = Ok(());
     for file in planned {
         let (path, old, new) = file;
-        if !has_bytes(path, old) && !has_written_text(path, &written) {
+        if !has_bytes(path, old) && !has_written_text(path, &guard.written) {
             outcome = Err(format!(
                 "another process changed `{}` before the edit",
                 path.display()
@@ -1255,13 +1291,13 @@ fn write_and_check(
         }
         // The list holds the file before the write, so a failed write is
         // restored too.
-        written.push(file);
+        guard.written.push(file);
         if let Err(err) = replace(path, new.as_bytes()) {
             outcome = Err(format!("cannot write `{}`: {err}", path.display()));
             // A write through a link changes the target in place, so a failed
             // one can leave a part of the new text.
             let is_link = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink());
-            partial = is_link.then_some(path.as_path());
+            guard.partial = is_link.then_some(path.as_path());
             break;
         }
     }
@@ -1269,14 +1305,15 @@ fn write_and_check(
     if wrote_all {
         outcome = check();
     }
+    guard.armed = false;
     let Err(message) = outcome else {
         return Ok(());
     };
     let error = failed(&message);
-    Err(match write_back(&written, partial) {
+    Err(match write_back(&guard.written, guard.partial) {
         // Only the check can name the edits that a next round leaves out.
         None if wrote_all => Failed::Restored(error.with_help(RESTORED_HELP)),
-        None if written.is_empty() => Failed::Stuck(error.with_help("No file changed.")),
+        None if guard.written.is_empty() => Failed::Stuck(error.with_help("No file changed.")),
         None => Failed::Stuck(error.with_help(PARTIAL_RESTORED_HELP)),
         Some(help) => Failed::Stuck(error.with_help(help)),
     })
@@ -1626,5 +1663,35 @@ mod tests {
         assert!(matches!(outcome, Err(Failed::Restored(_))));
         assert_eq!(checked, "new b.rs\n");
         assert_eq!(fs::read_to_string(&target).ok().as_deref(), Some("old\n"));
+    }
+
+    #[test]
+    fn panic_during_check_restores_written_files_and_lockfile() {
+        let dir = tempfile::tempdir().unwrap_or_else(|err| panic!("{err}"));
+        let root = dir.path();
+        let file_a = root.join("a.rs");
+        let lock_path = root.join("Cargo.lock");
+        fs::write(&file_a, "old a\n").unwrap_or_else(|err| panic!("{err}"));
+        fs::write(&lock_path, "old lock\n").unwrap_or_else(|err| panic!("{err}"));
+
+        let planned = vec![(file_a.clone(), b"old a\n".to_vec(), "new a\n".to_owned())];
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _locks = Locks::read(root, &[]);
+            let _ = write_and_check(&planned, || {
+                fs::write(&lock_path, "mutated lock\n").unwrap_or_else(|err| panic!("{err}"));
+                panic!("simulated panic during post-write check")
+            });
+        }));
+        assert!(caught.is_err(), "expected panic to unwind");
+        assert_eq!(
+            fs::read_to_string(&file_a).ok().as_deref(),
+            Some("old a\n"),
+            "WriteGuard must restore modified files on unwind"
+        );
+        assert_eq!(
+            fs::read_to_string(&lock_path).ok().as_deref(),
+            Some("old lock\n"),
+            "Locks must restore Cargo.lock on unwind"
+        );
     }
 }

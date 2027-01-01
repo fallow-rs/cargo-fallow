@@ -165,8 +165,9 @@ Do not hide exit code `2` with `|| true`.
 `cargo fallow lsp` is a language server. It shows the findings as diagnostics
 and offers the edits of `cargo fallow fix` as quick fixes. The
 [editor guide](docs/editors.md) has the setup for VS Code, Neovim, Zed and
-JetBrains IDEs. `cargo fallow mcp` is an [MCP server](docs/mcp.md) with the
-read-only commands as tools.
+JetBrains IDEs. `cargo fallow mcp` is an [MCP server](docs/mcp.md) with
+read-only analysis tools, compile-time resources, and verified fix-plan
+replay (`fix_apply`).
 
 ## In pull requests
 

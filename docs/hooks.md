@@ -160,22 +160,35 @@ findings, and an error of the tool does not block. Skip it for one commit with
 
 ## Agent setup in one step
 
-`cargo fallow setup agent install` writes three parts for each harness:
+`cargo fallow setup agent install` configures Claude Code, Codex, OpenCode, and
+GitHub Copilot. All four receive the `guide`, `skill`, and `mcp` parts. Claude
+Code and Codex also receive the `gate` part.
 
 | Part | Files |
 | --- | --- |
-| `guide` | A block in `AGENTS.md` between `<!-- cargo-fallow:agents:start -->` and `<!-- cargo-fallow:agents:end -->`, with a short task table. The block of fallow for JavaScript stays. |
-| `skill` | `.claude/skills/cargo-fallow/SKILL.md` (Claude Code) and `.agents/skills/cargo-fallow/SKILL.md` (Codex), from [`skills/cargo-fallow/SKILL.md`](../skills/cargo-fallow/SKILL.md). |
-| `gate` | The files of `setup hooks install --target agent`. |
+| `guide` | A block in `AGENTS.md` between `<!-- cargo-fallow:agents:start -->` and `<!-- cargo-fallow:agents:end -->`. Project scope only. |
+| `skill` | `.claude/skills/cargo-fallow/SKILL.md` (Claude Code) and `.agents/skills/cargo-fallow/SKILL.md` (Codex, OpenCode, GitHub Copilot), from [`skills/cargo-fallow/SKILL.md`](../skills/cargo-fallow/SKILL.md). |
+| `mcp` | Registers `cargo-fallow mcp` under `"cargo-fallow"`: `.mcp.json` (Claude Code, GitHub Copilot), `.codex/config.toml` (Codex), and `opencode.json` (OpenCode). Unrelated servers and TOML comments stay untouched. |
+| `gate` | The files of `setup hooks install --target agent`. Claude Code and Codex in project scope only. |
+
+```bash
+cargo fallow setup agent install --dry-run
+cargo fallow setup agent install --harness opencode
+cargo fallow setup agent install --user
+cargo fallow setup agent status --user
+cargo fallow setup agent uninstall --user
+```
 
 | Flag | Meaning |
 | --- | --- |
-| `--harness claude\|codex` | Only this harness. The default is each harness whose folder exists, else Claude Code. |
-| `--without guide,skill,gate` | Leave out these parts. |
+| `--harness claude\|codex\|opencode\|copilot` | Only this harness. By default, detection checks project markers, home folders, and session variables, then falls back to Claude Code. `AGENTS.md` is not a signal. |
+| `--without guide,skill,gate,mcp` | Leave out these parts. |
+| `--user` | Manage user-level skills and MCP entries under `$HOME`, `$CODEX_HOME`, `$XDG_CONFIG_HOME`, and `$COPILOT_HOME`. Skips `guide` and `gate`. Conflicts with `--manifest-path`. |
 | `--manifest-path <PATH>`, `--dry-run`, `--force`, `--format human\|json` | The same as for `setup hooks install`. |
 
 `cargo fallow init --agents` runs `setup agent install` with the defaults.
-`cargo fallow setup agent status` shows the guide, the state of each skill
-(`current`, `outdated`, `edited` or `absent`) and the gate. `cargo fallow setup
-agent uninstall` removes the parts, and keeps a skill that someone edited unless
-you give `--force`. The JSON documents are `agent` and `agent-status`.
+`cargo fallow setup agent status` lists detected harnesses, the guide, each
+skill and MCP state (`current`, `outdated`, `edited`, or `absent`), and the
+gate. `cargo fallow setup agent uninstall` removes managed parts and keeps
+customized files or MCP entries unless you pass `--force`. The JSON documents
+are `agent` and `agent-status`.

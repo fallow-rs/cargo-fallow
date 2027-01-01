@@ -7,8 +7,12 @@ messages to stdout.
 
 ## Set up a client
 
-Install [cargo-fallow](../README.md#install), and add a stdio server to the
-configuration of the client. Many clients use this form:
+Run `cargo fallow setup agent install` to register the MCP server for Claude
+Code, Codex, OpenCode, and GitHub Copilot. Add `--user` for user-level
+configuration. See [Hooks and agent setup](hooks.md#agent-setup-in-one-step).
+
+To configure a client by hand, install [cargo-fallow](../README.md#install) and
+add a stdio server to its configuration. Many clients use this form:
 
 ```json
 {

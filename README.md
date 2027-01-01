@@ -363,9 +363,12 @@ cargo fallow setup agent install             # the same as `cargo fallow init --
 cargo fallow setup agent status
 ```
 
-`setup agent install` writes a short guide in `AGENTS.md`, the `cargo-fallow`
-skill for Claude Code and Codex, and the commit gate. To install only the gate,
-run `cargo fallow setup hooks install --target agent`.
+`setup agent install` configures detected coding agents: Claude Code, Codex,
+OpenCode, and GitHub Copilot. It writes the `AGENTS.md` guide, the
+`cargo-fallow` skill, and `"cargo-fallow"` MCP registration. Claude Code and
+Codex also receive the commit gate. Pass `--user` to install user-level skills
+and MCP entries under `$HOME`. To install only the gate, run
+`cargo fallow setup hooks install --target agent`.
 
 The gate runs before each `git commit` and `git push` of Claude Code or
 Codex. It blocks when `cargo fallow` finds a new finding in the changed

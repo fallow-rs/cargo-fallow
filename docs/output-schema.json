@@ -202,6 +202,31 @@
       ],
       "description": "The number of affected files in a folder."
     },
+    "AgentHarness": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "claude",
+          "description": "Claude Code (`.claude/`, `CLAUDE.md`, `.mcp.json`)."
+        },
+        {
+          "type": "string",
+          "const": "codex",
+          "description": "OpenAI Codex (`.codex/`, `.agents/skills/`)."
+        },
+        {
+          "type": "string",
+          "const": "opencode",
+          "description": "OpenCode (`opencode.json`, `opencode.jsonc`, `.opencode/`)."
+        },
+        {
+          "type": "string",
+          "const": "copilot",
+          "description": "GitHub Copilot (`.github/copilot-instructions.md`, `.github/skills/`, `.mcp.json`)."
+        }
+      ],
+      "description": "A coding-agent harness that `setup agent` configures."
+    },
     "AgentReport": {
       "type": "object",
       "properties": {
@@ -223,6 +248,10 @@
           "type": "string",
           "description": "`install` or `uninstall`."
         },
+        "scope": {
+          "type": "string",
+          "description": "`project` or `user`."
+        },
         "dry_run": {
           "type": "boolean",
           "description": "True when the command wrote nothing."
@@ -232,7 +261,7 @@
           "items": {
             "$ref": "#/$defs/FileOutcome"
           },
-          "description": "Each file, in the order of the work."
+          "description": "Each file, in the order of the work. Paths are project-relative, `~/...`, or `$ENV/...`."
         }
       },
       "required": [
@@ -240,10 +269,11 @@
         "kind",
         "version",
         "action",
+        "scope",
         "dry_run",
         "files"
       ],
-      "description": "The report of `agent install` and `agent uninstall`."
+      "description": "The report of `setup agent install` and `setup agent uninstall`."
     },
     "AgentStatus": {
       "type": "object",
@@ -262,9 +292,27 @@
           "type": "string",
           "description": "The version of cargo-fallow."
         },
+        "scope": {
+          "type": "string",
+          "description": "`project` or `user`."
+        },
+        "detected": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Detection"
+          },
+          "description": "Detected coding-agent harnesses and their matching signals."
+        },
         "guide": {
-          "$ref": "#/$defs/GuideStatus",
-          "description": "The state of the guide block in `AGENTS.md`."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GuideStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The state of the guide block in `AGENTS.md` (project scope only)."
         },
         "skills": {
           "type": "array",
@@ -273,20 +321,35 @@
           },
           "description": "The state of the skill of each harness."
         },
+        "mcp": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/McpStatus"
+          },
+          "description": "The state of the MCP server registration of each harness."
+        },
         "gate": {
-          "$ref": "#/$defs/HooksStatus",
-          "description": "The state of each hook surface, the same as `hooks status`."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HooksStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The state of each hook surface, the same as `hooks status` (project scope only)."
         }
       },
       "required": [
         "schema_version",
         "kind",
         "version",
-        "guide",
+        "scope",
+        "detected",
         "skills",
-        "gate"
+        "mcp"
       ],
-      "description": "The report of `agent status`."
+      "description": "The report of `setup agent status`."
     },
     "AllowedFile": {
       "type": "object",
@@ -3227,6 +3290,27 @@
       ],
       "description": "One entry in Cargo.toml."
     },
+    "Detection": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "$ref": "#/$defs/AgentHarness",
+          "description": "The detected harness."
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Signals that matched this harness: project paths, home folders, or session variables."
+        }
+      },
+      "required": [
+        "harness",
+        "evidence"
+      ],
+      "description": "One detected coding-agent harness and the signals that matched it."
+    },
     "DiffInfo": {
       "type": "object",
       "properties": {
@@ -3746,7 +3830,7 @@
       "properties": {
         "path": {
           "type": "string",
-          "description": "The path, relative to the install root, with `/` separators. A path\noutside the root is absolute."
+          "description": "The path, relative to the install root, `~/...`, or `$ENV/...` in\n`--user` scope, with `/` separators."
         },
         "outcome": {
           "$ref": "#/$defs/Outcome",
@@ -6645,6 +6729,29 @@
         "unique_kills"
       ],
       "description": "The kills of one test."
+    },
+    "McpStatus": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "type": "string",
+          "description": "`claude`, `codex`, `opencode` or `copilot`."
+        },
+        "path": {
+          "type": "string",
+          "description": "The config file path, relative to the install root, `~/...`, or `$ENV/...` in `--user` scope."
+        },
+        "state": {
+          "type": "string",
+          "description": "`current`, `outdated`, `edited` or `absent`."
+        }
+      },
+      "required": [
+        "harness",
+        "path",
+        "state"
+      ],
+      "description": "The state of the MCP server registration of one harness."
     },
     "Member": {
       "type": "object",
@@ -10534,11 +10641,11 @@
       "properties": {
         "harness": {
           "type": "string",
-          "description": "`claude` or `codex`."
+          "description": "`claude`, `codex`, `opencode` or `copilot`."
         },
         "path": {
           "type": "string",
-          "description": "The path, relative to the install root."
+          "description": "The path, relative to the install root or `~/...` in `--user` scope."
         },
         "state": {
           "type": "string",

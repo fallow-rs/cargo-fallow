@@ -92,8 +92,8 @@ pub struct HooksReport {
 /// The outcome for one file.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct FileOutcome {
-    /// The path, relative to the install root, with `/` separators. A path
-    /// outside the root is absolute.
+    /// The path, relative to the install root, `~/...`, or `$ENV/...` in
+    /// `--user` scope, with `/` separators.
     pub path: String,
     /// What the command did.
     pub outcome: Outcome,

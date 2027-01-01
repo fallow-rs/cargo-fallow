@@ -148,9 +148,67 @@ impl Resolver<'_> {
     fn import_path(&self, index: usize) -> (Vec<Target>, Trail<'_>) {
         let import = &self.graph.imports[index];
         let (path, global, root_limited) = self.edition_path(import);
-        let (targets, _, mut trail) =
+        let (mut targets, class, mut trail) =
             self.resolve_path(import.krate, import.module, &path, global, false);
         trail.glob_limited |= root_limited;
+        if class != Class::Exact
+            && !global
+            && path.first().is_some_and(|&first| {
+                is_std_prelude_name(first)
+                    && self
+                        .start(import.krate, import.module, first, false, false)
+                        .is_empty()
+            })
+        {
+            targets.clear();
+            trail.items.clear();
+        }
         (targets, trail)
     }
+}
+
+/// True for a type, enum, or trait name in the Rust standard prelude.
+fn is_std_prelude_name(name: &str) -> bool {
+    matches!(
+        name,
+        "Option"
+            | "Result"
+            | "Box"
+            | "String"
+            | "Vec"
+            | "Copy"
+            | "Send"
+            | "Sized"
+            | "Sync"
+            | "Unpin"
+            | "Drop"
+            | "Fn"
+            | "FnMut"
+            | "FnOnce"
+            | "AsRef"
+            | "AsMut"
+            | "Into"
+            | "From"
+            | "TryFrom"
+            | "TryInto"
+            | "FromIterator"
+            | "Default"
+            | "Iterator"
+            | "Extend"
+            | "IntoIterator"
+            | "DoubleEndedIterator"
+            | "ExactSizeIterator"
+            | "Clone"
+            | "PartialEq"
+            | "PartialOrd"
+            | "Eq"
+            | "Ord"
+            | "ToOwned"
+            | "ToString"
+            | "Future"
+            | "IntoFuture"
+            | "AsyncFn"
+            | "AsyncFnMut"
+            | "AsyncFnOnce"
+    )
 }

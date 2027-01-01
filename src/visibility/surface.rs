@@ -2,9 +2,11 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::graph::credits::Credits;
 use crate::graph::extract::{Binding, ItemFlags, ItemKind, Origin, Vis};
 use crate::graph::resolve::{Credit, Resolver, Source};
-use crate::graph::{CrateKind, Graph, Import, ItemId, ModuleId};
+use crate::graph::test_code::import_is_test;
+use crate::graph::{CrateKind, Graph, Import, ItemId, ItemMacroCall, ModuleId};
 
 use super::{Names, Options, Uses, is_api, live, restricted_kind};
 
@@ -57,6 +59,10 @@ pub(super) struct Surface {
     /// True for each item that an `allow(dead_code)` covers, also through an
     /// enclosing item or module.
     pub(super) dead_allowed: Vec<bool>,
+    /// Items passed to an item-position macro call whose macro writes `pub use`.
+    pub_use_macro_targets: FxHashSet<ItemId>,
+    /// Visible `use` items inside modules that a non-test glob import reads.
+    pub(super) glob_reexport_uses: Vec<ItemId>,
 }
 
 impl Surface {
@@ -148,6 +154,7 @@ impl Surface {
         graph: &Graph,
         resolver: &Resolver<'_>,
         wide: &Resolver<'_>,
+        credits: Option<&Credits>,
         options: &Options,
     ) -> Self {
         let excluded: FxHashSet<usize> = graph
@@ -205,6 +212,10 @@ impl Surface {
             }
         }
         surface.add_use_targets(graph, resolver, wide, &modules.decls);
+        if let Some(credits) = credits {
+            surface.add_pub_use_macro_targets(graph, wide, credits);
+        }
+        surface.glob_reexport_uses = collect_glob_reexport_uses(graph, wide);
         surface.resolve_impl_targets(graph, wide);
         surface.resolve_alias_rhs_targets(graph, wide);
         surface.exported = (0..graph.items.len())
@@ -617,6 +628,218 @@ impl Surface {
         resolved.sort_unstable();
         resolved.dedup();
         resolved
+    }
+
+    /// Collects all items referenced in arguments of item-position calls to
+    /// macros that write `pub use` (including through aliases and forwarding
+    /// macros).
+    fn add_pub_use_macro_targets(&mut self, graph: &Graph, wide: &Resolver<'_>, credits: &Credits) {
+        if graph.item_macro_calls.is_empty() {
+            return;
+        }
+        let mut pub_use_macros: FxHashSet<ItemId> = (0..graph.items.len())
+            .filter(|&id| {
+                let entry = &graph.items[id];
+                entry.kind == ItemKind::Macro && entry.flags.writes_pub_use
+            })
+            .collect();
+        if pub_use_macros.is_empty() {
+            return;
+        }
+        propagate_pub_use_macros(graph, credits, &mut pub_use_macros);
+        let mut matching_refs: FxHashSet<usize> = FxHashSet::default();
+        for call in &graph.item_macro_calls {
+            if macro_call_writes_pub_use(graph, wide, call, &pub_use_macros) {
+                matching_refs.extend(call.refs.clone());
+            }
+        }
+        if matching_refs.is_empty() {
+            return;
+        }
+        for credit in &credits.direct {
+            if let Source::Ref(idx) = credit.source
+                && matching_refs.contains(&idx)
+            {
+                self.pub_use_macro_targets.insert(credit.item);
+            }
+        }
+        for site in &credits.sites {
+            if let Source::Ref(idx) = site.credit.source
+                && matching_refs.contains(&idx)
+            {
+                self.pub_use_macro_targets
+                    .extend(credits.targets(site).iter().copied());
+            }
+        }
+    }
+}
+
+/// Propagates `pub_use_macros` across macro-to-macro forwarding chains.
+fn propagate_pub_use_macros(
+    graph: &Graph,
+    credits: &Credits,
+    pub_use_macros: &mut FxHashSet<ItemId>,
+) {
+    let callers = macro_caller_edges(graph, credits);
+    let mut work: Vec<ItemId> = pub_use_macros.iter().copied().collect();
+    while let Some(target) = work.pop() {
+        for &caller in callers.get(&target).into_iter().flatten() {
+            if pub_use_macros.insert(caller) {
+                work.push(caller);
+            }
+        }
+    }
+}
+
+/// Maps each callee macro to the caller macros whose bodies reference it.
+fn macro_caller_edges(graph: &Graph, credits: &Credits) -> FxHashMap<ItemId, Vec<ItemId>> {
+    let mut callers: FxHashMap<ItemId, Vec<ItemId>> = FxHashMap::default();
+    let is_macro = |id: ItemId| graph.items[id].kind == ItemKind::Macro;
+    for credit in &credits.direct {
+        if let Some(owner) = credit.owner
+            && is_macro(owner)
+            && is_macro(credit.item)
+        {
+            callers.entry(credit.item).or_default().push(owner);
+        }
+    }
+    for site in &credits.sites {
+        let Some(owner) = site.credit.owner.filter(|&id| is_macro(id)) else {
+            continue;
+        };
+        let owner_krate = graph.items[owner].krate;
+        let targets = credits.targets(site).iter().copied().filter(|&id| {
+            let entry = &graph.items[id];
+            entry.kind == ItemKind::Macro
+                && (entry.krate == owner_krate || entry.flags.macro_export)
+        });
+        for target in targets {
+            callers.entry(target).or_default().push(owner);
+        }
+    }
+    callers
+}
+
+/// True when `call` resolves to a macro in `pub_use_macros`.
+fn macro_call_writes_pub_use(
+    graph: &Graph,
+    wide: &Resolver<'_>,
+    call: &ItemMacroCall,
+    pub_use_macros: &FxHashSet<ItemId>,
+) -> bool {
+    let found = wide.resolve(call.krate, call.module, &call.path, call.global);
+    let mut resolved_macros = found
+        .items
+        .iter()
+        .copied()
+        .filter(|&item| graph.items[item].kind == ItemKind::Macro)
+        .peekable();
+    if resolved_macros.peek().is_some() {
+        return resolved_macros.any(|item| pub_use_macros.contains(&item));
+    }
+    if call.global || call.path.len() != 1 {
+        return false;
+    }
+    let name = call.path[0].as_str();
+    if let Some(matches) = ancestor_macro_writes_pub_use(graph, call.module, name, pub_use_macros) {
+        return matches;
+    }
+    let has_macro_use = graph
+        .imports
+        .iter()
+        .any(|imp| imp.krate == call.krate && imp.macro_use);
+    pub_use_macros.iter().any(|&id| {
+        let entry = &graph.items[id];
+        entry.name == name
+            && (entry.flags.macro_export || (has_macro_use && entry.krate == call.krate))
+    })
+}
+
+/// Checks enclosing modules for a macro named `name`, returning `Some(true)` if
+/// the nearest enclosing macro writes `pub use`, `Some(false)` if it does not,
+/// or `None` if no enclosing module defines one.
+fn ancestor_macro_writes_pub_use(
+    graph: &Graph,
+    start: ModuleId,
+    name: &str,
+    pub_use_macros: &FxHashSet<ItemId>,
+) -> Option<bool> {
+    let mut current = Some(start);
+    while let Some(module) = current {
+        let mut macros = graph
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                entry.kind == ItemKind::Macro && entry.module == module && entry.name == name
+            })
+            .peekable();
+        if macros.peek().is_some() {
+            return Some(macros.any(|(id, _)| pub_use_macros.contains(&id)));
+        }
+        current = graph.modules[module].parent;
+    }
+    None
+}
+
+/// Visible `use` items inside modules that a non-test glob import reads,
+/// following non-test visible nested glob re-exports.
+fn collect_glob_reexport_uses(graph: &Graph, wide: &Resolver<'_>) -> Vec<ItemId> {
+    let mut globbed: FxHashSet<ModuleId> = FxHashSet::default();
+    let mut work: Vec<ModuleId> = Vec::new();
+    for (index, import) in graph.imports.iter().enumerate() {
+        if is_non_test_glob(graph, import) {
+            enqueue_glob_sources(wide, index, &mut globbed, &mut work);
+        }
+    }
+    if work.is_empty() {
+        return Vec::new();
+    }
+    let nested = nested_non_test_globs(graph);
+    while let Some(module) = work.pop() {
+        for &index in nested.get(&module).into_iter().flatten() {
+            enqueue_glob_sources(wide, index, &mut globbed, &mut work);
+        }
+    }
+    (0..graph.items.len())
+        .filter(|&item| {
+            let entry = &graph.items[item];
+            entry.kind == ItemKind::Use
+                && entry.vis != Vis::Private
+                && globbed.contains(&entry.module)
+        })
+        .collect()
+}
+
+fn is_non_test_glob(graph: &Graph, import: &Import) -> bool {
+    import.binding == Binding::Glob
+        && !matches!(
+            graph.crates[import.krate].kind,
+            CrateKind::Test | CrateKind::Bench
+        )
+        && !import_is_test(graph, import)
+}
+
+fn nested_non_test_globs(graph: &Graph) -> FxHashMap<ModuleId, Vec<usize>> {
+    let mut nested: FxHashMap<ModuleId, Vec<usize>> = FxHashMap::default();
+    for (index, import) in graph.imports.iter().enumerate() {
+        if import.vis != Vis::Private && is_non_test_glob(graph, import) {
+            nested.entry(import.module).or_default().push(index);
+        }
+    }
+    nested
+}
+
+fn enqueue_glob_sources(
+    wide: &Resolver<'_>,
+    index: usize,
+    globbed: &mut FxHashSet<ModuleId>,
+    work: &mut Vec<ModuleId>,
+) {
+    for module in wide.glob_sources(index).0 {
+        if globbed.insert(module) {
+            work.push(module);
+        }
     }
 }
 
@@ -1044,6 +1267,7 @@ fn start_work(
         .filter(|&item| {
             uses[item].cross_crate
                 || surface.glob_exported.contains(&item)
+                || surface.pub_use_macro_targets.contains(&item)
                 || guarded.contains(&item)
         })
         .map(Work::Require)

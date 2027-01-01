@@ -1158,3 +1158,226 @@ fn manual_step_holds_enclosing_module_and_doc_link_target() {
         "{found:?}"
     );
 }
+
+/// An enum or function passed to an item-position macro whose body writes
+/// `pub use` stays `pub`, including through aliases, raw identifiers, and
+/// forwarding macros, while an unrelated private shadow macro does not hold it.
+#[test]
+fn macro_with_pub_use_body_keeps_argument_enum_public() {
+    let found = finding_details(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "pub enum E { A }\n\
+             pub enum Aliased { A }\n\
+             pub enum RawIdent { A }\n\
+             pub enum Forwarded { A }\n\
+             pub fn reexported_fn() {}\n\
+             macro_rules! x { ($t:ident) => { pub use $t::A; } }\n\
+             macro_rules! xf { ($t:ident) => { pub use $t as fn_alias; } }\n\
+             macro_rules! fwd { ($t:ident) => { x!($t); } }\n\
+             use x as y;\n\
+             x!(E);\n\
+             y!(Aliased);\n\
+             r#x!(RawIdent);\n\
+             fwd!(Forwarded);\n\
+             xf!(reexported_fn);\n\
+             pub mod other {\n\
+                 pub enum Plain { B }\n\
+                 macro_rules! x { ($t:ident) => { const _: () = { let _ = $t::B; }; } }\n\
+                 x!(Plain);\n\
+             }\n\
+             pub fn g() {\n\
+                 let _ = (E::A, Aliased::A, RawIdent::A, Forwarded::A, other::Plain::B);\n\
+                 reexported_fn();\n\
+             }\n",
+        ),
+        ("tool/examples/e.rs", "fn main() { tool::g(); }\n"),
+    ]);
+    for kept in ["E", "Aliased", "RawIdent", "Forwarded", "reexported_fn"] {
+        assert!(
+            !found.iter().any(|(item, _, _)| item == kept),
+            "expected {kept} to stay pub: {found:?}"
+        );
+    }
+    assert!(
+        found.iter().any(|(item, kind, auto)| {
+            item == "other::Plain" && kind == "unnecessary-public" && *auto
+        }),
+        "{found:?}"
+    );
+}
+
+/// A visible trait re-export inside a module that non-test code glob-imports
+/// stays out of `dead-public` and keeps `#[cfg(test)]` as a second choice.
+#[test]
+fn trait_reexport_supplied_by_glob_import_keeps_cfg_test_as_second_choice() {
+    let with_test = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "pub mod p;\n\
+             use p::*;\n\
+             pub fn f() { u8::act(); }\n\
+             #[test] fn t() { <u8 as p::Ops>::act(); }\n",
+        ),
+        (
+            "tool/src/p.rs",
+            "mod inner { pub trait Ops { fn act() {} } impl Ops for u8 {} }\n\
+             pub use inner::Ops;\n",
+        ),
+        ("tool/examples/e.rs", "fn main() { tool::f(); }\n"),
+    ]);
+    assert!(
+        with_test
+            .iter()
+            .any(|row| row == "p::Ops: 'pub(crate)' or cfg(test)"),
+        "{with_test:?}"
+    );
+
+    let without_test = finding_details(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "pub mod p;\n\
+             use p::*;\n\
+             pub fn f() { u8::act(); }\n",
+        ),
+        (
+            "tool/src/p.rs",
+            "mod inner { pub trait Ops { fn act() {} } impl Ops for u8 {} }\n\
+             pub use inner::Ops;\n",
+        ),
+        ("tool/examples/e.rs", "fn main() { tool::f(); }\n"),
+    ]);
+    assert!(
+        without_test
+            .iter()
+            .any(|(item, kind, auto)| item == "p::Ops" && kind == "unnecessary-public" && !*auto),
+        "{without_test:?}"
+    );
+}
+
+/// Glob liveness resolves `super::super::*` chains without crediting ancestor
+/// modules along `p::q::*` or following `#[cfg(test)]` nested globs.
+#[test]
+fn glob_reexport_liveness_handles_super_chains_and_skips_ancestors_and_test_globs() {
+    let super_chain = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "mod inner { pub trait Ops { fn act() {} } impl Ops for u8 {} }\n\
+             pub use inner::Ops;\n\
+             mod outer {\n\
+                 pub mod q {\n\
+                     use super::super::*;\n\
+                     pub fn run() { u8::act(); }\n\
+                 }\n\
+             }\n\
+             pub fn g() { outer::q::run(); }\n\
+             #[test] fn t() { <u8 as Ops>::act(); }\n",
+        ),
+        ("tool/examples/e.rs", "fn main() { tool::g(); }\n"),
+    ]);
+    assert!(
+        super_chain
+            .iter()
+            .any(|row| row == "Ops: 'pub(crate)' or cfg(test)"),
+        "{super_chain:?}"
+    );
+
+    let ancestor_and_cfg_test = steps(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "pub mod p {\n\
+                 mod inner { pub trait Ops { fn act() {} } impl Ops for u8 {} }\n\
+                 pub use inner::Ops;\n\
+                 pub mod q { pub fn ok() {} }\n\
+             }\n\
+             mod r {\n\
+                 #[cfg(test)]\n\
+                 pub(crate) use crate::p::*;\n\
+                 pub fn other() {}\n\
+             }\n\
+             use p::q::*;\n\
+             use r::*;\n\
+             pub fn g() { ok(); other(); }\n\
+             #[test] fn t() { <u8 as p::Ops>::act(); }\n",
+        ),
+        ("tool/examples/e.rs", "fn main() { tool::g(); }\n"),
+    ]);
+    assert!(
+        ancestor_and_cfg_test
+            .iter()
+            .any(|row| row == "p::Ops: cfg(test)"),
+        "{ancestor_and_cfg_test:?}"
+    );
+}
+
+/// Keeping an enum `pub` for a variant re-export does not hide findings on
+/// another type with the same name or on a local enum that matches a prelude
+/// name, while keeping macro-brought fallback re-exports protected.
+#[test]
+fn variant_reexport_does_not_hide_same_name_struct_or_prelude_enum() {
+    let same_name = finding_details(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "pub mod v1 { pub enum Method { Get } }\n\
+             pub use v1::Method::Get;\n\
+             pub mod v2 { pub struct Method; impl Method { pub fn new() -> Self { Self } } }\n\
+             pub fn g() { let _ = (Get, v2::Method::new()); }\n",
+        ),
+        ("tool/examples/e.rs", "fn main() { tool::g(); }\n"),
+    ]);
+    assert!(
+        same_name
+            .iter()
+            .any(|(item, kind, _)| item == "v2" && kind == "unnecessary-public"),
+        "{same_name:?}"
+    );
+    assert!(
+        same_name
+            .iter()
+            .any(|(item, kind, _)| item == "v2::Method" && kind == "unnecessary-public"),
+        "{same_name:?}"
+    );
+
+    let prelude = finding_details(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "pub mod protocol { pub enum Result { Ok, Err } }\n\
+             pub mod prelude { pub use Result::{Ok, Err}; }\n\
+             pub fn g() { let _ = (protocol::Result::Ok, protocol::Result::Err); }\n",
+        ),
+        (
+            "tool/examples/e.rs",
+            "fn main() { tool::g(); let _ = tool::prelude::Ok::<(), ()>(()); }\n",
+        ),
+    ]);
+    assert!(
+        prelude
+            .iter()
+            .any(|(item, kind, _)| item == "protocol::Result" && kind == "unnecessary-public"),
+        "{prelude:?}"
+    );
+
+    let macro_brought = finding_details(&[
+        ("app/src/main.rs", "fn main() {}\n"),
+        (
+            "tool/src/lib.rs",
+            "pub mod types { pub enum E { A } }\n\
+             macro_rules! bring { () => { use crate::types::E; } }\n\
+             bring!();\n\
+             pub use E::A;\n\
+             pub fn g() { let _ = types::E::A; }\n",
+        ),
+        ("tool/examples/e.rs", "fn main() { tool::g(); }\n"),
+    ]);
+    assert!(
+        !macro_brought.iter().any(|(item, _, _)| item == "types::E"),
+        "{macro_brought:?}"
+    );
+}

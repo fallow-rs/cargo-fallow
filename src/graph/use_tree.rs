@@ -1,10 +1,10 @@
 //! The flat imports of a use tree, and the conditions of a path.
 
-use ra_ap_syntax::ast::{self, HasName};
+use ra_ap_syntax::ast::{self, HasName, HasVisibility, VisibilityKind};
 use ra_ap_syntax::{AstNode, SyntaxKind, SyntaxNode};
 
 use crate::attrs::plain_name;
-use crate::graph::extract::{Binding, ItemKind, UNKNOWN_CFG, path_segments};
+use crate::graph::extract::{Binding, ItemKind, UNKNOWN_CFG, Vis};
 use crate::graph::shared_list::SharedList;
 
 /// The offset of the name that a leaf of a use tree binds: the name after
@@ -133,4 +133,49 @@ pub fn type_path(ty: &ast::Type) -> Option<Vec<String>> {
         }
         _ => None,
     }
+}
+
+/// The written visibility of an item node.
+pub fn vis_of(node: &SyntaxNode) -> Vis {
+    let Some(vis) = ast::AnyHasVisibility::cast(node.clone()).and_then(|owner| owner.visibility())
+    else {
+        return Vis::Private;
+    };
+    match vis.kind() {
+        VisibilityKind::Pub => Vis::Public,
+        VisibilityKind::PubCrate => Vis::Crate,
+        VisibilityKind::PubSuper => Vis::Super,
+        VisibilityKind::PubSelf => Vis::In(vec!["self".to_owned()]),
+        VisibilityKind::In(path) => Vis::In(path_segments(&path).0),
+    }
+}
+
+/// The segments of a path, as text, and whether it starts with `::`. A
+/// qualified segment such as `<T as Trait>` ends the path before it.
+pub fn path_segments(path: &ast::Path) -> (Vec<String>, bool) {
+    // Most paths have one segment. The graph keeps the list, so it has no
+    // spare capacity.
+    let mut segments = Vec::with_capacity(1);
+    let global = path
+        .first_segment()
+        .is_some_and(|segment| segment.coloncolon_token().is_some());
+    for segment in path.segments() {
+        let text = match segment.kind() {
+            Some(ast::PathSegmentKind::Name(name)) => name.text().to_string(),
+            Some(ast::PathSegmentKind::SelfTypeKw) => "Self".to_owned(),
+            Some(ast::PathSegmentKind::SelfKw) => "self".to_owned(),
+            Some(ast::PathSegmentKind::SuperKw) => "super".to_owned(),
+            Some(ast::PathSegmentKind::CrateKw) => "crate".to_owned(),
+            Some(ast::PathSegmentKind::Type { .. }) | None => {
+                segments.clear();
+                continue;
+            }
+        };
+        segments.push(
+            text.strip_prefix("r#")
+                .map_or_else(|| text.clone(), str::to_owned),
+        );
+    }
+    segments.shrink_to_fit();
+    (segments, global)
 }

@@ -16,18 +16,21 @@
 //! - A `// fallow-ignore-next-line code-duplication` comment is above one of the
 //!   functions.
 
+pub mod inspect;
 mod profile;
 mod search;
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::fs;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use fallow_report_protocol::exit_code::EXIT_OK;
 use ra_ap_syntax::AstNode as _;
 use rustc_hash::FxHashMap;
-use serde::Serialize;
-use xxhash_rust::xxh3::Xxh3;
+use serde::{Deserialize, Serialize};
+use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
 use crate::console::{self, Progress, printable};
 use crate::error::{CliError, ErrorCode};
@@ -87,6 +90,18 @@ pub struct Options {
     pub cross_crate: bool,
 }
 
+/// Snapshot metadata binding candidate pairs to the exact source bytes on disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "SimilarCodeSnapshot")]
+pub struct Snapshot {
+    /// The version of the snapshot shape.
+    pub schema_version: u32,
+    /// Deterministic digest of the snapshot files and candidate entries.
+    pub digest: String,
+    /// Workspace-relative file paths referenced by candidates mapped to their `xxh3` content hash.
+    pub files: BTreeMap<String, String>,
+}
+
 /// The document of `similar-code`.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[schemars(rename = "SimilarCodeReport")]
@@ -101,6 +116,8 @@ pub struct Report {
     pub kind: &'static str,
     /// Always `rust`.
     pub language: &'static str,
+    /// Snapshot digest and file hashes for fail-closed `similar-code inspect`.
+    pub snapshot: Snapshot,
     /// The counts and the settings of the run.
     pub summary: Summary,
     /// The candidates, the highest score first.
@@ -128,7 +145,7 @@ pub struct Summary {
 }
 
 /// Two functions that can do the same work.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(rename = "SimilarCodeCandidate")]
 pub struct Candidate {
     /// A stable id: `sc_` and a hash of the paths and the names.
@@ -147,7 +164,7 @@ pub struct Candidate {
 }
 
 /// One function of a candidate.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(rename = "SimilarCodeFunction")]
 pub struct Place {
     /// The package.
@@ -254,12 +271,18 @@ fn report(
     let rarity = word_users(&list);
     let total_candidates = pairs.len();
     pairs.truncate(options.top);
+    let candidates: Vec<Candidate> = pairs
+        .iter()
+        .map(|pair| candidate(pair, &units, &rarity))
+        .collect();
+    let snapshot = build_snapshot(workspace.root.as_std_path(), &candidates);
     Ok(Report {
         protocol_version: PROTOCOL_VERSION,
         schema_version: SCHEMA_VERSION,
         version: TOOL_VERSION,
         kind: "similar-code",
         language: "rust",
+        snapshot,
         summary: Summary {
             functions: units.len(),
             total_candidates,
@@ -269,11 +292,72 @@ fn report(
             cross_crate: options.cross_crate,
             skipped_files: loaded.skipped_files(),
         },
-        candidates: pairs
-            .iter()
-            .map(|pair| candidate(pair, &units, &rarity))
-            .collect(),
+        candidates,
     })
+}
+
+/// Computes the snapshot file hash map and digest for `candidates`.
+fn build_snapshot(root: &std::path::Path, candidates: &[Candidate]) -> Snapshot {
+    let mut files = BTreeMap::new();
+    for pair in candidates {
+        for place in &pair.functions {
+            if !files.contains_key(&place.path)
+                && let Ok(bytes) = fs::read(root.join(&place.path))
+            {
+                files.insert(place.path.clone(), hash_bytes(&bytes));
+            }
+        }
+    }
+    let digest = compute_snapshot_digest(SCHEMA_VERSION, &files, candidates);
+    Snapshot {
+        schema_version: SCHEMA_VERSION,
+        digest,
+        files,
+    }
+}
+
+/// Formats the `xxh3` content hash of raw file bytes.
+fn hash_bytes(bytes: &[u8]) -> String {
+    format!("{:016x}", xxh3_64(bytes))
+}
+
+/// Computes the deterministic length-prefixed digest over all snapshot fields
+/// and candidate records.
+fn compute_snapshot_digest(
+    schema_version: u32,
+    files: &BTreeMap<String, String>,
+    candidates: &[Candidate],
+) -> String {
+    let write_str = |hasher: &mut Xxh3, text: &str| {
+        hasher.update(&(text.len() as u64).to_le_bytes());
+        hasher.update(text.as_bytes());
+    };
+    let mut hasher = Xxh3::new();
+    hasher.update(&schema_version.to_le_bytes());
+    hasher.update(&(files.len() as u64).to_le_bytes());
+    for (path, hash) in files {
+        write_str(&mut hasher, path);
+        write_str(&mut hasher, hash);
+    }
+    hasher.update(&(candidates.len() as u64).to_le_bytes());
+    for pair in candidates {
+        write_str(&mut hasher, &pair.id);
+        hasher.update(&pair.score.to_bits().to_le_bytes());
+        hasher.update(&pair.shape.to_bits().to_le_bytes());
+        hasher.update(&pair.names.to_bits().to_le_bytes());
+        hasher.update(&(pair.shared_names.len() as u64).to_le_bytes());
+        for shared in &pair.shared_names {
+            write_str(&mut hasher, shared);
+        }
+        for place in &pair.functions {
+            write_str(&mut hasher, &place.package);
+            write_str(&mut hasher, &place.path);
+            write_str(&mut hasher, &place.name);
+            hasher.update(&place.line.to_le_bytes());
+            hasher.update(&place.end_line.to_le_bytes());
+        }
+    }
+    format!("snap_{:016x}", hasher.digest())
 }
 
 /// What one parse of a file gives.

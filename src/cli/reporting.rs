@@ -55,6 +55,9 @@ pub(super) fn validate(
         Parsed::SimilarCode(_) => {
             return super::similar_code::validate(output, matches).map(|()| parsed);
         }
+        Parsed::SimilarCodeInspect(_) => {
+            return super::similar_code::validate_inspect(output, matches).map(|()| parsed);
+        }
         Parsed::Run(options) | Parsed::DeadCodePrecise(options) => options.format,
         Parsed::Architecture { format, .. }
         | Parsed::Duplication {

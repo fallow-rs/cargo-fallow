@@ -54,6 +54,23 @@ each value and at least 4 shared names.
 - A pair with a `// fallow-ignore-next-line code-duplication` comment above one
   of the functions.
 
+## Inspecting a saved snapshot
+
+`cargo fallow similar-code --format json` includes a `snapshot` object with a
+`digest` and a map of `xxh3` file hashes for every candidate file. Pass that
+JSON file to `similar-code inspect` to view full function source text,
+signatures, token counts, and direct workspace callers:
+
+```bash
+cargo fallow similar-code --format json --quiet > similar.json
+cargo fallow similar-code inspect --candidates similar.json --format json --quiet
+cargo fallow similar-code inspect --candidates similar.json --id sc_0123456789abcdef --format json --quiet
+```
+
+`similar-code inspect` fails closed with exit code 2 if the snapshot digest is
+corrupt or if a path escapes the workspace. It also exits 2 if a path crosses a
+symbolic link or if a referenced source file changed on disk since discovery.
+
 ## Limits
 
 The command reads syntax. It does not know the types, so a high score is no proof

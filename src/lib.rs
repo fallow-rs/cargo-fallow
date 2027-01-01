@@ -18,6 +18,7 @@ mod baseline;
 mod call;
 mod check;
 mod cli;
+mod config_cmd;
 mod console;
 mod coverage_gaps;
 mod deps;
@@ -197,11 +198,15 @@ fn run_utility(parsed: Parsed) -> u8 {
         Parsed::SimilarCode(options) => {
             exit_code(structure::similar::run(&options), options.format)
         }
+        Parsed::SimilarCodeInspect(options) => {
+            exit_code(structure::similar::inspect::run(&options), options.format)
+        }
         Parsed::Lookup(options) => exit_code(check::lookup::run(&options), options.format),
         Parsed::PreciseWorker(args) => visibility::precise::run_worker_command(&args),
         Parsed::Init(args) => exit_code(init::run(&args), args.format),
         Parsed::Doctor(args) => exit_code(doctor::run(&args), args.format),
         Parsed::Project(args) => exit_code(project::run(&args), args.format),
+        Parsed::Config(args) => exit_code(config_cmd::run(&args), args.format),
         Parsed::Explain { rule, format } => exit_code(explain::run(&rule, format), format),
         Parsed::Fix(args) => exit_code(fix::run(&args), args.format()),
         Parsed::Hooks(action) => hooks::run(&action),
@@ -278,6 +283,8 @@ fn refuse_badge(parsed: &Parsed) -> Option<u8> {
         Parsed::Init(args) => args.format,
         Parsed::Doctor(args) => args.format,
         Parsed::Project(args) => args.format,
+        Parsed::Config(args) => args.format,
+        Parsed::SimilarCodeInspect(args) => args.format,
         Parsed::Tests(action) => action.format(),
         _ => return None,
     };

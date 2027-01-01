@@ -2,6 +2,7 @@
 
 mod api;
 mod audit;
+mod config;
 mod duplication;
 mod health;
 mod lookup;
@@ -54,6 +55,8 @@ pub enum Parsed {
     Session(session::Session),
     /// Search for pairs of similar functions.
     SimilarCode(crate::structure::similar::Options),
+    /// Inspect candidates from a saved `similar-code` JSON snapshot.
+    SimilarCodeInspect(crate::structure::similar::inspect::Options),
     /// Inspect a target, list boundary rules or find an import route.
     Lookup(Box<crate::check::lookup::Options>),
     /// Run bare combined analysis, `dead-code`, or `health`.
@@ -135,6 +138,8 @@ pub enum Parsed {
     Doctor(crate::doctor::DoctorOptions),
     /// Run `project` inspection subcommands.
     Project(crate::project::Options),
+    /// Run `config` subcommands (`show`, `baselines prune`).
+    Config(crate::config_cmd::Options),
     /// Run `explain`.
     Explain {
         /// Rule name.
@@ -466,6 +471,9 @@ enum Command {
     /// Inspect workspace metadata, boundary rules, and active suppressions.
     #[command(subcommand)]
     Project(project::ProjectCommand),
+    /// Show effective configuration and prune stale baseline entries.
+    #[command(subcommand)]
+    Config(config::ConfigCommand),
     /// Print the JSON Schema of each JSON document that the tool writes.
     Schema,
     /// Set up hooks, coding agents, and CI templates.
@@ -861,7 +869,7 @@ fn build_utility(
             cargo_flags: resolved.cargo_flags,
             quiet: resolved.quiet,
         }),
-        Command::SimilarCode(args) => similar_code::build(&args, resolved),
+        Command::SimilarCode(args) => similar_code::build(args, resolved),
         Command::Inspect(args) => lookup::inspect(args, resolved),
         Command::Guard { files } => {
             lookup::build(crate::check::lookup::Request::Guard(files), resolved)
@@ -908,6 +916,7 @@ fn build_tool_command(
 ) -> Result<Parsed, CliError> {
     match command {
         Command::Project(command) => project::build(command, resolved),
+        Command::Config(command) => config::build(&command, resolved),
         Command::Schema => Ok(Parsed::Schema),
         Command::Setup(setup) => build_setup(setup, resolved.global.manifest_path, resolved.format),
         Command::Tests(command) => build_tests(

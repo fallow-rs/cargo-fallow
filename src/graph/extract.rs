@@ -5,7 +5,7 @@
 //! the `impl` block, a function body and test code. The facts are plain data,
 //! because the syntax tree cannot leave the sized stack of the parse.
 
-use ra_ap_syntax::ast::{self, HasAttrs, HasName, HasVisibility, VisibilityKind};
+use ra_ap_syntax::ast::{self, HasAttrs, HasName, HasVisibility};
 use ra_ap_syntax::{AstNode, AstToken, SyntaxKind, SyntaxNode, TextSize, WalkEvent};
 
 use crate::attrs::{
@@ -18,11 +18,12 @@ use crate::graph::shared_list::SharedList;
 use crate::graph::tokens::{
     OUTPUT_MACROS, TokenPath, WRITE_METHOD, calls_write_fmt, paths_in_attribute_strings,
     paths_in_code, paths_in_tree, rust_code_blocks_at, single_string, writes_named_module,
-    writes_pub,
+    writes_pub, writes_pub_use,
 };
 use crate::graph::use_tree::{
     alias_rhs_of, alias_target_of, flatten_use, leaf_name_offset, path_conditions, type_path,
 };
+pub use crate::graph::use_tree::{path_segments, vis_of};
 use crate::macro_modules::{
     DefinedModules, automod_visibility, folders, token_declarations, token_modules, token_uses,
 };
@@ -155,6 +156,8 @@ pub struct ItemFlags {
     pub const_fn: bool,
     /// The item is a `mod` declared inside a block.
     pub block_module: bool,
+    /// The item is a macro whose body contains `pub use`.
+    pub writes_pub_use: bool,
 }
 
 /// A range of text, with one-based lines and columns in characters. The end
@@ -421,6 +424,23 @@ pub struct FileFacts {
     pub extern_names: Vec<(SharedList, ExternName)>,
     /// True when the tokens of an output macro have `mod #name`.
     pub quotes_module: bool,
+    /// Item-position macro calls with their inline module, path, global flag,
+    /// and token-reference range in `refs`.
+    pub item_macro_calls: Vec<RawMacroCall>,
+}
+
+/// One item-position macro call and its token-tree reference slice in
+/// [`FileFacts::refs`].
+#[derive(Debug, Clone)]
+pub struct RawMacroCall {
+    /// Inline module path around the call.
+    pub inline: SharedList,
+    /// Normalized path segments of the macro invocation.
+    pub path: Vec<String>,
+    /// True when the path starts with `::`.
+    pub global: bool,
+    /// Range of token-tree references in [`FileFacts::refs`].
+    pub refs: std::ops::Range<usize>,
 }
 
 /// The path of a documentation file in an `include_str!` call.
@@ -1555,7 +1575,23 @@ impl<'a> Walker<'a> {
                 Origin::Macro
             };
             self.facts.quotes_module |= quoted && writes_named_module(tree.syntax());
+            let start = self.facts.refs.len();
             self.token_refs(tree.syntax(), origin, quoted);
+            let end = self.facts.refs.len();
+            if is_item_position(node)
+                && end > start
+                && let Some(path) = call.path()
+            {
+                let (segments, global) = path_segments(&path);
+                if !segments.is_empty() {
+                    self.facts.item_macro_calls.push(RawMacroCall {
+                        inline: self.inline.clone(),
+                        path: segments,
+                        global,
+                        refs: start..end,
+                    });
+                }
+            }
         }
     }
 
@@ -1656,6 +1692,7 @@ impl<'a> Walker<'a> {
             .children()
             .filter(|child| child.kind() == SyntaxKind::TOKEN_TREE)
             .collect::<Vec<_>>();
+        self.facts.items[index].flags.writes_pub_use = tree.iter().any(writes_pub_use);
         for tree in tree {
             self.facts.defined.read(&tree, self.edition);
             let origin = if writes_pub(&tree) {
@@ -1937,48 +1974,4 @@ fn doc_include(call: &ast::MacroExpr) -> Option<DocPath> {
         .filter(|part| !(from_package && part == "CARGO_MANIFEST_DIR"))
         .collect();
     (!path.is_empty()).then_some(DocPath { path, from_package })
-}
-
-pub fn vis_of(node: &SyntaxNode) -> Vis {
-    let Some(vis) = ast::AnyHasVisibility::cast(node.clone()).and_then(|owner| owner.visibility())
-    else {
-        return Vis::Private;
-    };
-    match vis.kind() {
-        VisibilityKind::Pub => Vis::Public,
-        VisibilityKind::PubCrate => Vis::Crate,
-        VisibilityKind::PubSuper => Vis::Super,
-        VisibilityKind::PubSelf => Vis::In(vec!["self".to_owned()]),
-        VisibilityKind::In(path) => Vis::In(path_segments(&path).0),
-    }
-}
-
-/// The segments of a path, as text, and whether it starts with `::`. A
-/// qualified segment such as `<T as Trait>` ends the path before it.
-pub fn path_segments(path: &ast::Path) -> (Vec<String>, bool) {
-    // Most paths have one segment. The graph keeps the list, so it has no
-    // spare capacity.
-    let mut segments = Vec::with_capacity(1);
-    let global = path
-        .first_segment()
-        .is_some_and(|segment| segment.coloncolon_token().is_some());
-    for segment in path.segments() {
-        let text = match segment.kind() {
-            Some(ast::PathSegmentKind::Name(name)) => name.text().to_string(),
-            Some(ast::PathSegmentKind::SelfTypeKw) => "Self".to_owned(),
-            Some(ast::PathSegmentKind::SelfKw) => "self".to_owned(),
-            Some(ast::PathSegmentKind::SuperKw) => "super".to_owned(),
-            Some(ast::PathSegmentKind::CrateKw) => "crate".to_owned(),
-            Some(ast::PathSegmentKind::Type { .. }) | None => {
-                segments.clear();
-                continue;
-            }
-        };
-        segments.push(
-            text.strip_prefix("r#")
-                .map_or_else(|| text.clone(), str::to_owned),
-        );
-    }
-    segments.shrink_to_fit();
-    (segments, global)
 }

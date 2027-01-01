@@ -282,15 +282,28 @@ fn analyze_with_context(graph: &Graph, options: &Options) -> (Analysis, Credits,
     // that the re-export means.
     let wide = Resolver::wide(graph);
     let credits = wide.credits();
-    let surface = Surface::new(graph, &Resolver::new(graph), &wide, options);
+    let surface = Surface::new(graph, &Resolver::new(graph), &wide, Some(&credits), options);
     // The resolver is large, and the check does not read it again.
     drop(wide);
-    let findings = decide(graph, &surface, &credits, options, |_| true);
-    // A doc block credit and a doc link credit stay: a type-aware check of
-    // the crate cannot see the doc tests and the doc links either.
-    let typed = decide(graph, &surface, &credits, options, |credit| {
-        credit.class != Class::Untyped || matches!(credit.origin, Origin::Doc | Origin::DocLink)
-    });
+    let (findings, fast_live) = decide(graph, &surface, &credits, options, None, |_| true);
+    let precise_needed = fast_live.precise_needed(graph, &surface, &credits);
+    // A doc block credit, a doc link credit, and a `PublicMacro` credit stay:
+    // a type-aware check of the crate cannot see doc tests, doc links, or
+    // macro-generated public re-exports.
+    let (typed, _) = decide(
+        graph,
+        &surface,
+        &credits,
+        options,
+        Some(&precise_needed),
+        |credit| {
+            credit.class != Class::Untyped
+                || matches!(
+                    credit.origin,
+                    Origin::Doc | Origin::DocLink | Origin::PublicMacro
+                )
+        },
+    );
     let known: FxHashSet<(ItemId, FindingKind)> = findings
         .iter()
         .map(|finding| (finding.item, finding.kind))
@@ -598,7 +611,7 @@ fn hold_opaque(graph: &Graph, options: &Options, credits: &Credits, analysis: &m
 /// groups, and files in more than one crate.
 pub fn refine(graph: &Graph, options: &Options, analysis: &mut Analysis) {
     let resolver = Resolver::new(graph);
-    let surface = Surface::new(graph, &resolver, &Resolver::wide(graph), options);
+    let surface = Surface::new(graph, &resolver, &Resolver::wide(graph), None, options);
     wait_for_reexports(graph, &surface, &mut analysis.findings);
     if options.uniform_fields {
         keep_field_groups(graph, &surface, &mut analysis.findings);
@@ -622,8 +635,9 @@ fn decide(
     surface: &Surface,
     credits: &Credits,
     options: &Options,
+    extra_needed: Option<&FxHashSet<ItemId>>,
     keep: impl Fn(&Credit) -> bool,
-) -> Vec<Finding> {
+) -> (Vec<Finding>, Live) {
     let sites: Vec<&Site> = credits
         .sites
         .iter()
@@ -640,7 +654,7 @@ fn decide(
     }
     add_site_uses(graph, surface, credits, &sites, &mut uses);
     surface.propagate_alias_exposure(&mut uses);
-    let live = live_items(graph, surface, &credits_one, &sites, credits);
+    let live = live_items(graph, surface, &credits_one, &sites, credits, extra_needed);
     let names = Names {
         sites: &sites,
         all: credits,
@@ -677,7 +691,7 @@ fn decide(
         let guarded =
             manual_guarded_auto_items(graph, surface, &credits, &names, &guarded_auto, &findings);
         if guarded.is_empty() {
-            return findings;
+            return (findings, live);
         }
         guarded_auto.extend(guarded);
     }

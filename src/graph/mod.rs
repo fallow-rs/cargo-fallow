@@ -42,7 +42,7 @@ pub use crate::graph::item_attrs::is_builtin_attribute;
 use crate::graph::extern_names::ExternName;
 use crate::graph::extract::{
     Binding, CodeInclude, DocInclude, DocPath, FileFacts, ItemFlags, ItemKind, Origin, RawItem,
-    RawRef, RefKind, UNKNOWN_CFG, Vis, doc_refs_of_markdown,
+    RawMacroCall, RawRef, RefKind, UNKNOWN_CFG, Vis, doc_refs_of_markdown,
 };
 use crate::graph::folder_macros::FolderMacros;
 use crate::graph::gaps::{Gap, GapKind, add_include_gaps};
@@ -341,6 +341,24 @@ pub struct Graph {
     /// The crates with an extra file read through `include!` or a macro- or
     /// block-declared module.
     pub including_crates: BTreeSet<CrateId>,
+    /// Item-position macro calls with their resolved module and reference range
+    /// in `refs`.
+    pub item_macro_calls: Vec<ItemMacroCall>,
+}
+
+/// One item-position macro call in the workspace graph.
+#[derive(Debug, Clone)]
+pub struct ItemMacroCall {
+    /// Crate containing the call.
+    pub krate: CrateId,
+    /// Module containing the call.
+    pub module: ModuleId,
+    /// Normalized path segments of the macro invocation.
+    pub path: Vec<String>,
+    /// True when the path starts with `::`.
+    pub global: bool,
+    /// Range of token-tree reference indices in [`Graph::refs`].
+    pub refs: std::ops::Range<usize>,
 }
 
 fn find_folder_macros(targets: &[(&Member, &Target)], parsed: &[CrateFiles]) -> FolderMacros {
@@ -937,11 +955,13 @@ fn add_file(
     for included in extra.included {
         add_included_file(graph, &mut modules, context, included, base_flags);
     }
+    let macro_calls = std::mem::take(&mut facts.item_macro_calls);
     add_refs(
         graph,
         &mut modules,
         context,
         file_refs(context, &path, facts, extra.refs),
+        &macro_calls,
         &ids,
         file_id,
         base_flags,
@@ -1014,11 +1034,14 @@ fn add_included_file(
         inc_flags.test_only,
         &included.site.cfg,
     );
+    let mut inc_facts = included.facts;
+    let macro_calls = std::mem::take(&mut inc_facts.item_macro_calls);
     add_refs(
         graph,
         &mut inc_modules,
         context,
-        file_refs(context, &included.path, included.facts, Vec::new()),
+        file_refs(context, &included.path, inc_facts, Vec::new()),
+        &macro_calls,
         &ids,
         file_id,
         inc_flags,
@@ -1055,12 +1078,18 @@ fn add_refs(
     modules: &mut FileModules<'_>,
     context: &CrateContext<'_>,
     refs: Vec<RawRef>,
+    macro_calls: &[RawMacroCall],
     ids: &[ItemId],
     file_id: FileId,
     flags: FileFlags,
     site_cfg: &SharedList,
 ) {
-    for mut raw in refs {
+    let mut index_map = if macro_calls.is_empty() {
+        Vec::new()
+    } else {
+        vec![usize::MAX; refs.len()]
+    };
+    for (raw_idx, mut raw) in refs.into_iter().enumerate() {
         if raw.origin == Origin::Doc && !context.doctest {
             continue;
         }
@@ -1076,7 +1105,24 @@ fn add_refs(
             owner: raw.owner.map(|index| ids[index]),
             file: file_id,
         };
+        if !index_map.is_empty() {
+            index_map[raw_idx] = graph.refs.len();
+        }
         graph.add_ref(&place, &raw);
+    }
+    for call in macro_calls {
+        let start = index_map[call.refs.start];
+        let end = index_map[call.refs.end - 1].saturating_add(1);
+        if start < end && start != usize::MAX {
+            let module = modules.inline(graph, &call.inline);
+            graph.item_macro_calls.push(ItemMacroCall {
+                krate: context.krate,
+                module,
+                path: call.path.clone(),
+                global: call.global,
+                refs: start..end,
+            });
+        }
     }
 }
 

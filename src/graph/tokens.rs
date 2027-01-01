@@ -45,6 +45,23 @@ pub fn writes_pub(tree: &SyntaxNode) -> bool {
     false
 }
 
+/// True when macro tokens contain `pub use`.
+pub fn writes_pub_use(tree: &SyntaxNode) -> bool {
+    let mut after_pub = false;
+    for token in tree
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+    {
+        match token.kind() {
+            SyntaxKind::PUB_KW => after_pub = true,
+            SyntaxKind::USE_KW if after_pub => return true,
+            SyntaxKind::WHITESPACE | SyntaxKind::COMMENT => {}
+            _ => after_pub = false,
+        }
+    }
+    false
+}
+
 /// The value of a token tree with one string literal and an optional trailing
 /// comma, for example `("inc.rs")`, `("inc.rs",)` or `{"inc.rs"}`.
 pub fn single_string(tree: &ast::TokenTree) -> Option<String> {

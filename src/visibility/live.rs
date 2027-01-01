@@ -56,6 +56,32 @@ impl Live {
         self.in_headers.contains(&item) || self.header_traits.contains(&item)
     }
 
+    /// The items that a build without tests needs or can need in one of the crates that
+    /// hold the file of the item.
+    pub(super) fn precise_needed(
+        &self,
+        graph: &Graph,
+        surface: &Surface,
+        all: &Credits,
+    ) -> FxHashSet<ItemId> {
+        let mut needed = shared_copy_needed(graph, self);
+        if has_untyped_macro_credits(all) {
+            let credits: Vec<&Credit> = all
+                .direct
+                .iter()
+                .filter(|credit| keep_for_macro_needed(credit))
+                .collect();
+            let sites: Vec<&Site> = all
+                .sites
+                .iter()
+                .filter(|site| keep_for_macro_needed(&site.credit))
+                .collect();
+            let macro_live = live_items(graph, surface, &credits, &sites, all, None);
+            needed.extend(macro_live.production);
+        }
+        needed
+    }
+
     /// The items named in the header of an `impl` block outside `cfg(test)`,
     /// including implemented traits.
     pub(super) fn all_headers(&self) -> impl Iterator<Item = ItemId> + '_ {
@@ -71,6 +97,7 @@ pub(super) fn live_items(
     credits: &[&Credit],
     sites: &[&Site],
     all: &Credits,
+    extra_needed: Option<&FxHashSet<ItemId>>,
 ) -> Live {
     let mut walk = LiveWalk::default();
     let mut named = FxHashSet::default();
@@ -128,6 +155,11 @@ pub(super) fn live_items(
     let mut needed: FxHashSet<ItemId> = production.union(&in_headers).copied().collect();
     needed.extend(header_traits.iter().copied());
     needed.extend(import_aliases(graph, all));
+    any.extend(surface.glob_reexport_uses.iter().copied());
+    needed.extend(surface.glob_reexport_uses.iter().copied());
+    if let Some(extra) = extra_needed {
+        needed.extend(extra.iter().copied());
+    }
     add_copies(graph, &mut needed);
     add_copies(graph, &mut named);
     add_copies(graph, &mut any);
@@ -139,6 +171,53 @@ pub(super) fn live_items(
         in_headers,
         header_traits,
     }
+}
+
+/// Items in shared files whose sibling copy in another crate is reached by
+/// production code or a non-test `impl` header.
+fn shared_copy_needed(graph: &Graph, fast_live: &Live) -> FxHashSet<ItemId> {
+    let mut by_place: FxHashMap<_, Vec<ItemId>> = FxHashMap::default();
+    for item in 0..graph.items.len() {
+        by_place.entry(place(graph, item)).or_default().push(item);
+    }
+    let mut needed = FxHashSet::default();
+    for copies in by_place.values() {
+        if copies.len() < 2 {
+            continue;
+        }
+        let live_copies: Vec<ItemId> = copies
+            .iter()
+            .copied()
+            .filter(|item| {
+                fast_live.production.contains(item)
+                    || fast_live.in_headers.contains(item)
+                    || fast_live.header_traits.contains(item)
+            })
+            .collect();
+        for &item in copies {
+            if live_copies.iter().any(|&other| other != item) {
+                needed.insert(item);
+            }
+        }
+    }
+    needed
+}
+
+fn has_untyped_macro_credits(all: &Credits) -> bool {
+    let is_untyped_macro = |credit: &Credit| {
+        credit.class == Class::Untyped
+            && matches!(credit.origin, Origin::Macro | Origin::PublicMacro)
+    };
+    all.direct.iter().any(is_untyped_macro)
+        || all.sites.iter().any(|site| is_untyped_macro(&site.credit))
+}
+
+fn keep_for_macro_needed(credit: &Credit) -> bool {
+    credit.class != Class::Untyped
+        || matches!(
+            credit.origin,
+            Origin::Doc | Origin::DocLink | Origin::Macro | Origin::PublicMacro
+        )
 }
 
 /// The `use` items that an import outside `cfg(test)` goes through, for example `Alias` in

@@ -59,10 +59,34 @@ pub const ROWS: &[TaskRow] = &[
         cli: "cargo fallow inspect --symbol <CRATE::PATH> --format json --quiet",
     },
     TaskRow {
+        intent: "Compute direct and transitive importers of a source file",
+        mcp_tool: "inspect",
+        mcp_args: r#"{"kind": "impact-closure", "file": "<PATH>"}"#,
+        cli: "cargo fallow inspect --impact-closure <PATH> --format json --quiet",
+    },
+    TaskRow {
+        intent: "Run a read-only structured query against the workspace graph",
+        mcp_tool: "inspect",
+        mcp_args: r#"{"kind": "query", "queries": [{"op": "graph.packages"}]}"#,
+        cli: r#"cargo fallow inspect --query '{"op":"graph.packages"}' --format json --quiet"#,
+    },
+    TaskRow {
         intent: "Check architecture rules for existing or proposed files",
         mcp_tool: "guard",
         mcp_args: r#"{"files": ["<PATH>"]}"#,
         cli: "cargo fallow guard <PATH> --format json --quiet",
+    },
+    TaskRow {
+        intent: "Walk multi-hop callers and callees of a Rust symbol",
+        mcp_tool: "trace",
+        mcp_args: r#"{"symbol": "<CRATE::PATH>", "callers": true, "callees": true, "depth": 2}"#,
+        cli: "cargo fallow trace --symbol <CRATE::PATH> --callers --callees --depth 2 --format json --quiet",
+    },
+    TaskRow {
+        intent: "Resolve a Rust panic backtrace or compiler error to workspace files and symbols",
+        mcp_tool: "trace",
+        mcp_args: r#"{"error_trace": "<BACKTRACE_OR_DIAGNOSTIC>"}"#,
+        cli: "cargo fallow trace --error <FILE> --format json --quiet",
     },
     TaskRow {
         intent: "Trace declarations and concrete reference sites of a dependency",
@@ -119,10 +143,34 @@ pub const ROWS: &[TaskRow] = &[
         cli: "cargo fallow similar-code --top 20 --format json --quiet",
     },
     TaskRow {
+        intent: "Inspect candidate pairs from a saved similar-code snapshot",
+        mcp_tool: "similar_code",
+        mcp_args: r#"{"kind": "inspect", "snapshot": {"kind": "similar-code", "snapshot": {}, "candidates": []}, "id": "sc_<HEX>"}"#,
+        cli: "cargo fallow similar-code inspect --candidates <FILE> --id <ID> --format json --quiet",
+    },
+    TaskRow {
         intent: "List workspace members, targets, and configured sections",
         mcp_tool: "project",
         mcp_args: r#"{"kind": "info"}"#,
         cli: "cargo fallow project info --format json --quiet",
+    },
+    TaskRow {
+        intent: "Show configured and effective workspace rules and defaults",
+        mcp_tool: "project",
+        mcp_args: r#"{"kind": "config", "resolved": true}"#,
+        cli: "cargo fallow config show --resolved --format json --quiet",
+    },
+    TaskRow {
+        intent: "Check workspace setup, config health, and CI scripts",
+        mcp_tool: "project",
+        mcp_args: r#"{"kind": "doctor"}"#,
+        cli: "cargo fallow doctor --format json --quiet",
+    },
+    TaskRow {
+        intent: "Preview stale baseline entries without modifying the baseline file",
+        mcp_tool: "project",
+        mcp_args: r#"{"kind": "baseline-prune-preview"}"#,
+        cli: "cargo fallow config baselines prune --dry-run --format json --quiet",
     },
     TaskRow {
         intent: "List configured architecture boundary rules",

@@ -3,6 +3,7 @@
 //! No rule logic lives here. Each tool maps to existing `cargo-fallow`
 //! commands or compile-time metadata, and returns the structured JSON document.
 
+mod budget;
 mod resources;
 mod session;
 mod task_matrix;
@@ -24,7 +25,7 @@ use crate::console;
 use crate::error::CliError;
 use crate::report::TOOL_VERSION;
 use crate::rpc::{self, Incoming};
-use tools::ToolAction;
+use tools::{ResolvedCall, ToolAction};
 
 /// Runs one command from its arguments and returns the exit code. `args`
 /// starts with the binary name.
@@ -56,7 +57,7 @@ pub struct Options {
 /// One tool call that waits for the worker.
 struct Call {
     id: Value,
-    action: Result<ToolAction, String>,
+    resolved: Result<ResolvedCall, String>,
 }
 
 /// The calls that have no answer yet, and if the client cancelled them.
@@ -106,8 +107,8 @@ pub fn run(options: &Options, runner: Runner) -> Result<u8, CliError> {
         let pending = pending.clone();
         move || {
             for call in queue {
-                let result =
-                    (!pending.is_cancelled(&call.id)).then(|| answer(call.action, &common, runner));
+                let result = (!pending.is_cancelled(&call.id))
+                    .then(|| answer(call.resolved, &common, runner));
                 let cancelled = pending.is_cancelled(&call.id);
                 pending.remove(&call.id);
                 if let Some(result) = result.filter(|_| !cancelled) {
@@ -146,10 +147,10 @@ fn serve(
             }
             Incoming::Request { id, method, params } if method == "tools/call" => {
                 match call(&params.unwrap_or_default()) {
-                    Ok(action) => {
+                    Ok(resolved) => {
                         pending.lock().push((id.clone(), false));
                         // The worker takes calls until this function returns.
-                        let _ = calls.send(Call { id, action });
+                        let _ = calls.send(Call { id, resolved });
                         continue;
                     }
                     Err(message) => rpc::error(&id, rpc::INVALID_PARAMS, &message),
@@ -227,7 +228,7 @@ fn request(id: &Value, method: &str, params: &Value) -> Value {
 
 /// Resolves a `tools/call` request. The outer error is about the request, and
 /// the inner error is about the arguments of the tool.
-fn call(params: &Value) -> Result<Result<ToolAction, String>, String> {
+fn call(params: &Value) -> Result<Result<ResolvedCall, String>, String> {
     let name = params["name"]
         .as_str()
         .ok_or_else(|| "`tools/call` needs the `name` of a tool".to_owned())?;
@@ -241,12 +242,17 @@ fn call(params: &Value) -> Result<Result<ToolAction, String>, String> {
 
 /// Runs one call and gives its result. A failed gate is a normal result: the
 /// document has the verdict in `gate_outcomes`.
-fn answer(action: Result<ToolAction, String>, common: &[OsString], runner: Runner) -> Value {
-    let action = match action {
-        Ok(action) => action,
+fn answer(resolved: Result<ResolvedCall, String>, common: &[OsString], runner: Runner) -> Value {
+    let resolved = match resolved {
+        Ok(resolved) => resolved,
         Err(message) => return failure(&message),
     };
-    match action {
+    let budget_ctx = BudgetContext {
+        tool: resolved.tool,
+        kind: resolved.kind,
+        max_output_bytes: resolved.max_output_bytes,
+    };
+    match resolved.action {
         ToolAction::ToolGuide(tool_name) => {
             let Some(tool) = tools::find(tool_name) else {
                 return failure(&tools::unknown_tool_error(tool_name));
@@ -259,47 +265,187 @@ fn answer(action: Result<ToolAction, String>, common: &[OsString], runner: Runne
             })
         }
         ToolAction::FixApply(plan) => run_fix_apply(&plan, common, runner),
+        ToolAction::TraceError(text) => run_trace_error(&text, common, runner, budget_ctx),
+        ToolAction::SimilarCodeInspect { snapshot, id } => {
+            run_similar_code_inspect(&snapshot, id.as_deref(), common, runner, budget_ctx)
+        }
         ToolAction::Command(args) => {
             let full = common
                 .iter()
                 .cloned()
                 .chain(args.into_iter().map(OsString::from))
                 .collect();
-            run_command(full, runner)
+            run_command(full, runner, budget_ctx, None)
         }
     }
 }
 
+#[derive(Clone, Copy)]
+struct BudgetContext {
+    tool: &'static str,
+    kind: Option<&'static str>,
+    max_output_bytes: Option<usize>,
+}
+
+struct TempPathScrub {
+    paths: Vec<String>,
+    label: &'static str,
+}
+
+impl TempPathScrub {
+    fn new(path: &std::path::Path, label: &'static str) -> Self {
+        let mut paths = Vec::new();
+        let raw = path.to_string_lossy().into_owned();
+        if !raw.is_empty() {
+            paths.push(raw);
+        }
+        if let Ok(canon) = std::fs::canonicalize(path) {
+            let canon_str = canon.to_string_lossy().into_owned();
+            if !canon_str.is_empty() && !paths.contains(&canon_str) {
+                paths.push(canon_str);
+            }
+        }
+        // Longer paths first so a canonical prefix is replaced before a shorter alias.
+        paths.sort_by_key(|p| std::cmp::Reverse(p.len()));
+        Self { paths, label }
+    }
+
+    fn apply(&self, text: &str) -> String {
+        let mut out = text.to_owned();
+        for path in &self.paths {
+            let escaped = path.replace('\\', "\\\\");
+            if escaped != *path {
+                out = out.replace(&escaped, self.label);
+            }
+            out = out.replace(path, self.label);
+        }
+        out
+    }
+}
+
+fn write_temp_bytes(bytes: &[u8], label: &str) -> Result<tempfile::NamedTempFile, String> {
+    let mut temp = tempfile::NamedTempFile::new()
+        .map_err(|err| format!("Cannot create a temporary {label} file: {err}"))?;
+    temp.write_all(bytes)
+        .and_then(|()| temp.flush())
+        .map_err(|err| format!("Cannot write temporary {label} file: {err}"))?;
+    Ok(temp)
+}
+
 fn run_fix_apply(plan: &Value, common: &[OsString], runner: Runner) -> Value {
-    let mut temp = match tempfile::NamedTempFile::new() {
-        Ok(file) => file,
-        Err(err) => return failure(&format!("Cannot create a temporary plan file: {err}")),
-    };
     let bytes = match serde_json::to_vec(plan) {
         Ok(bytes) => bytes,
         Err(err) => return failure(&format!("Cannot serialize fix plan: {err}")),
     };
-    if let Err(err) = temp.write_all(&bytes).and_then(|()| temp.flush()) {
-        return failure(&format!("Cannot write temporary plan file: {err}"));
-    }
+    let temp = match write_temp_bytes(&bytes, "plan") {
+        Ok(file) => file,
+        Err(err) => return failure(&err),
+    };
     let mut plan_flag = OsString::from("--plan=");
     plan_flag.push(temp.path().as_os_str());
     let mut full = common.to_vec();
     full.push(OsString::from("fix"));
     full.push(plan_flag);
-    run_command(full, runner)
+    run_command(
+        full,
+        runner,
+        BudgetContext {
+            tool: "fix_apply",
+            kind: None,
+            max_output_bytes: None,
+        },
+        None,
+    )
 }
 
-fn run_command(full: Vec<OsString>, runner: Runner) -> Value {
-    let (code, text) =
+fn run_trace_error(
+    error_trace: &str,
+    common: &[OsString],
+    runner: Runner,
+    budget_ctx: BudgetContext,
+) -> Value {
+    let temp = match write_temp_bytes(error_trace.as_bytes(), "error trace") {
+        Ok(file) => file,
+        Err(err) => return failure(&err),
+    };
+    let scrub = TempPathScrub::new(temp.path(), "error_trace");
+    let mut error_flag = OsString::from("--error=");
+    error_flag.push(temp.path().as_os_str());
+    let mut full = common.to_vec();
+    full.push(OsString::from("trace"));
+    full.push(error_flag);
+    run_command(full, runner, budget_ctx, Some(&scrub))
+}
+
+fn run_similar_code_inspect(
+    snapshot: &Value,
+    id: Option<&str>,
+    common: &[OsString],
+    runner: Runner,
+    budget_ctx: BudgetContext,
+) -> Value {
+    let bytes = match serde_json::to_vec(snapshot) {
+        Ok(bytes) => bytes,
+        Err(err) => return failure(&format!("Cannot serialize similar-code snapshot: {err}")),
+    };
+    let temp = match write_temp_bytes(&bytes, "similar-code snapshot") {
+        Ok(file) => file,
+        Err(err) => return failure(&err),
+    };
+    let scrub = TempPathScrub::new(temp.path(), "snapshot");
+    let mut candidates_flag = OsString::from("--candidates=");
+    candidates_flag.push(temp.path().as_os_str());
+    let mut full = common.to_vec();
+    full.push(OsString::from("similar-code"));
+    full.push(OsString::from("inspect"));
+    full.push(candidates_flag);
+    if let Some(id) = id {
+        full.push(OsString::from(format!("--id={id}")));
+    }
+    run_command(full, runner, budget_ctx, Some(&scrub))
+}
+
+fn run_command(
+    full: Vec<OsString>,
+    runner: Runner,
+    budget_ctx: BudgetContext,
+    scrub: Option<&TempPathScrub>,
+) -> Value {
+    let (code, raw_text) =
         console::capture(|| session::run(|| catch_unwind(AssertUnwindSafe(|| runner(full)))));
     match code {
         Ok(code) => {
-            let text = text.trim_end();
+            let trimmed = raw_text.trim_end();
+            let scrubbed;
+            let text = match scrub {
+                Some(scrub) => {
+                    scrubbed = scrub.apply(trimmed);
+                    scrubbed.as_str()
+                }
+                None => trimmed,
+            };
             let document = serde_json::from_str::<Value>(text).ok();
+            let is_error = code == EXIT_INVALID_INPUT || document.is_none();
+            if !is_error
+                && let Some(doc) = &document
+                && let Some(limit) = budget_ctx.max_output_bytes
+                && let Some(envelope) = budget::truncate_if_needed(
+                    budget_ctx.tool,
+                    budget_ctx.kind,
+                    doc,
+                    text.len(),
+                    limit,
+                )
+            {
+                return json!({
+                    "content": [{ "type": "text", "text": envelope.to_string() }],
+                    "structuredContent": envelope,
+                    "isError": false,
+                });
+            }
             let mut result = json!({
                 "content": [{ "type": "text", "text": text }],
-                "isError": code == EXIT_INVALID_INPUT || document.is_none(),
+                "isError": is_error,
             });
             if let Some(document) = document {
                 result["structuredContent"] = document;
@@ -350,11 +496,20 @@ mod tests {
 
     #[test]
     fn a_panic_is_an_error_of_the_call() {
-        let result = answer(Ok(ToolAction::Command(Vec::new())), &[], |_| {
-            // The text before the panic does not become part of a later answer.
-            let _ = console::write_stdout("partial");
-            std::panic::resume_unwind(Box::new("broken"))
-        });
+        let result = answer(
+            Ok(ResolvedCall {
+                tool: "analyze",
+                kind: Some("combined"),
+                max_output_bytes: None,
+                action: ToolAction::Command(Vec::new()),
+            }),
+            &[],
+            |_| {
+                // The text before the panic does not become part of a later answer.
+                let _ = console::write_stdout("partial");
+                std::panic::resume_unwind(Box::new("broken"))
+            },
+        );
         assert_eq!(result["isError"], true);
         assert_eq!(
             result["content"][0]["text"],
@@ -365,11 +520,51 @@ mod tests {
 
     #[test]
     fn explain_tool_runs_in_process_without_calling_runner() {
-        let result = answer(Ok(ToolAction::ToolGuide("analyze")), &[], |_| {
-            panic!("runner must not be called for tool guides")
-        });
+        let result = answer(
+            Ok(ResolvedCall {
+                tool: "explain",
+                kind: None,
+                max_output_bytes: None,
+                action: ToolAction::ToolGuide("analyze"),
+            }),
+            &[],
+            |_| panic!("runner must not be called for tool guides"),
+        );
         assert_eq!(result["isError"], false);
         assert_eq!(result["structuredContent"]["tool"], "analyze");
+    }
+
+    #[test]
+    fn oversized_response_returns_valid_truncation_envelope() {
+        let result = answer(
+            Ok(ResolvedCall {
+                tool: "analyze",
+                kind: Some("combined"),
+                max_output_bytes: Some(1024),
+                action: ToolAction::Command(Vec::new()),
+            }),
+            &[],
+            |_| {
+                let blob = "a".repeat(2048);
+                let payload = json!({
+                    "total_issues": 3,
+                    "gate_outcomes": [{ "gate": "dead-code", "passed": false }],
+                    "summary": { "dead_code": 3 },
+                    "blob": blob,
+                });
+                let _ = console::write_stdout(&payload.to_string());
+                EXIT_OK
+            },
+        );
+        assert_eq!(result["isError"], false);
+        assert_eq!(result["structuredContent"]["truncated"], true);
+        assert_eq!(result["structuredContent"]["tool"], "analyze");
+        assert_eq!(result["structuredContent"]["total_issues"], 3);
+        assert_eq!(result["structuredContent"]["max_output_bytes"], 1024);
+        assert!(result["structuredContent"]["next_steps"].is_array());
+        let text = result["content"][0]["text"].as_str().unwrap_or_default();
+        let reparsed: Value = serde_json::from_str(text).unwrap_or_default();
+        assert_eq!(reparsed, result["structuredContent"]);
     }
 
     #[test]

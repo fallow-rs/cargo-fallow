@@ -1,6 +1,7 @@
 //! The `config` command: inspect effective configuration and prune stale
 //! baseline entries.
 
+mod cache;
 mod prune;
 
 use std::collections::BTreeMap;
@@ -21,6 +22,9 @@ use crate::structure::config::{self as structure_config, CyclomaticPolicy};
 use crate::visibility::FindingKind;
 use crate::workspace::{self, Workspace};
 
+pub use cache::CacheAction;
+#[cfg(test)]
+pub use cache::ConfigCacheReport;
 pub use prune::BaselinePruneOptions;
 #[cfg(test)]
 pub use prune::BaselinePruneReport;
@@ -35,6 +39,8 @@ pub enum Action {
     },
     /// Prune stale entries from a baseline file.
     BaselinesPrune(BaselinePruneOptions),
+    /// Inspect, prune, or clear the audit base-commit cache.
+    Cache(CacheAction),
 }
 
 /// Options for running `cargo fallow config`.
@@ -84,6 +90,7 @@ pub fn run(options: &Options) -> Result<u8, CliError> {
     match &options.action {
         Action::Show { resolved } => run_show(options, *resolved),
         Action::BaselinesPrune(prune_options) => prune::run(options, prune_options),
+        Action::Cache(cache_action) => cache::run(options, cache_action),
     }
 }
 

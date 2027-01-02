@@ -1,7 +1,7 @@
-# Configuration and baseline pruning
+# Configuration, baselines, and audit cache
 
-`cargo fallow config` inspects effective workspace configuration and removes
-stale baseline entries safely.
+`cargo fallow config` inspects effective workspace configuration, prunes stale
+baseline entries, and manages the `audit` base-commit cache.
 
 ```bash
 cargo fallow config show
@@ -9,6 +9,11 @@ cargo fallow config show --resolved --format json --quiet
 cargo fallow config baselines prune --dry-run --format json --quiet
 cargo fallow config baselines prune --yes --format json --quiet
 cargo fallow config baselines prune --baseline fallow-baseline.json --dry-run
+cargo fallow config cache status --format json --quiet
+cargo fallow config cache prune --dry-run --format json --quiet
+cargo fallow config cache prune --yes --max-entries 8 --max-age-days 14 --format json --quiet
+cargo fallow config cache clear --dry-run --format json --quiet
+cargo fallow config cache clear --yes --format json --quiet
 ```
 
 ## `config show`
@@ -45,6 +50,59 @@ baseline atomically.
 | `--baseline <PATH>` | Baseline file to prune. Defaults to `[workspace.metadata.fallow].baseline`. |
 | `--dry-run` | Preview stale entries without modifying the baseline file. |
 | `--yes` | Write the pruned baseline file atomically. Conflicts with `--dry-run`. |
+| `--format <FORMAT>` | `human` or `json`. |
+| `--manifest-path <PATH>` | Path to the workspace `Cargo.toml`. |
+| `--offline`, `--locked`, `--frozen` | Flags forwarded to `cargo metadata`. |
+
+## `config cache`
+
+`cargo fallow config cache` inspects and manages the `audit` base-commit cache
+under `<target_dir>/fallow/audit/`. It refuses narrowing flags
+(`--changed-since`, `--base`, `--package`, `--baseline`, `--save-baseline`,
+`--no-baseline`, `--production`, `--no-production`) with exit code 2. It checks
+`fallow/`, `audit/`, and cache entries inside Cargo's target directory (not
+`target/` itself) and refuses symbolic links.
+
+### `config cache status`
+
+`cargo fallow config cache status` is read-only and exits 0. It reports the
+cache directory, entry count, total bytes, entry limit (16), oldest and newest
+modification times, and per-entry status (`valid`, `stale`, `corrupt`,
+`oversized`, or `symlink`). Entries from another tool or cache version and
+non-hex leftover files are classified as `stale`.
+
+### `config cache prune`
+
+`cargo fallow config cache prune` removes corrupt, oversized, and stale entries
+(including entries from other versions and non-hex leftover files), entries
+older than `--max-age-days`, and least-recently-modified valid entries above
+`--max-entries` (default 16). Without `--yes` (or with `--dry-run`), it writes
+nothing to disk and reports planned removals. Pass `--yes` to delete the
+selected files. It fails with exit code 2 if `fallow/`, `audit/`, or any entry
+inside the cache directory is a symbolic link.
+
+| Flag | Meaning |
+| --- | --- |
+| `--dry-run` | Preview cache entries that would be removed without deleting files. |
+| `--yes` | Delete selected cache entries from disk. Conflicts with `--dry-run`. |
+| `--max-entries <N>` | Maximum number of valid cache entries to keep (default 16). |
+| `--max-age-days <DAYS>` | Remove valid entries older than this many days. |
+| `--format <FORMAT>` | `human` or `json`. |
+| `--manifest-path <PATH>` | Path to the workspace `Cargo.toml`. |
+| `--offline`, `--locked`, `--frozen` | Flags forwarded to `cargo metadata`. |
+
+### `config cache clear`
+
+`cargo fallow config cache clear` removes all cache files in
+`<target_dir>/fallow/audit/` while leaving `.gitignore` and parent directories
+intact. Without `--yes` (or with `--dry-run`), it deletes nothing. Pass `--yes`
+to delete all cache files. It fails with exit code 2 if the cache directory or
+any entry is a symbolic link.
+
+| Flag | Meaning |
+| --- | --- |
+| `--dry-run` | Preview cache entries that would be removed without deleting files. |
+| `--yes` | Delete all cache files from disk. Conflicts with `--dry-run`. |
 | `--format <FORMAT>` | `human` or `json`. |
 | `--manifest-path <PATH>` | Path to the workspace `Cargo.toml`. |
 | `--offline`, `--locked`, `--frozen` | Flags forwarded to `cargo metadata`. |

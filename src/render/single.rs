@@ -73,7 +73,21 @@ pub fn text(single: &Single, format: Format) -> Result<String, CliError> {
         }
         Format::Sarif => pretty(&log(single).to_value()),
         Format::Codeclimate => pretty(&codeclimate(&section.findings)),
-        Format::Compact => Ok(render::compact::lines(&section.findings)),
+        Format::Compact => {
+            let mut out = render::compact::lines(&section.findings);
+            if let Body::Flags(report) = &single.part.body
+                && let Some(plan) = &report.summary.retirement
+            {
+                let extra = crate::flags::retirement::compact_lines(plan);
+                if !extra.is_empty() {
+                    if !out.is_empty() {
+                        out.push('\n');
+                    }
+                    out.push_str(&extra.join("\n"));
+                }
+            }
+            Ok(out)
+        }
         Format::GithubAnnotations => Ok(render::github::annotations(
             &log(single).rows,
             &render::github::path_prefix(),
@@ -102,7 +116,7 @@ pub fn text(single: &Single, format: Format) -> Result<String, CliError> {
         Format::Markdown => {
             let command = section.facts.kind;
             let gates = single.gates();
-            Ok(render::markdown::render(&render::markdown::Document {
+            let mut out = render::markdown::render(&render::markdown::Document {
                 command,
                 notes: render::human::run_lines(&single.policy),
                 gates: &gates,
@@ -110,7 +124,13 @@ pub fn text(single: &Single, format: Format) -> Result<String, CliError> {
                     check: command,
                     findings: &section.findings,
                 }],
-            }))
+            });
+            if let Body::Flags(report) = &single.part.body
+                && let Some(plan) = &report.summary.retirement
+            {
+                out.push_str(&crate::flags::retirement::markdown_section(plan));
+            }
+            Ok(out)
         }
         Format::Badge => Err(CliError::new(
             ErrorCode::InvalidArgument,

@@ -19,7 +19,7 @@
 
 mod base;
 pub mod brief;
-mod cache;
+pub mod cache;
 mod changes;
 pub mod complexity;
 mod output;

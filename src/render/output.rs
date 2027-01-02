@@ -404,6 +404,25 @@ fn summary_human(value: &Value) -> String {
     {
         let _ = writeln!(text, "Suppressed: {suppressed}");
     }
+    if let Some(retirement) = value
+        .get("summary")
+        .and_then(|summary| summary.get("retirement"))
+        .and_then(Value::as_object)
+        && let Some(total) = retirement.get("total_candidates").and_then(Value::as_u64)
+    {
+        let high = retirement
+            .get("high_confidence")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let medium = retirement
+            .get("medium_confidence")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let _ = writeln!(
+            text,
+            "Retirement candidates: {total} ({high} high confidence, {medium} medium confidence)"
+        );
+    }
     append_gates_summary(&mut text, value);
     text
 }

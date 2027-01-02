@@ -819,3 +819,225 @@ fn a_dropped_comparison_is_an_unused_toggle() {
         assert_eq!(rows, [("unused-flag".to_owned(), "DEMO_MODE".to_owned())]);
     }
 }
+
+fn retirement_workspace() -> TempDir {
+    project(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"core\", \"app\"]\nresolver = \"3\"\n",
+        ),
+        (
+            "core/Cargo.toml",
+            "\
+[package]
+name = \"core\"
+version = \"0.1.0\"
+edition = \"2024\"
+publish = false
+
+[features]
+default = [\"fast\"]
+fast = []
+orphan = []
+full = [\"fast\"]
+",
+        ),
+        (
+            "core/src/lib.rs",
+            r#"#[cfg(feature = "fast")]
+pub fn run_fast() {}
+
+#[cfg(all(feature = "full", not(feature = "fast")))]
+pub fn impossible() {}
+
+#[cfg(feature = "ghost")]
+pub fn unlisted() {}
+
+pub fn env_check() -> bool {
+    std::env::var_os("CORE_ENABLE_BETA").is_some()
+}
+"#,
+        ),
+        (
+            "app/Cargo.toml",
+            "\
+[package]
+name = \"app\"
+version = \"0.1.0\"
+edition = \"2024\"
+publish = false
+
+[dependencies]
+core = { path = \"../core\" }
+",
+        ),
+        ("app/src/main.rs", "fn main() { core::run_fast(); }\n"),
+    ])
+}
+
+#[test]
+fn flags_retirement_plan_covers_all_rules_and_backwards_compatibility() {
+    let dir = retirement_workspace();
+
+    let baseline_doc = json(dir.path());
+    assert!(
+        baseline_doc["summary"].get("retirement").is_none(),
+        "{baseline_doc:#}"
+    );
+
+    let (code, stdout) = run(dir.path(), &["--retirement", "--format", "json"]);
+    assert_eq!(code, 0, "{stdout}");
+    let doc: Value = serde_json::from_str(&stdout).expect("valid JSON");
+    let plan = &doc["summary"]["retirement"];
+    assert_eq!(plan["total_candidates"], 5, "{plan:#}");
+    assert_eq!(plan["high_confidence"], 4, "{plan:#}");
+    assert_eq!(plan["medium_confidence"], 1, "{plan:#}");
+
+    let candidates = plan["candidates"].as_array().expect("candidates");
+    let by_name = |name: &str| {
+        candidates
+            .iter()
+            .find(|c| c["flag_name"] == name)
+            .unwrap_or_else(|| panic!("missing candidate {name}: {plan:#}"))
+    };
+
+    let fast = by_name("fast");
+    assert_eq!(fast["flag_kind"], "cargo-feature");
+    assert_eq!(fast["package"], "core");
+    assert_eq!(fast["reasons"], serde_json::json!(["always-on-flag"]));
+    assert_eq!(fast["confidence"], "high");
+    assert!(
+        fast["sites"]
+            .as_array()
+            .expect("sites")
+            .iter()
+            .any(|s| s["role"] == "declaration")
+    );
+    assert!(
+        fast["sites"]
+            .as_array()
+            .expect("sites")
+            .iter()
+            .any(|s| s["role"] == "guard")
+    );
+
+    assert_eq!(
+        by_name("orphan")["reasons"],
+        serde_json::json!(["unused-flag"])
+    );
+    assert_eq!(
+        by_name("full")["reasons"],
+        serde_json::json!(["dead-flag-guard"])
+    );
+    assert_eq!(
+        by_name("ghost")["reasons"],
+        serde_json::json!(["undeclared-flag"])
+    );
+
+    let env_flag = by_name("CORE_ENABLE_BETA");
+    assert_eq!(env_flag["flag_kind"], "env-var");
+    assert!(env_flag.get("package").is_none());
+    assert_eq!(env_flag["reasons"], serde_json::json!(["undeclared-flag"]));
+    assert_eq!(env_flag["confidence"], "medium");
+    assert_eq!(env_flag["sites"][0]["role"], "read");
+}
+
+#[test]
+fn flags_retirement_renders_human_compact_markdown_and_summary() {
+    let dir = retirement_workspace();
+
+    let (code, human) = run(dir.path(), &["--retirement", "--format", "human"]);
+    assert_eq!(code, 0, "{human}");
+    assert!(human.contains("Retirement plan: 5 candidates"), "{human}");
+    assert!(human.contains("CORE_ENABLE_BETA"), "{human}");
+
+    let (code, compact) = run(dir.path(), &["--retirement", "--format", "compact"]);
+    assert_eq!(code, 0, "{compact}");
+    assert!(
+        compact.contains("flag-retire:high:cargo-feature:"),
+        "{compact}"
+    );
+    assert!(compact.contains("flag-retire:medium:env-var:"), "{compact}");
+
+    let (code, md) = run(dir.path(), &["--retirement", "--format", "markdown"]);
+    assert_eq!(code, 0, "{md}");
+    assert!(md.contains("### Retirement plan (5 candidates)"), "{md}");
+
+    let (code, summary_json) = run(
+        dir.path(),
+        &["--retirement", "--summary", "--format", "json"],
+    );
+    assert_eq!(code, 0, "{summary_json}");
+    let sum: Value = serde_json::from_str(&summary_json).expect("summary JSON");
+    assert_eq!(sum["profile"], "summary");
+    assert_eq!(sum["summary"]["retirement"]["total_candidates"], 5);
+    assert!(sum["summary"]["retirement"].get("candidates").is_none());
+
+    let (code, summary_human) = run(
+        dir.path(),
+        &["--retirement", "--summary", "--format", "human"],
+    );
+    assert_eq!(code, 0, "{summary_human}");
+    assert!(
+        summary_human.contains("Retirement candidates: 5"),
+        "{summary_human}"
+    );
+}
+
+#[test]
+fn redundant_nested_guard_on_live_optional_feature_does_not_recommend_deleting_feature() {
+    let dir = project(&[
+        ("Cargo.toml", &manifest("opt = []")),
+        (
+            "src/lib.rs",
+            r#"#[cfg(not(feature = "opt"))]
+pub mod fallback {
+    #[cfg(not(feature = "opt"))]
+    pub fn redundant() {}
+}
+"#,
+        ),
+    ]);
+
+    let (code, stdout) = run(dir.path(), &["--retirement", "--format", "json"]);
+    assert_eq!(code, 0, "{stdout}");
+    let doc: Value = serde_json::from_str(&stdout).expect("valid JSON");
+    let candidates = doc["summary"]["retirement"]["candidates"]
+        .as_array()
+        .expect("candidates");
+    let opt = candidates
+        .iter()
+        .find(|c| c["flag_name"] == "opt")
+        .unwrap_or_else(|| panic!("missing opt candidate: {doc:#}"));
+
+    assert_eq!(opt["reasons"], serde_json::json!(["always-on-flag"]));
+    let action = opt["recommended_action"]
+        .as_str()
+        .expect("recommended_action");
+    assert!(
+        !action.contains("Cargo.toml") && !action.contains("delete the feature"),
+        "must not recommend deleting a live optional feature: {action}"
+    );
+    assert!(
+        action.contains("redundant"),
+        "should recommend removing redundant guard: {action}"
+    );
+
+    let sites = opt["sites"].as_array().expect("sites");
+    let redundant_site = sites
+        .iter()
+        .find(|s| s["line"] == 3 && s["role"] == "guard")
+        .expect("redundant inner guard site");
+    assert_eq!(
+        redundant_site["rules"],
+        serde_json::json!(["always-on-flag"])
+    );
+    let outer_site = sites
+        .iter()
+        .find(|s| s["line"] == 1 && s["role"] == "guard")
+        .expect("outer live guard site");
+    assert!(
+        outer_site.get("rules").is_none(),
+        "live outer guard should not carry finding rules: {outer_site:#}"
+    );
+}

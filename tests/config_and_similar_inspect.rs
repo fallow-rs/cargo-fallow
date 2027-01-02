@@ -735,3 +735,255 @@ baseline = \"my baselines/fallow.json\"
     let (remed_code, remed_report) = run_json(root, &args);
     assert_eq!(remed_code, 0, "{remed_report:#}");
 }
+
+fn seed_valid_cache_entry(dir: &Path, key: &str, age_days: Option<u64>) {
+    let payload = serde_json::json!({
+        "cache_version": 2,
+        "tool_version": env!("CARGO_PKG_VERSION"),
+        "key": key,
+        "base_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "has_workspace": true,
+        "findings": [],
+        "baseline_entries": [],
+        "finding_lines": [],
+        "manifest_packages": {},
+        "complexity": [],
+    });
+    let path = dir.join(format!("{key}.json"));
+    fs::write(&path, serde_json::to_vec(&payload).expect("serialize")).expect("write cache");
+    if let Some(days) = age_days {
+        let past = std::time::SystemTime::now()
+            .checked_sub(std::time::Duration::from_secs(days * 86_400 + 60))
+            .expect("past timestamp");
+        let file = fs::File::options()
+            .write(true)
+            .open(&path)
+            .expect("open cache for mtime");
+        file.set_modified(past).expect("set mtime");
+    }
+}
+
+#[test]
+fn config_cache_status_and_narrowing_rejection() {
+    let dir = basic_workspace();
+    let root = dir.path();
+
+    let (code, empty) = run_json(
+        root,
+        &["config", "cache", "status", "--format", "json", "--quiet"],
+    );
+    assert_eq!(code, 0, "{empty:#}");
+    assert_eq!(empty["kind"], "config-cache");
+    assert_eq!(empty["action"], "status");
+    assert_eq!(empty["exists"], false);
+    assert_eq!(empty["entry_count"], 0);
+    assert_eq!(empty["max_entries"], 16);
+    assert_eq!(empty["cache_dir"], "target/fallow/audit");
+
+    for args in [
+        &[
+            "config",
+            "cache",
+            "status",
+            "--package",
+            "app",
+            "--format",
+            "json",
+            "--quiet",
+        ][..],
+        &[
+            "config",
+            "cache",
+            "prune",
+            "--changed-since",
+            "HEAD",
+            "--format",
+            "json",
+            "--quiet",
+        ][..],
+        &[
+            "config",
+            "cache",
+            "clear",
+            "--no-baseline",
+            "--format",
+            "json",
+            "--quiet",
+        ][..],
+    ] {
+        let (code, err) = run_json(root, args);
+        assert_eq!(code, 2, "{args:?}: {err:#}");
+    }
+}
+
+fn seed_stale_version_entry(dir: &Path, key: &str) {
+    let payload = serde_json::json!({
+        "cache_version": 1,
+        "tool_version": "0.0.1",
+        "key": key,
+        "base_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "has_workspace": true,
+        "findings": [],
+        "baseline_entries": [],
+        "finding_lines": [],
+        "manifest_packages": {},
+        "complexity": [],
+    });
+    fs::write(
+        dir.join(format!("{key}.json")),
+        serde_json::to_vec(&payload).expect("serialize stale"),
+    )
+    .expect("write stale version");
+}
+
+#[test]
+fn config_cache_prune_and_clear_lifecycle() {
+    let dir = basic_workspace();
+    let root = dir.path();
+    let cache_dir = root.join("target/fallow/audit");
+    fs::create_dir_all(&cache_dir).expect("create cache dir");
+    fs::write(cache_dir.join(".gitignore"), "*\n").expect("write gitignore");
+    seed_valid_cache_entry(&cache_dir, "0000000000000001", Some(20));
+    seed_valid_cache_entry(&cache_dir, "0000000000000002", Some(5));
+    seed_valid_cache_entry(&cache_dir, "0000000000000003", None);
+    seed_stale_version_entry(&cache_dir, "0000000000000005");
+    fs::write(cache_dir.join("0000000000000004.json"), "{corrupt").expect("write corrupt");
+    fs::write(cache_dir.join("leftover.tmp"), "junk").expect("write stale");
+
+    let (code, status) = run_json(
+        root,
+        &["config", "cache", "status", "--format", "json", "--quiet"],
+    );
+    assert_eq!(code, 0, "{status:#}");
+    assert_eq!(status["exists"], true);
+    assert_eq!(status["entry_count"], 6);
+    assert_eq!(status["kept"], 6);
+    assert_eq!(status["removed"], 0);
+    let entries = status["entries"].as_array().expect("entries");
+    assert_eq!(
+        entries
+            .iter()
+            .find(|e| e["key"] == "0000000000000005")
+            .expect("stale")["status"],
+        "stale"
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .find(|e| e["key"] == "0000000000000004")
+            .expect("corrupt")["status"],
+        "corrupt"
+    );
+    assert!(status["oldest_modified_unix_secs"].is_u64());
+    assert!(status["newest_modified_unix_secs"].is_u64());
+
+    let prune_args = |flag: &'static str| {
+        [
+            "config",
+            "cache",
+            "prune",
+            flag,
+            "--max-entries",
+            "1",
+            "--max-age-days",
+            "10",
+            "--format",
+            "json",
+            "--quiet",
+        ]
+    };
+
+    let (code, dry) = run_json(root, &prune_args("--dry-run"));
+    assert_eq!(code, 0, "{dry:#}");
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(dry["kept"], 1);
+    assert_eq!(dry["removed"], 5);
+    assert!(cache_dir.join("0000000000000001.json").exists());
+    assert!(cache_dir.join("0000000000000004.json").exists());
+    assert!(cache_dir.join("0000000000000005.json").exists());
+    assert!(cache_dir.join("leftover.tmp").exists());
+
+    let (code, applied) = run_json(root, &prune_args("--yes"));
+    assert_eq!(code, 0, "{applied:#}");
+    assert_eq!(applied["dry_run"], false);
+    assert_eq!(applied["kept"], 1);
+    assert_eq!(applied["removed"], 5);
+    assert!(!cache_dir.join("0000000000000001.json").exists());
+    assert!(!cache_dir.join("0000000000000002.json").exists());
+    assert!(cache_dir.join("0000000000000003.json").exists());
+    assert!(!cache_dir.join("0000000000000004.json").exists());
+    assert!(!cache_dir.join("0000000000000005.json").exists());
+    assert!(!cache_dir.join("leftover.tmp").exists());
+    assert!(cache_dir.join(".gitignore").exists());
+
+    let clear_args = |flag: &'static str| {
+        [
+            "config", "cache", "clear", flag, "--format", "json", "--quiet",
+        ]
+    };
+    let (code, clear_dry) = run_json(root, &clear_args("--dry-run"));
+    assert_eq!(code, 0, "{clear_dry:#}");
+    assert_eq!(clear_dry["dry_run"], true);
+    assert_eq!(clear_dry["removed"], 1);
+    assert!(cache_dir.join("0000000000000003.json").exists());
+
+    let (code, clear_yes) = run_json(root, &clear_args("--yes"));
+    assert_eq!(code, 0, "{clear_yes:#}");
+    assert_eq!(clear_yes["dry_run"], false);
+    assert_eq!(clear_yes["removed"], 1);
+    assert_eq!(clear_yes["kept"], 0);
+    assert!(!cache_dir.join("0000000000000003.json").exists());
+    assert!(cache_dir.join(".gitignore").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn config_cache_refuses_symlinks_safely() {
+    use std::os::unix::fs::symlink;
+
+    let dir = basic_workspace();
+    let root = dir.path();
+    let outside = root.join("outside.json");
+    fs::write(&outside, "preserve").expect("write outside");
+
+    // Symlink entry inside cache dir: status reports symlink, prune/clear refuse with exit 2.
+    let cache_dir = root.join("target/fallow/audit");
+    fs::create_dir_all(&cache_dir).expect("create cache dir");
+    let link = cache_dir.join("00000000000000aa.json");
+    symlink(&outside, &link).expect("symlink entry");
+
+    let (code, status) = run_json(
+        root,
+        &["config", "cache", "status", "--format", "json", "--quiet"],
+    );
+    assert_eq!(code, 0, "{status:#}");
+    assert_eq!(status["entries"][0]["status"], "symlink");
+
+    for sub in ["prune", "clear"] {
+        let (code, err) = run_json(
+            root,
+            &[
+                "config", "cache", sub, "--yes", "--format", "json", "--quiet",
+            ],
+        );
+        assert_eq!(code, 2, "{sub}: {err:#}");
+    }
+    assert_eq!(
+        fs::read_to_string(&outside).expect("read outside"),
+        "preserve"
+    );
+
+    // Symlinked cache directory itself is refused on status, prune, and clear.
+    fs::remove_dir_all(&cache_dir).expect("remove cache dir");
+    let outside_dir = root.join("outside_dir");
+    fs::create_dir_all(&outside_dir).expect("create outside_dir");
+    symlink(&outside_dir, &cache_dir).expect("symlink cache dir");
+
+    for sub in ["status", "prune", "clear"] {
+        let (code, err) = run_json(
+            root,
+            &["config", "cache", sub, "--format", "json", "--quiet"],
+        );
+        assert_eq!(code, 2, "{sub}: {err:#}");
+    }
+}

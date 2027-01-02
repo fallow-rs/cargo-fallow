@@ -17,6 +17,7 @@
 //! guard inside macro tokens gives credit to a feature and is never a finding.
 
 mod repository;
+pub mod retirement;
 mod scan;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,6 +46,16 @@ use crate::workspace::Workspace;
 
 /// The check name.
 pub const CHECK: &str = "flags";
+
+/// Arguments of `cargo fallow flags`.
+#[derive(Debug, clap::Args)]
+pub struct FlagsArgs {
+    #[command(flatten)]
+    pub rules: crate::structure::RuleFilterArgs,
+    /// Attach a structured flag retirement plan grouped by flag and package.
+    #[arg(long)]
+    pub retirement: bool,
+}
 
 /// One rule of the check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -170,11 +181,15 @@ pub struct Summary {
     /// The files that the check could not read. A run with such a file reports
     /// no unused feature.
     pub skipped: Vec<Skipped>,
+    /// Structured retirement plan when `--retirement` is passed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retirement: Option<retirement::FlagRetirementPlan>,
 }
 
 /// Runs `flags` and gives its report, with the scope for the policy pass.
 pub fn run(
     options: &standalone::Options,
+    include_retirement: bool,
 ) -> Result<(Scope, Checked<Report<Summary, Finding>>), CliError> {
     let progress = Progress::new(options.quiet);
     let (workspace, metadata, scope) = options.load(RuleSurface::Flags, progress)?;
@@ -220,17 +235,26 @@ pub fn run(
         environment_variables: flags.len() - features,
         flags,
         skipped: files.skipped,
+        retirement: None,
     };
     let (findings, shared) = check.finish();
     let mut document = Report::new(CHECK, summary, findings);
     document.gate_outcomes = parse_gate;
-    let checked = standalone::checked(
+    let mut checked = standalone::checked(
         document,
         shared,
         Gate::FlagFindings,
         &scope,
         options.gate_policy,
     );
+    if include_retirement {
+        checked.report.summary.retirement = Some(retirement::build(
+            &checked.report.findings,
+            &packages,
+            &files.files,
+            &used,
+        ));
+    }
     Ok((scope, checked))
 }
 
@@ -1023,6 +1047,9 @@ pub fn human_body(report: &Report<Summary, Finding>) -> String {
             printable(&file.path),
             printable(&file.reason)
         );
+    }
+    if let Some(plan) = &summary.retirement {
+        text.push_str(&retirement::human_section(plan));
     }
     text
 }

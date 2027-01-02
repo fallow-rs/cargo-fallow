@@ -19,6 +19,7 @@ const ANALYZE_NON_COMBINED: &[&str] = &[
     "health",
     "flags",
 ];
+const ANALYZE_FLAGS: &[&str] = &["flags"];
 
 const AUDIT_KINDS: &[&str] = &["report", "brief", "decisions"];
 const AUDIT_REPORT: &[&str] = &["report"];
@@ -57,6 +58,7 @@ const PROJECT_KINDS: &[&str] = &[
     "config",
     "doctor",
     "baseline-prune-preview",
+    "cache-status",
 ];
 const PROJECT_SUPPRESSIONS: &[&str] = &["suppressions"];
 const PROJECT_TESTS: &[&str] = &["affected-tests"];
@@ -162,6 +164,13 @@ pub(super) const TOOLS: [Tool; 12] = [
             )
             .for_kinds(ANALYZE_NON_COMBINED),
             Param::new(
+                "retirement",
+                ParamKind::Switch,
+                Place::Flag("--retirement"),
+                "Attach a structured flag retirement plan. Only for kind `flags`.",
+            )
+            .for_kinds(ANALYZE_FLAGS),
+            Param::new(
                 "lean",
                 ParamKind::Switch,
                 Place::Flag("--lean"),
@@ -202,7 +211,7 @@ pub(super) const TOOLS: [Tool; 12] = [
         examples: &[
             r#"{"kind": "combined", "summary": true}"#,
             r#"{"kind": "dead-code", "packages": ["app"], "only_rules": ["unused-deps"]}"#,
-            r#"{"kind": "flags"}"#,
+            r#"{"kind": "flags", "retirement": true}"#,
         ],
     },
     Tool {
@@ -721,8 +730,9 @@ pub(super) const TOOLS: [Tool; 12] = [
         name: "project",
         title: "Inspect project metadata, config, diagnostics, boundaries, suppressions, tests, or API",
         description: "Read workspace configuration and derived views: `info`, `boundaries`, \
-            `suppressions`, `affected-tests`, `api`, `config` (`config show`), `doctor`, or \
-            `baseline-prune-preview` (`config baselines prune --dry-run`).",
+            `suppressions`, `affected-tests`, `api`, `config` (`config show`), `doctor`, \
+            `baseline-prune-preview` (`config baselines prune --dry-run`), or `cache-status` \
+            (`config cache status`).",
         read_only: true,
         destructive: false,
         idempotent: true,
@@ -730,7 +740,7 @@ pub(super) const TOOLS: [Tool; 12] = [
             values: PROJECT_KINDS,
             required: false,
             description: "Project view: `info`, `boundaries`, `suppressions`, `affected-tests`, \
-                `api`, `config`, `doctor`, or `baseline-prune-preview`.",
+                `api`, `config`, `doctor`, `baseline-prune-preview`, or `cache-status`.",
         }),
         params: &[
             Param::new(
@@ -796,6 +806,7 @@ pub(super) const TOOLS: [Tool; 12] = [
             r#"{"kind": "config", "resolved": true}"#,
             r#"{"kind": "doctor"}"#,
             r#"{"kind": "baseline-prune-preview"}"#,
+            r#"{"kind": "cache-status"}"#,
             r#"{"kind": "suppressions", "missing_reason": true}"#,
             r#"{"kind": "api", "base": "origin/main"}"#,
         ],

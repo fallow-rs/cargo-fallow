@@ -24,10 +24,10 @@ use crate::runner::AnalysisKind;
 pub const AUDIT_CACHE_VERSION: u32 = 2;
 
 /// Maximum number of cached base entries kept per workspace target folder.
-const MAX_CACHE_ENTRIES: usize = 16;
+pub const MAX_CACHE_ENTRIES: usize = 16;
 
 /// Maximum size of one cache file on disk, in bytes.
-const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
+pub const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Environment variable that disables cache reads and writes.
 const NO_CACHE_ENV: &str = "FALLOW_NO_CACHE";
@@ -117,8 +117,44 @@ pub(super) fn cache_key(head: &Head<'_>) -> String {
 }
 
 /// The cache folder under Cargo's target directory.
-pub(super) fn cache_dir(target_dir: &Path) -> PathBuf {
+pub fn cache_dir(target_dir: &Path) -> PathBuf {
     target_dir.join("fallow").join("audit")
+}
+
+/// Validation state of one hex-named cache file on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryValidity {
+    /// Entry matches the current cache version, tool version, and key.
+    Valid,
+    /// Entry is valid JSON from a different cache or tool version.
+    Stale,
+    /// Entry is unreadable, malformed, mismatched in key, or invalid.
+    Corrupt,
+}
+
+/// Inspects one regular, non-symlink cache file and classifies it as valid,
+/// stale (version mismatch), or corrupt.
+pub fn inspect_entry(path: &Path, expected_key: &str) -> EntryValidity {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return EntryValidity::Corrupt;
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_CACHE_BYTES {
+        return EntryValidity::Corrupt;
+    }
+    let Ok(text) = fsio::read_bounded(path, MAX_CACHE_BYTES) else {
+        return EntryValidity::Corrupt;
+    };
+    let Ok(entry) = serde_json::from_str::<CachedEntry>(&text) else {
+        return EntryValidity::Corrupt;
+    };
+    if entry.cache_version != AUDIT_CACHE_VERSION || entry.tool_version != TOOL_VERSION {
+        return EntryValidity::Stale;
+    }
+    if entry.key == expected_key && entry.into_base_data().is_some() {
+        EntryValidity::Valid
+    } else {
+        EntryValidity::Corrupt
+    }
 }
 
 /// Reads a cached base entry if it exists, is valid, and matches `key` and `base_sha`.
@@ -199,7 +235,7 @@ fn prune(dir: &Path, max_entries: usize) {
     }
 }
 
-fn is_cache_file_name(name: &str) -> bool {
+pub fn is_cache_file_name(name: &str) -> bool {
     name.strip_suffix(".json").is_some_and(|stem| {
         stem.len() == 16
             && stem

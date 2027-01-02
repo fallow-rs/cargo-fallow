@@ -322,6 +322,7 @@ fn setup_and_project_subschema(generator: &mut SchemaGenerator, name: &str) -> S
             generator.subschema_for::<crate::project::ProjectSuppressionsReport>()
         }
         "config-show" => generator.subschema_for::<crate::config_cmd::ConfigShowReport>(),
+        "config-cache" => generator.subschema_for::<crate::config_cmd::ConfigCacheReport>(),
         "baseline-prune" => generator.subschema_for::<crate::config_cmd::BaselinePruneReport>(),
         "hooks" => generator.subschema_for::<crate::hooks::install::HooksReport>(),
         "hooks-status" => generator.subschema_for::<crate::hooks::install::HooksStatus>(),

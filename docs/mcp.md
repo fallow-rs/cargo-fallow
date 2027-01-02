@@ -40,7 +40,7 @@ verified preview plan and declares `readOnlyHint: false`,
 
 | Tool | Key parameters | Command |
 | --- | --- | --- |
-| `analyze` | `kind` (`combined`, `dead-code`, `architecture`, `duplication`, `health`, `flags`), `changed_since`, `base`, `packages`, `baseline`, `no_baseline`, `lean`, `summary`, `explain`, `report_only`, `no_findings_gate`, `fail_on_findings`, `max_output_bytes` | `cargo fallow`, or the subcommand of `kind` |
+| `analyze` | `kind` (`combined`, `dead-code`, `architecture`, `duplication`, `health`, `flags`), `retirement`, `changed_since`, `base`, `packages`, `baseline`, `no_baseline`, `lean`, `summary`, `explain`, `report_only`, `no_findings_gate`, `fail_on_findings`, `max_output_bytes` | `cargo fallow`, or the subcommand of `kind` |
 | `audit` | `kind` (`report`, `brief`, `decisions`), `base`, `gate`, `packages`, `no_baseline`, `no_cache`, `only_analyses`, `skip_analyses`, `summary`, `explain`, `report_only`, `fail_on_findings`, `fail_on_weakening`, `worsened`, `staged`, `max_decisions`, `max_output_bytes` | [`cargo fallow audit`](audit.md) |
 | `inspect` | `kind` (`file`, `symbol`, `impact-closure`, `query`), `file`, `symbol`, `queries`, `query`, `max_output_bytes` | [`cargo fallow inspect`](lookup.md) |
 | `trace` | `symbol` (with optional `callers`, `callees`, `depth`), `dependency` (with optional `sites`), `clone`, `error_trace`, or `from` and `to`, `max_output_bytes` | [`cargo fallow trace`](trace.md) |
@@ -49,13 +49,13 @@ verified preview plan and declares `readOnlyHint: false`,
 | `security` | `candidates`, `only_rules`, `skip_rules`, `packages`, `changed_since`, `summary`, `explain`, `report_only`, `fail_on_findings`, `max_output_bytes` | `cargo fallow security` |
 | `mutation` | `kind` (`plan` or `inspect`, required), `package`, `files`, `in_diff`, `tier`, `mutant_id`, `max_output_bytes` | Read-only `mutation --list` or `mutation --inspect --no-build` |
 | `similar_code` | `kind` (`find`, `inspect`), `packages`, `changed_since`, `top`, `min_tokens`, `min_score`, `cross_crate`, `snapshot`, `id`, `max_output_bytes` | `cargo fallow similar-code` or `similar-code inspect` |
-| `project` | `kind` (`info`, `boundaries`, `suppressions`, `affected-tests`, `api`, `config`, `doctor`, `baseline-prune-preview`), `missing_reason`, `map`, `base`, `packages`, `public_crate`, `all_published`, `resolved`, `baseline`, `max_output_bytes` | `project`, `tests select`, `api`, `config show`, `doctor`, or `config baselines prune --dry-run` |
+| `project` | `kind` (`info`, `boundaries`, `suppressions`, `affected-tests`, `api`, `config`, `doctor`, `baseline-prune-preview`, `cache-status`), `missing_reason`, `map`, `base`, `packages`, `public_crate`, `all_published`, `resolved`, `baseline`, `max_output_bytes` | `project`, `tests select`, `api`, `config show`, `doctor`, `config baselines prune --dry-run`, or `config cache status` |
 | `fix_preview` | `only_rules`, `skip_rules`, `packages` | `cargo fallow fix --dry-run` |
 | `fix_apply` | `plan` (full `FixReport` from `fix_preview` or its inner `plan` object) | `cargo fallow fix --plan` |
 
 - `analyze` defaults to `kind: "combined"`. `only_analyses`, `skip_analyses`,
   and `preview` apply only to `combined`. `only_rules` and `skip_rules` apply
-  to the other kinds.
+  to the other kinds. `retirement` applies only to `flags`.
 - `inspect` infers `file`, `symbol`, or `query` when `kind` is omitted. Pass
   `kind: "impact-closure"` with `file` for direct and transitive importers.
   Pass `kind: "query"` with `queries` or `query` for graph queries.
@@ -63,8 +63,8 @@ verified preview plan and declares `readOnlyHint: false`,
   `symbol`, and raw panic or rustc text in `error_trace` (up to 256 KiB).
 - `similar_code` defaults to `kind: "find"`. Pass `kind: "inspect"` with a
   `snapshot` object from `find` and an optional `id` to inspect candidates.
-- `project` also exposes read-only `config` (with `resolved`), `doctor`, and
-  `baseline-prune-preview` (with optional `baseline`).
+- `project` also exposes read-only `config` (with `resolved`), `doctor`,
+  `baseline-prune-preview` (with optional `baseline`), and `cache-status`.
 - `mutation` never compiles or runs tests. It supports only read-only `plan`
   and `inspect` operations.
 - `fix_apply` writes the supplied plan to a private temporary file and runs

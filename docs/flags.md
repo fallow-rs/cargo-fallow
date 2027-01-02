@@ -7,6 +7,7 @@ include it.
 
 ```bash
 cargo fallow flags
+cargo fallow flags --retirement --format json --quiet
 cargo fallow flags --only-rules dead-flag-guard --format json
 cargo fallow flags --fail-on-findings --format sarif
 ```
@@ -107,3 +108,25 @@ fn open() {}
 `fallow-ignore-next-line flags` hides each rule of the check.
 `--baseline`, `--changed-since` and `-p` work the same as for the other
 checks, see [adoption](adoption.md).
+
+## Retirement plan (`--retirement`)
+
+Pass `--retirement` to attach a structured retirement plan to the report.
+Without `--retirement`, the output does not change.
+
+The plan groups active findings by `(flag_kind, flag_name, package)` into
+`summary.retirement.candidates`. Each candidate includes:
+
+- `flag_kind`: `cargo-feature` or `env-var`.
+- `flag_name` and optional `package` (for Cargo features).
+- `reasons`: distinct rule ids (`always-on-flag`, `unused-flag`,
+  `dead-flag-guard`, `undeclared-flag`).
+- `recommended_action`: a Rust-specific retirement step.
+- `sites`: sorted `(path, line, role)` sites (`declaration`, `guard`, or
+  `read`), with `rules` listing any rule ids triggered at that site.
+- `confidence`: `high` for static Cargo or `cfg` evidence, `medium` for
+  environment-variable heuristics.
+
+In `--format human`, `--format compact`, and `--format markdown`, the retirement
+section appears after the findings. With `--summary`, the JSON output keeps the
+scalar counts (`total_candidates`, `high_confidence`, `medium_confidence`).

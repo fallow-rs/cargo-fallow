@@ -1,6 +1,7 @@
 //! The options of `security` and `flags`.
 
 use super::{Parsed, ResolvedGlobal, RuleFilterArgs};
+use crate::flags::FlagsArgs;
 use crate::security::SecurityArgs;
 use crate::structure::standalone::Options;
 
@@ -11,8 +12,8 @@ pub(super) fn security(args: SecurityArgs, resolved: ResolvedGlobal) -> Parsed {
     }
 }
 
-pub(super) fn flags(rules: RuleFilterArgs, resolved: ResolvedGlobal) -> Parsed {
-    Parsed::Flags(Box::new(options(rules, resolved)))
+pub(super) fn flags(args: FlagsArgs, resolved: ResolvedGlobal) -> Parsed {
+    Parsed::Flags(Box::new(options(args.rules, resolved)), args.retirement)
 }
 
 fn options(rules: RuleFilterArgs, resolved: ResolvedGlobal) -> Options {

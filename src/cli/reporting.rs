@@ -67,7 +67,7 @@ pub(super) fn validate(
         } => *format,
         Parsed::Api(options) => options.format,
         Parsed::Audit(options) => audit_format(options, output)?,
-        Parsed::Security { options, .. } | Parsed::Flags(options) => options.format,
+        Parsed::Security { options, .. } | Parsed::Flags(options, _) => options.format,
         Parsed::Mutation(options) if options.inspect.is_none() && options.from_report.is_none() => {
             options.format
         }

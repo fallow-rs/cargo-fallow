@@ -29,6 +29,9 @@ pub fn command_prefix(tool: &str, kind: Option<&'static str>) -> Vec<String> {
             "prune".to_owned(),
             "--dry-run".to_owned(),
         ],
+        ("project", Some("cache-status")) => {
+            vec!["config".to_owned(), "cache".to_owned(), "status".to_owned()]
+        }
         ("fix_preview", _) => vec!["fix".to_owned(), "--dry-run".to_owned()],
         _ => vec![tool.to_owned()],
     }

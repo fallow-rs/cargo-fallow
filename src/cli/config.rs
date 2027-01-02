@@ -3,7 +3,7 @@
 use clap::Subcommand;
 
 use super::{CliError, GlobalArgs, Parsed, ResolvedGlobal, require_human_or_json};
-use crate::config_cmd::{Action, BaselinePruneOptions, Options};
+use crate::config_cmd::{Action, BaselinePruneOptions, CacheAction, Options};
 use crate::error::ErrorCode;
 
 #[derive(Debug, Clone, Subcommand)]
@@ -17,6 +17,39 @@ pub(super) enum ConfigCommand {
     /// Manage baseline files.
     #[command(subcommand)]
     Baselines(BaselinesCommand),
+    /// Inspect, prune, or clear the audit base-commit cache.
+    #[command(subcommand)]
+    Cache(CacheCommand),
+}
+
+#[derive(Debug, Clone, Subcommand)]
+pub(super) enum CacheCommand {
+    /// Show audit cache status without modifying files.
+    Status,
+    /// Remove corrupt, stale, expired, or excess audit cache entries.
+    Prune {
+        /// Preview cache entries that would be removed without deleting files.
+        #[arg(long, conflicts_with = "yes")]
+        dry_run: bool,
+        /// Delete the selected cache entries from disk.
+        #[arg(long, conflicts_with = "dry_run")]
+        yes: bool,
+        /// Maximum number of valid cache entries to retain (default: 16).
+        #[arg(long, value_name = "N")]
+        max_entries: Option<usize>,
+        /// Remove cache entries older than this many days.
+        #[arg(long, value_name = "DAYS")]
+        max_age_days: Option<u64>,
+    },
+    /// Remove all audit cache files.
+    Clear {
+        /// Preview cache entries that would be removed without deleting files.
+        #[arg(long, conflicts_with = "yes")]
+        dry_run: bool,
+        /// Delete all audit cache files from disk.
+        #[arg(long, conflicts_with = "dry_run")]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Clone, Subcommand)]
@@ -47,6 +80,28 @@ pub(super) fn build(command: &ConfigCommand, resolved: ResolvedGlobal) -> Result
                 yes: *yes,
             })
         }
+        ConfigCommand::Cache(cache_cmd) => {
+            validate_cache_globals(&resolved.global)?;
+            let cache_action = match cache_cmd {
+                CacheCommand::Status => CacheAction::Status,
+                CacheCommand::Prune {
+                    dry_run,
+                    yes,
+                    max_entries,
+                    max_age_days,
+                } => CacheAction::Prune {
+                    dry_run: *dry_run,
+                    yes: *yes,
+                    max_entries: *max_entries,
+                    max_age_days: *max_age_days,
+                },
+                CacheCommand::Clear { dry_run, yes } => CacheAction::Clear {
+                    dry_run: *dry_run,
+                    yes: *yes,
+                },
+            };
+            Action::Cache(cache_action)
+        }
     };
     Ok(Parsed::Config(Options {
         manifest_path: resolved.global.manifest_path,
@@ -69,6 +124,26 @@ fn validate_show_globals(global: &GlobalArgs) -> Result<(), CliError> {
             "`config show` does not accept scope or baseline flags",
         )
         .with_help("Run `cargo fallow config show [--resolved] [--format json]`."));
+    }
+    Ok(())
+}
+
+fn validate_cache_globals(global: &GlobalArgs) -> Result<(), CliError> {
+    if global.changed_since.is_some()
+        || !global.packages.is_empty()
+        || global.baseline.is_some()
+        || global.save_baseline.is_some()
+        || global.no_baseline
+        || global.production
+        || global.no_production
+    {
+        return Err(CliError::new(
+            ErrorCode::InvalidArgument,
+            "`config cache` does not accept scope, production, or baseline flags",
+        )
+        .with_help(
+            "Run `cargo fallow config cache <status|prune|clear> [--format json]` without narrowing flags.",
+        ));
     }
     Ok(())
 }

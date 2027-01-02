@@ -715,5 +715,32 @@ fn wave_two_similar_code_inspect_and_budget_guard_work_end_to_end() {
     );
     assert_eq!(too_small["isError"], true, "{too_small}");
 
+    // project(kind="cache-status") is read-only and returns config-cache status.
+    let cache_status = mcp.call_tool(6, "project", &json!({ "kind": "cache-status" }));
+    assert_eq!(cache_status["isError"], false, "{cache_status}");
+    assert_eq!(cache_status["structuredContent"]["kind"], "config-cache");
+    assert_eq!(cache_status["structuredContent"]["action"], "status");
+
+    // analyze(kind="flags", retirement=true) attaches summary.retirement.
+    let flags_retire = mcp.call_tool(
+        7,
+        "analyze",
+        &json!({ "kind": "flags", "retirement": true }),
+    );
+    assert_eq!(flags_retire["isError"], false, "{flags_retire}");
+    assert_eq!(flags_retire["structuredContent"]["kind"], "flags");
+    assert!(
+        flags_retire["structuredContent"]["summary"]["retirement"]["candidates"].is_array(),
+        "{flags_retire}"
+    );
+
+    // analyze(kind="health", retirement=true) is rejected as invalid for non-flags kinds.
+    let bad_retire = mcp.call_tool(
+        8,
+        "analyze",
+        &json!({ "kind": "health", "retirement": true }),
+    );
+    assert_eq!(bad_retire["isError"], true, "{bad_retire}");
+
     assert_eq!(mcp.finish().0, Some(0));
 }

@@ -122,6 +122,7 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 | Check workspace setup, CI scripts, and remediation | `cargo fallow doctor --format json --quiet` |
 | Show workspace config and resolved effective rules | `cargo fallow config show --resolved --format json --quiet` |
 | Preview stale baseline entries without editing | `cargo fallow config baselines prune --dry-run --format json --quiet` |
+| Inspect audit base-commit cache status | `cargo fallow config cache status --format json --quiet` |
 | List workspace members and targets | `cargo fallow project info --format json --quiet` |
 | List configured boundary rules | `cargo fallow project boundaries --format json --quiet` |
 | List active suppressions (add `--missing-reason` for unannotated ones) | `cargo fallow project suppressions --format json --quiet` |
@@ -149,6 +150,7 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 | Public API changes | `cargo fallow api --base main --format json --quiet` |
 | Security candidates to verify (`--candidates` adds the uncertain ones) | `cargo fallow security --format json --quiet` |
 | Feature flags with no effect | `cargo fallow flags --format json --quiet` |
+| Structured feature flag retirement plan | `cargo fallow flags --retirement --format json --quiet` |
 | File growth on a branch | `cargo fallow health --base main --format json --quiet` |
 | Explain a rule | `cargo fallow explain <rule> --format json` |
 | Preview fixes with a sealed plan | `cargo fallow fix --dry-run --format json --quiet` |

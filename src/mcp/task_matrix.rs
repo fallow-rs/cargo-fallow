@@ -131,6 +131,12 @@ pub const ROWS: &[TaskRow] = &[
         cli: "cargo fallow flags --format json --quiet",
     },
     TaskRow {
+        intent: "Build a structured retirement plan for unused or always-on feature flags",
+        mcp_tool: "analyze",
+        mcp_args: r#"{"kind": "flags", "retirement": true}"#,
+        cli: "cargo fallow flags --retirement --format json --quiet",
+    },
+    TaskRow {
         intent: "Scan production code for security defect candidates",
         mcp_tool: "security",
         mcp_args: "{}",
@@ -171,6 +177,12 @@ pub const ROWS: &[TaskRow] = &[
         mcp_tool: "project",
         mcp_args: r#"{"kind": "baseline-prune-preview"}"#,
         cli: "cargo fallow config baselines prune --dry-run --format json --quiet",
+    },
+    TaskRow {
+        intent: "Inspect audit base-commit cache status without modifying files",
+        mcp_tool: "project",
+        mcp_args: r#"{"kind": "cache-status"}"#,
+        cli: "cargo fallow config cache status --format json --quiet",
     },
     TaskRow {
         intent: "List configured architecture boundary rules",

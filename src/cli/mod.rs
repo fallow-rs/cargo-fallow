@@ -125,7 +125,7 @@ pub enum Parsed {
         candidates: bool,
     },
     /// Run `flags`.
-    Flags(Box<crate::structure::standalone::Options>),
+    Flags(Box<crate::structure::standalone::Options>, bool),
     /// Run `mutation`.
     Mutation(Box<crate::mutation::run::Options>),
     /// Run `audit`.
@@ -456,7 +456,7 @@ enum Command {
     Security(crate::security::SecurityArgs),
     /// List the Cargo features and the environment toggles, and find flags
     /// that are undeclared, unused, always on or dead.
-    Flags(RuleFilterArgs),
+    Flags(crate::flags::FlagsArgs),
     /// Explain a rule: its meaning, an example, and the fix.
     Explain(crate::explain::ExplainArgs),
     /// Apply `auto_fixable` edits for unused/misplaced dependencies and

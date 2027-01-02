@@ -248,6 +248,8 @@ fn row(file: &CrateFile, input: &RowInput<'_>) -> MutantRow {
         no_line_data: false,
         accepted: false,
         covering: None,
+        covering_tests: Vec::new(),
+        verdict: None,
         actions: Vec::new(),
     }
 }

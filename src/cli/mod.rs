@@ -25,7 +25,6 @@ use crate::error::{CliError, ErrorCode};
 use crate::format::Format;
 use crate::mutation::guard::{DEFAULT_LIMIT_MIB, DEFAULT_LOW_PERCENT};
 use crate::mutation::kill_matrix::proposal::Weight;
-use crate::mutation::run::{TierChoice, safe_build_jobs, safe_jobs};
 use crate::render::output::Output;
 use crate::rules::RuleSurface;
 use crate::runner::AnalysisKind;
@@ -128,6 +127,12 @@ pub enum Parsed {
     Flags(Box<crate::structure::standalone::Options>, bool),
     /// Run `mutation`.
     Mutation(Box<crate::mutation::run::Options>),
+    /// Run `mutation tasks`.
+    MutationTasks(crate::mutation::tasks::Options),
+    /// Run `mutation recheck`.
+    MutationRecheck(Box<crate::mutation::recheck::Options>),
+    /// Run `mutation compare`.
+    MutationCompare(crate::mutation::compare::Options),
     /// Run `audit`.
     Audit(Box<crate::audit::Options>),
     /// Run the hidden worker of `dead-code --precise`.
@@ -599,8 +604,14 @@ enum TierArg {
 }
 
 #[derive(Debug, Args)]
-#[command(group(clap::ArgGroup::new("matrix").args(["kill_matrix", "from_report"])))]
+#[command(
+    subcommand_negates_reqs = true,
+    args_conflicts_with_subcommands = true,
+    group(clap::ArgGroup::new("matrix").args(["kill_matrix", "from_report"]))
+)]
 struct MutationArgs {
+    #[command(subcommand)]
+    subcommand: Option<mutation::MutationSubcommand>,
     #[command(flatten)]
     gates: mutation::GateArgs,
     #[command(flatten)]
@@ -701,6 +712,9 @@ struct MutationArgs {
     /// Exclude mutant IDs (16 hex digits, repeatable).
     #[arg(long = "exclude", value_name = "ID", value_parser = mutant_id_arg)]
     exclude: Vec<String>,
+    /// Apply a JSON verdict document to dismiss equivalent or ignored mutants.
+    #[arg(long, value_name = "PATH")]
+    verdicts: Option<PathBuf>,
     /// Put mutants only in this file or folder (workspace-relative, repeatable).
     #[arg(long = "file", value_name = "PATH")]
     files: Vec<String>,
@@ -841,7 +855,7 @@ fn build_parsed(cli: Cli, explicit_format: bool) -> Result<Parsed, CliError> {
         Some(Command::Duplication(args)) => duplication::build_duplication(args, resolved),
         Some(Command::Architecture(args)) => Ok(build_architecture(args, resolved)),
         Some(Command::Health(args)) => Ok(health::build(args, resolved)),
-        Some(Command::Mutation(args)) => build_mutation(*args, resolved),
+        Some(Command::Mutation(args)) => mutation::build(*args, resolved),
         Some(Command::Api(args)) => api::build(args, resolved),
         Some(Command::Audit(args)) => audit::build(&args, resolved, explicit_format),
         Some(Command::Security(args)) => Ok(standalone::security(args, resolved)),
@@ -1103,118 +1117,6 @@ fn build_dead_code(args: DeadCodeArgs, resolved: ResolvedGlobal) -> Parsed {
     } else {
         Parsed::Run(Box::new(options))
     }
-}
-
-fn validate_mutation_globals(args: &MutationArgs, global: &GlobalArgs) -> Result<(), CliError> {
-    if global.baseline.is_some()
-        || global.save_baseline.is_some()
-        || global.no_baseline
-        || global.fail_on_stale_baseline
-        || global.explain
-    {
-        return Err(CliError::new(
-            ErrorCode::InvalidArgument,
-            "`mutation` does not take `--baseline`, `--save-baseline`, `--no-baseline`, `--fail-on-stale-baseline`, or `--explain`",
-        )
-        .with_help("Remove the unsupported flag, or run it on a static analysis command."));
-    }
-    if global.packages.len() > 1 {
-        return Err(CliError::new(
-            ErrorCode::InvalidArgument,
-            "`mutation` takes at most one `--package` (`-p`) value",
-        )
-        .with_help("Run `cargo fallow mutation -p <PACKAGE>` for one package at a time."));
-    }
-    if args.in_diff.is_some() && global.changed_since.is_some() {
-        return Err(CliError::new(
-            ErrorCode::InvalidArgument,
-            "pass either `--in-diff` or `--changed-since` (`--base`), not both",
-        ));
-    }
-    Ok(())
-}
-
-fn build_mutation(args: MutationArgs, resolved: ResolvedGlobal) -> Result<Parsed, CliError> {
-    let ResolvedGlobal {
-        global,
-        format,
-        quiet,
-        gate_policy,
-        cargo_flags,
-        ..
-    } = resolved;
-    validate_mutation_globals(&args, &global)?;
-    let in_diff = args.in_diff.or(global.changed_since);
-    if args.from_report.is_some()
-        && (global.manifest_path.is_some()
-            || !global.packages.is_empty()
-            || in_diff.is_some()
-            || global.locked
-            || global.offline
-            || global.frozen)
-    {
-        return Err(CliError::new(
-            ErrorCode::InvalidArgument,
-            "`--from-report` cannot be combined with workspace, diff, or cargo flags",
-        )
-        .with_help("Pass only `--from-report <PATH>`, `--keep`, `--weight`, and `--format`."));
-    }
-    if args.inspect.is_some() && in_diff.is_some() {
-        return Err(CliError::new(
-            ErrorCode::InvalidArgument,
-            "`--inspect` cannot be combined with `--changed-since`, `--base`, or `--in-diff`",
-        ));
-    }
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    let mut gates = args.gates.flags(gate_policy);
-    gates.survivors &= !args.list && args.inspect.is_none() && args.from_report.is_none();
-    Ok(Parsed::Mutation(Box::new(crate::mutation::run::Options {
-        manifest_path: global.manifest_path,
-        cargo_flags,
-        package: global.packages.into_iter().next(),
-        work_dir: args.work_dir,
-        target_cache: args.target_cache,
-        tier: match args.tier {
-            TierArg::Schema => TierChoice::Schema,
-            TierArg::Rebuild => TierChoice::Rebuild,
-            TierArg::All => TierChoice::All,
-        },
-        jobs: args
-            .jobs
-            .map_or_else(|| safe_jobs(cores), |jobs| jobs as usize),
-        build_jobs: args
-            .jobs
-            .map_or_else(|| safe_build_jobs(cores), |jobs| jobs as usize),
-        memory_limit_mib: args.memory_limit_mib,
-        low_memory_percent: args.low_memory_percent,
-        memory_guard: !args.no_memory_guard,
-        timeout: args.timeout.map(Duration::from_secs),
-        time_budget: args.time_budget.map(Duration::from_secs),
-        max_mutants: args.max_mutants,
-        retry: !args.no_retry,
-        kill_matrix: args.kill_matrix,
-        keep: args.keep,
-        weight: args.weight,
-        from_report: args.from_report,
-        doctests: !args.no_doctests,
-        no_schema: args.no_schema,
-        selection: !args.no_selection,
-        cache: !args.no_cache,
-        no_run: args.no_run,
-        keep_work_dir: args.keep_work_dir,
-        test_workspace: args.test_workspace,
-        files: args.files,
-        exclude: args.exclude,
-        in_diff,
-        gates,
-        inspect: args.inspect,
-        no_build: args.no_build,
-        list: args.list,
-        show_skipped: args.depth.skipped,
-        typecheck: args.depth.typecheck,
-        format,
-        quiet,
-    })))
 }
 
 fn build_setup(

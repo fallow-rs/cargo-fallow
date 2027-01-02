@@ -15,26 +15,28 @@ pub fn command_prefix(tool: &str, kind: Option<&'static str>) -> Vec<String> {
         ("audit", _) => vec!["audit".to_owned()],
         ("mutation", Some("plan")) => vec!["mutation".to_owned(), "--list".to_owned()],
         ("mutation", Some("inspect")) => vec!["mutation".to_owned(), "--no-build".to_owned()],
+        ("mutation", Some("tasks")) => vec!["mutation".to_owned(), "tasks".to_owned()],
+        ("mutation", Some("compare")) => vec!["mutation".to_owned(), "compare".to_owned()],
         ("similar_code", _) => vec!["similar-code".to_owned()],
-        ("project", Some("info") | None) => vec!["project".to_owned(), "info".to_owned()],
-        ("project", Some("boundaries")) => vec!["project".to_owned(), "boundaries".to_owned()],
-        ("project", Some("suppressions")) => vec!["project".to_owned(), "suppressions".to_owned()],
-        ("project", Some("affected-tests")) => vec!["tests".to_owned(), "select".to_owned()],
-        ("project", Some("api")) => vec!["api".to_owned()],
-        ("project", Some("config")) => vec!["config".to_owned(), "show".to_owned()],
-        ("project", Some("doctor")) => vec!["doctor".to_owned()],
-        ("project", Some("baseline-prune-preview")) => vec![
-            "config".to_owned(),
-            "baselines".to_owned(),
-            "prune".to_owned(),
-            "--dry-run".to_owned(),
-        ],
-        ("project", Some("cache-status")) => {
-            vec!["config".to_owned(), "cache".to_owned(), "status".to_owned()]
-        }
+        ("project", kind) => project_command_prefix(kind),
         ("fix_preview", _) => vec!["fix".to_owned(), "--dry-run".to_owned()],
         _ => vec![tool.to_owned()],
     }
+}
+
+fn project_command_prefix(kind: Option<&'static str>) -> Vec<String> {
+    let args: &[&str] = match kind {
+        Some("boundaries") => &["project", "boundaries"],
+        Some("suppressions") => &["project", "suppressions"],
+        Some("affected-tests") => &["tests", "select"],
+        Some("api") => &["api"],
+        Some("config") => &["config", "show"],
+        Some("doctor") => &["doctor"],
+        Some("baseline-prune-preview") => &["config", "baselines", "prune", "--dry-run"],
+        Some("cache-status") => &["config", "cache", "status"],
+        _ => &["project", "info"],
+    };
+    args.iter().map(|arg| (*arg).to_owned()).collect()
 }
 
 /// Returns whether a parameter in `arguments` is actively set.
@@ -197,10 +199,24 @@ fn check_mutation_rules(
     kind: Option<&'static str>,
     arguments: &Map<String, Value>,
 ) -> Result<(), String> {
-    if kind == Some("inspect") && !arguments.contains_key("mutant_id") {
-        return Err("`mutation` with `kind` = `inspect` requires `mutant_id`".to_owned());
+    match kind {
+        Some("inspect") if !arguments.contains_key("mutant_id") => {
+            Err("`mutation` with `kind` = `inspect` requires `mutant_id`".to_owned())
+        }
+        Some("tasks") if !arguments.contains_key("from_report") => {
+            Err("`mutation` with `kind` = `tasks` requires `from_report`".to_owned())
+        }
+        Some("compare") => {
+            if !arguments.contains_key("base_report") {
+                return Err("`mutation` with `kind` = `compare` requires `base_report`".to_owned());
+            }
+            if !arguments.contains_key("head_report") {
+                return Err("`mutation` with `kind` = `compare` requires `head_report`".to_owned());
+            }
+            Ok(())
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 fn check_similar_code_rules(

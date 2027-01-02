@@ -136,6 +136,7 @@ pub const fn file_message(name: RustGateName, file: &GateFile) -> &'static str {
             | RustGateName::StaleBaseline
             | RustGateName::HealthCoverageGaps
             | RustGateName::HealthFindings
+            | RustGateName::MutationRegression
             | RustGateName::TestIntegrityFindings
             | RustGateName::UnusedFiles
             | RustGateName::WeakeningSignals,

@@ -262,17 +262,23 @@ fn subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
         "api" => structure::<crate::api::Summary, crate::api::Finding>(generator),
         "security" => structure::<crate::security::Summary, crate::security::Finding>(generator),
         "flags" => structure::<crate::flags::Summary, crate::flags::Finding>(generator),
-        "mutation" => generator.subschema_for::<crate::mutation::report::Report>(),
-        "mutation-inspect" => generator.subschema_for::<crate::mutation::report::InspectReport>(),
         "baseline" => generator.subschema_for::<crate::baseline::File>(),
         "health-snapshot" => generator.subschema_for::<crate::hotspots::snapshot::Snapshot>(),
         _ => audit_subschema(generator, name),
     }
 }
 
-/// The schema of a document of `audit`.
+/// The schema of a document of `audit` or `mutation`.
 fn audit_subschema(generator: &mut SchemaGenerator, name: &str) -> Schema {
     match name {
+        "mutation" => generator.subschema_for::<crate::mutation::report::Report>(),
+        "mutation-inspect" => generator.subschema_for::<crate::mutation::report::InspectReport>(),
+        "mutation-tasks" => {
+            generator.subschema_for::<crate::mutation::tasks::MutationTasksReport>()
+        }
+        "mutation-compare" => {
+            generator.subschema_for::<crate::mutation::compare::MutationCompareReport>()
+        }
         "audit" => generator.subschema_for::<crate::audit::report::AuditReport>(),
         "audit-brief" => generator.subschema_for::<crate::audit::brief::AuditBrief<'_>>(),
         "decision-surface" => generator.subschema_for::<crate::audit::brief::DecisionSurface>(),

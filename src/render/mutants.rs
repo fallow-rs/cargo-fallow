@@ -66,6 +66,7 @@ pub fn human_body(report: &Report) -> String {
             section(&mut out, &report.mutants, status, title);
         }
     }
+    verdict_section(&mut out, &report.mutants);
     if let Some(matrix) = &report.kill_matrix {
         kill_matrix_lines(&mut out, matrix);
     }
@@ -231,7 +232,35 @@ pub fn replay_human(replay: &Replay) -> String {
         field("package_version")
     );
     kill_matrix_lines(&mut out, &replay.matrix);
+    replay_verdict_lines(&mut out, &replay.report);
     out
+}
+
+fn replay_verdict_lines(out: &mut String, report: &Value) {
+    let Some(mutants) = report.get("mutants").and_then(Value::as_array) else {
+        return;
+    };
+    let dismissed: Vec<&Value> = mutants
+        .iter()
+        .filter(|row| row.get("verdict").is_some_and(Value::is_object))
+        .collect();
+    if dismissed.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "\nVerdicts ({})", dismissed.len());
+    for row in dismissed {
+        let file = row.get("file").and_then(Value::as_str).unwrap_or("?");
+        let line = row.get("line").and_then(Value::as_u64).unwrap_or(0);
+        let id = row.get("id").and_then(Value::as_str).unwrap_or("?");
+        let kind = row["verdict"]["kind"].as_str().unwrap_or("?");
+        let reason = row["verdict"]["reason"].as_str().unwrap_or("");
+        let _ = writeln!(
+            out,
+            "  {}:{line} [{id}]: {kind} ({})",
+            printable(file),
+            printable(reason)
+        );
+    }
 }
 
 /// The removal proposal: the tests to remove together, each with the kept tests
@@ -404,6 +433,39 @@ fn section(out: &mut String, rows: &[MutantRow], status: Status, title: &str) {
                 let _ = write!(out, ": {}", printable(reason));
             }
             out.push('\n');
+        }
+    }
+}
+
+fn verdict_section(out: &mut String, rows: &[MutantRow]) {
+    let mut by_file: BTreeMap<&str, Vec<&MutantRow>> = BTreeMap::new();
+    let mut count = 0;
+    for row in rows.iter().filter(|row| row.verdict.is_some()) {
+        by_file.entry(&row.file).or_default().push(row);
+        count += 1;
+    }
+    if count == 0 {
+        return;
+    }
+    let _ = writeln!(out, "\nVerdicts ({count})");
+    for (file, mut rows) in by_file {
+        rows.sort_by_key(|row| (row.line, row.column));
+        let _ = writeln!(out, "  {}", printable(file));
+        for row in rows {
+            if let Some(verdict) = &row.verdict {
+                let _ = writeln!(
+                    out,
+                    "    :{}:{} {} `{}` -> `{}` [{}]: {} ({})",
+                    row.line,
+                    row.column,
+                    row.operator,
+                    printable(&row.original),
+                    printable(&row.replacement),
+                    row.id,
+                    verdict.kind.as_str(),
+                    printable(&verdict.reason),
+                );
+            }
         }
     }
 }
@@ -662,6 +724,8 @@ mod tests {
             no_line_data: false,
             accepted: false,
             covering: None,
+            covering_tests: Vec::new(),
+            verdict: None,
             actions: Vec::new(),
         }
     }

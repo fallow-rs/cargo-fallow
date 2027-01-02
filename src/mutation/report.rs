@@ -83,6 +83,12 @@ pub struct MutantRow {
     /// ran or would run, or the mutant comes from the journal.
     #[serde(skip)]
     pub covering: Option<Vec<String>>,
+    /// Tests known to cover this mutant site when it survived or had no coverage.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub covering_tests: Vec<String>,
+    /// Verdict applied from `--verdicts`, if this mutant was dismissed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<crate::mutation::verdicts::AppliedVerdict>,
     /// The read-only next steps. The tool never writes a test or changes code, so
     /// no action can be applied automatically.
     pub actions: Vec<Action>,
@@ -802,6 +808,8 @@ mod tests {
             no_line_data: false,
             accepted: false,
             covering: None,
+            covering_tests: Vec::new(),
+            verdict: None,
             actions: Vec::new(),
         }
     }

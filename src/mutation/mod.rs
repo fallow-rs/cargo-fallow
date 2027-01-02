@@ -38,6 +38,7 @@
 //!   copies, [`run`] is the entry point, and [`report`] holds the output.
 
 mod cache;
+pub mod compare;
 pub mod coverage;
 pub mod diff;
 mod engine;
@@ -53,11 +54,13 @@ mod operand_types;
 mod plan;
 mod probe;
 pub mod process;
+pub mod recheck;
 mod refusal;
 mod removal;
 pub mod report;
 mod rewrites;
 pub mod run;
+pub mod saved;
 mod schema;
 mod schema_build;
 mod selection;
@@ -65,7 +68,9 @@ mod sites;
 pub mod status;
 mod switch_form;
 mod target_cache;
+pub mod tasks;
 mod testrun;
+pub mod verdicts;
 mod workdir;
 mod workers;
 pub mod wrapper;

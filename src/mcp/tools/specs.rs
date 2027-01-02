@@ -40,9 +40,13 @@ const INSPECT_FILE_OR_IMPACT: &[&str] = &["file", "impact-closure"];
 const INSPECT_SYMBOL: &[&str] = &["symbol"];
 const INSPECT_QUERY: &[&str] = &["query"];
 
-const MUTATION_KINDS: &[&str] = &["plan", "inspect"];
+const MUTATION_KINDS: &[&str] = &["plan", "inspect", "tasks", "compare"];
 const MUTATION_PLAN: &[&str] = &["plan"];
 const MUTATION_INSPECT: &[&str] = &["inspect"];
+const MUTATION_PLAN_OR_INSPECT: &[&str] = &["plan", "inspect"];
+const MUTATION_TASKS: &[&str] = &["tasks"];
+const MUTATION_COMPARE: &[&str] = &["compare"];
+const MUTATION_TASKS_OR_COMPARE: &[&str] = &["tasks", "compare"];
 const MUTATION_TIERS: &[&str] = &["schema", "rebuild", "all"];
 
 const SIMILAR_KINDS: &[&str] = &["find", "inspect"];
@@ -592,25 +596,29 @@ pub(super) const TOOLS: [Tool; 12] = [
     },
     Tool {
         name: "mutation",
-        title: "Plan or inspect mutation sites",
-        description: "Read-only mutation planning and inspection. Never compiles or runs tests. \
-            `plan` lists candidate mutants (`mutation --list`). `inspect` shows one mutant from \
-            cached coverage (`mutation --inspect --no-build`).",
+        title: "Plan, inspect, extract tasks, or compare mutation reports",
+        description: "Read-only mutation planning, inspection, task extraction, and report \
+            comparison. Never compiles or runs tests. `plan` lists candidate mutants \
+            (`mutation --list`). `inspect` shows one mutant from cached coverage \
+            (`mutation --inspect --no-build`). `tasks` extracts open tasks from a saved JSON \
+            report (`mutation tasks`). `compare` compares base and head JSON reports \
+            (`mutation compare`).",
         read_only: true,
         destructive: false,
         idempotent: true,
         kind_spec: Some(KindSpec {
             values: MUTATION_KINDS,
             required: true,
-            description: "Required operation: `plan` or `inspect`.",
+            description: "Required operation: `plan`, `inspect`, `tasks`, or `compare`.",
         }),
         params: &[
             Param::new(
                 "package",
                 ParamKind::Text,
                 Place::Flag("--package"),
-                "Target workspace package name.",
-            ),
+                "Target workspace package name. Only for `plan` and `inspect`.",
+            )
+            .for_kinds(MUTATION_PLAN_OR_INSPECT),
             Param::new(
                 "files",
                 ParamKind::List,
@@ -639,11 +647,55 @@ pub(super) const TOOLS: [Tool; 12] = [
                 "16-hex-digit mutant id to inspect. Required for kind `inspect`.",
             )
             .for_kinds(MUTATION_INSPECT),
+            Param::new(
+                "from_report",
+                ParamKind::Text,
+                Place::Flag("--from-report"),
+                "Path to a saved mutation JSON report. Required for kind `tasks`.",
+            )
+            .for_kinds(MUTATION_TASKS),
+            Param::new(
+                "base_report",
+                ParamKind::Text,
+                Place::Flag("--base"),
+                "Path to the base mutation JSON report. Required for kind `compare`.",
+            )
+            .for_kinds(MUTATION_COMPARE),
+            Param::new(
+                "head_report",
+                ParamKind::Text,
+                Place::Flag("--head"),
+                "Path to the head mutation JSON report. Required for kind `compare`.",
+            )
+            .for_kinds(MUTATION_COMPARE),
+            Param::new(
+                "verdicts",
+                ParamKind::Text,
+                Place::Flag("--verdicts"),
+                "Path to a JSON verdict document. Only for `tasks` and `compare`.",
+            )
+            .for_kinds(MUTATION_TASKS_OR_COMPARE),
+            Param::new(
+                "limit",
+                ParamKind::Int { min: 1, max: None },
+                Place::Flag("--limit"),
+                "Maximum number of tasks to return. Only for kind `tasks`.",
+            )
+            .for_kinds(MUTATION_TASKS),
+            Param::new(
+                "file",
+                ParamKind::Text,
+                Place::Flag("--file"),
+                "Restrict tasks to this file or folder. Only for kind `tasks`.",
+            )
+            .for_kinds(MUTATION_TASKS),
             max_output_bytes_param(),
         ],
         examples: &[
             r#"{"kind": "plan", "files": ["src/lib.rs"]}"#,
             r#"{"kind": "inspect", "mutant_id": "0123456789abcdef"}"#,
+            r#"{"kind": "tasks", "from_report": "mutation-report.json", "limit": 10}"#,
+            r#"{"kind": "compare", "base_report": "base.json", "head_report": "head.json"}"#,
         ],
     },
     Tool {

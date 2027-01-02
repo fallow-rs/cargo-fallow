@@ -25,6 +25,7 @@ cargo fallow mutation --package my-crate --list --format json
 | `--in-diff <REF>` | Run only the mutants on changed lines. See [Changed code](#changed-code). |
 | `--file <PATH>` | Mutate only the code in this file or folder. Give the path from the workspace root. You can repeat the flag. A value that matches no file is an error. |
 | `--exclude <ID>` | Run no mutant with this id, and give it the status `excluded`. You can repeat the flag. See [Exclude](#exclude). |
+| `--verdicts <PATH>` | Apply a JSON verdict document to dismiss equivalent or ignored mutants. See [Verdicts](#verdicts). |
 | `--test-workspace` | Run each mutant that the package tests do not detect against the tests of each workspace member. |
 | `--format <FORMAT>` | See [Output formats and files](output.md#save-and-reuse-a-report). The default is `human`. `--inspect` supports only `human` and `json`. |
 | `--quiet` | Hide the progress lines on stderr. |
@@ -45,7 +46,10 @@ cargo fallow mutation --package my-crate --list --format json
 | `--kill-matrix` | Run each selected test of each mutant to its end, and add the kill matrix to the report. See [Kill matrix](#kill-matrix). |
 | `--keep <TEST>` | With `--kill-matrix` or `--from-report`: keep each test whose name contains this value in the removal proposal. You can repeat the flag. See [Removal proposal](#removal-proposal). |
 | `--weight count\|time` | With `--kill-matrix` or `--from-report`: what the removal proposal weighs. See [Removal proposal](#removal-proposal). |
-| `--from-report <PATH>` | Read the JSON report of a `--kill-matrix` run, and make its removal proposal again. The command runs no test. See [Saved report](#saved-report). |
+| `--from-report <PATH>` | Read the JSON report of a `--kill-matrix` run, and make its removal proposal again. Also accepts `--verdicts`. The command runs no test. See [Saved report](#saved-report). |
+| `tasks` | Extract an ordered list of open survivor and uncovered tasks from a saved JSON report without compiling or running tests. See [Tasks](#tasks). |
+| `recheck` | Run only targeted mutant ids from a saved JSON report and merge the new results back into the report. See [Recheck](#recheck). |
+| `compare` | Compare `--base <PATH>` and `--head <PATH>` saved JSON reports for new survivors, killed survivors, and score delta. See [Compare](#compare). |
 
 `cargo fallow mutation --help` lists the other flags.
 
@@ -206,6 +210,97 @@ To find an id that names no mutant now, use `--list`. In the list, `file` and
 function for `--exclude`. An edit in another part of the function can let a
 test detect the mutant, and the id stays the same.
 Therefore, examine each exclusion again when the code changes.
+
+## Verdicts
+
+Use `--verdicts <PATH>` to dismiss `survived` or `no_coverage` mutants that
+cannot change observable behavior or do not need a test. The flag works on
+`mutation`, `--from-report`, `mutation tasks`, `mutation recheck`, and
+`mutation compare`.
+
+```json
+{
+  "schema_version": 1,
+  "verdicts": [
+    {
+      "id": "3f6c1d2a9b804e57",
+      "verdict": "equivalent",
+      "reason": "guard only skips a redundant allocation"
+    }
+  ]
+}
+```
+
+- `schema_version` must equal `1`.
+- Each `id` must be 16 hexadecimal digits. Duplicate ids fail with exit code 2.
+- `verdict` must be `equivalent` or `ignore`.
+- `reason` must be a non-empty string.
+- Unknown JSON fields and symlinks that escape the workspace root fail with
+  exit code 2.
+- A matching `survived` or `no_coverage` mutant gets status `excluded`, a
+  `verdict` object (`kind` and `reason`), and a `reason` starting with
+  `verdict (<kind>):`. It does not fail the survivor gate.
+
+## Tasks
+
+`cargo fallow mutation tasks` reads a saved JSON report and emits an ordered
+task list for open `survived` and `no_coverage` mutants. It compiles nothing
+and runs no tests.
+
+```bash
+cargo fallow mutation tasks --from-report report.json --format json --quiet
+cargo fallow mutation tasks --from-report report.json --verdicts verdicts.json --limit 10
+cargo fallow mutation tasks --from-report report.json --file src/lib.rs --include-no-coverage=false
+```
+
+- Output uses `kind: "mutation-tasks"` and `language: "rust"`.
+- Tasks sort deterministically by `file`, `line`, `column`, and `id`.
+- `--limit` must be at least 1. Each `--file` value must be a workspace-relative
+  path that matches at least one file in the saved report.
+- Each task includes `covering_tests` (when recorded in the report) and a
+  shell-safe `recheck_command` for `cargo fallow mutation recheck`.
+
+## Recheck
+
+`cargo fallow mutation recheck` runs only the targeted mutant ids from a saved
+JSON report and merges the new outcomes into that report.
+
+```bash
+cargo fallow mutation recheck --from-report report.json --id 3f6c1d2a9b804e57 --write-report report.json
+cargo fallow mutation recheck --from-report report.json --verdicts verdicts.json --format json --quiet
+```
+
+- Pass `--id <ID>` one or more times to recheck specific mutants. Omit `--id`
+  to recheck every open `survived` and `no_coverage` mutant.
+- An unknown id, a deleted source file, or a stale mutant id that no longer
+  exists in current source fails with exit code 2 without modifying output files.
+- If a recheck stops early because of memory or time limits, it exits 2 without
+  merging `pending` rows or overwriting output files.
+- Untouched mutants keep their saved results. Summary counts, score, and
+  `gate_outcomes` recompute across the merged list, and stale `kill_matrix`
+  data is removed when mutants are rechecked.
+- `--write-report <PATH>` and `--json-file <PATH>` write the merged JSON report
+  atomically. Both refuse workspace source files, manifests, and the
+  `--verdicts` input file.
+
+## Compare
+
+`cargo fallow mutation compare` compares two saved mutation JSON reports by
+stable mutant id. It compiles nothing and runs no tests.
+
+```bash
+cargo fallow mutation compare --base base.json --head head.json --format json --quiet
+cargo fallow mutation compare --base base.json --head head.json --verdicts verdicts.json --min-score-delta -1.0
+```
+
+- Output uses `kind: "mutation-compare"` and `language: "rust"`.
+- The report lists `new_survivors`, `killed_survivors`, `new_no_coverage`,
+  `base_score`, `head_score`, and `score_delta`.
+- The `mutation-regression` gate fails (exit code 1) when `new_survivors` is
+  non-empty, when `score_delta` drops below `--min-score-delta`, or when
+  `--min-score-delta` is set and the head report loses its score or is
+  incomplete. Pass `--fail-on-regression` to keep the gate enforced with
+  `--no-findings-gate`, or `--report-only` to exit 0.
 
 ## Changed code
 

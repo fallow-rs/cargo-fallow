@@ -342,6 +342,15 @@ impl Loaded {
     ///
     /// Call it after [`Self::absorbs_entry`] has seen each group of the run.
     pub fn absorbs_edited_clones(&self, groups: &[Entry]) -> Vec<bool> {
+        self.match_edited_clones(groups)
+            .into_iter()
+            .map(|matched| matched.is_some())
+            .collect()
+    }
+
+    /// Like [`Self::absorbs_edited_clones`], returning the matched saved entry
+    /// id for each absorbed edited clone group.
+    pub fn match_edited_clones(&self, groups: &[Entry]) -> Vec<Option<String>> {
         let refused: BTreeSet<&str> = groups
             .iter()
             .map(|group| group.id.as_str())
@@ -372,11 +381,11 @@ impl Loaded {
                 .collect()
         };
         pairs.sort_unstable();
-        let mut absorbed = vec![false; groups.len()];
+        let mut absorbed: Vec<Option<String>> = vec![None; groups.len()];
         let mut used: BTreeMap<usize, u32> = BTreeMap::new();
         let mut edited = self.edited.lock().unwrap_or_else(PoisonError::into_inner);
         for &(_, saved, found) in &pairs {
-            if absorbed[found] {
+            if absorbed[found].is_some() {
                 continue;
             }
             let lines = span(&groups[found].instances);
@@ -388,11 +397,12 @@ impl Loaded {
                 Some(_) => continue,
             };
             used.insert(saved, total);
-            absorbed[found] = true;
-            edited.insert(self.entries[saved].id.clone());
+            let saved_id = self.entries[saved].id.clone();
+            absorbed[found] = Some(saved_id.clone());
+            edited.insert(saved_id);
         }
         for (_, saved, found) in pairs {
-            if absorbed[found] && !used.contains_key(&saved) {
+            if absorbed[found].is_some() && !used.contains_key(&saved) {
                 edited.insert(self.entries[saved].id.clone());
             }
         }

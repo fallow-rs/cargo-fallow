@@ -87,7 +87,16 @@ fn check_analyze_rules(arguments: &Map<String, Value>) -> Result<(), String> {
 
 fn check_audit_rules(arguments: &Map<String, Value>) -> Result<(), String> {
     check_conflict(arguments, "only_analyses", "skip_analyses")?;
-    check_conflict(arguments, "summary", "explain")
+    check_conflict(arguments, "summary", "explain")?;
+    if param_is_active(arguments, "fail_on_weakening")
+        && arguments.get("gate").and_then(Value::as_str) == Some("all")
+    {
+        return Err(
+            "`fail_on_weakening` compares with the base commit, and `gate` = `all` does not"
+                .to_owned(),
+        );
+    }
+    Ok(())
 }
 
 fn check_inspect_rules(

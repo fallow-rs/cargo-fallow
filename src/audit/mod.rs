@@ -25,10 +25,12 @@ pub mod complexity;
 mod output;
 pub mod report;
 pub mod review;
+mod staged;
 mod structure;
+pub mod weakening;
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use fallow_report_protocol::exit_code::{EXIT_GATE_FAILED, EXIT_OK};
 use fallow_report_protocol::{GateOutcome, GateStatus};
@@ -48,9 +50,11 @@ use crate::runner::AnalysisKind;
 use crate::scope::{Packages, ScopeArgs};
 use crate::workspace::{self, Workspace};
 
-use base::{BaseRef, Clones, Side};
+use base::{BaseRef, Clones, MatchResult, Side};
 use changes::Diff;
-use report::{AuditFinding, AuditReport, Kept};
+use report::{AuditFinding, AuditReport, Kept, WorsenedPolicy};
+use staged::StagedTree;
+use weakening::WeakeningKind;
 
 /// The check of the files that do not parse.
 const PARSE: &str = "parse";
@@ -112,6 +116,12 @@ pub struct Options {
     pub production: Option<bool>,
     /// True when the run bypasses the base-commit cache.
     pub no_cache: bool,
+    /// Weakening kinds that fail the audit gate when detected.
+    pub fail_on_weakening: Vec<WeakeningKind>,
+    /// How to handle inherited findings whose measured metric became worse.
+    pub worsened: WorsenedPolicy,
+    /// True when auditing the staged git index instead of the working tree.
+    pub staged: bool,
     /// The document to write.
     pub view: View,
 }
@@ -142,10 +152,17 @@ impl Options {
     }
 }
 
-/// The working tree side of a run.
+/// The working tree (or staged tree) side of a run.
 struct Head<'a> {
     options: &'a Options,
+    /// Original git workspace root for git commands and base exports.
+    git_root: PathBuf,
+    /// Original workspace target directory for the base-commit cache.
+    cache_target_dir: PathBuf,
+    /// Workspace being audited (the materialized staged tree when `--staged`).
     workspace: Workspace,
+    /// Materialized staged index directory, kept alive until drop.
+    staged: Option<StagedTree>,
     base: BaseRef,
     changed: ChangedFiles,
     diff: Diff,
@@ -191,7 +208,7 @@ struct Judged {
 
 /// The result of comparing head findings and complexity against the base commit.
 struct BaseComparison {
-    marks: Vec<Option<bool>>,
+    marks: Vec<MatchResult>,
     export: Option<Export>,
     cleared_complexity: Vec<complexity::ClearedComplexity>,
 }
@@ -199,7 +216,7 @@ struct BaseComparison {
 impl BaseComparison {
     fn skipped(finding_count: usize) -> Self {
         Self {
-            marks: vec![None; finding_count],
+            marks: vec![MatchResult::SKIPPED; finding_count],
             export: None,
             cleared_complexity: Vec::new(),
         }
@@ -208,11 +225,62 @@ impl BaseComparison {
 
 impl<'a> Head<'a> {
     fn load(options: &'a Options) -> Result<Self, CliError> {
-        let workspace = workspace::load(options.manifest_path.as_deref(), &options.cargo_flags)?;
-        let root = workspace.root.as_std_path();
-        let base = BaseRef::resolve(root, options.base.as_deref())?;
-        let mut changed = ChangedFiles::load(&workspace, base.flag, &base.reference)?;
-        let mut diff = Diff::load(root, &changed)?;
+        let (git_root, cache_target_dir, workspace, staged, base, mut changed, mut diff) =
+            if options.staged {
+                let (git_root, cache_target_dir) =
+                    StagedTree::locate_git_workspace(options.manifest_path.as_deref())?;
+                let staged_tree = StagedTree::materialize(&git_root)?;
+                let base = match options.base.as_deref() {
+                    Some(reference) => BaseRef::resolve(&git_root, Some(reference))?,
+                    None => BaseRef {
+                        reference: "HEAD".to_owned(),
+                        description: Some("staged index against HEAD".to_owned()),
+                        flag: "--staged",
+                    },
+                };
+                let base_sha = crate::diff::fork_point(&git_root, base.flag, &base.reference)?;
+                let diff = Diff::load_staged(
+                    &git_root,
+                    &base_sha,
+                    staged_tree.tree_oid(),
+                    staged_tree.workspace(),
+                )?;
+                let staged_manifest = staged_tree.manifest();
+                let staged_workspace =
+                    workspace::load(Some(&staged_manifest), &options.cargo_flags)?;
+                let changed = ChangedFiles::new(
+                    &staged_workspace,
+                    &base.reference,
+                    base_sha,
+                    BTreeSet::new(),
+                );
+                (
+                    git_root,
+                    cache_target_dir,
+                    staged_workspace,
+                    Some(staged_tree),
+                    base,
+                    changed,
+                    diff,
+                )
+            } else {
+                let orig_workspace =
+                    workspace::load(options.manifest_path.as_deref(), &options.cargo_flags)?;
+                let git_root = orig_workspace.root.as_std_path().to_path_buf();
+                let cache_target_dir = orig_workspace.target_dir.as_std_path().to_path_buf();
+                let base = BaseRef::resolve(&git_root, options.base.as_deref())?;
+                let changed = ChangedFiles::load(&orig_workspace, base.flag, &base.reference)?;
+                let diff = Diff::load(&git_root, &changed)?;
+                (
+                    git_root,
+                    cache_target_dir,
+                    orig_workspace,
+                    None,
+                    base,
+                    changed,
+                    diff,
+                )
+            };
         // This list does not depend on the files that are staged.
         changed.files = std::mem::take(&mut diff.files);
         let packages = (!options.packages.is_empty())
@@ -220,7 +288,10 @@ impl<'a> Head<'a> {
             .transpose()?;
         Ok(Self {
             options,
+            git_root,
+            cache_target_dir,
             workspace,
+            staged,
             base,
             changed,
             diff,
@@ -228,20 +299,33 @@ impl<'a> Head<'a> {
         })
     }
 
+    /// The original git workspace root.
+    fn git_root(&self) -> &Path {
+        &self.git_root
+    }
+
+    /// The target directory used for the base-commit cache.
+    fn cache_target_dir(&self) -> &Path {
+        &self.cache_target_dir
+    }
+
+    /// The root directory of the files being audited (working tree or staged tree).
+    fn head_root(&self) -> &Path {
+        self.workspace.root.as_std_path()
+    }
+
     /// The tree of the base commit in a temporary folder.
     fn export(&self) -> Result<Export, CliError> {
-        crate::hooks::base::export(self.workspace.root.as_std_path(), &self.changed.base).map_err(
-            |detail| {
-                CliError::new(
-                    ErrorCode::InvalidArgument,
-                    format!(
-                        "cannot read the base commit {}: {detail}",
-                        self.changed.base
-                    ),
-                )
-                .with_help(base::HELP)
-            },
-        )
+        crate::hooks::base::export(&self.git_root, &self.changed.base).map_err(|detail| {
+            CliError::new(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "cannot read the base commit {}: {detail}",
+                    self.changed.base
+                ),
+            )
+            .with_help(base::HELP)
+        })
     }
 
     /// Runs the checks and compares the findings with the base commit.
@@ -274,11 +358,34 @@ impl<'a> Head<'a> {
             cleared_complexity,
         } = self.compare_against_base(progress, &side, &findings, compares)?;
         let security_suppressions_without_reason = self.security_suppressions_without_reason();
+        let weakening_signals = if compares {
+            let scoped_changed: BTreeSet<String> = self
+                .diff
+                .listed
+                .iter()
+                .filter(|path| {
+                    self.selects(path)
+                        || *path == "Cargo.toml"
+                        || path.starts_with(".github/workflows/")
+                        || *path == ".gitlab-ci.yml"
+                })
+                .cloned()
+                .collect();
+            weakening::detect(&weakening::Inputs {
+                git_root: self.git_root(),
+                head_root: self.head_root(),
+                base_sha: &self.changed.base,
+                changed: &scoped_changed,
+                renames: &self.diff.renames,
+            })?
+        } else {
+            Vec::new()
+        };
         let mut demoted = BTreeSet::new();
         let mut kept = Vec::new();
         for (finding, mark) in findings.into_iter().zip(marks) {
             let group = side.clones.group(&finding).map(str::to_owned);
-            let mut introduced = mark;
+            let mut introduced = mark.introduced;
             if introduced == Some(true)
                 && let Some(group) = &group
                 && !self.adds_clone_line(&finding)
@@ -287,11 +394,11 @@ impl<'a> Head<'a> {
                 introduced = Some(false);
             }
             if self.touches(&finding) || introduced == Some(true) {
-                kept.push((AuditFinding::new(finding, introduced), group));
+                kept.push((AuditFinding::new(finding, introduced, mark.worsened), group));
             }
         }
         let parse = self.parse_gate(&side.report, &kept);
-        let mut report = AuditReport::new(self, kept, demoted.len(), parse)?;
+        let mut report = AuditReport::new(self, kept, demoted.len(), parse, weakening_signals)?;
         report.baseline = baseline;
         report.cleared_complexity = cleared_complexity;
         report.security_suppressions_without_reason = security_suppressions_without_reason;
@@ -370,17 +477,23 @@ impl<'a> Head<'a> {
         .collect()
     }
 
-    /// Runs the checks on the working tree.
+    /// Runs the checks on the working tree (or materialized staged tree).
     fn check(&self) -> Result<Side, CliError> {
         let temp = base::folder()?;
         let saved = temp.path().join("head.json");
         let mut options = self.options.check_options(saved.clone());
-        options
-            .manifest_path
-            .clone_from(&self.options.manifest_path);
+        if let Some(staged) = &self.staged {
+            options.manifest_path = Some(staged.manifest());
+            options.base = Some(self.changed.base.clone());
+            options.staged_tree = Some((self.git_root.clone(), staged.tree_oid().to_owned()));
+        } else {
+            options
+                .manifest_path
+                .clone_from(&self.options.manifest_path);
+            options.base = Some(self.changed.base.clone());
+        }
         options.cargo_flags.clone_from(&self.options.cargo_flags);
         options.scope.packages.clone_from(&self.options.packages);
-        options.base = Some(self.changed.base.clone());
         let report = check::execute(&options)?;
         Ok(Side {
             clones: Clones::read(&saved)?,

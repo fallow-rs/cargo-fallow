@@ -69,6 +69,10 @@ fn verdict_line(report: &AuditReport) -> String {
     let verdict = report.verdict.as_str();
     match report.attribution.gate {
         Gate::All => format!("Verdict: {verdict}. {counted} in the changed files."),
+        Gate::NewOnly if report.attribution.worsened_count > 0 => format!(
+            "Verdict: {verdict}. {counted} introduced, {} worsened, {inherited} inherited.",
+            report.attribution.worsened_count
+        ),
         Gate::NewOnly => {
             format!("Verdict: {verdict}. {counted} introduced, {inherited} inherited.")
         }
@@ -76,18 +80,32 @@ fn verdict_line(report: &AuditReport) -> String {
 }
 
 /// The title and the findings of each group: the introduced ones first.
-fn groups(report: &AuditReport) -> Vec<(&'static str, Vec<Finding>)> {
-    let pick = |inherited: bool| {
-        report
-            .findings
-            .iter()
-            .filter(|found| found.inherited() == inherited)
-            .map(|found| found.finding.clone())
-            .collect()
-    };
+fn groups(report: &AuditReport) -> Vec<(&'static str, Vec<&AuditFinding>)> {
     match report.attribution.gate {
-        Gate::All => vec![("findings", pick(false))],
-        Gate::NewOnly => vec![("introduced", pick(false)), ("inherited", pick(true))],
+        Gate::All => vec![("findings", report.findings.iter().collect())],
+        Gate::NewOnly => {
+            let introduced: Vec<&AuditFinding> = report
+                .findings
+                .iter()
+                .filter(|found| !found.inherited())
+                .collect();
+            let worsened: Vec<&AuditFinding> = report
+                .findings
+                .iter()
+                .filter(|found| found.worsened)
+                .collect();
+            let inherited: Vec<&AuditFinding> = report
+                .findings
+                .iter()
+                .filter(|found| found.inherited() && !found.worsened)
+                .collect();
+            let mut out = vec![("introduced", introduced)];
+            if !worsened.is_empty() {
+                out.push(("worsened", worsened));
+            }
+            out.push(("inherited", inherited));
+            out
+        }
     }
 }
 
@@ -114,18 +132,33 @@ fn human(report: &AuditReport) -> String {
         let first = letters.next().map(|c| c.to_ascii_uppercase());
         let title: String = first.into_iter().chain(letters).collect();
         let _ = writeln!(text, "\n{title} ({})", findings.len());
-        for line in render::compact::lines(&findings).lines() {
-            let _ = writeln!(text, "  {}", printable(line));
+        for found in findings {
+            let line = render::compact::lines(std::slice::from_ref(&found.finding));
+            let suffix = worsened_suffix(found);
+            for part in line.lines() {
+                let _ = writeln!(text, "  {}{suffix}", printable(part));
+            }
         }
     }
     append_cleared_complexity(&mut text, report);
     append_security_suppressions(&mut text, report);
+    append_weakening_signals(&mut text, report);
     text.push('\n');
     text.push_str(&render::human::gates_block(&report.gate_outcomes));
     if report.total_issues > 0 {
         text.push_str("\n\nNext: `cargo fallow explain <rule>` explains a rule.");
     }
     text
+}
+
+fn worsened_suffix(found: &AuditFinding) -> String {
+    if !found.worsened {
+        return String::new();
+    }
+    match (found.base_metric, found.head_metric) {
+        (Some(base), Some(head)) => format!(" [worsened: {base} -> {head}]"),
+        _ => " [worsened]".to_owned(),
+    }
 }
 
 fn append_cleared_complexity(text: &mut String, report: &AuditReport) {
@@ -182,8 +215,40 @@ fn append_security_suppressions(text: &mut String, report: &AuditReport) {
     }
 }
 
+fn append_weakening_signals(text: &mut String, report: &AuditReport) {
+    if report.weakening_signals.is_empty() {
+        return;
+    }
+    let _ = writeln!(
+        text,
+        "\nWeakening signals ({})",
+        report.weakening_signals.len()
+    );
+    for signal in &report.weakening_signals {
+        let place = signal.line.map_or_else(
+            || printable(&signal.path),
+            |line| format!("{}:{line}", printable(&signal.path)),
+        );
+        let _ = writeln!(
+            text,
+            "  {} {} {}",
+            signal.kind.as_str(),
+            place,
+            printable(&signal.detail)
+        );
+    }
+}
+
 fn markdown_text(report: &AuditReport) -> String {
-    let groups = groups(report);
+    let owned_groups: Vec<(&'static str, Vec<Finding>)> = groups(report)
+        .into_iter()
+        .map(|(check, findings)| {
+            (
+                check,
+                findings.into_iter().map(|f| f.finding.clone()).collect(),
+            )
+        })
+        .collect();
     let mut notes = vec![verdict_line(report), base_line(report)];
     for entry in &report.cleared_complexity {
         if entry.exceeds_limit {
@@ -205,11 +270,17 @@ fn markdown_text(report: &AuditReport) -> String {
             report.security_suppressions_without_reason.len()
         ));
     }
+    if !report.weakening_signals.is_empty() {
+        notes.push(format!(
+            "Weakening signals detected: {}.",
+            report.weakening_signals.len()
+        ));
+    }
     markdown::render(&markdown::Document {
         command: "audit",
         notes,
         gates: &report.gate_outcomes,
-        groups: groups
+        groups: owned_groups
             .iter()
             .map(|(check, findings)| markdown::Group { check, findings })
             .collect(),
@@ -222,7 +293,13 @@ fn compact(report: &AuditReport) -> String {
         .iter()
         .map(|found| {
             let line = render::compact::lines(std::slice::from_ref(&found.finding));
-            if found.inherited() {
+            if found.worsened {
+                if let (Some(base), Some(head)) = (found.base_metric, found.head_metric) {
+                    format!("{line} [worsened: {base} -> {head}]")
+                } else {
+                    format!("{line} [worsened]")
+                }
+            } else if found.inherited() {
                 format!("{line} [inherited]")
             } else {
                 line

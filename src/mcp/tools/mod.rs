@@ -52,6 +52,8 @@ pub enum ParamKind {
     List,
     /// A list of strings constrained to a static enum.
     EnumList(&'static [&'static str]),
+    /// A boolean switch (`true` expands to `all`) or a list of enum values.
+    BoolOrEnumList(&'static [&'static str]),
     /// An integer within an inclusive range.
     Int { min: u64, max: Option<u64> },
     /// A finite floating-point number within an inclusive range.
@@ -135,6 +137,13 @@ impl Param {
                 "items": { "type": "string", "enum": values },
                 "description": self.description,
             }),
+            ParamKind::BoolOrEnumList(values) => json!({
+                "oneOf": [
+                    { "type": "boolean" },
+                    { "type": "array", "items": { "type": "string", "enum": values } }
+                ],
+                "description": self.description,
+            }),
             ParamKind::Int { min, max } => {
                 let mut obj = json!({
                     "type": "integer",
@@ -175,6 +184,16 @@ impl Param {
             ParamKind::Enum(allowed) => self.extract_enum(value, allowed),
             ParamKind::List => self.extract_string_list(value, None),
             ParamKind::EnumList(allowed) => self.extract_string_list(value, Some(allowed)),
+            ParamKind::BoolOrEnumList(allowed) => match value {
+                Value::Bool(false) => Ok(Vec::new()),
+                Value::Bool(true) => Ok(vec!["all".to_owned()]),
+                Value::Array(_) => self.extract_string_list(value, Some(allowed)),
+                _ => Err(format!(
+                    "`{}` must be true, false, or a list of: {}",
+                    self.name,
+                    allowed.join(", ")
+                )),
+            },
             ParamKind::Int { min, max } => self.extract_int(value, min, max),
             ParamKind::Number { min, max } => self.extract_number(value, min, max),
             ParamKind::Object => {
@@ -977,6 +996,76 @@ mod tests {
         let err = resolve("project", &json!({ "kind": "api", "base": "  " }))
             .expect_err("blank base is stripped and then required");
         assert!(err.contains("requires `base`"), "{err}");
+    }
+
+    #[test]
+    fn audit_weakening_worsened_and_staged_parameters_validate_cleanly() {
+        assert_eq!(
+            resolve(
+                "audit",
+                &json!({
+                    "kind": "report",
+                    "fail_on_weakening": true,
+                    "worsened": "error",
+                    "staged": true
+                })
+            ),
+            Ok(ToolAction::Command(vec![
+                "audit".to_owned(),
+                "--fail-on-weakening=all".to_owned(),
+                "--worsened=error".to_owned(),
+                "--staged".to_owned(),
+            ]))
+        );
+        assert_eq!(
+            resolve(
+                "audit",
+                &json!({
+                    "kind": "report",
+                    "fail_on_weakening": ["test-weakened", "suppression-added"],
+                    "worsened": "off"
+                })
+            ),
+            Ok(ToolAction::Command(vec![
+                "audit".to_owned(),
+                "--fail-on-weakening=test-weakened".to_owned(),
+                "--fail-on-weakening=suppression-added".to_owned(),
+                "--worsened=off".to_owned(),
+            ]))
+        );
+        assert_eq!(
+            resolve("audit", &json!({ "kind": "brief", "staged": true })),
+            Ok(ToolAction::Command(vec![
+                "audit".to_owned(),
+                "--brief".to_owned(),
+                "--staged".to_owned(),
+            ]))
+        );
+        assert!(
+            resolve(
+                "audit",
+                &json!({ "kind": "brief", "fail_on_weakening": true })
+            )
+            .is_err()
+        );
+        assert!(resolve("audit", &json!({ "kind": "brief", "worsened": "error" })).is_err());
+        assert!(
+            resolve(
+                "audit",
+                &json!({ "kind": "report", "fail_on_weakening": ["unknown-kind"] })
+            )
+            .is_err()
+        );
+        assert!(resolve("audit", &json!({ "kind": "report", "worsened": "bad" })).is_err());
+        let err = resolve(
+            "audit",
+            &json!({ "kind": "report", "gate": "all", "fail_on_weakening": true }),
+        )
+        .expect_err("fail_on_weakening + gate=all rejected");
+        assert!(
+            err.contains("fail_on_weakening") && err.contains("all"),
+            "{err}"
+        );
     }
 
     #[test]

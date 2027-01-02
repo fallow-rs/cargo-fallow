@@ -7,6 +7,7 @@ use serde::Serialize;
 use super::output::base_line;
 use super::report::{AuditAttribution, AuditFinding, AuditReport, AuditSummary, Verdict};
 use super::structure::Facts;
+use super::weakening::WeakeningSignal;
 use crate::console::printable;
 use crate::error::CliError;
 use crate::format::Format;
@@ -316,6 +317,9 @@ pub struct AuditBrief<'a> {
     attribution: &'a AuditAttribution,
     /// The findings, in check order.
     findings: &'a [AuditFinding],
+    /// Anti-gaming weakening signals detected between base and head.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    weakening_signals: Vec<WeakeningSignal>,
 }
 
 /// The note of a library in `public_api_skipped`.
@@ -387,6 +391,7 @@ pub(super) fn text(
         summary: &report.summary,
         attribution: &report.attribution,
         findings: &report.findings,
+        weakening_signals: report.weakening_signals.clone(),
     };
     if format == Format::Json {
         return report_text(&brief);

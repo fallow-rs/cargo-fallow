@@ -160,6 +160,8 @@ pub struct Growth {
     pub staged: bool,
     /// True when `base` compares with the working tree and not with HEAD.
     pub work_tree: bool,
+    /// Optional `(git_root, tree_oid)` when auditing a materialized staged tree.
+    pub staged_tree: Option<(std::path::PathBuf, String)>,
 }
 
 impl Growth {

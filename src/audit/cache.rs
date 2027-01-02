@@ -71,13 +71,13 @@ pub(super) struct BaseData {
 
 /// Computes the deterministic 16-hex-character cache key for the base commit.
 pub(super) fn cache_key(head: &Head<'_>) -> String {
-    let root = head.workspace.root.as_std_path();
+    let root = head.git_root();
     let base_sha = &head.changed.base;
     let mut payload = Vec::new();
     push_str(&mut payload, TOOL_VERSION);
     payload.extend_from_slice(&AUDIT_CACHE_VERSION.to_le_bytes());
     push_str(&mut payload, base_sha);
-    push_str(&mut payload, head.workspace.root.as_str());
+    push_str(&mut payload, &root.to_string_lossy());
 
     let mut analyses: Vec<&str> = head
         .options

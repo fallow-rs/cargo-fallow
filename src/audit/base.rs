@@ -194,30 +194,46 @@ impl Clones {
             .map(|index| self.entries[index].id.as_str())
     }
 
-    /// For each finding, true when `saved` holds it. A clone group also
-    /// matches a saved group after an edit of its copies.
-    pub fn absorbed(&self, saved: &Loaded, findings: &[Finding]) -> Vec<bool> {
-        let mut groups: Vec<bool> = self
+    /// For each finding, returns the matched saved group id when `saved` holds
+    /// it. A clone group also matches a saved group after an edit of its copies.
+    pub fn matched_ids(&self, saved: &Loaded, findings: &[Finding]) -> Vec<Option<String>> {
+        let mut groups: Vec<Option<String>> = self
             .entries
             .iter()
-            .map(|entry| saved.absorbs_entry(entry))
+            .map(|entry| saved.absorbs_entry(entry).then(|| entry.id.clone()))
             .collect();
-        let open: Vec<usize> = (0..groups.len()).filter(|&index| !groups[index]).collect();
+        let open: Vec<usize> = (0..groups.len())
+            .filter(|&index| groups[index].is_none())
+            .collect();
         let refused: Vec<Entry> = open.iter().map(|&i| self.entries[i].clone()).collect();
-        for (index, edited) in open.into_iter().zip(saved.absorbs_edited_clones(&refused)) {
-            groups[index] = edited;
+        for (index, edited_id) in open.into_iter().zip(saved.match_edited_clones(&refused)) {
+            groups[index] = edited_id;
         }
         findings
             .iter()
             .map(|finding| match self.index(finding) {
-                Some(index) => groups[index],
+                Some(index) => groups[index].clone(),
                 // Each copy asks, so each saved id counts as matched.
                 None => {
-                    let copies = finding.in_each_crate();
-                    let held = copies.filter(|copy| saved.absorbs_entry(&Entry::of(copy)));
-                    held.count() > 0
+                    let mut matched = None;
+                    for copy in finding.in_each_crate() {
+                        let entry = Entry::of(copy);
+                        if saved.absorbs_entry(&entry) && matched.is_none() {
+                            matched = Some(entry.id);
+                        }
+                    }
+                    matched
                 }
             })
+            .collect()
+    }
+
+    /// For each finding, true when `saved` holds it. A clone group also
+    /// matches a saved group after an edit of its copies.
+    pub fn absorbed(&self, saved: &Loaded, findings: &[Finding]) -> Vec<bool> {
+        self.matched_ids(saved, findings)
+            .into_iter()
+            .map(|matched| matched.is_some())
             .collect()
     }
 }
@@ -230,7 +246,7 @@ pub(super) fn places(finding: &Finding) -> impl Iterator<Item = &Location> {
 /// Loads the base-commit data, reading from the content-addressed cache when
 /// enabled and available, or exporting and analyzing the base commit on a miss.
 pub(super) fn load_base(head: &Head<'_>) -> Result<(BaseData, Option<Export>), CliError> {
-    let target_dir = head.workspace.target_dir.as_std_path();
+    let target_dir = head.cache_target_dir();
     let base_sha = &head.changed.base;
     let use_cache = !cache::disabled(head.options.no_cache);
     let key = use_cache.then(|| cache::cache_key(head));
@@ -322,35 +338,188 @@ fn collect_finding_lines(root: &Path, findings: &[Finding]) -> BTreeMap<(String,
     out
 }
 
+/// The pairing outcome for one head finding against the base commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct MatchResult {
+    /// `Some(true)` when introduced, `Some(false)` when inherited, `None` when
+    /// base comparison was skipped (`--gate all`).
+    pub introduced: Option<bool>,
+    /// When inherited and strictly worse than base: `(base_metric, head_metric)`.
+    pub worsened: Option<(u64, u64)>,
+}
+
+impl MatchResult {
+    pub const SKIPPED: Self = Self {
+        introduced: None,
+        worsened: None,
+    };
+}
+
 /// Compares `findings` against the base-commit data. For each finding, returns
-/// `Some(true)` when the base commit does not have it.
+/// `introduced: Some(true)` when the base commit does not have it, and
+/// `worsened: Some((base, head))` when an inherited finding became strictly worse.
 pub(super) fn compare(
     head: &Head<'_>,
     base: &BaseData,
     clones: &Clones,
     findings: &[Finding],
-) -> Vec<Option<bool>> {
+) -> Vec<MatchResult> {
     if !base.has_workspace {
-        return vec![Some(true); findings.len()];
+        return vec![
+            MatchResult {
+                introduced: Some(true),
+                worsened: None,
+            };
+            findings.len()
+        ];
     }
     let loaded = Loaded::from_entries("base.json".to_owned(), base.baseline_entries.clone());
-    let absorbed = clones.absorbed(&loaded, findings);
+    let matched_clones = clones.matched_ids(&loaded, findings);
     let paired = paired(head, base, findings);
     findings
         .iter()
-        .zip(absorbed.into_iter().zip(paired))
-        .map(|(finding, (absorbed, paired))| {
-            let inherited = if is_clone(finding) { absorbed } else { paired };
-            Some(!inherited)
+        .zip(matched_clones.into_iter().zip(paired))
+        .map(|(finding, (matched_clone_id, base_idx))| {
+            let inherited = if is_clone(finding) {
+                matched_clone_id.is_some()
+            } else {
+                base_idx.is_some()
+            };
+            let worsened = if inherited {
+                if is_clone(finding) {
+                    matched_clone_id
+                        .as_deref()
+                        .and_then(|id| find_base_clone_by_id(base, id))
+                        .and_then(|base_finding| worsened_metrics(base_finding, finding))
+                } else {
+                    base_idx.and_then(|idx| worsened_metrics(&base.findings[idx], finding))
+                }
+            } else {
+                None
+            };
+            MatchResult {
+                introduced: Some(!inherited),
+                worsened,
+            }
         })
         .collect()
+}
+
+fn find_base_clone_by_id<'a>(base: &'a BaseData, base_group_id: &str) -> Option<&'a Finding> {
+    base.findings.iter().find(|candidate| {
+        is_clone(candidate)
+            && candidate
+                .identity
+                .first()
+                .is_some_and(|fp| fp == base_group_id)
+    })
+}
+
+/// Compares measured metrics of a paired `(base, head)` finding. Returns
+/// `Some((base_metric, head_metric))` when `head` is strictly worse than `base`.
+fn worsened_metrics(base: &Finding, head: &Finding) -> Option<(u64, u64)> {
+    match head.check {
+        "complexity" => compare_complexity_metrics(&base.message, &head.message),
+        "duplication" => compare_duplication_metrics(&base.message, &head.message),
+        "size" => compare_size_metrics(&base.message, &head.message),
+        _ => None,
+    }
+}
+
+fn compare_complexity_metrics(base_msg: &str, head_msg: &str) -> Option<(u64, u64)> {
+    if let (Some(b), Some(h)) = (
+        extract_u64_after(base_msg, "cognitive complexity "),
+        extract_u64_after(head_msg, "cognitive complexity "),
+    ) && h > b
+    {
+        return Some((b, h));
+    }
+    if let (Some(b), Some(h)) = (
+        extract_u64_after(base_msg, "cyclomatic complexity "),
+        extract_u64_after(head_msg, "cyclomatic complexity "),
+    ) && h > b
+    {
+        return Some((b, h));
+    }
+    if let (Some(b), Some(h)) = (extract_crap_tenths(base_msg), extract_crap_tenths(head_msg))
+        && h > b
+    {
+        return Some((b / 10, h / 10));
+    }
+    None
+}
+
+fn compare_duplication_metrics(base_msg: &str, head_msg: &str) -> Option<(u64, u64)> {
+    if let (Some(b), Some(h)) = (
+        extract_u64_before(base_msg, " tokens"),
+        extract_u64_before(head_msg, " tokens"),
+    ) && h > b
+    {
+        return Some((b, h));
+    }
+    if let (Some(b), Some(h)) = (
+        extract_u64_before(base_msg, " lines"),
+        extract_u64_before(head_msg, " lines"),
+    ) && h > b
+    {
+        return Some((b, h));
+    }
+    if let (Some(b), Some(h)) = (
+        extract_u64_before(base_msg, " instances"),
+        extract_u64_before(head_msg, " instances"),
+    ) && h > b
+    {
+        return Some((b, h));
+    }
+    None
+}
+
+fn compare_size_metrics(base_msg: &str, head_msg: &str) -> Option<(u64, u64)> {
+    let b = extract_u64_before(base_msg, " lines")?;
+    let h = extract_u64_before(head_msg, " lines")?;
+    (h > b).then_some((b, h))
+}
+
+fn extract_u64_after(text: &str, marker: &str) -> Option<u64> {
+    let rest = text.split_once(marker)?.1;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+fn extract_u64_before(text: &str, marker: &str) -> Option<u64> {
+    let prefix = text.split_once(marker)?.0;
+    let digits: String = prefix
+        .chars()
+        .rev()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    digits.parse().ok()
+}
+
+fn extract_crap_tenths(text: &str) -> Option<u64> {
+    let rest = text.split_once("CRAP score of ")?.1;
+    let token: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let mut parts = token.split('.');
+    let whole: u64 = parts.next()?.parse().ok()?;
+    let frac: u64 = parts
+        .next()
+        .and_then(|s| s.chars().next())
+        .and_then(|c| c.to_digit(10))
+        .map_or(0, u64::from);
+    Some(whole * 10 + frac)
 }
 
 /// The Cargo flags for the base commit. Its lock file can be missing or old,
 /// so the run does not lock it.
 pub(super) fn cargo_flags(head: &Head<'_>, base: &Path) -> Vec<String> {
     const LOCK: &str = "Cargo.lock";
-    let lock = head.workspace.root.as_std_path().join(LOCK);
+    let lock = head.git_root().join(LOCK);
     if lock.is_file() && !base.join(LOCK).exists() {
         // Without the copy, Cargo resolves the versions again.
         let _ = std::fs::copy(lock, base.join(LOCK));
@@ -614,7 +783,7 @@ fn renamed_packages(
 /// own file, the copies of one base finding pair with two findings. When one file
 /// replaces two files, two base findings pair with one finding. But two findings in
 /// one module are two items, so they never pair with the same finding.
-fn paired(head: &Head<'_>, base: &BaseData, now: &[Finding]) -> Vec<bool> {
+fn paired(head: &Head<'_>, base: &BaseData, now: &[Finding]) -> Vec<Option<usize>> {
     type Test = fn(&Traits<'_>, &Traits<'_>) -> bool;
     const TESTS: [Test; 6] = [
         // A line that the change does not touch goes before each added line.
@@ -626,7 +795,7 @@ fn paired(head: &Head<'_>, base: &BaseData, now: &[Finding]) -> Vec<bool> {
         |old, new| old.same_moved_item(new),
     ];
     let unchanged = BTreeMap::new();
-    let mut sources = Sources::new(head.workspace.root.as_std_path());
+    let mut sources = Sources::new(head.head_root());
     let renamed = renamed_packages(head, &base.manifest_packages);
     let (old_findings, new_findings) = (base.findings.as_slice(), now);
     let now: Vec<(usize, Traits<'_>)> = copies(new_findings)
@@ -699,7 +868,7 @@ fn paired(head: &Head<'_>, base: &BaseData, now: &[Finding]) -> Vec<bool> {
             false
         });
     }
-    olds.iter().map(|olds| !olds.is_empty()).collect()
+    olds.iter().map(|olds| olds.first().copied()).collect()
 }
 
 /// Each finding in each crate that holds its file, with the index of the finding.

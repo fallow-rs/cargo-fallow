@@ -657,6 +657,12 @@
           "format": "uint",
           "minimum": 0,
           "description": "The inherited clone groups that the base run did not report, but where\nthe change adds no line of a copy."
+        },
+        "worsened_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "The inherited findings whose measured metric became strictly worse."
         }
       },
       "required": [
@@ -775,6 +781,13 @@
             "$ref": "#/$defs/AuditFinding"
           },
           "description": "The findings, in check order."
+        },
+        "weakening_signals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WeakeningSignal"
+          },
+          "description": "Anti-gaming weakening signals detected between base and head."
         }
       },
       "required": [
@@ -854,6 +867,28 @@
             "null"
           ],
           "description": "True when the change introduces the finding. False when the base commit\nhas it too. Absent with `--gate all`, which reads no base commit."
+        },
+        "worsened": {
+          "type": "boolean",
+          "description": "True when an inherited finding became strictly worse than in the base\ncommit."
+        },
+        "base_metric": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The measured metric in the base commit when `worsened` is true."
+        },
+        "head_metric": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The measured metric in the head version when `worsened` is true."
         }
       },
       "required": [
@@ -974,6 +1009,13 @@
           },
           "description": "Security suppression comments in changed files without a `-- <reason>`\nexplanation."
         },
+        "weakening_signals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WeakeningSignal"
+          },
+          "description": "Anti-gaming weakening signals detected between base and head."
+        },
         "gate_outcomes": {
           "type": "object",
           "additionalProperties": {
@@ -1000,7 +1042,8 @@
               "timed-out-mutants",
               "uncovered-mutants",
               "unused-files",
-              "visibility-findings"
+              "visibility-findings",
+              "weakening-signals"
             ]
           }
         },
@@ -1906,7 +1949,8 @@
               "timed-out-mutants",
               "uncovered-mutants",
               "unused-files",
-              "visibility-findings"
+              "visibility-findings",
+              "weakening-signals"
             ]
           }
         },
@@ -3287,7 +3331,8 @@
               "timed-out-mutants",
               "uncovered-mutants",
               "unused-files",
-              "visibility-findings"
+              "visibility-findings",
+              "weakening-signals"
             ]
           }
         }
@@ -7684,7 +7729,8 @@
               "timed-out-mutants",
               "uncovered-mutants",
               "unused-files",
-              "visibility-findings"
+              "visibility-findings",
+              "weakening-signals"
             ]
           }
         },
@@ -8990,7 +9036,8 @@
               "timed-out-mutants",
               "uncovered-mutants",
               "unused-files",
-              "visibility-findings"
+              "visibility-findings",
+              "weakening-signals"
             ]
           }
         }
@@ -9078,7 +9125,8 @@
               "timed-out-mutants",
               "uncovered-mutants",
               "unused-files",
-              "visibility-findings"
+              "visibility-findings",
+              "weakening-signals"
             ]
           }
         }
@@ -9166,7 +9214,8 @@
               "timed-out-mutants",
               "uncovered-mutants",
               "unused-files",
-              "visibility-findings"
+              "visibility-findings",
+              "weakening-signals"
             ]
           }
         }
@@ -9254,7 +9303,8 @@
               "timed-out-mutants",
               "uncovered-mutants",
               "unused-files",
-              "visibility-findings"
+              "visibility-findings",
+              "weakening-signals"
             ]
           }
         }
@@ -9342,7 +9392,8 @@
               "timed-out-mutants",
               "uncovered-mutants",
               "unused-files",
-              "visibility-findings"
+              "visibility-findings",
+              "weakening-signals"
             ]
           }
         }
@@ -9430,7 +9481,8 @@
               "timed-out-mutants",
               "uncovered-mutants",
               "unused-files",
-              "visibility-findings"
+              "visibility-findings",
+              "weakening-signals"
             ]
           }
         }
@@ -9518,7 +9570,8 @@
               "timed-out-mutants",
               "uncovered-mutants",
               "unused-files",
-              "visibility-findings"
+              "visibility-findings",
+              "weakening-signals"
             ]
           }
         }
@@ -9606,7 +9659,8 @@
               "timed-out-mutants",
               "uncovered-mutants",
               "unused-files",
-              "visibility-findings"
+              "visibility-findings",
+              "weakening-signals"
             ]
           }
         }
@@ -9694,7 +9748,8 @@
               "timed-out-mutants",
               "uncovered-mutants",
               "unused-files",
-              "visibility-findings"
+              "visibility-findings",
+              "weakening-signals"
             ]
           }
         }
@@ -9782,7 +9837,8 @@
               "timed-out-mutants",
               "uncovered-mutants",
               "unused-files",
-              "visibility-findings"
+              "visibility-findings",
+              "weakening-signals"
             ]
           }
         }
@@ -13068,7 +13124,8 @@
               "timed-out-mutants",
               "uncovered-mutants",
               "unused-files",
-              "visibility-findings"
+              "visibility-findings",
+              "weakening-signals"
             ]
           }
         },
@@ -13220,6 +13277,73 @@
         "items"
       ],
       "description": "The trace of one item path. The field order is the wire order."
+    },
+    "WeakeningKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "all",
+          "description": "Arm every weakening kind."
+        },
+        {
+          "type": "string",
+          "const": "test-weakened",
+          "description": "A test was removed, marked `#[ignore]`, lost assertions, or a test file was deleted."
+        },
+        {
+          "type": "string",
+          "const": "threshold-lowered",
+          "description": "A numeric limit was raised or a rule severity was relaxed."
+        },
+        {
+          "type": "string",
+          "const": "suppression-added",
+          "description": "A `fallow-ignore` comment or config ignore/allow entry was added."
+        },
+        {
+          "type": "string",
+          "const": "policy-relaxed",
+          "description": "A config change disabled or relaxed a gate, check, or boundary rule."
+        },
+        {
+          "type": "string",
+          "const": "security-check-removed",
+          "description": "A CI workflow removed a security or fallow check step."
+        }
+      ],
+      "description": "A category of weakening signal detected between base and head."
+    },
+    "WeakeningSignal": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/WeakeningKind",
+          "description": "The weakening category."
+        },
+        "path": {
+          "type": "string",
+          "description": "Workspace-relative file path."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0,
+          "description": "One-based line number, when known."
+        },
+        "detail": {
+          "type": "string",
+          "description": "Short factual description of what weakened."
+        }
+      },
+      "required": [
+        "kind",
+        "path",
+        "detail"
+      ],
+      "description": "One detected weakening signal in a change."
     },
     "Weight": {
       "oneOf": [
@@ -14361,7 +14485,8 @@
                   "timed-out-mutants",
                   "uncovered-mutants",
                   "unused-files",
-                  "visibility-findings"
+                  "visibility-findings",
+                  "weakening-signals"
                 ]
               }
             }
@@ -14864,7 +14989,8 @@
                   "timed-out-mutants",
                   "uncovered-mutants",
                   "unused-files",
-                  "visibility-findings"
+                  "visibility-findings",
+                  "weakening-signals"
                 ]
               }
             }

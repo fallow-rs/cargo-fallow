@@ -41,7 +41,7 @@ verified preview plan and declares `readOnlyHint: false`,
 | Tool | Key parameters | Command |
 | --- | --- | --- |
 | `analyze` | `kind` (`combined`, `dead-code`, `architecture`, `duplication`, `health`, `flags`), `changed_since`, `base`, `packages`, `baseline`, `no_baseline`, `lean`, `summary`, `explain`, `report_only`, `no_findings_gate`, `fail_on_findings`, `max_output_bytes` | `cargo fallow`, or the subcommand of `kind` |
-| `audit` | `kind` (`report`, `brief`, `decisions`), `base`, `gate`, `packages`, `no_baseline`, `no_cache`, `only_analyses`, `skip_analyses`, `summary`, `explain`, `report_only`, `fail_on_findings`, `max_decisions`, `max_output_bytes` | [`cargo fallow audit`](audit.md) |
+| `audit` | `kind` (`report`, `brief`, `decisions`), `base`, `gate`, `packages`, `no_baseline`, `no_cache`, `only_analyses`, `skip_analyses`, `summary`, `explain`, `report_only`, `fail_on_findings`, `fail_on_weakening`, `worsened`, `staged`, `max_decisions`, `max_output_bytes` | [`cargo fallow audit`](audit.md) |
 | `inspect` | `kind` (`file`, `symbol`, `impact-closure`, `query`), `file`, `symbol`, `queries`, `query`, `max_output_bytes` | [`cargo fallow inspect`](lookup.md) |
 | `trace` | `symbol` (with optional `callers`, `callees`, `depth`), `dependency` (with optional `sites`), `clone`, `error_trace`, or `from` and `to`, `max_output_bytes` | [`cargo fallow trace`](trace.md) |
 | `guard` | `files` | [`cargo fallow guard`](lookup.md#check-the-rules-for-file-paths) |

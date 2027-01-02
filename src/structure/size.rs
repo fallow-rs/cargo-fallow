@@ -321,7 +321,8 @@ fn growth(
         .iter()
         .flat_map(|(change, _)| change.old_specs.iter().map(String::as_str))
         .collect();
-    let mut old_blobs = git::blobs(root, None, &old_specs)?.into_iter();
+    let blob_root = changes.git_root.as_deref().unwrap_or(root);
+    let mut old_blobs = git::blobs(blob_root, None, &old_specs)?.into_iter();
 
     let mut findings: Vec<Finding> = Vec::new();
     for (change, lines) in candidates {

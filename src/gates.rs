@@ -137,7 +137,8 @@ pub const fn file_message(name: RustGateName, file: &GateFile) -> &'static str {
             | RustGateName::HealthCoverageGaps
             | RustGateName::HealthFindings
             | RustGateName::TestIntegrityFindings
-            | RustGateName::UnusedFiles,
+            | RustGateName::UnusedFiles
+            | RustGateName::WeakeningSignals,
             _,
         ) => "The file has a finding of the gate.",
     }

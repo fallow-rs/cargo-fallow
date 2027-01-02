@@ -3,6 +3,8 @@
 use clap::Args;
 
 use super::{CliError, ErrorCode, Parsed, ResolvedGlobal, parse_analyses};
+use crate::audit::report::WorsenedPolicy;
+use crate::audit::weakening::WeakeningKind;
 use crate::audit::{Gate, Options, View, brief};
 use crate::format::Format;
 use crate::runner::AnalysisKind;
@@ -48,6 +50,35 @@ pub(super) struct AuditArgs {
     /// Bypass the base-commit cache for this run.
     #[arg(long)]
     no_cache: bool,
+    /// Fail when weakening signals are detected (comma-separated, repeatable).
+    /// Bare `--fail-on-weakening` enables all kinds.
+    ///
+    /// Values: `all`, `test-weakened`, `threshold-lowered`, `suppression-added`,
+    /// `policy-relaxed`, `security-check-removed`.
+    #[arg(
+        long,
+        value_enum,
+        value_name = "KINDS",
+        value_delimiter = ',',
+        num_args = 0..=1,
+        default_missing_value = "all",
+        require_equals = false
+    )]
+    fail_on_weakening: Vec<WeakeningKind>,
+    /// Policy for inherited findings whose measured metric became worse.
+    ///
+    /// Values: `warn`, `error`, `off`.
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = WorsenedPolicy::Warn,
+        value_name = "POLICY"
+    )]
+    worsened: WorsenedPolicy,
+    /// Audit the staged git index instead of the working tree. Defaults to
+    /// comparing against `HEAD` when `--base` is omitted.
+    #[arg(long)]
+    staged: bool,
 }
 
 fn invalid(message: impl Into<String>, help: &str) -> CliError {
@@ -108,6 +139,12 @@ pub(super) fn build(
             "`--base` names the commit to compare with. `audit` reads the `baseline` key of `[workspace.metadata.fallow]`.",
         ));
     }
+    if !args.fail_on_weakening.is_empty() && args.gate == Gate::All {
+        return Err(invalid(
+            "`--fail-on-weakening` compares with the base commit, and `--gate all` does not",
+            "Remove `--gate all` or `--fail-on-weakening`.",
+        ));
+    }
     let only = coupled("--only-analyses", &args.only_analyses)?;
     let skip = coupled("--skip-analyses", &args.skip_analyses)?;
     let max = usize::from(args.max_decisions);
@@ -157,6 +194,9 @@ pub(super) fn build(
         analyses,
         production,
         no_cache: args.no_cache,
+        fail_on_weakening: args.fail_on_weakening.clone(),
+        worsened: args.worsened,
+        staged: args.staged,
         view,
     })))
 }

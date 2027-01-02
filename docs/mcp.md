@@ -47,7 +47,7 @@ verified preview plan and declares `readOnlyHint: false`,
 | `guard` | `files` | [`cargo fallow guard`](lookup.md#check-the-rules-for-file-paths) |
 | `explain` | `rule` or `tool` | [`cargo fallow explain`](output.md) or built-in tool guide |
 | `security` | `candidates`, `only_rules`, `skip_rules`, `packages`, `changed_since`, `summary`, `explain`, `report_only`, `fail_on_findings`, `max_output_bytes` | `cargo fallow security` |
-| `mutation` | `kind` (`plan` or `inspect`, required), `package`, `files`, `in_diff`, `tier`, `mutant_id`, `max_output_bytes` | Read-only `mutation --list` or `mutation --inspect --no-build` |
+| `mutation` | `kind` (`plan`, `inspect`, `tasks`, or `compare`, required), `package`, `files`, `in_diff`, `tier`, `mutant_id`, `from_report`, `base_report`, `head_report`, `verdicts`, `limit`, `file`, `max_output_bytes` | Read-only `mutation --list`, `--inspect --no-build`, `mutation tasks`, or `mutation compare` |
 | `similar_code` | `kind` (`find`, `inspect`), `packages`, `changed_since`, `top`, `min_tokens`, `min_score`, `cross_crate`, `snapshot`, `id`, `max_output_bytes` | `cargo fallow similar-code` or `similar-code inspect` |
 | `project` | `kind` (`info`, `boundaries`, `suppressions`, `affected-tests`, `api`, `config`, `doctor`, `baseline-prune-preview`, `cache-status`), `missing_reason`, `map`, `base`, `packages`, `public_crate`, `all_published`, `resolved`, `baseline`, `max_output_bytes` | `project`, `tests select`, `api`, `config show`, `doctor`, `config baselines prune --dry-run`, or `config cache status` |
 | `fix_preview` | `only_rules`, `skip_rules`, `packages` | `cargo fallow fix --dry-run` |
@@ -65,8 +65,9 @@ verified preview plan and declares `readOnlyHint: false`,
   `snapshot` object from `find` and an optional `id` to inspect candidates.
 - `project` also exposes read-only `config` (with `resolved`), `doctor`,
   `baseline-prune-preview` (with optional `baseline`), and `cache-status`.
-- `mutation` never compiles or runs tests. It supports only read-only `plan`
-  and `inspect` operations.
+- `mutation` never compiles or runs tests. It supports only read-only `plan`,
+  `inspect`, `tasks`, and `compare` operations. It never exposes `recheck` or
+  full mutation execution.
 - `fix_apply` writes the supplied plan to a private temporary file and runs
   `fix --plan`. That command verifies the plan digest, checks file hashes,
   rejects symlink escapes, and rolls back if `cargo check` fails.

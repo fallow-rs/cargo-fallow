@@ -159,6 +159,9 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 | Save a baseline | `cargo fallow --save-baseline fallow-baseline.json --format json --quiet` |
 | List mutation candidates without compiling | `cargo fallow mutation --list --format json --quiet` |
 | Mutation testing of a change | `cargo fallow mutation --in-diff main --format json --quiet` |
+| Extract open tasks from a saved mutation report | `cargo fallow mutation tasks --from-report <PATH> --format json --quiet` |
+| Recheck one mutant from a saved mutation report | `cargo fallow mutation recheck --from-report <PATH> --id <ID> --format json --quiet` |
+| Compare two saved mutation reports | `cargo fallow mutation compare --base <BASE> --head <HEAD> --format json --quiet` |
 | Set up agent guide, skill, and commit gate | `cargo fallow setup agent install --dry-run --format json` |
 | Gate status | `cargo fallow setup hooks status --format json` |
 | The JSON Schema | `cargo fallow schema` |

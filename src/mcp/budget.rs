@@ -194,6 +194,32 @@ fn outcome_failed(outcome: &Value) -> bool {
 
 const RAISE_BUDGET_DESC: &str = "Increase `max_output_bytes` if you need the full JSON report.";
 
+fn mutation_next_steps(kind: Option<&str>) -> &'static [(&'static str, &'static str)] {
+    match kind {
+        Some("tasks") => &[
+            (
+                "narrow_scope",
+                "Lower `limit` or filter `tasks` with `file` or `verdicts`.",
+            ),
+            ("raise_budget", RAISE_BUDGET_DESC),
+        ],
+        Some("compare") => &[
+            (
+                "narrow_scope",
+                "Pass `verdicts` to dismiss known equivalent mutants.",
+            ),
+            ("raise_budget", RAISE_BUDGET_DESC),
+        ],
+        _ => &[
+            (
+                "narrow_scope",
+                "Filter `plan` with `package`, `files`, or `in_diff`.",
+            ),
+            ("raise_budget", RAISE_BUDGET_DESC),
+        ],
+    }
+}
+
 fn next_steps_for(tool: &str, kind: Option<&str>) -> Value {
     let rows: &[(&str, &str)] = match (tool, kind) {
         ("analyze", _) => &[
@@ -243,13 +269,7 @@ fn next_steps_for(tool: &str, kind: Option<&str>) -> Value {
             ),
             ("raise_budget", RAISE_BUDGET_DESC),
         ],
-        ("mutation", _) => &[
-            (
-                "narrow_scope",
-                "Filter `plan` with `package`, `files`, or `in_diff`.",
-            ),
-            ("raise_budget", RAISE_BUDGET_DESC),
-        ],
+        ("mutation", kind) => mutation_next_steps(kind),
         ("similar_code", Some("inspect")) => &[
             (
                 "narrow_results",

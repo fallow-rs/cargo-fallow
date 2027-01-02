@@ -425,7 +425,10 @@ impl Engine<'_> {
     /// Builds the schema of the mutants of the schema tier.
     fn schema_part(&self, package: &Path) -> Result<(SchemaStage<'_>, Vec<Planned>), CliError> {
         let planned = self.schema_tier_mutants();
-        if !self.options.tier.has_schema() || self.options.no_schema {
+        if !self.options.tier.has_schema()
+            || self.options.no_schema
+            || (!self.options.only_ids.is_empty() && planned.is_empty())
+        {
             return Ok((SchemaStage::default(), planned));
         }
         self.progress("compiling the schema");
@@ -835,6 +838,10 @@ impl Engine<'_> {
 
     /// True when a tier of this run has a mutant.
     pub(in crate::mutation) fn has_mutant(&self, rewrites: &[FileRewrites]) -> bool {
+        if !self.options.only_ids.is_empty() {
+            return !self.schema_tier_mutants().is_empty()
+                || !self.rebuild_tier_mutants(rewrites).is_empty();
+        }
         (self.options.tier.has_rebuild() && rewrites.iter().any(|file| !file.rewrites.is_empty()))
             || self.files.iter().any(|file| {
                 file.found
@@ -852,7 +859,9 @@ impl Engine<'_> {
 
     /// True when a flag leaves out a part of the package.
     fn is_narrowed(&self) -> bool {
-        self.changed.is_some() || !self.options.files.is_empty()
+        self.changed.is_some()
+            || !self.options.files.is_empty()
+            || !self.options.only_ids.is_empty()
     }
 
     /// The coverage map for `--inspect`: from the cache, or from a new build. This
@@ -1693,6 +1702,14 @@ impl Engine<'_> {
         row.doctests_run = done.doctests_run;
         row.no_line_data = picked.no_line_data;
         apply_verdict(&mut row, done.verdict);
+        if matches!(row.status, Status::Survived | Status::NoCoverage)
+            && let Some(tests) = picked.tests.as_ref()
+        {
+            let mut names = tests.clone();
+            names.sort_unstable();
+            names.dedup();
+            row.covering_tests = names;
+        }
         // A run without the flag stops at the first failure, so its list of
         // killers is not complete.
         if !self.options.kill_matrix {

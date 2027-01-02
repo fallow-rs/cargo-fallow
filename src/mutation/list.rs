@@ -29,7 +29,9 @@ impl Engine<'_> {
         if self.options.no_schema {
             return Vec::new();
         }
-        self.schema_operator_mutants()
+        let mut planned = self.schema_operator_mutants();
+        retain_only_ids(&self.options.only_ids, &mut planned);
+        planned
     }
 
     /// The mutants that start as rebuilds. With `--no-schema`, the mutants of the
@@ -45,6 +47,7 @@ impl Engine<'_> {
         if self.options.tier.has_rebuild() {
             planned.extend(rebuild_mutants(self.files, rewrites));
         }
+        retain_only_ids(&self.options.only_ids, &mut planned);
         planned
     }
 
@@ -105,6 +108,12 @@ impl Engine<'_> {
             typecheck: None,
         };
         Ok((rows, stages))
+    }
+}
+
+fn retain_only_ids(only_ids: &[String], planned: &mut Vec<Planned>) {
+    if !only_ids.is_empty() {
+        planned.retain(|mutant| only_ids.iter().any(|id| id == &mutant.row.id));
     }
 }
 
@@ -169,6 +178,8 @@ mod tests {
             test_workspace: false,
             files: vec![file.to_owned()],
             exclude: Vec::new(),
+            only_ids: Vec::new(),
+            verdicts: None,
             in_diff: None,
             gates: GateFlags::default(),
             inspect: None,

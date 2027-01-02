@@ -133,6 +133,8 @@ pub fn key(tree_key: u64, options: &Options) -> u64 {
         keep_work_dir: _,
         files: _,
         exclude: _,
+        only_ids: _,
+        verdicts: _,
         in_diff: _,
         gates: _,
         inspect: _,
@@ -153,6 +155,9 @@ impl Journal {
     /// Opens the journal of this source and these options. A journal that does not
     /// open only costs time after a stop, so the run continues without it.
     pub fn open_for(cached: Option<&CachedTree>, options: &Options) -> Option<Self> {
+        if !options.only_ids.is_empty() {
+            return None;
+        }
         let cached = cached?;
         let path = cached.cache.journal_path(key(cached.key, options));
         match Self::open(&path) {
@@ -298,6 +303,8 @@ mod tests {
             no_line_data: false,
             accepted: false,
             covering: None,
+            covering_tests: Vec::new(),
+            verdict: None,
             actions: Vec::new(),
         }
     }
@@ -436,6 +443,8 @@ mod tests {
             test_workspace: false,
             files: Vec::new(),
             exclude: Vec::new(),
+            only_ids: Vec::new(),
+            verdicts: None,
             in_diff: None,
             gates: crate::mutation::report::GateFlags::default(),
             inspect: None,

@@ -215,6 +215,18 @@ pub const ROWS: &[TaskRow] = &[
         cli: "cargo fallow mutation --list --format json --quiet",
     },
     TaskRow {
+        intent: "Extract open survivor and uncovered tasks from a saved mutation report",
+        mcp_tool: "mutation",
+        mcp_args: r#"{"kind": "tasks", "from_report": "<REPORT.json>"}"#,
+        cli: "cargo fallow mutation tasks --from-report <REPORT.json> --format json --quiet",
+    },
+    TaskRow {
+        intent: "Compare two saved mutation reports for new survivors and score delta",
+        mcp_tool: "mutation",
+        mcp_args: r#"{"kind": "compare", "base_report": "<BASE.json>", "head_report": "<HEAD.json>"}"#,
+        cli: "cargo fallow mutation compare --base <BASE.json> --head <HEAD.json> --format json --quiet",
+    },
+    TaskRow {
         intent: "Preview automatic dependency and visibility fixes with a sealed plan",
         mcp_tool: "fix_preview",
         mcp_args: "{}",

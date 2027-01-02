@@ -25,29 +25,16 @@ pub(super) fn validate(
     output: &Output,
     matches: &ArgMatches,
 ) -> Result<Parsed, CliError> {
+    if let Parsed::Report {
+        from,
+        mutation_report,
+        format,
+    } = &parsed
+    {
+        validate_report(from, mutation_report.as_deref(), *format, output, matches)?;
+        return Ok(parsed);
+    }
     let format = match &parsed {
-        Parsed::Report {
-            from,
-            mutation_report,
-            format,
-        } => {
-            check_flags(matches, &["from", "mutation_report", "Report"])?;
-            if output.summary {
-                return Err(invalid("`--summary` requires an analysis command"));
-            }
-            if *format == Format::Badge {
-                return Err(invalid("Use bare `cargo fallow` for the badge"));
-            }
-            if mutation_report.is_some() && !format.accepts_mutation() {
-                return Err(invalid(
-                    "`--mutation-report` requires a PR comment, a review or `github-summary`",
-                ));
-            }
-            let mut inputs = vec![from.as_path()];
-            inputs.extend(mutation_report.as_deref());
-            output.validate(*format, &inputs)?;
-            return Ok(parsed);
-        }
         Parsed::Viz { .. } => {
             check_viz(output, matches)?;
             Format::Human
@@ -71,6 +58,10 @@ pub(super) fn validate(
         Parsed::Mutation(options) if options.inspect.is_none() && options.from_report.is_none() => {
             options.format
         }
+        Parsed::MutationRecheck(options) => {
+            validate_recheck_output(output)?;
+            options.run.format
+        }
         Parsed::Session(session) if output == &Output::default() => {
             super::session::validate(session, matches)?;
             return Ok(parsed);
@@ -85,6 +76,40 @@ pub(super) fn validate(
     validate_summary_conflicts(output, matches)?;
     output.validate(format, &input_paths(&parsed, matches))?;
     Ok(parsed)
+}
+
+fn validate_report(
+    from: &Path,
+    mutation_report: Option<&Path>,
+    format: Format,
+    output: &Output,
+    matches: &ArgMatches,
+) -> Result<(), CliError> {
+    check_flags(matches, &["from", "mutation_report", "Report"])?;
+    if output.summary {
+        return Err(invalid("`--summary` requires an analysis command"));
+    }
+    if format == Format::Badge {
+        return Err(invalid("Use bare `cargo fallow` for the badge"));
+    }
+    if mutation_report.is_some() && !format.accepts_mutation() {
+        return Err(invalid(
+            "`--mutation-report` requires a PR comment, a review or `github-summary`",
+        ));
+    }
+    let mut inputs = vec![from];
+    inputs.extend(mutation_report);
+    output.validate(format, &inputs)
+}
+
+fn validate_recheck_output(output: &Output) -> Result<(), CliError> {
+    if output.primary_file.is_some() || output.sarif_file.is_some() || output.summary || output.lean
+    {
+        return Err(invalid(
+            "`mutation recheck` supports only `--write-report` and `--json-file` output options",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_summary_conflicts(output: &Output, matches: &ArgMatches) -> Result<(), CliError> {
@@ -118,6 +143,13 @@ pub(super) fn written_files(parsed: &Parsed, output: &Output, matches: &ArgMatch
     }
     if let Parsed::Tests(crate::affected::Action::Map(options)) = parsed {
         files.extend(options.out.clone());
+    }
+    if let Parsed::Mutation(options) = parsed {
+        inputs.extend(options.verdicts.clone());
+    }
+    if let Parsed::MutationRecheck(options) = parsed {
+        files.extend(options.write_reports.clone());
+        inputs.extend(options.verdicts.clone());
     }
     Outputs {
         files,

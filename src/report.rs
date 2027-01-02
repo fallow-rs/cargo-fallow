@@ -53,6 +53,8 @@ pub enum RustGateName {
     HealthCoverageGaps,
     /// `complexity`: a function is over a limit.
     HealthFindings,
+    /// `mutation compare`: new survivors or a score drop beyond the limit.
+    MutationRegression,
     /// Fails when a target root file does not parse.
     ParseError,
     /// `security`: a candidate for a security defect.
@@ -78,7 +80,7 @@ pub enum RustGateName {
 
 impl RustGateName {
     /// Every gate name, in wire order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::ApiRemovals,
         Self::AuditVerdict,
         Self::BoundaryViolations,
@@ -89,6 +91,7 @@ impl RustGateName {
         Self::FlagFindings,
         Self::HealthCoverageGaps,
         Self::HealthFindings,
+        Self::MutationRegression,
         Self::ParseError,
         Self::SecurityFindings,
         Self::StaleBaseline,
@@ -102,7 +105,7 @@ impl RustGateName {
     ];
 
     /// Wire name and one-sentence description of each gate, in variant order.
-    const METADATA: [(&'static str, &'static str); 20] = [
+    const METADATA: [(&'static str, &'static str); 21] = [
         (
             "api-removals",
             "A published library removed an item, a crate or a feature with no breaking version bump.",
@@ -131,6 +134,10 @@ impl RustGateName {
             "A file or a public function with no test has the error severity.",
         ),
         ("health-findings", "A function is over a complexity limit."),
+        (
+            "mutation-regression",
+            "Mutation comparison found a new surviving mutant or a score regression.",
+        ),
         ("parse-error", "A target root file does not parse."),
         ("security-findings", "The code can have a security defect."),
         (

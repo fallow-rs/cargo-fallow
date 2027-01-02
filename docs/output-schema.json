@@ -95,6 +95,12 @@
       "$ref": "#/$defs/document-mutation-inspect"
     },
     {
+      "$ref": "#/$defs/document-mutation-tasks"
+    },
+    {
+      "$ref": "#/$defs/document-mutation-compare"
+    },
+    {
       "$ref": "#/$defs/document-audit"
     },
     {
@@ -600,6 +606,24 @@
       ],
       "description": "The summary of an `api` run."
     },
+    "AppliedVerdict": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/VerdictKind",
+          "description": "Classification from the verdict document."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Trimmed reason from the verdict document."
+        }
+      },
+      "required": [
+        "kind",
+        "reason"
+      ],
+      "description": "Verdict metadata attached to a mutant row when a verdict dismisses it."
+    },
     "AuditAttribution": {
       "type": "object",
       "properties": {
@@ -1037,6 +1061,7 @@
               "flag-findings",
               "health-coverage-gaps",
               "health-findings",
+              "mutation-regression",
               "parse-error",
               "security-findings",
               "stale-baseline",
@@ -1988,6 +2013,7 @@
               "flag-findings",
               "health-coverage-gaps",
               "health-findings",
+              "mutation-regression",
               "parse-error",
               "security-findings",
               "stale-baseline",
@@ -2309,6 +2335,75 @@
         "actions"
       ],
       "description": "One clone group."
+    },
+    "ComparedMutant": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable 16-hex-digit mutant id."
+        },
+        "file": {
+          "type": "string",
+          "description": "Workspace-relative file path."
+        },
+        "item": {
+          "type": "string",
+          "description": "Enclosing item path in the file."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "1-based line number."
+        },
+        "column": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "1-based byte column."
+        },
+        "operator": {
+          "type": "string",
+          "description": "Operator name."
+        },
+        "original": {
+          "type": "string",
+          "description": "Original source snippet."
+        },
+        "replacement": {
+          "type": "string",
+          "description": "Replacement source snippet."
+        },
+        "base_status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Status"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Status in the base report, or `null` when newly introduced in head."
+        },
+        "head_status": {
+          "$ref": "#/$defs/Status",
+          "description": "Status in the head report."
+        }
+      },
+      "required": [
+        "id",
+        "file",
+        "item",
+        "line",
+        "column",
+        "operator",
+        "original",
+        "replacement",
+        "base_status",
+        "head_status"
+      ],
+      "description": "One mutant whose status changed between base and head."
     },
     "ComplexityFinding": {
       "type": "object",
@@ -3497,6 +3592,7 @@
               "flag-findings",
               "health-coverage-gaps",
               "health-findings",
+              "mutation-regression",
               "parse-error",
               "security-findings",
               "stale-baseline",
@@ -7905,6 +8001,24 @@
           "type": "boolean",
           "description": "True when no test executes the mutant and `--allow-no-coverage` names it, so\nthe `uncovered-mutants` gate does not count it."
         },
+        "covering_tests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tests known to cover this mutant site when it survived or had no coverage."
+        },
+        "verdict": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AppliedVerdict"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Verdict applied from `--verdicts`, if this mutant was dismissed."
+        },
         "actions": {
           "type": "array",
           "items": {
@@ -8026,6 +8140,7 @@
               "flag-findings",
               "health-coverage-gaps",
               "health-findings",
+              "mutation-regression",
               "parse-error",
               "security-findings",
               "stale-baseline",
@@ -8264,6 +8379,405 @@
         "score"
       ],
       "description": "The count of each status."
+    },
+    "MutationCompareReport": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Shared report protocol version."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Report schema version."
+        },
+        "version": {
+          "type": "string",
+          "description": "`cargo-fallow` version."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Always `mutation-compare`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "base_package": {
+          "type": "string",
+          "description": "Package name in the base report."
+        },
+        "head_package": {
+          "type": "string",
+          "description": "Package name in the head report."
+        },
+        "different_packages": {
+          "type": "boolean",
+          "description": "True when base and head reports belong to different packages."
+        },
+        "base_score": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "Mutation score of the base report in percent, or `null`."
+        },
+        "head_score": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "Mutation score of the head report in percent, or `null`."
+        },
+        "score_delta": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "`head_score - base_score`, or `null` when either score is absent."
+        },
+        "total_issues": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Number of newly surviving mutants."
+        },
+        "summary": {
+          "$ref": "#/$defs/MutationCompareSummary",
+          "description": "Summary counts of the comparison."
+        },
+        "gate_outcomes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/GateOutcome"
+          },
+          "description": "Gate outcomes keyed by gate name.",
+          "propertyNames": {
+            "enum": [
+              "api-removals",
+              "audit-verdict",
+              "boundary-violations",
+              "duplication-findings",
+              "duplication-threshold",
+              "error-severity-findings",
+              "file-growth",
+              "flag-findings",
+              "health-coverage-gaps",
+              "health-findings",
+              "mutation-regression",
+              "parse-error",
+              "security-findings",
+              "stale-baseline",
+              "surviving-mutants",
+              "test-integrity-findings",
+              "timed-out-mutants",
+              "uncovered-mutants",
+              "unused-files",
+              "visibility-findings",
+              "weakening-signals"
+            ]
+          }
+        },
+        "new_survivors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ComparedMutant"
+          },
+          "description": "Mutants that are `survived` in head and were not `survived` in base."
+        },
+        "killed_survivors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ComparedMutant"
+          },
+          "description": "Mutants that were `survived` in base and are `killed` in head."
+        },
+        "new_no_coverage": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ComparedMutant"
+          },
+          "description": "Mutants that are `no_coverage` in head and were not `no_coverage` in base."
+        }
+      },
+      "required": [
+        "protocol_version",
+        "schema_version",
+        "version",
+        "kind",
+        "language",
+        "base_package",
+        "head_package",
+        "base_score",
+        "head_score",
+        "score_delta",
+        "total_issues",
+        "summary",
+        "gate_outcomes",
+        "new_survivors",
+        "killed_survivors",
+        "new_no_coverage"
+      ],
+      "description": "JSON report emitted by `cargo fallow mutation compare`."
+    },
+    "MutationCompareSummary": {
+      "type": "object",
+      "properties": {
+        "base_mutants": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Total mutants in the base report."
+        },
+        "head_mutants": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Total mutants in the head report."
+        },
+        "new_survivors": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Mutants that are `survived` in head and were not `survived` in base."
+        },
+        "killed_survivors": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Mutants that were `survived` in base and are `killed` in head."
+        },
+        "new_no_coverage": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Mutants that are `no_coverage` in head and were not `no_coverage` in base."
+        },
+        "verdict_dismissed_base": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Mutants dismissed by verdicts in base."
+        },
+        "verdict_dismissed_head": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Mutants dismissed by verdicts in head."
+        }
+      },
+      "required": [
+        "base_mutants",
+        "head_mutants",
+        "new_survivors",
+        "killed_survivors",
+        "new_no_coverage",
+        "verdict_dismissed_base",
+        "verdict_dismissed_head"
+      ],
+      "description": "Summary counts of a mutation comparison."
+    },
+    "MutationTask": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Stable 16-hex-digit mutant id."
+        },
+        "file": {
+          "type": "string",
+          "description": "Workspace-relative file path."
+        },
+        "item": {
+          "type": "string",
+          "description": "Enclosing item path in the file, outermost first."
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "1-based line number."
+        },
+        "column": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "1-based byte column."
+        },
+        "operator": {
+          "type": "string",
+          "description": "Operator name."
+        },
+        "original": {
+          "type": "string",
+          "description": "Original source snippet."
+        },
+        "replacement": {
+          "type": "string",
+          "description": "Replacement source snippet."
+        },
+        "status": {
+          "$ref": "#/$defs/Status",
+          "description": "Current mutant status (`survived` or `no_coverage`)."
+        },
+        "covering_tests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tests known to cover this mutant site, sorted."
+        },
+        "recheck_command": {
+          "type": "string",
+          "description": "Shell-safe command to recheck this mutant after writing a test."
+        }
+      },
+      "required": [
+        "id",
+        "file",
+        "item",
+        "line",
+        "column",
+        "operator",
+        "original",
+        "replacement",
+        "status",
+        "covering_tests",
+        "recheck_command"
+      ],
+      "description": "One actionable mutation task for a developer or agent."
+    },
+    "MutationTasksReport": {
+      "type": "object",
+      "properties": {
+        "protocol_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Shared report protocol version."
+        },
+        "schema_version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Report schema version."
+        },
+        "version": {
+          "type": "string",
+          "description": "`cargo-fallow` version."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Always `mutation-tasks`."
+        },
+        "language": {
+          "type": "string",
+          "description": "Always `rust`."
+        },
+        "package": {
+          "type": "string",
+          "description": "Package name from the saved report."
+        },
+        "package_version": {
+          "type": "string",
+          "description": "Package version from the saved report."
+        },
+        "summary": {
+          "$ref": "#/$defs/MutationTasksSummary",
+          "description": "Task and mutant summary counts."
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MutationTask"
+          },
+          "description": "Deterministically ordered list of open mutation tasks."
+        }
+      },
+      "required": [
+        "protocol_version",
+        "schema_version",
+        "version",
+        "kind",
+        "language",
+        "package",
+        "package_version",
+        "summary",
+        "tasks"
+      ],
+      "description": "JSON report emitted by `cargo fallow mutation tasks`."
+    },
+    "MutationTasksSummary": {
+      "type": "object",
+      "properties": {
+        "total_tasks": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Total open tasks matching the filters before `--limit`."
+        },
+        "shown_tasks": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Number of tasks emitted in `tasks` (after `--limit`)."
+        },
+        "survivors": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Open `survived` mutants matching the filters."
+        },
+        "no_coverage": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Open `no_coverage` mutants matching the filters."
+        },
+        "uncovered_excluded": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "`no_coverage` mutants excluded by `--include-no-coverage=false`."
+        },
+        "verdict_dismissed": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Mutants dismissed by `--verdicts` or recorded with a verdict."
+        },
+        "total_mutants": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "Total mutants in the saved report."
+        },
+        "score": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "Mutation score in percent after applying verdicts, or `null` without test results."
+        }
+      },
+      "required": [
+        "total_tasks",
+        "shown_tasks",
+        "survivors",
+        "no_coverage",
+        "verdict_dismissed",
+        "total_mutants",
+        "score"
+      ],
+      "description": "Summary counts of a mutation tasks report."
     },
     "Outcome": {
       "oneOf": [
@@ -9333,6 +9847,7 @@
               "flag-findings",
               "health-coverage-gaps",
               "health-findings",
+              "mutation-regression",
               "parse-error",
               "security-findings",
               "stale-baseline",
@@ -9422,6 +9937,7 @@
               "flag-findings",
               "health-coverage-gaps",
               "health-findings",
+              "mutation-regression",
               "parse-error",
               "security-findings",
               "stale-baseline",
@@ -9511,6 +10027,7 @@
               "flag-findings",
               "health-coverage-gaps",
               "health-findings",
+              "mutation-regression",
               "parse-error",
               "security-findings",
               "stale-baseline",
@@ -9600,6 +10117,7 @@
               "flag-findings",
               "health-coverage-gaps",
               "health-findings",
+              "mutation-regression",
               "parse-error",
               "security-findings",
               "stale-baseline",
@@ -9689,6 +10207,7 @@
               "flag-findings",
               "health-coverage-gaps",
               "health-findings",
+              "mutation-regression",
               "parse-error",
               "security-findings",
               "stale-baseline",
@@ -9778,6 +10297,7 @@
               "flag-findings",
               "health-coverage-gaps",
               "health-findings",
+              "mutation-regression",
               "parse-error",
               "security-findings",
               "stale-baseline",
@@ -9867,6 +10387,7 @@
               "flag-findings",
               "health-coverage-gaps",
               "health-findings",
+              "mutation-regression",
               "parse-error",
               "security-findings",
               "stale-baseline",
@@ -9956,6 +10477,7 @@
               "flag-findings",
               "health-coverage-gaps",
               "health-findings",
+              "mutation-regression",
               "parse-error",
               "security-findings",
               "stale-baseline",
@@ -10045,6 +10567,7 @@
               "flag-findings",
               "health-coverage-gaps",
               "health-findings",
+              "mutation-regression",
               "parse-error",
               "security-findings",
               "stale-baseline",
@@ -10134,6 +10657,7 @@
               "flag-findings",
               "health-coverage-gaps",
               "health-findings",
+              "mutation-regression",
               "parse-error",
               "security-findings",
               "stale-baseline",
@@ -13289,6 +13813,21 @@
       ],
       "description": "One unresolved call site or non-function caller site."
     },
+    "VerdictKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "equivalent",
+          "description": "The mutant cannot change observable behavior."
+        },
+        {
+          "type": "string",
+          "const": "ignore",
+          "description": "The mutant is accepted without a killing test."
+        }
+      ],
+      "description": "Classification assigned to a mutant by a verdict document."
+    },
     "Via": {
       "oneOf": [
         {
@@ -13421,6 +13960,7 @@
               "flag-findings",
               "health-coverage-gaps",
               "health-findings",
+              "mutation-regression",
               "parse-error",
               "security-findings",
               "stale-baseline",
@@ -14814,6 +15354,7 @@
                   "flag-findings",
                   "health-coverage-gaps",
                   "health-findings",
+                  "mutation-regression",
                   "parse-error",
                   "security-findings",
                   "stale-baseline",
@@ -14869,6 +15410,38 @@
         }
       ]
     },
+    "document-mutation-compare": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/MutationCompareReport"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "mutation-compare"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
     "document-mutation-inspect": {
       "allOf": [
         {
@@ -14878,6 +15451,38 @@
           "properties": {
             "kind": {
               "const": "mutation-inspect"
+            },
+            "language": {
+              "const": "rust"
+            },
+            "_meta": {
+              "description": "With `--explain`: the meaning, an example and the fix of each rule with a finding, keyed by rule, and the documentation address.",
+              "type": "object",
+              "properties": {
+                "rules": {
+                  "type": "object"
+                },
+                "docs": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/ReportHeader"
+        }
+      ]
+    },
+    "document-mutation-tasks": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/MutationTasksReport"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "mutation-tasks"
             },
             "language": {
               "const": "rust"
@@ -15318,6 +15923,7 @@
                   "flag-findings",
                   "health-coverage-gaps",
                   "health-findings",
+                  "mutation-regression",
                   "parse-error",
                   "security-findings",
                   "stale-baseline",

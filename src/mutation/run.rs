@@ -152,6 +152,10 @@ pub struct Options {
     pub files: Vec<String>,
     /// The ids of `--exclude`: no test runs with these mutants, and they get `excluded`.
     pub exclude: Vec<String>,
+    /// Optional allowlist of 16-hex-digit mutant IDs to execute (used by `mutation recheck`).
+    pub only_ids: Vec<String>,
+    /// Optional verdict document to dismiss equivalent or ignored mutants.
+    pub verdicts: Option<PathBuf>,
     /// The ref of `--in-diff`.
     pub in_diff: Option<String>,
     /// The survivor gate, and the gates of `--fail-on-timeout` and
@@ -307,6 +311,13 @@ fn check_work_folder(work_dir: Option<&Path>, root: &Path, target: &Path) -> Res
 pub fn run(options: &Options) -> Result<Report, CliError> {
     let start = Instant::now();
     let workspace = workspace::load(options.manifest_path.as_deref(), &options.cargo_flags)?;
+    let verdicts = options
+        .verdicts
+        .as_deref()
+        .map(|path| {
+            crate::mutation::verdicts::VerdictMap::load(path, Some(workspace.root.as_std_path()))
+        })
+        .transpose()?;
     let member = find_member(&workspace, options.package.as_deref())?;
     let changed = options
         .in_diff
@@ -334,6 +345,7 @@ pub fn run(options: &Options) -> Result<Report, CliError> {
         workspace: &workspace,
         member,
         changed: changed.as_ref(),
+        verdicts: verdicts.as_ref(),
         start,
     };
     if options.list {
@@ -349,6 +361,7 @@ struct Run<'a> {
     workspace: &'a Workspace,
     member: &'a Member,
     changed: Option<&'a Changed>,
+    verdicts: Option<&'a crate::mutation::verdicts::VerdictMap>,
     start: Instant,
 }
 
@@ -454,11 +467,7 @@ impl<'a> Run<'a> {
         skipped.extend(stages.skipped);
         equivalent::sort(&mut skipped);
         let (options, member, changed) = (self.options, self.member, self.changed);
-        let inspect = inspect_command(options, &member.name);
-        for row in &mut rows {
-            options.gates.accept(row);
-            row.actions = actions_for(row, &inspect);
-        }
+        finalize_rows(&mut rows, self.verdicts, options, &member.name);
         let summary = Summary {
             skipped_by_reason: options
                 .show_skipped
@@ -575,6 +584,23 @@ fn copy_scratch(workspace: &Workspace, dirs: &WorkDirs) -> Result<(), CliError> 
         .map_err(|err| failure("copy the source tree", &err))
 }
 
+/// Applies verdicts, acceptance flags, and inspect actions to each mutant row.
+fn finalize_rows(
+    rows: &mut [MutantRow],
+    verdicts: Option<&crate::mutation::verdicts::VerdictMap>,
+    options: &Options,
+    package: &str,
+) {
+    let inspect = inspect_command(options, package);
+    if let Some(map) = verdicts {
+        map.apply_to_rows(rows);
+    }
+    for row in rows {
+        options.gates.accept(row);
+        row.actions = actions_for(row, &inspect);
+    }
+}
+
 /// The command that inspects one mutant of this package, without the id.
 fn inspect_command(options: &Options, package: &str) -> String {
     let manifest = options
@@ -638,6 +664,7 @@ pub fn inspect(options: &Options, id: &str) -> Result<InspectReport, CliError> {
         workspace: &workspace,
         member,
         changed: None,
+        verdicts: None,
         start,
     };
     let result = if options.no_build {

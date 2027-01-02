@@ -75,7 +75,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
-use fallow_report_protocol::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
+use fallow_report_protocol::exit_code::{EXIT_GATE_FAILED, EXIT_INVALID_INPUT, EXIT_OK};
 
 use crate::cli::Parsed;
 use crate::error::CliError;
@@ -189,6 +189,13 @@ fn run_command(args: Vec<OsString>) -> u8 {
             exit_code(run_flags(&options, retirement, &output), options.format)
         }
         Parsed::Mutation(options) => run_mutation(&options, &output),
+        Parsed::MutationTasks(options) => exit_code(run_mutation_tasks(&options), options.format),
+        Parsed::MutationRecheck(options) => {
+            exit_code(run_mutation_recheck(&options, &output), options.run.format)
+        }
+        Parsed::MutationCompare(options) => {
+            exit_code(run_mutation_compare(&options), options.format)
+        }
         Parsed::Audit(options) => exit_code(audit::run(&options, &output), options.format),
         other => run_utility(other),
     }
@@ -240,6 +247,9 @@ fn run_utility(parsed: Parsed) -> u8 {
         | Parsed::Security { .. }
         | Parsed::Flags(..)
         | Parsed::Mutation(_)
+        | Parsed::MutationTasks(_)
+        | Parsed::MutationRecheck(_)
+        | Parsed::MutationCompare(_)
         | Parsed::Audit(_) => unreachable!("analysis commands are dispatched in run_cli"),
     }
 }
@@ -280,6 +290,9 @@ fn refuse_badge(parsed: &Parsed) -> Option<u8> {
         Parsed::Api(options) => options.format,
         Parsed::Security { options, .. } | Parsed::Flags(options, _) => options.format,
         Parsed::Mutation(options) => options.format,
+        Parsed::MutationTasks(options) => options.format,
+        Parsed::MutationRecheck(options) => options.run.format,
+        Parsed::MutationCompare(options) => options.format,
         Parsed::Audit(options) => options.format,
         Parsed::Fix(args) => args.format(),
         Parsed::Init(args) => args.format,
@@ -572,7 +585,7 @@ fn mutation_report(options: &mutation::run::Options, output: &Output) -> Result<
 }
 
 /// Gives the kill matrix of a saved report the proposal of `--keep`, and prints
-/// the report. This compiles nothing and runs no test.
+/// the report. Also applies optional `--verdicts`. This compiles nothing and runs no test.
 fn replay_report(options: &mutation::run::Options, path: &Path) -> Result<u8, CliError> {
     human_or_json(options.format, "--from-report")?;
     let invalid = |err: String| {
@@ -582,19 +595,91 @@ fn replay_report(options: &mutation::run::Options, path: &Path) -> Result<u8, Cl
         )
     };
     let text = mutation::kill_matrix::replay::read_report(path).map_err(invalid)?;
-    let replay = mutation::kill_matrix::replay::replay(&text, &options.keep, options.weight)
+    if let Some(verdicts_path) = &options.verdicts
+        && options.keep.is_empty()
+        && options.weight.is_none()
+        && serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|v| v.get("kill_matrix").cloned())
+            .is_none_or(|m| m.is_null())
+    {
+        let outcome = mutation::recheck::apply_verdicts_only(path, verdicts_path, &options.gates)?;
+        let rendered = match options.format {
+            Format::Json => section::report_text(&outcome.report_json)?,
+            _ => mutation::recheck::render_human(&outcome),
+        };
+        console::write_stdout(rendered.trim_end()).map_err(|err| CliError::output(&err))?;
+        return Ok(EXIT_OK);
+    }
+    let mut replay = mutation::kill_matrix::replay::replay(&text, &options.keep, options.weight)
         .map_err(|err| {
             invalid(err).with_help(
                 "Give the report of `cargo fallow mutation --kill-matrix --format json`; \
                  `--weight time` needs the report of a run that records each test's time.",
             )
         })?;
+    if let Some(verdicts_path) = &options.verdicts {
+        let verdicts = mutation::verdicts::VerdictMap::load(verdicts_path, None)?;
+        mutation::saved::apply_verdicts_to_json(&mut replay.report, &verdicts, &options.gates)?;
+    }
     let text = match options.format {
         Format::Json => section::report_text(&replay.report)?,
         _ => render::mutants::replay_human(&replay),
     };
     console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
     Ok(EXIT_OK)
+}
+
+fn run_mutation_tasks(options: &mutation::tasks::Options) -> Result<u8, CliError> {
+    human_or_json(options.format, "mutation tasks")?;
+    let report = mutation::tasks::run(options)?;
+    let text = match options.format {
+        Format::Json => section::report_text(&report)?,
+        _ => mutation::tasks::render_human(&report),
+    };
+    console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
+    Ok(EXIT_OK)
+}
+
+fn run_mutation_recheck(
+    options: &mutation::recheck::Options,
+    output: &Output,
+) -> Result<u8, CliError> {
+    human_or_json(options.run.format, "mutation recheck")?;
+    let mut effective = options.clone();
+    if let Some(json_file) = &output.json_file {
+        effective.write_reports.push(json_file.clone());
+    }
+    let outcome = mutation::recheck::run(&effective)?;
+    let text = match options.run.format {
+        Format::Json => section::report_text(&outcome.report_json)?,
+        _ => mutation::recheck::render_human(&outcome),
+    };
+    console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
+    if outcome.enforced_failed {
+        Ok(EXIT_GATE_FAILED)
+    } else {
+        Ok(EXIT_OK)
+    }
+}
+
+fn run_mutation_compare(options: &mutation::compare::Options) -> Result<u8, CliError> {
+    human_or_json(options.format, "mutation compare")?;
+    let report = mutation::compare::run(options)?;
+    let failed = report
+        .gate_outcomes
+        .values()
+        .any(fallow_report_protocol::GateOutcome::fails_run);
+    let text = match options.format {
+        Format::Json => section::report_text(&report)?,
+        _ => mutation::compare::render_human(&report),
+    };
+    console::write_stdout(text.trim_end()).map_err(|err| CliError::output(&err))?;
+    if failed {
+        Ok(EXIT_GATE_FAILED)
+    } else {
+        Ok(EXIT_OK)
+    }
 }
 
 fn inspect_report(options: &mutation::run::Options, id: &str) -> Result<u8, CliError> {

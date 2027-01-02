@@ -62,6 +62,7 @@ pub(super) fn build(args: HealthSubArgs, resolved: ResolvedGlobal) -> Parsed {
         fail_on_parse_error: global.fail_on_parse_error,
         base: global.changed_since,
         staged: args.staged,
+        staged_tree: None,
         cargo_flags,
         scope,
         health: args.hotspots,

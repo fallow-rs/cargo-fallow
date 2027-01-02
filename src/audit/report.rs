@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::complexity::ClearedComplexity;
+use super::weakening::WeakeningSignal;
 use super::{Gate, Head, Options, PARSE, View};
 use crate::baseline;
 use crate::diff::git;
@@ -42,6 +43,32 @@ impl Verdict {
     }
 }
 
+/// How `audit` treats inherited findings whose measured metric became worse.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    clap::ValueEnum,
+    serde::Serialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+#[schemars(rename = "AuditWorsened")]
+pub enum WorsenedPolicy {
+    /// Worsened inherited findings surface as warnings, and fail with
+    /// `--fail-on-findings`.
+    #[default]
+    Warn,
+    /// Worsened inherited findings count as introduced error findings and fail
+    /// the audit gate.
+    Error,
+    /// Worsened inherited findings do not affect the verdict.
+    Off,
+}
+
 /// A finding with its place in the change.
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct AuditFinding {
@@ -52,13 +79,34 @@ pub struct AuditFinding {
     /// has it too. Absent with `--gate all`, which reads no base commit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub introduced: Option<bool>,
+    /// True when an inherited finding became strictly worse than in the base
+    /// commit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub worsened: bool,
+    /// The measured metric in the base commit when `worsened` is true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_metric: Option<u64>,
+    /// The measured metric in the head version when `worsened` is true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_metric: Option<u64>,
 }
 
 impl AuditFinding {
-    pub(super) const fn new(finding: Finding, introduced: Option<bool>) -> Self {
+    pub(super) const fn new(
+        finding: Finding,
+        introduced: Option<bool>,
+        worsened: Option<(u64, u64)>,
+    ) -> Self {
+        let (is_worsened, base_metric, head_metric) = match worsened {
+            Some((base, head)) => (true, Some(base), Some(head)),
+            None => (false, None, None),
+        };
         Self {
             finding,
             introduced,
+            worsened: is_worsened,
+            base_metric,
+            head_metric,
         }
     }
 
@@ -66,6 +114,19 @@ impl AuditFinding {
     pub fn inherited(&self) -> bool {
         self.introduced == Some(false)
     }
+
+    /// True when this finding is worsened and active under `policy`.
+    pub const fn counts_as_worsened(&self, policy: WorsenedPolicy) -> bool {
+        self.worsened && !matches!(policy, WorsenedPolicy::Off)
+    }
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if requires a shared reference"
+)]
+const fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 /// The findings of the report by analysis.
@@ -108,6 +169,9 @@ pub struct AuditAttribution {
     /// The inherited clone groups that the base run did not report, but where
     /// the change adds no line of a copy.
     pub duplication_demoted: usize,
+    /// The inherited findings whose measured metric became strictly worse.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub worsened_count: usize,
 }
 
 /// The report of `audit`. The field order is the wire order.
@@ -152,6 +216,9 @@ pub struct AuditReport {
     /// explanation.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub security_suppressions_without_reason: Vec<SuppressionEntry>,
+    /// Anti-gaming weakening signals detected between base and head.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weakening_signals: Vec<WeakeningSignal>,
     /// The gate outcomes, keyed by gate name.
     pub gate_outcomes: BTreeMap<RustGateName, GateOutcome>,
     /// The members of `--package`, sorted.
@@ -217,12 +284,23 @@ fn verdict(findings: &[AuditFinding], parse: &GateOutcome, options: &Options) ->
         })
         .max()
         .unwrap_or(Verdict::Pass);
+    let of_worsened = findings
+        .iter()
+        .filter(|found| found.worsened && found.finding.check != PARSE)
+        .map(|_| match options.worsened {
+            WorsenedPolicy::Off => Verdict::Pass,
+            WorsenedPolicy::Warn if options.fail_on_findings => Verdict::Fail,
+            WorsenedPolicy::Warn => Verdict::Warn,
+            WorsenedPolicy::Error => Verdict::Fail,
+        })
+        .max()
+        .unwrap_or(Verdict::Pass);
     let of_parse = match parse.status {
         GateStatus::Fail if options.fail_on_parse_error => Verdict::Fail,
         GateStatus::Fail => Verdict::Warn,
         _ => Verdict::Pass,
     };
-    of_findings.max(of_parse)
+    of_findings.max(of_worsened).max(of_parse)
 }
 
 impl AuditReport {
@@ -231,11 +309,13 @@ impl AuditReport {
         kept: Vec<Kept>,
         demoted: usize,
         parse: GateOutcome,
+        weakening_signals: Vec<WeakeningSignal>,
     ) -> Result<Self, CliError> {
         let options = head.options;
         let all = |_: &AuditFinding| true;
         let added = |found: &AuditFinding| found.introduced == Some(true);
         let old = AuditFinding::inherited;
+        let worsened_count = kept.iter().filter(|(found, _)| found.worsened).count();
         let mut summary = AuditSummary {
             dead_code_findings: count(&kept, AnalysisKind::DeadCode, all),
             architecture_findings: count(&kept, AnalysisKind::Architecture, all),
@@ -254,6 +334,7 @@ impl AuditReport {
             duplication_introduced: count(&kept, AnalysisKind::Duplication, added),
             duplication_inherited: count(&kept, AnalysisKind::Duplication, old),
             duplication_demoted: demoted,
+            worsened_count,
         };
         let findings: Vec<AuditFinding> = kept.into_iter().map(|(found, _)| found).collect();
         for found in &findings {
@@ -291,6 +372,7 @@ impl AuditReport {
             findings,
             cleared_complexity: Vec::new(),
             security_suppressions_without_reason: Vec::new(),
+            weakening_signals,
             gate_outcomes: BTreeMap::new(),
             packages: (!options.packages.is_empty()).then(|| {
                 let mut names = options.packages.clone();
@@ -303,10 +385,27 @@ impl AuditReport {
             exit_code: EXIT_OK,
         };
         let enforced = options.view == View::Verdict && options.gate_policy.enforces_findings();
-        report.gate_outcomes = BTreeMap::from([
-            (RustGateName::AuditVerdict, report.gate(enforced)),
+        let mut gate_outcomes = BTreeMap::from([
+            (
+                RustGateName::AuditVerdict,
+                report.gate(enforced, options.worsened),
+            ),
             (RustGateName::ParseError, parse),
         ]);
+        if !options.fail_on_weakening.is_empty() {
+            let matched = report
+                .weakening_signals
+                .iter()
+                .filter(|signal| signal.kind.is_armed(&options.fail_on_weakening))
+                .count();
+            let weak_enforced =
+                options.view == View::Verdict && options.gate_policy.enforces_explicit();
+            gate_outcomes.insert(
+                RustGateName::WeakeningSignals,
+                crate::gates::count_gate(matched, weak_enforced),
+            );
+        }
+        report.gate_outcomes = gate_outcomes;
         if report.fails_run() {
             report.exit_code = EXIT_GATE_FAILED;
         }
@@ -314,13 +413,16 @@ impl AuditReport {
     }
 
     /// The gate of the verdict. It observes the findings that count.
-    fn gate(&self, enforced: bool) -> GateOutcome {
+    fn gate(&self, enforced: bool, worsened: WorsenedPolicy) -> GateOutcome {
         let status = match self.verdict {
             Verdict::Pass => GateStatus::Pass,
             Verdict::Warn => GateStatus::Warn,
             Verdict::Fail => GateStatus::Fail,
         };
-        let counted = self.findings.iter().filter(|found| !found.inherited());
+        let counted = self
+            .findings
+            .iter()
+            .filter(|found| !found.inherited() || found.counts_as_worsened(worsened));
         let mut gate = crate::gates::count_gate(counted.count(), enforced);
         gate.status = status;
         gate
@@ -333,7 +435,7 @@ impl AuditReport {
 }
 
 fn head_sha(head: &Head<'_>) -> Result<String, CliError> {
-    git(head.workspace.root.as_std_path(), &["rev-parse", "HEAD"])
+    git(head.git_root(), &["rev-parse", "HEAD"])
         .map(|output| String::from_utf8_lossy(&output).trim().to_owned())
         .map_err(|detail| CliError::output(&std::io::Error::other(detail)))
 }

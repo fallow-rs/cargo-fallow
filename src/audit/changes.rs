@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::diff::{ChangedFiles, WorkIndex, git_on_index};
+use crate::diff::{ChangedFiles, WorkIndex, git, git_on_index};
 use crate::error::{CliError, ErrorCode};
 use crate::mutation::diff::hunk_counts;
 use crate::structure::git::parse_name_status;
@@ -28,22 +28,35 @@ pub(super) struct Diff {
 impl Diff {
     /// Reads the diff of the working tree against the base of `changed`.
     pub fn load(root: &Path, changed: &ChangedFiles) -> Result<Self, CliError> {
-        let failed = |detail: String| {
-            CliError::new(
-                ErrorCode::InvalidArgument,
-                format!("cannot read the diff of the change: {}", detail.trim()),
-            )
-        };
-        let index = WorkIndex::new(root).map_err(failed)?;
-        let read = |args: &[&str], paths: &[&str]| {
-            let mut all = vec!["--literal-pathspecs", "-c", "core.quotePath=false"];
-            all.extend(["diff", "--find-renames"]);
-            all.extend(["--no-ext-diff", "--no-textconv", "--no-color", "--relative"]);
-            all.extend(args);
+        let index = WorkIndex::new(root).map_err(|detail| diff_error(&detail))?;
+        Self::load_with_reader(root, |args, paths| {
+            let mut all = diff_base_args(args);
             all.extend([changed.base.as_str(), "--"]);
             all.extend(paths);
-            git_on_index(root, index.as_ref().map(WorkIndex::path), &all).map_err(failed)
-        };
+            git_on_index(root, index.as_ref().map(WorkIndex::path), &all)
+                .map_err(|detail| diff_error(&detail))
+        })
+    }
+
+    /// Reads the diff between `base_sha` and the staged tree `tree_oid`.
+    pub fn load_staged(
+        git_root: &Path,
+        base_sha: &str,
+        tree_oid: &str,
+        head_root: &Path,
+    ) -> Result<Self, CliError> {
+        Self::load_with_reader(head_root, |args, paths| {
+            let mut all = diff_base_args(args);
+            all.extend([base_sha, tree_oid, "--"]);
+            all.extend(paths);
+            git(git_root, &all).map_err(|detail| diff_error(&detail))
+        })
+    }
+
+    fn load_with_reader(
+        head_root: &Path,
+        read: impl Fn(&[&str], &[&str]) -> Result<Vec<u8>, CliError>,
+    ) -> Result<Self, CliError> {
         let (listed, skipped) = parse_name_status(&read(&["--name-status", "-z"], &[])?);
         let lines = ["--unified=0", "--inter-hunk-context=0", "--no-prefix"];
         let mut patch = read(&lines, &[])?;
@@ -55,7 +68,7 @@ impl Diff {
             .filter(|(path, old)| hides_lines(&numbers, path, old))
             .filter(|(path, _)| {
                 Path::new(path).extension().is_some_and(|ext| ext == "rs")
-                    || is_text(&root.join(path))
+                    || is_text(&head_root.join(path))
             })
             .flat_map(|(path, old)| [path.as_str(), old.as_str()])
             .collect();
@@ -124,6 +137,29 @@ impl Diff {
 /// True for a UTF-8 file. Another file has no Rust code.
 fn is_text(path: &Path) -> bool {
     std::fs::read_to_string(path).is_ok()
+}
+
+fn diff_base_args<'a>(extra: &[&'a str]) -> Vec<&'a str> {
+    let mut all = vec![
+        "--literal-pathspecs",
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--find-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--relative",
+    ];
+    all.extend(extra);
+    all
+}
+
+fn diff_error(detail: &str) -> CliError {
+    CliError::new(
+        ErrorCode::InvalidArgument,
+        format!("cannot read the diff of the change: {}", detail.trim()),
+    )
 }
 
 /// True when `git diff --numstat -z` has no line numbers for a file.

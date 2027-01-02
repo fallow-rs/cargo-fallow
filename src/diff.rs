@@ -652,7 +652,7 @@ fn paths(output: &[u8]) -> impl Iterator<Item = String> + '_ {
 
 /// The fork point of `reference` and `HEAD`. A ref that starts with `-` is an
 /// error, because git would read it as an option.
-fn fork_point(root: &Path, flag: &str, reference: &str) -> Result<String, CliError> {
+pub fn fork_point(root: &Path, flag: &str, reference: &str) -> Result<String, CliError> {
     if reference.is_empty() || reference.starts_with('-') {
         return Err(CliError::new(
             ErrorCode::InvalidArgument,

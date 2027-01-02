@@ -107,6 +107,8 @@ cargo install cargo-fallow   # only when the user agrees: it uses the network
 | Gate the workspace (single pass) | `cargo fallow --format json --quiet` |
 | Counts and gate outcomes only | `cargo fallow --summary --format json --quiet` |
 | Judge a branch or a PR | `cargo fallow audit --base main --format json --quiet` |
+| Judge staged changes only | `cargo fallow audit --staged --format json --quiet` |
+| Judge a branch and fail on weakening or worsened findings | `cargo fallow audit --base main --fail-on-weakening --worsened error --format json --quiet` |
 | Judge a branch without base cache | `cargo fallow audit --base main --no-cache --format json --quiet` |
 | Get a review brief | `cargo fallow audit --base main --brief --format json --quiet` |
 | Get the decisions of a change | `cargo fallow audit --base main --decisions --format json --quiet` |

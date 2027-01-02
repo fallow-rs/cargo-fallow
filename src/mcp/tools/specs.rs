@@ -24,6 +24,15 @@ const AUDIT_KINDS: &[&str] = &["report", "brief", "decisions"];
 const AUDIT_REPORT: &[&str] = &["report"];
 const AUDIT_BRIEF_OR_DECISIONS: &[&str] = &["brief", "decisions"];
 const AUDIT_GATES: &[&str] = &["new-only", "all"];
+const AUDIT_WORSENED: &[&str] = &["warn", "error", "off"];
+const AUDIT_WEAKENING_KINDS: &[&str] = &[
+    "all",
+    "test-weakened",
+    "threshold-lowered",
+    "suppression-added",
+    "policy-relaxed",
+    "security-check-removed",
+];
 
 const INSPECT_KINDS: &[&str] = &["file", "symbol", "impact-closure", "query"];
 const INSPECT_FILE_OR_IMPACT: &[&str] = &["file", "impact-closure"];
@@ -281,6 +290,26 @@ pub(super) const TOOLS: [Tool; 12] = [
                 ParamKind::Switch,
                 Place::Flag("--fail-on-findings"),
                 "Promote warning findings to fail the audit verdict.",
+            ),
+            Param::new(
+                "fail_on_weakening",
+                ParamKind::BoolOrEnumList(AUDIT_WEAKENING_KINDS),
+                Place::Flag("--fail-on-weakening"),
+                "Fail when weakening signals are detected (`true` for all kinds, or a list of kinds). Only for kind `report`.",
+            )
+            .for_kinds(AUDIT_REPORT),
+            Param::new(
+                "worsened",
+                ParamKind::Enum(AUDIT_WORSENED),
+                Place::Flag("--worsened"),
+                "Policy for inherited findings whose metric grew worse (`warn`, `error`, or `off`). Only for kind `report`.",
+            )
+            .for_kinds(AUDIT_REPORT),
+            Param::new(
+                "staged",
+                ParamKind::Switch,
+                Place::Flag("--staged"),
+                "Audit the staged git index instead of the working tree.",
             ),
             Param::new(
                 "max_decisions",

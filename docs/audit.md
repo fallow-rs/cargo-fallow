@@ -57,7 +57,9 @@ These cases have their own rules:
 - **File growth**: a file over the line limit that grows is always introduced.
   The rule compares the working tree with the merge base.
 - **Worse function**: a function that was over a complexity limit before the
-  change stays inherited when its complexity increases.
+  change stays inherited when its complexity increases. When its metric grows
+  strictly worse, `audit` marks it with `worsened: true`, `base_metric`, and
+  `head_metric`, and applies `--worsened`.
 
 An introduced boundary violation counts only when a changed file has it. When a
 change adds a rule to `Cargo.toml`, run `cargo fallow architecture` to see each
@@ -110,6 +112,9 @@ The verdict is the `audit-verdict` gate in `gate_outcomes`.
 | `--no-findings-gate` | The verdict does not change the exit code. `--fail-on-parse-error` still does. |
 | `--report-only` | The run exits 0 with each verdict. The verdict stays the same. |
 | `--no-cache` | Bypass the base-commit cache for this run. Setting `FALLOW_NO_CACHE=1` has the same effect. |
+| `--fail-on-weakening [KINDS]` | Fail when weakening signals match the armed kinds (`all`, `test-weakened`, `threshold-lowered`, `suppression-added`, `policy-relaxed`, `security-check-removed`). Bare `--fail-on-weakening` arms all kinds. |
+| `--worsened <POLICY>` | Control how worsened inherited findings affect the verdict: `warn` (default), `error`, or `off`. |
+| `--staged` | Audit the staged git index instead of the working tree. Defaults to comparing against `HEAD` when `--base` is omitted. |
 
 The `duplication-threshold` gate judges the whole workspace, so an audit does
 not have it.
@@ -149,6 +154,42 @@ and markdown output then include a warning note.
 
 When changed files contain a `security` suppression comment without
 `-- <reason>`, `audit` lists it in `security_suppressions_without_reason`.
+
+## Anti-gaming weakening detection
+
+During every base-comparing `audit` (`--gate new-only`), `cargo fallow` compares
+base blobs with head files and reports `weakening_signals` in the JSON report
+and in `--brief`:
+
+- `test-weakened`: a test function was removed, marked `#[ignore]` or
+  `#[cfg_attr(..., ignore)]`, or lost assertions, or a test file containing
+  tests was deleted or renamed out of scope.
+- `threshold-lowered`: a numeric limit under `[workspace.metadata.fallow]` was
+  raised or deleted back to a higher default, or a rule severity was relaxed.
+- `suppression-added`: a net new `fallow-ignore` comment or config ignore/allow
+  entry (`deps.ignored`, `package.metadata.fallow.deps.ignored`,
+  `files.exclude`, `visibility.exclude-crates`, `visibility.public-crates`,
+  `health.exclude`, `duplication.exclude`, or boundary allowlists) was added.
+- `policy-relaxed`: a config change added `baseline`, enabled
+  `duplication.production` or `duplication.skip-local`, relaxed
+  `health.cyclomatic-policy`, narrowed `visibility.kinds`, or removed boundary
+  rules.
+- `security-check-removed`: a CI workflow under `.github/workflows/` or
+  `.gitlab-ci.yml` removed `cargo fallow`, `cargo audit`, `cargo deny`, or
+  `codeql`.
+
+Pass `--fail-on-weakening` (or `--fail-on-weakening <KINDS>`) to fail the
+`weakening-signals` gate with exit code 1 when any armed signal is detected.
+With `--report-only`, the gate is reported as unenforced and exits 0.
+`--fail-on-weakening` exits 2 with `--gate all`, because `--gate all` does not
+compare against a base commit.
+
+## Staged index isolation
+
+Pass `--staged` to audit only the staged git index. The command writes the
+staged tree with `git write-tree`, respects `GIT_INDEX_FILE`, exports the tree
+into a temporary folder, and compares it against `HEAD` (or `--base <REF>`).
+Unstaged edits and untracked files do not affect the verdict.
 
 ## Review brief
 
@@ -231,5 +272,5 @@ The [file options](output.md#save-and-reuse-a-report) `--output-file`,
 ## Differences from fallow for JavaScript
 
 The names, the flags and the exit codes are the same as in `fallow audit`. These
-parts do not exist here: the `worsened` class, the `audit` configuration table,
-the owners of a decision, and the focus map of the brief.
+parts do not exist here: the `audit` configuration table, the owners of a
+decision, and the focus map of the brief.

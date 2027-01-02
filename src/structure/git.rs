@@ -57,6 +57,9 @@ pub struct Changes {
     pub skipped: Vec<String>,
     /// The place of the `new_spec` blobs.
     pub new_version: NewVersion,
+    /// Optional git workspace root for reading `old_specs` when the audited
+    /// workspace is materialized in a temporary directory.
+    pub git_root: Option<PathBuf>,
 }
 
 /// The arguments of the diff: added, changed and renamed files, with renames.
@@ -125,6 +128,7 @@ pub fn since_base(root: &Path, base: &str, work_tree: bool) -> Result<Changes, C
         } else {
             NewVersion::Head
         },
+        git_root: None,
         files: listed
             .into_iter()
             .map(|(path, old_path)| Change {
@@ -168,6 +172,7 @@ pub fn staged(root: &Path) -> Result<Changes, CliError> {
     Ok(Changes {
         skipped,
         new_version: NewVersion::Index(index),
+        git_root: None,
         label: if merging {
             "HEAD or MERGE_HEAD"
         } else {
@@ -196,6 +201,32 @@ pub fn staged(root: &Path) -> Result<Changes, CliError> {
     })
 }
 
+/// The files that `tree_oid` changes since `base_sha`, with head files read
+/// from the materialized workspace and old blobs read from `git_root`.
+pub fn tree_diff(git_root: &Path, base_sha: &str, tree_oid: &str) -> Result<Changes, CliError> {
+    let mut args = DIFF_ARGS.to_vec();
+    args.extend(["--relative", base_sha, tree_oid, "--"]);
+    let listed =
+        git(git_root, &args).map_err(|detail| cannot_read("the staged tree diff", &detail))?;
+    let short: String = base_sha.chars().take(12).collect();
+    let (listed, skipped) = parse_name_status(&listed);
+    Ok(Changes {
+        label: format!("base {short}"),
+        skipped,
+        new_version: NewVersion::WorkTree,
+        git_root: Some(git_root.to_path_buf()),
+        files: listed
+            .into_iter()
+            .map(|(path, old_path)| Change {
+                new_spec: format!("{tree_oid}:./{path}"),
+                old_specs: vec![format!("{base_sha}:./{old_path}")],
+                path,
+                old_path,
+            })
+            .collect(),
+    })
+}
+
 /// The index file of `GIT_INDEX_FILE`, or `None` to read the default index of
 /// the repository of `root`. `git commit -a` and `git commit <path>` give a hook
 /// such a temporary index.
@@ -203,7 +234,7 @@ pub fn staged(root: &Path) -> Result<Changes, CliError> {
 /// The index of another repository does not count: a hook of a superproject can
 /// check a submodule. An index file that does not exist is an error, because
 /// git reads it as an empty index, and the growth gate then passes.
-fn commit_index(root: &Path) -> Result<Option<PathBuf>, CliError> {
+pub fn commit_index(root: &Path) -> Result<Option<PathBuf>, CliError> {
     let Some(value) = std::env::var_os("GIT_INDEX_FILE").filter(|value| !value.is_empty()) else {
         return Ok(None);
     };

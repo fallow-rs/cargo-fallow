@@ -28,6 +28,7 @@ pub const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The name of a gate, as it appears in `gate_outcomes`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
+#[repr(usize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RustGateName {
     /// `api --base`: a published library removed an item, a crate or a
@@ -70,11 +71,14 @@ pub enum RustGateName {
     UnusedFiles,
     /// Fails when a `visibility` run has a finding.
     VisibilityFindings,
+    /// `audit --fail-on-weakening`: a change weakens tests, thresholds,
+    /// suppressions, policy, or CI security checks.
+    WeakeningSignals,
 }
 
 impl RustGateName {
     /// Every gate name, in wire order.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::ApiRemovals,
         Self::AuditVerdict,
         Self::BoundaryViolations,
@@ -94,66 +98,80 @@ impl RustGateName {
         Self::UncoveredMutants,
         Self::UnusedFiles,
         Self::VisibilityFindings,
+        Self::WeakeningSignals,
+    ];
+
+    /// Wire name and one-sentence description of each gate, in variant order.
+    const METADATA: [(&'static str, &'static str); 20] = [
+        (
+            "api-removals",
+            "A published library removed an item, a crate or a feature with no breaking version bump.",
+        ),
+        (
+            "audit-verdict",
+            "The change has a finding that fails the audit.",
+        ),
+        ("boundary-violations", "A boundary rule found a violation."),
+        ("duplication-findings", "The run found a clone group."),
+        (
+            "duplication-threshold",
+            "The duplicated lines are over the percentage of all lines.",
+        ),
+        (
+            "error-severity-findings",
+            "A `deps` finding has the error severity.",
+        ),
+        (
+            "flag-findings",
+            "A flag is undeclared, unused, always on or dead.",
+        ),
+        ("file-growth", "A file over the line limit grew."),
+        (
+            "health-coverage-gaps",
+            "A file or a public function with no test has the error severity.",
+        ),
+        ("health-findings", "A function is over a complexity limit."),
+        ("parse-error", "A target root file does not parse."),
+        ("security-findings", "The code can have a security defect."),
+        (
+            "stale-baseline",
+            "The baseline has an entry with no finding in the run.",
+        ),
+        (
+            "surviving-mutants",
+            "A mutant survived: each test passed with the change.",
+        ),
+        (
+            "test-integrity-findings",
+            "A test-integrity rule with error severity found a problem.",
+        ),
+        (
+            "timed-out-mutants",
+            "A mutant timed out: the tests did not finish in the time limit.",
+        ),
+        ("uncovered-mutants", "No test executes a mutant."),
+        (
+            "unused-files",
+            "A `.rs` file in a target folder is not part of a target.",
+        ),
+        (
+            "visibility-findings",
+            "An item has a larger visibility than its uses need.",
+        ),
+        (
+            "weakening-signals",
+            "The change weakens tests, thresholds, suppressions, policy or security checks.",
+        ),
     ];
 
     /// The wire spelling of the name.
     pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ApiRemovals => "api-removals",
-            Self::AuditVerdict => "audit-verdict",
-            Self::BoundaryViolations => "boundary-violations",
-            Self::DuplicationFindings => "duplication-findings",
-            Self::DuplicationThreshold => "duplication-threshold",
-            Self::FileGrowth => "file-growth",
-            Self::FlagFindings => "flag-findings",
-            Self::HealthCoverageGaps => "health-coverage-gaps",
-            Self::HealthFindings => "health-findings",
-            Self::ErrorSeverityFindings => "error-severity-findings",
-            Self::ParseError => "parse-error",
-            Self::SecurityFindings => "security-findings",
-            Self::StaleBaseline => "stale-baseline",
-            Self::SurvivingMutants => "surviving-mutants",
-            Self::TestIntegrityFindings => "test-integrity-findings",
-            Self::TimedOutMutants => "timed-out-mutants",
-            Self::UncoveredMutants => "uncovered-mutants",
-            Self::UnusedFiles => "unused-files",
-            Self::VisibilityFindings => "visibility-findings",
-        }
+        Self::METADATA[self as usize].0
     }
 
     /// One sentence that tells what a failure of the gate means.
     pub const fn description(self) -> &'static str {
-        match self {
-            Self::ApiRemovals => {
-                "A published library removed an item, a crate or a feature with no breaking version bump."
-            }
-            Self::AuditVerdict => "The change has a finding that fails the audit.",
-            Self::BoundaryViolations => "A boundary rule found a violation.",
-            Self::DuplicationFindings => "The run found a clone group.",
-            Self::DuplicationThreshold => {
-                "The duplicated lines are over the percentage of all lines."
-            }
-            Self::ErrorSeverityFindings => "A `deps` finding has the error severity.",
-            Self::FileGrowth => "A file over the line limit grew.",
-            Self::FlagFindings => "A flag is undeclared, unused, always on or dead.",
-            Self::HealthCoverageGaps => {
-                "A file or a public function with no test has the error severity."
-            }
-            Self::HealthFindings => "A function is over a complexity limit.",
-            Self::ParseError => "A target root file does not parse.",
-            Self::SecurityFindings => "The code can have a security defect.",
-            Self::StaleBaseline => "The baseline has an entry with no finding in the run.",
-            Self::SurvivingMutants => "A mutant survived: each test passed with the change.",
-            Self::TestIntegrityFindings => {
-                "A test-integrity rule with error severity found a problem."
-            }
-            Self::TimedOutMutants => {
-                "A mutant timed out: the tests did not finish in the time limit."
-            }
-            Self::UncoveredMutants => "No test executes a mutant.",
-            Self::UnusedFiles => "A `.rs` file in a target folder is not part of a target.",
-            Self::VisibilityFindings => "An item has a larger visibility than its uses need.",
-        }
+        Self::METADATA[self as usize].1
     }
 }
 

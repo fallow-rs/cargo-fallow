@@ -971,6 +971,7 @@ fn build_combined(args: CombinedArgs, resolved: ResolvedGlobal) -> Result<Parsed
         fail_on_parse_error: resolved.global.fail_on_parse_error,
         base: resolved.global.changed_since,
         staged: args.staged,
+        staged_tree: None,
         cargo_flags: resolved.cargo_flags,
         scope: resolved.scope,
         health: args.hotspots,
@@ -986,14 +987,10 @@ fn build_combined(args: CombinedArgs, resolved: ResolvedGlobal) -> Result<Parsed
 fn build_architecture(args: ArchitectureArgs, resolved: ResolvedGlobal) -> Parsed {
     let rule_filter = rule_filter_of(RuleSurface::Architecture, args.rules);
     let fail_on_parse_error = resolved.global.fail_on_parse_error;
-    let checks = if fail_on_parse_error {
-        vec![
-            crate::runner::CheckName::Parse,
-            crate::runner::CheckName::Boundaries,
-        ]
-    } else {
-        vec![crate::runner::CheckName::Boundaries]
-    };
+    let mut checks = vec![crate::runner::CheckName::Boundaries];
+    if fail_on_parse_error {
+        checks.insert(0, crate::runner::CheckName::Parse);
+    }
     let enforced = crate::runner::spec::RunSpec::enforced_gates(
         &checks,
         resolved.gate_policy,
@@ -1090,6 +1087,7 @@ fn build_dead_code(args: DeadCodeArgs, resolved: ResolvedGlobal) -> Parsed {
         fail_on_parse_error: global.fail_on_parse_error,
         base: None,
         staged: false,
+        staged_tree: None,
         cargo_flags,
         scope,
         health: crate::hotspots::HealthArgs::default(),

@@ -50,6 +50,9 @@ pub struct Options {
     pub base: Option<String>,
     /// True with `--staged`: the file-growth gate compares the index with HEAD.
     pub staged: bool,
+    /// Optional `(git_root, tree_oid)` when `audit --staged` checks file growth
+    /// against a materialized staged tree.
+    pub staged_tree: Option<(PathBuf, String)>,
     /// The flags for `cargo metadata` calls.
     pub cargo_flags: Vec<String>,
     /// The scope flags: `--changed-since` and the baseline flags.
@@ -85,6 +88,7 @@ impl Options {
             fail_on_parse_error: false,
             base: None,
             staged: false,
+            staged_tree: None,
             cargo_flags: Vec::new(),
             scope: crate::scope::ScopeArgs::default(),
             health: crate::hotspots::HealthArgs::default(),
@@ -218,6 +222,10 @@ impl Options {
                 .flatten(),
             staged: self.staged,
             work_tree: audits,
+            staged_tree: checks
+                .contains(&CheckName::Size)
+                .then(|| self.staged_tree.clone())
+                .flatten(),
         };
         let counts_health = !audits
             && self.kind != "dead-code"

@@ -304,16 +304,25 @@ fn growth_changes(
         )
         .with_help("Include `health` in `--only-analyses` or remove it from `--skip-analyses`."));
     }
-    Ok(match (&spec.growth.base, spec.growth.staged) {
-        _ if !size_runs => None,
-        (_, true) => Some(crate::structure::git::staged(root)?),
-        (Some(base), false) => Some(crate::structure::git::since_base(
-            root,
-            base,
-            spec.growth.work_tree,
-        )?),
-        (None, false) => None,
-    })
+    Ok(
+        match (
+            &spec.growth.base,
+            spec.growth.staged,
+            &spec.growth.staged_tree,
+        ) {
+            _ if !size_runs => None,
+            (Some(base), _, Some((git_root, tree_oid))) => {
+                Some(crate::structure::git::tree_diff(git_root, base, tree_oid)?)
+            }
+            (_, true, _) => Some(crate::structure::git::staged(root)?),
+            (Some(base), false, None) => Some(crate::structure::git::since_base(
+                root,
+                base,
+                spec.growth.work_tree,
+            )?),
+            (None, false, _) => None,
+        },
+    )
 }
 
 /// Reads the LCOV file of `--coverage`. The flag needs the complexity check.
